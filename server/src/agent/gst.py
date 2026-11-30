@@ -18,6 +18,7 @@ It reads files; it changes nothing and sends nothing. The PDF report is made wit
 import re
 from collections import defaultdict
 
+from src.agent.money import inr
 from src.ingest.sheet_mapper import _norm, parse_amount_paise, parse_date, read_named_tables
 
 TOLERANCE = 100                 # paise: Rs 1 of rounding
@@ -267,8 +268,8 @@ def report_blocks(res: dict) -> list[dict]:
         {"label": "In your books", "value": str(c["books_invoices"]), "hint": "invoices"},
         {"label": "In GSTR-2B", "value": str(c["gstr2b_invoices"]), "hint": "invoices"},
         {"label": "Matched", "value": str(c["matched"]), "tone": "good"},
-        {"label": "ITC at risk", "value": f"Rs {res['itc_at_risk_rupees']:,.2f}", "tone": "bad" if res["itc_at_risk_rupees"] else "good"},
-        {"label": "Claimable this month", "value": f"Rs {res['claimable_itc_rupees']:,.2f}", "tone": "good"}]}]
+        {"label": "ITC at risk", "value": inr(res["itc_at_risk_rupees"]), "tone": "bad" if res["itc_at_risk_rupees"] else "good"},
+        {"label": "Claimable this month", "value": inr(res["claimable_itc_rupees"]), "tone": "good"}]}]
     if res["in_books_not_in_2b"]:
         blocks.append({"type": "table", "caption": "In your books but not in GSTR-2B (the supplier has not reported it): ITC at risk",
                        "columns": money(["Supplier", "Invoice", "Date", "ITC (Rs)"]),
