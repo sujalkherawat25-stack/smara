@@ -109,6 +109,18 @@ def made_before(workspace, path, since):
         return False
 
 
+def waiting_for_phone(workspace):
+    """Fingerprints of the files waiting in the phone sending folder (one folder per task)."""
+    found = set()
+    for path in Path(workspace, PHONE_OUTBOX).glob("*/*"):
+        try:
+            if path.is_file() and path.stat().st_size <= 25 * 1024 * 1024:
+                found.add(hashlib.sha256(path.read_bytes()).hexdigest())
+        except OSError:
+            continue
+    return found
+
+
 LOCAL_PREFLIGHT_PAGES = 40
 
 
@@ -237,6 +249,11 @@ def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=No
             if count is not None:
                 inspected, total, issues = inspected | ran, count, issues + found
         passed = total is not None and len(inspected) == total and not issues
+        if (not passed and total is not None and len(inspected) == total and set(map(str, issues)) == {"no_extractable_text"}
+                and output["sha256"] in waiting_for_phone(spec["workspace"])):
+            # Another copy of a scan that is waiting to go to the phone: it has no text to lay out, and it is not Smara's page.
+            brought_in.append(output["path"])
+            continue
         warned = (" (" + ", ".join(sorted(set(map(str, issues)))) + ")") if issues else ""
         check("PDF layout preflight", passed,
               f"{output['path']}: rendered {len(inspected)}/{total or '?'} pages of the current PDF; {len(issues)} layout warnings{warned}. "

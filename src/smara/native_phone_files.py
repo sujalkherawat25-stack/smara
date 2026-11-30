@@ -34,7 +34,8 @@ def outbox(workspace: str, goal_id: str) -> Path:
 def instruction(folder: Path) -> str:
     """What a phone task is told about getting files to the owner."""
     return (f"If the owner wants a file in their chat (to get, send, share or see it), including one you made for them, put "
-            f"a copy of exactly that file in the folder \"{folder}\" (create it) and nothing else there. When the task ends, "
+            f"a copy of exactly that file in the folder \"{folder}\" (create it) and nothing else there; copy it straight there "
+            "and make no other copy. When the task ends, "
             "Smara shows the owner each file's name and size and sends it only if they tap Send. You cannot send anything "
             "yourself: never say a file was sent or will arrive; say it is ready to send. In your reply just name the file and "
             "say where its original is; leave out this folder, sizes in bytes and fingerprints. When its name and place make clear "

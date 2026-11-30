@@ -282,6 +282,23 @@ def test_a_scanned_pdf_waiting_to_be_sent_does_not_hold_the_task_open(pc):
     validate_acceptance({"spec": spec, "checkpoint": {"outcome": report}})
 
 
+def test_a_second_copy_of_a_scan_being_sent_does_not_hold_the_task_open_either(pc):
+    """Also found with the real model: it kept an extra copy in the project and listed that one too."""
+    from PIL import Image, ImageDraw
+    from smara.native_outcomes import review
+    pc.box.mkdir(parents=True)
+    Image.new("RGB", (400, 300), "white").save(pc.box / "scan.pdf", "PDF")
+    (pc.project / "scan.pdf").write_bytes((pc.box / "scan.pdf").read_bytes())        # a new date, the same bytes
+    spec = {"workspace": str(pc.project.resolve()), "task_kind": "general"}
+    check = lambda outputs: review(spec, {"outputs": outputs, "claims": [], "coverage": []}, {"turns": []}, since=pc.goal["created"])
+    report = check(["scan.pdf"])
+    assert report["passed"] and report["brought_in"] == ["scan.pdf"]
+    other = Image.new("RGB", (400, 300), "white")
+    ImageDraw.Draw(other).rectangle((10, 10, 200, 200), fill="black")
+    other.save(pc.project / "made.pdf", "PDF")                      # not waiting to be sent: still checked as before
+    assert not check(["made.pdf"])["passed"]
+
+
 def test_the_cleanup_leaves_the_copies_waiting_to_be_sent(pc):
     copy = put(pc, "ticket.pdf")
     old = pc.goal["created"] - 3600
