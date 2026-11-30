@@ -71,8 +71,8 @@ def test_new_tool_tiers_and_limits():
     v = lambda ctx, n, a: pre_tool_use(ctx, n, a, TOOL_NAMES)
     for n in ("get_current_time", "check_gstin", "build_payment_request", "list_followups"):
         assert v(t, n, {}).verdict == "allow" and v(t, n, {}).tier == "T0"
-    for n in ("schedule_followup", "cancel_followup"):
-        assert v(t, n, {}).verdict == "allow" and v(t, n, {}).tier == "T1"
+    assert v(t, "schedule_followup", {}).verdict == "allow" and v(t, "schedule_followup", {}).tier == "T1"
+    assert v(t, "cancel_followup", {}).verdict == "approve"                     # deleting a reminder waits for the owner's tap
     assert v(t, "send_file_to_owner", {"file_ref": "sandbox:abc:r.pdf"}).verdict == "allow"
     assert v(t, "send_file_to_owner", {"file_ref": "whatsapp:m:x.csv"}).verdict == "deny"      # not something we created
     assert v(t, "send_file_to_owner", {"file_ref": "sandbox:other:x.pdf"}).verdict == "deny"   # not in this session

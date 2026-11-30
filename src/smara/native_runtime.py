@@ -124,6 +124,9 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         raise ValueError("Workspace must be an existing directory")
     adapter.configure_memory(workspace)
     home.mkdir(parents=True, exist_ok=True)
+    # Every delete command waits for the owner's OK (an approval card), even inside the project folder.
+    from .native_delete_rules import write as write_delete_rules
+    write_delete_rules(home)
     tool_args = (["--native-tools"] if getattr(sys, "frozen", False) else ["-m", "smara.native_tools"])
     tool_args += ["--workspace", str(workspace.resolve())]
     # A saved search credential is an explicit provider opt-in. Make public

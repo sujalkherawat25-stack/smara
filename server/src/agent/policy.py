@@ -64,7 +64,10 @@ class Decision:
 OUTWARD_STEP = re.compile(
     r"\b(pay|payment|pay now|buy|buy now|purchase|checkout|check out|place order|place my order|confirm order|order now|"
     r"submit|delete|remove account|transfer|send|send money|book now|confirm booking|subscribe|cancel order|withdraw|donate|"
-    r"upi|net ?banking|publish|post|sign ?up|register|enrol|enroll|rsvp|reserve|apply now|unsubscribe)\b", re.I)
+    r"upi|net ?banking|publish|post|sign ?up|register|enrol|enroll|rsvp|reserve|apply now|unsubscribe|"
+    # anything that deletes or wipes: the owner confirms every one
+    r"deleted?|remove|trash|bin|recycle|erase|discard|wipe|purge|uninstall|clear all|clear history|clear data|"
+    r"clear (?:browsing|cache|cookies|chat)|empty (?:trash|bin|folder|cart)|deactivate|close account)\b", re.I)
 # Boxes Smara never types into.
 SECRET_FIELD = re.compile(r"pass(word|wd)|\botp\b|\bm?pin\b(?!.?code)|cvv|card.?number|\bupi.?pin\b|secret", re.I)
 # Pages where any click or typing waits for the owner: signing in, paying, one-time codes.
@@ -142,6 +145,13 @@ def can_open(ref, ctx) -> bool:
     if ref in ctx.files:
         return True
     return ctx.trust == "TRUSTED" and isinstance(ref, str) and ref.startswith("local:") and ref.count(":") >= 2
+
+
+def deletes(name: str, args: dict) -> bool:
+    """Tool calls that remove or close something of the owner's. Each one needs the owner's tap first."""
+    if name in ("cancel_followup", "delete_skill"):
+        return True
+    return name == "inspect_and_import_file" and args.get("mode") == "import" and args.get("close_missing") is True
 
 
 def tier_of(name: str, args: dict) -> str:
@@ -275,6 +285,10 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
                                       "that signing in and checkout are not supported yet from here (only on their own PC browser, "
                                       "once paired), say what you did get done (for example what is in the cart, with the product "
                                       "name and link) and that they can finish that last step themselves on their phone or PC")
+    if deletes(name, args):
+        # Removing something the owner has (a reminder, a saved skill, open invoices) always waits for their tap, even when
+        # they asked for it in words: the card shows exactly what goes, worked out by the system, not by the model.
+        return Decision("approve", tier, card=approval_text(name, args))
     if tier in ("T0", "T1"):
         return Decision("allow", tier)
     if name == "browser_step" and server_looks_around(args, ctx):
@@ -391,6 +405,25 @@ def browser_question(args: dict, page: dict, typed: str, language: str) -> str:
     return say[key].format(site=site, typed=typed[:600])
 
 
+def delete_card(name: str, args: dict) -> str:
+    """What the owner reads before something of theirs is removed. `_what` is filled in by the system (actions.validate_gated)
+    from the database, never by the model; until then the card stays general."""
+    what = args.get("_what") if isinstance(args.get("_what"), dict) else {}
+    if name == "cancel_followup":
+        if not what:
+            return "Delete this reminder?"
+        repeat = f"\nRepeats: {what['repeats']}" if what.get("repeats") else ""
+        return f"Delete this reminder?\n\n\"{str(what.get('text', ''))[:400]}\"\nNext: {what.get('when', '')}{repeat}\n\nThis cannot be undone."
+    if name == "delete_skill":
+        about = f"\n\n{str(what.get('description', ''))[:300]}" if what.get("description") else ""
+        return f"Delete the saved skill “{str(args.get('name', ''))[:60]}”?{about}\n\nThis cannot be undone."
+    n, sample = what.get("count"), ", ".join(what.get("sample") or [])
+    if n is None:
+        return "Import this file and mark every open invoice that is NOT in it as paid?"
+    return (f"Import “{str(what.get('file', ''))[:80]}” and mark {n} open invoice{'' if n == 1 else 's'} that are NOT in it as paid?"
+            f"{f'{chr(10)}{chr(10)}Customers: {sample}' if sample else ''}\n\nThey leave your dues list.")
+
+
 def approval_text(name: str, args: dict, page: dict | None = None, typed: str = "", language: str = "") -> str:
     if name == "send_whatsapp_message":
         return f"Send this WhatsApp message?\n\n\"{str(args.get('text', ''))[:700]}\""
@@ -405,6 +438,8 @@ def approval_text(name: str, args: dict, page: dict | None = None, typed: str = 
         from src.agent.bookkeeping import card_text
         plan = args.get("_plan")                 # worked out by the system in validate_gated, never by the model
         return card_text(plan) if isinstance(plan, dict) else "Change the ledger?"
+    if name in ("cancel_followup", "delete_skill", "inspect_and_import_file"):
+        return delete_card(name, args)
     if name == "pc_files":
         return (f"Save this file on your PC (Smara Shared folder)?\n\n{str(args.get('path') or '')[:120]}"
                 f"{' (replaces the existing file)' if args.get('overwrite') else ''}\n\n\"{str(args.get('text') or '')[:400]}\"")
