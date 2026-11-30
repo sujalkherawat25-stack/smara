@@ -92,6 +92,8 @@ they send Smara (for example an outstanding-dues sheet, a Tally export, a PDF or
 <li><strong>From Smara Desktop, only if the owner turns it on:</strong> the open bills the business is owed and the open bills it has to pay, and the
 names and phone numbers of those parties as saved in Tally. We do not copy the rest of the Tally company file, and we never receive Tally passwords.
 Logins the owner uses in the Smara browser helper stay on the owner's own PC and are never sent to us.</li>
+<li><strong>A file from the owner's PC, only when they ask for it:</strong> after a task on the PC, Smara shows the file's name and size. Only if the
+owner taps Send does the file pass through our server to the owner's own chat. Our server keeps its name and size, not a copy of the file.</li>
 <li><strong>About the owner's customers and suppliers:</strong> the name, phone number, bill amounts and dates the owner shares, and messages those
 customers send to the shop's Smara number.</li></ul>
 <h2>What we do with it</h2>

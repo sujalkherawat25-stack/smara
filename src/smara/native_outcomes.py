@@ -8,6 +8,8 @@ import re
 import shlex
 from urllib.parse import urldefrag
 
+from .native_phone_files import OUTBOX as PHONE_OUTBOX
+
 KINDS = {"general", "coding", "research", "mixed"}
 
 
@@ -105,6 +107,18 @@ def made_before(workspace, path, since):
         return (Path(workspace) / path).stat().st_mtime < since - 2
     except OSError:
         return False
+
+
+def waiting_for_phone(workspace):
+    """Fingerprints of the files waiting in the phone sending folder (one folder per task)."""
+    found = set()
+    for path in Path(workspace, PHONE_OUTBOX).glob("*/*"):
+        try:
+            if path.is_file() and path.stat().st_size <= 25 * 1024 * 1024:
+                found.add(hashlib.sha256(path.read_bytes()).hexdigest())
+        except OSError:
+            continue
+    return found
 
 
 LOCAL_PREFLIGHT_PAGES = 40
@@ -207,7 +221,10 @@ def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=No
     if outputs:
         check("Output files", True, f"Hashed {len(outputs)} existing project files. Changed files will need another review.")
     # A PDF the task only brought in (the owner's own certificate or bill, copied here to be read) is not Smara's layout.
-    brought_in = [output["path"] for output in outputs if made_before(spec["workspace"], output["path"], since)]
+    # Nor is a copy waiting to go to the owner's phone: it is delivered as it is, and removed once sent. (A scanned or just
+    # downloaded file there would otherwise fail this check and keep the task running without ever finishing.)
+    brought_in = [output["path"] for output in outputs
+                  if output["path"].startswith(PHONE_OUTBOX + "/") or made_before(spec["workspace"], output["path"], since)]
     for output in outputs:
         if not output["path"].lower().endswith(".pdf") or output["path"] in brought_in:
             continue
@@ -232,6 +249,11 @@ def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=No
             if count is not None:
                 inspected, total, issues = inspected | ran, count, issues + found
         passed = total is not None and len(inspected) == total and not issues
+        if (not passed and total is not None and len(inspected) == total and set(map(str, issues)) == {"no_extractable_text"}
+                and output["sha256"] in waiting_for_phone(spec["workspace"])):
+            # Another copy of a scan that is waiting to go to the phone: it has no text to lay out, and it is not Smara's page.
+            brought_in.append(output["path"])
+            continue
         warned = (" (" + ", ".join(sorted(set(map(str, issues)))) + ")") if issues else ""
         check("PDF layout preflight", passed,
               f"{output['path']}: rendered {len(inspected)}/{total or '?'} pages of the current PDF; {len(issues)} layout warnings{warned}. "

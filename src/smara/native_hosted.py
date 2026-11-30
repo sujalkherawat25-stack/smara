@@ -9,7 +9,8 @@ out and only sees its own shop's tasks:
 - every approval that goal needs goes to the owner's chat as Allow / Deny, and a question it asks (such as a one-time
   code) is asked there too; the answers come back through ``/bridge/tasks/answers``;
 - when the goal finishes, its summary goes back to the chat. Jobs it handed to employees ask for their approvals in the
-  same chat, under their names, and the goal reports only after they have.
+  same chat, under their names, and the goal reports only after they have;
+- files the owner asked to get are offered with the summary and uploaded only after they tap Send (native_phone_files).
 
 Everything the owner sees on the PC (the goal, its activity and outputs) stays in Smara Desktop as usual."""
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import httpx
 
+from . import agent_audit, native_phone_files as phone_files
 from .native_goals import employee_name
 from .native_phone_cleanup import clean_up, drop_stale_mentions
 
@@ -36,6 +38,8 @@ CODE_WORDS = re.compile(r"\b(otp|one[- ]time|verification code|code|pin)\b", re.
 STEPS, STEP_BYTES, CYCLES = 40, 120_000, 8
 EXTRA, EXTENSIONS = 20, 2
 BUDGET = "budget:"
+FILES = "files:"                 # the owner's Send / Don't send for the files a finished task offered
+UPLOAD_S = 180
 ASK_CHARS = 960                  # an Allow/Deny card holds about 1,000 characters
 SECRET_FIELD = re.compile(r"otp|one_?time|passw|passcode|secret|token|cvv|card_?num|api_?key|^(?:code|pin|pass)$", re.I)
 SO_FAR = "What it has so far (Smara's checks were not completed):"
@@ -231,7 +235,7 @@ class HostedConnector:
         return {"workspace": phone_project(), "profile_id": active}
 
     def pick_up(self, wait: int = POLL_S) -> bool:
-        got = self.post(f"/bridge/tasks/next?wait={wait}", timeout=wait + 15)
+        got = self.post(f"/bridge/tasks/next?wait={wait}&files=1", timeout=wait + 15)   # files=1: this PC can send files
         if not got.get("task_id"):
             return False
         task_id, task = got["task_id"], got["task"]
@@ -243,6 +247,7 @@ class HostedConnector:
             return True
         identity = uuid.uuid5(uuid.NAMESPACE_URL, f"smara-hosted:{task_id}").hex
         from .native_goals import operate
+        to_phone = phone_files.instruction(phone_files.outbox(config["workspace"], identity))
         try:
             operate({**config, "action": "create", "identity": identity, "task_kind": "general", "sandbox": "workspace-write",
                      "use_apps": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,
@@ -264,7 +269,7 @@ class HostedConnector:
                                   "task by Smara itself: do not delete them yourself (that would ask the owner for an "
                                   "approval) and do not say they are saved. The owner never sees evidence, plan "
                                   "or completed_steps, so never point to them. Leave out of the reply whatever the owner asked "
-                                  "you not to include.)",
+                                  f"you not to include. {to_phone})",
                      "success_criteria": "The owner's request is done on this PC, or it is clear exactly what blocked it."},
                     store=self.store)
         except ValueError as err:
@@ -410,23 +415,36 @@ class HostedConnector:
                 summary += "\n\n" + details
         spec = goal.get("spec") or {}
         workspace = str(spec.get("workspace") or "")
+        box = phone_files.outbox(workspace, goal_id) if workspace else None
+        offers, left_out = phone_files.collect(box) if box and DONE[state] == "done" else ([], [])
         try:
             owner_words = str(spec.get("objective") or "").split("\n\n(Sent by the owner")[0]
             removed = clean_up(workspace, goal.get("created") or 0, owner_words)
         except OSError:
             removed = []                      # a file in use must never stop the result from reaching the owner
         summary = drop_stale_mentions(summary, removed)
-        outputs = [str(o) for o in checkpoint.get("outputs") or [] if str(o) not in removed]
+        outputs = [str(o) for o in checkpoint.get("outputs") or []
+                   if str(o) not in removed and not str(o).replace("\\", "/").startswith(phone_files.OUTBOX + "/")]
         files = "\n\nFiles on your PC: " + ", ".join(outputs[:10]) if outputs else ""
         if removed:
             files += ("\n\nI removed the temporary copies and page pictures made for this task. Your originals were not "
                       "touched.")
+        if left_out:
+            files += "\n\nNot offered for sending: " + "; ".join(left_out[:5])[:500]
         if DONE[state] == "failed":
             paused = self.pause_unfinished_jobs(goal_id)
             if paused:
                 files += f"\n\nNot finished, now paused on your PC: the job of {', '.join(paused)}."
         reply = phone_text(summary, files, workspace, goal_id)
-        self.post(f"/bridge/tasks/{task_id}/result", {"state": DONE[state], "summary": reply})
+        report = {"state": DONE[state], "summary": reply}
+        if offers:            # saved before it is sent: the owner's tap must find it even if this PC restarts meanwhile
+            self.save_offer(task_id, {"folder": str(box), "files": offers, "at": time.time()})
+            report["files"] = offers
+        got = self.post(f"/bridge/tasks/{task_id}/result", report)
+        if offers and not got.get("files_offered"):
+            self.save_offer(task_id, None)        # nothing was asked in the chat, so nothing will ever be uploaded
+        if box and (not offers or not got.get("files_offered")):
+            phone_files.discard(box)
         with self.store.connect() as db:
             mapping = self.store.meta(db, "hosted_tasks", {})
             mapping.pop(goal_id, None)
@@ -434,6 +452,107 @@ class HostedConnector:
             asked = self.store.meta(db, "hosted_extensions", {})
             if asked.pop(goal_id, None) is not None:
                 self.store.set_meta(db, "hosted_extensions", asked)
+
+    # ---- files the owner asked to get: nothing leaves the PC until they tap Send
+    def offers(self) -> dict:
+        with self.store.connect() as db:
+            return self.store.meta(db, "hosted_files", {})
+
+    def save_offer(self, task_id: str, offer: dict | None) -> None:
+        with self.store.connect() as db:
+            kept = self.store.meta(db, "hosted_files", {})
+            if offer is None:
+                kept.pop(task_id, None)
+            else:
+                kept[task_id] = offer
+            self.store.set_meta(db, "hosted_files", kept)
+
+    def file_answer(self, task_id: str, allow: bool) -> None:
+        offer = self.offers().get(task_id)
+        if offer is None:
+            if allow:         # say so instead of leaving them waiting
+                self.report_unsent(task_id, 0, "this PC no longer has that request. Ask for the file again")
+            return
+        if allow:
+            self.save_offer(task_id, {**offer, "approved": True})
+            return
+        for item in offer["files"]:
+            self.audit_file(task_id, offer, item, "not sent: the owner chose Don't send", "denied")
+        self.save_offer(task_id, None)
+        phone_files.discard(Path(offer["folder"]))
+
+    def audit_file(self, task_id: str, offer: dict, item: dict, outcome: str, approval: str = "owner") -> None:
+        agent_audit.record("desktop", "file", "send_to_phone", task=task_id, target=str(Path(offer["folder"]) / item["name"]),
+                           detail={"bytes": item["size"]}, outcome=outcome, approval=approval)
+
+    def report_unsent(self, task_id: str, index: int, reason: str) -> bool:
+        """Tell the owner a file did not go. False when the server could not be reached, so it is tried again."""
+        try:
+            self.post(f"/bridge/tasks/{task_id}/files/{index}/failed", {"reason": reason})
+        except httpx.HTTPStatusError as err:
+            return err.response.status_code < 500
+        except httpx.HTTPError:
+            return False
+        return True
+
+    def upload(self, task_id: str, index: int, data: bytes) -> tuple[str, str]:
+        """('sent' | 'refused' | 'retry', why). 'refused' with no reason means the server has already told the owner."""
+        try:
+            reply = self.http.post(f"{self.server}/bridge/tasks/{task_id}/files/{index}", content=data, timeout=UPLOAD_S,
+                                   headers={**self.headers, "Content-Type": "application/octet-stream"})
+        except httpx.HTTPError:
+            return "retry", "this PC could not reach Smara"
+        if reply.status_code == 401:
+            raise PermissionError("signed out")
+        if reply.status_code == 409 or reply.status_code >= 500:
+            return "retry", "Smara could not pass it to your chat"
+        if reply.status_code == 410:
+            return "refused", "your PC was not on within a day of your tap. Ask for the file again"
+        if reply.status_code != 200:
+            return "refused", f"Smara did not accept it (error {reply.status_code})"
+        return ("sent", "") if reply.json().get("sent") else ("refused", "")
+
+    def send_files(self) -> None:
+        for task_id, offer in self.offers().items():
+            if time.time() - offer["at"] > 2 * (phone_files.OFFER_HOURS + 1) * 3600:
+                for item in offer["files"]:
+                    if offer.get("approved") and not item.get("done"):
+                        self.audit_file(task_id, offer, item, "not sent: gave up after two days")
+                self.save_offer(task_id, None)
+                phone_files.discard(Path(offer["folder"]))
+                continue
+            if not offer.get("approved"):
+                if time.time() - offer["at"] > (phone_files.OFFER_HOURS + 1) * 3600:
+                    self.save_offer(task_id, None)        # never answered: the chat offer has lapsed too
+                    phone_files.discard(Path(offer["folder"]))
+                continue
+            if offer.get("next", 0) > time.time():
+                continue
+            for index, item in enumerate(offer["files"]):
+                if item.get("done"):
+                    continue
+                data = phone_files.read_if_same(Path(offer["folder"]) / item["name"], item["size"], item["sha256"])
+                if data is None:
+                    how, why = "refused", "the file was changed or removed on your PC after you were asked"
+                elif offer.get("tries", 0) >= phone_files.TRIES:
+                    how, why = "refused", offer.get("why") or "it did not go through after several tries"
+                else:
+                    how, why = self.upload(task_id, index, data)
+                if how == "refused" and why and not self.report_unsent(task_id, index, why):
+                    how = "retry"
+                if how == "retry":
+                    tries = offer.get("tries", 0) + 1
+                    offer.update(tries=tries, why=why, next=time.time() + min(300, 15 * 2 ** min(tries, 5)))
+                    self.save_offer(task_id, offer)
+                    break
+                item["done"] = True
+                offer.update(tries=0, why="")
+                self.audit_file(task_id, offer, item, "sent to the owner's chat" if how == "sent" else
+                                f"not sent: {why or 'refused by Smara'}")
+                self.save_offer(task_id, offer)
+            if all(item.get("done") for item in offer["files"]):
+                self.save_offer(task_id, None)
+                phone_files.discard(Path(offer["folder"]))
 
     # ---- the owner's answers come in
     def apply_answers(self) -> int:
@@ -445,6 +564,9 @@ class HostedConnector:
         got = waiting + got
         later = []
         for a in got:
+            if str(a.get("request_id") or "").startswith(FILES):    # the task is over; this is only about its files
+                self.file_answer(a["task_id"], a.get("answer") == "allow")
+                continue
             root_id = reverse.get(a["task_id"])
             if not root_id:
                 continue
@@ -499,6 +621,7 @@ def run_connector(store, stop) -> None:
                 while not stop.is_set() and credentials() == creds:
                     connector.relay()
                     connector.apply_answers()
+                    connector.send_files()
                     connector.pick_up(wait=5)
                     with store.connect() as db:
                         store.set_meta(db, "hosted_health", {"status": "connected", "last_poll": time.time()})
