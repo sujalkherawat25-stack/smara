@@ -28,7 +28,7 @@ Do not write code for this and do not call `inspect_and_import_file` on a purcha
 4. Classify every row:
    - **Matched**: all within Rs 1 rounding.
    - **Amount mismatch**: same invoice, different tax or value. Show both numbers and the difference.
-   - **In books, not in 2B**: the supplier has not reported it. This is the ITC at risk.
+   - **In books, not in 2B**: the supplier has not reported it. Its ITC is at risk, and so is any ITC that 2B shows short on an amount mismatch. The ITC at risk is the total of both; never give this class alone under that name.
    - **In 2B, not in books**: possibly not yet entered, a wrong GSTIN, or not the owner's purchase. Do not assume it is eligible.
    - **Possible match**: same GSTIN and amount but an invoice number that differs by a typo. List these separately for a human to confirm; never auto-match them.
 5. Print totals for each class and the ITC amount at risk. Check that matched + each unmatched class equals the row counts of the two files. If not, find out why before reporting.

@@ -231,7 +231,8 @@ def test_the_tool_sends_the_pdf_and_the_excel_itself_and_hands_over_the_sentence
     assert sorted(r["files_sent_to_owner"]) == ["GSTR2B_reconciliation.xlsx", "report.pdf"] and not r["files_not_sent"]
     assert [s[0] for s in sent] == ["sandbox:abc:report.pdf", "sandbox:x1:GSTR2B_reconciliation.xlsx"] or len(sent) == 2
     assert any("ITC claimable this month: Rs" in line for line in r["summary_lines"])
-    assert any("NOT in GSTR-2B: 1 invoices, ITC at risk Rs 450.00" in line for line in r["summary_lines"])
+    assert any("NOT in GSTR-2B: 1 invoices, ITC Rs 450.00" in line for line in r["summary_lines"])
+    assert r["summary_lines"][1].startswith("ITC at risk: Rs 900.00 in all = Rs 450.00")
     assert "never recompute" in r["next"] and "already been sent" in r["next"]
 
 
