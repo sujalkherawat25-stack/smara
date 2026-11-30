@@ -369,8 +369,13 @@ async def gst_reconcile(app, ctx, args: dict) -> dict:
 
 def summary_lines(full: dict) -> list[str]:
     c = full["counts"]
+    missing, short = full["itc_in_books_not_in_2b_rupees"], full["itc_short_in_2b_rupees"]
+    # Only the total is ever called "ITC at risk": the model quotes these sentences, and the PDF and Excel show the total.
+    made_of = (f" in all = {rs(missing)} on invoices missing from GSTR-2B + {rs(short)} that GSTR-2B shows less on invoices in both." if missing and short
+               else ", all on invoices missing from GSTR-2B." if missing else ", all where GSTR-2B shows less than your books." if short else ".")
     lines = [f"Your books have {c['books_invoices']} invoices and GSTR-2B has {c['gstr2b_invoices']}; {c['matched']} match exactly.",
-             f"In your books but NOT in GSTR-2B: {c['in_books_not_in_2b']} invoices, ITC at risk {rs(full['itc_in_books_not_in_2b_rupees'])} (the supplier has not reported them)."]
+             f"ITC at risk: {rs(full['itc_at_risk_rupees'])}{made_of}",
+             f"In your books but NOT in GSTR-2B: {c['in_books_not_in_2b']} invoices, ITC {rs(missing)} (the supplier has not reported them)."]
     if c["in_2b_not_in_books"]:
         extra = sum(x["itc_rupees"] for x in full["in_2b_not_in_books"])
         lines.append(f"In GSTR-2B but not in your books: {c['in_2b_not_in_books']} invoices, ITC {rs(extra)} (not yet entered, a wrong GSTIN, or not yours).")
