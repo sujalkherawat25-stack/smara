@@ -8,6 +8,8 @@ import re
 import shlex
 from urllib.parse import urldefrag
 
+from .native_phone_files import OUTBOX as PHONE_OUTBOX
+
 KINDS = {"general", "coding", "research", "mixed"}
 
 
@@ -207,7 +209,10 @@ def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=No
     if outputs:
         check("Output files", True, f"Hashed {len(outputs)} existing project files. Changed files will need another review.")
     # A PDF the task only brought in (the owner's own certificate or bill, copied here to be read) is not Smara's layout.
-    brought_in = [output["path"] for output in outputs if made_before(spec["workspace"], output["path"], since)]
+    # Nor is a copy waiting to go to the owner's phone: it is delivered as it is, and removed once sent. (A scanned or just
+    # downloaded file there would otherwise fail this check and keep the task running without ever finishing.)
+    brought_in = [output["path"] for output in outputs
+                  if output["path"].startswith(PHONE_OUTBOX + "/") or made_before(spec["workspace"], output["path"], since)]
     for output in outputs:
         if not output["path"].lower().endswith(".pdf") or output["path"] in brought_in:
             continue

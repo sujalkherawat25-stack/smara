@@ -5,7 +5,8 @@ hosted agent calls run_on_pc. The task waits here until Smara Desktop's backgrou
 device token) picks it up, runs it with the desktop agent at full speed, and reports back. While it runs, every approval
 the desktop agent needs comes to the owner's chat as an Allow / Deny card, and a one-time code (OTP) it needs is asked in
 the chat and typed in on the PC. Reminders and scheduled jobs stay on the hosted side. Nothing here gives the server
-access to the PC: the PC connects out and fetches only its own shop's tasks and answers."""
+access to the PC: the PC connects out and fetches only its own shop's tasks and answers. Files the owner asked to get are
+offered with the result and uploaded only after they tap Send (src/bridge/pc_send.py)."""
 import asyncio
 import logging
 import re
@@ -41,6 +42,7 @@ class Ask(BaseModel):
 class Result(BaseModel):
     state: str = Field(pattern="^(done|failed)$")
     summary: str = Field(default="", max_length=6000)
+    files: list = Field(default_factory=list, max_length=20)     # names, sizes and fingerprints only; see pc_send
 
 
 # ------------------------------------------------------------------ the hosted agent's side
@@ -75,10 +77,11 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
     # helper shares the token, so it kept the PC "online" while no worker was there to start the task.
     online = worker_online(app, ctx.tenant_id)
     return {**out, "pc_online": bool(online),
-            "note": ("Sent to the owner's PC; it starts within seconds. Tell the owner in one line that their laptop is on it and "
-                     "that approvals and the result will come here. Do not do the task yourself as well." if online else
-                     f"The PC is not online right now. The task waits up to {EXPIRE_HOURS} hours and starts when the laptop is on "
-                     "with Smara Desktop running. Tell the owner that, in one line.")}
+            "note": (("Sent to the owner's PC; it starts within seconds. Tell the owner in one line that their laptop is on it and "
+                      "that approvals and the result will come here. Do not do the task yourself as well." if online else
+                      f"The PC is not online right now. The task waits up to {EXPIRE_HOURS} hours and starts when the laptop is on "
+                      "with Smara Desktop running. Tell the owner that, in one line.")
+                     + FILE_NOTES["unknown" if not online else "yes" if _file_senders(app).get(str(ctx.tenant_id)) else "old"])}
 
 
 async def _owner(app, tenant_id: str):
@@ -92,7 +95,13 @@ async def _say(app, tenant_id: str, text: str) -> None:
 
 
 async def answer_button(app, tenant_id: str, ask_id: str, allow: bool) -> str:
-    """The owner tapped Allow or Deny on a PC approval card."""
+    """The owner tapped Allow or Deny on a PC approval card, or Send or Don't send on a files card."""
+    async with app.state.pool.connection() as conn:
+        card = await (await conn.execute(
+            "SELECT kind FROM pc_task_asks WHERE id::text = %s AND tenant_id = %s", (ask_id, tenant_id))).fetchone()
+    if card is not None and card["kind"] == "files":
+        from src.bridge import pc_send
+        return await pc_send.answer(app, tenant_id, ask_id, allow)
     async with app.state.pool.connection() as conn:
         row = await (await conn.execute(
             """UPDATE pc_task_asks SET answer = %s, answered_at = now()
@@ -156,11 +165,27 @@ def worker_online(app, tenant_id: str) -> bool:
     return seen is not None and time.monotonic() - seen < WORKER_SEEN_S
 
 
+def _file_senders(app) -> dict:
+    if not hasattr(app.state, "pc_file_senders"):
+        app.state.pc_file_senders = {}
+    return app.state.pc_file_senders
+
+
+FILE_NOTES = {
+    "yes": " If they asked to get a file, say that after the PC finds it a Send button will come here; never say you will send "
+           "it yourself or that it is on its way.",
+    "old": " This PC's Smara Desktop is too old to send a file to the chat. If they asked to get one, say the PC can find it "
+           "but they need to update Smara Desktop to receive it here; never say it will be sent.",
+    "unknown": " If they asked to get a file, say a Send button should come after the PC finds it, if Smara Desktop there is "
+               "up to date; never say you will send it yourself or that it is on its way."}
+
+
 @router.post("/next")
-async def next_task(request: Request, authorization: str | None = Header(default=None), wait: int = POLL_S):
+async def next_task(request: Request, authorization: str | None = Header(default=None), wait: int = POLL_S, files: int = 0):
     dev = await _device(request, authorization)
     app, tid = request.app, str(dev["tenant_id"])
     _worker_polls(app)[tid] = time.monotonic()
+    _file_senders(app)[tid] = files == 1
     deadline = asyncio.get_running_loop().time() + max(0, min(wait, POLL_S))
     while True:
         got = await _claim(app.state.pool, tid)
@@ -246,12 +271,14 @@ async def result(task_id: str, body: Result, request: Request, authorization: st
     dev = await _device(request, authorization)
     app, tid = request.app, str(dev["tenant_id"])
     row = await _task(app.state.pool, tid, task_id)
+    from src.bridge import pc_send
     if row["status"] in ("done", "failed", "expired", "cancelled"):
-        return {"ok": True, "repeat": True}
+        return {"ok": True, "repeat": True, "files_offered": await pc_send.offered(app.state.pool, task_id)}
     async with app.state.pool.connection() as conn:
         await conn.execute("UPDATE pc_tasks SET status = %s, result = %s, updated_at = now() WHERE id::text = %s",
                            (body.state, body.summary[:6000], task_id))
         await conn.execute("UPDATE pc_task_asks SET answered_at = now() WHERE task_id::text = %s AND answered_at IS NULL", (task_id,))
     head = "Done on your PC" if body.state == "done" else "Your PC could not finish this"
     await _say(app, tid, f"{head}: \"{row['task'][:120]}\"\n\n{body.summary[:3500] or '(no details)'}")
-    return {"ok": True}
+    asked = bool(body.files) and body.state == "done" and await pc_send.offer(app, tid, task_id, body.files)
+    return {"ok": True, "files_offered": asked}

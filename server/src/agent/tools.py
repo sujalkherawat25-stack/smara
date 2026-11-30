@@ -251,7 +251,9 @@ TOOLS = [
         "their laptop, such as files or folders on it, apps installed on it, or websites they are logged in to in their own browser "
         "(download a report from a portal, fill a form with their login, organise a folder). Write the task fully and on its own "
         "(what to do, where, what to send back). Approvals and one-time codes the PC needs come to this chat; the result is "
-        "sent here when done. Do not use it for things you can do here (web search, reading files they sent, documents).",
+        "sent here when done. This is the only way to get a file (PDF, Excel, photo...) from their PC into this chat: say in the "
+        "task that they want the file here, and after the task they get a Send button for it; do not ask the task to copy it "
+        "into any shared folder for that. Do not use it for things you can do here (web search, reading files they sent, documents).",
         {"task": _S}, ["task"]),
     _fn("set_proactive_messages", "Turn on or off the messages Smara starts by itself for the OWNER: the daily reminder cards for "
         "overdue invoices (each still needs their tap) and the morning summary. Only when the owner asks in their own words "
@@ -305,7 +307,8 @@ TOOLS = [
         "mh.bank_statement_pdf(path, password='') reads a bank statement PDF: every row, totals, top credits/debits and a tie-out against the closing balance (check r['ties'] and r['notes']); never add up statement numbers by reading text. "
         "Pass the file_refs of every file you open: without them ./in is empty.",
         {"code": _S, "file_refs": {"type": "array", "items": _S}, "timeout_s": {"type": "integer"}}, ["code"]),
-    _fn("pc_files", "Reach the Smara Shared folder on the owner's own PC (only that folder, only text files). action=list shows "
+    _fn("pc_files", "Reach the Smara Shared folder on the owner's own PC (only that folder, only text files; it cannot send a "
+        "file into this chat, use run_on_pc for that). action=list shows "
         "what is in it, read opens a text file, write saves a new text file there (the owner approves each write). Use it when the "
         "owner says 'save this on my PC', 'what is in my Smara folder' or asks you to use a file they left on their PC.",
         {"action": {"type": "string", "enum": ["list", "read", "write"]},

@@ -155,7 +155,7 @@ def _files_inside(folder: Path):
     seen = 0
     for current, folders, files in os.walk(folder):
         here = Path(current)
-        folders[:] = sorted(f for f in folders if f.lower() not in {".smara", ".git", "pdf-previews"}
+        folders[:] = sorted(f for f in folders if f.lower() not in {".smara", ".git", "pdf-previews", "send to phone"}
                             and not (here / f).is_symlink() and (here / f).resolve() == here / f)
         for name in sorted(files):
             seen += 1

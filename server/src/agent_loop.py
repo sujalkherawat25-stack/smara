@@ -341,6 +341,12 @@ _CLAIM_FILE = re.compile(r"((file|excel|pdf|report|statement|sheet|document|atta
                          r"(bhej\s*(diya|di\b|di\s*hai)|sent|attached)\W+(\w+\W+){0,3}(file|excel|pdf|report|statement|sheet|document))", re.I)
 
 
+# "I'm asking your PC to copy it now": only run_on_pc asks the PC to do anything. Present tense only: speaking of a task sent
+# earlier ("I asked your laptop an hour ago") is not a claim about this turn.
+_CLAIM_PC = re.compile(r"\b(?:i['’]?m|i am)\s+(?:now\s+)?(?:asking|telling)\s+(?:your|the)\s+(?:pc|laptop|computer)\b"
+                       r"|\b(?:pc|laptop|computer)\s+(?:ko|se)\s+(?:abhi\s+)?(?:bol|keh|maang|mangwa|puch|pooch)\w*\s+(?:raha|rahi)\s+(?:hoon|hun|hu)\b", re.I)
+
+
 # "Task bhej diya hai" / "sent to your laptop" is about the job, not a file. A file word before the verb keeps it a file claim.
 _JOB_SENT = re.compile(r"\b(?:task|kaam|job|request)\b(?:(?!\b(?:pdf|file|excel|report|statement|sheet|document|attachment|brs)\b)[^.!?\n]){0,40}?"
                        r"\b(?:bhej\s*(?:diya|di)(?:\s*hai)?|sent)\b"
@@ -393,6 +399,10 @@ def unbacked_claim(messages: list[dict], reply: str) -> str:
                 "would never be reminded. Call schedule_followup now with the exact date and time. Then write your COMPLETE answer to the owner again: "
                 "everything they asked in this message (the figures, dates and totals) first, and the time the reminder will come in one line at the end. "
                 "If you could not set it, say so plainly instead.")
+    if claims(_CLAIM_PC, reply) and not handed_to_pc(messages):
+        return ("[system note] You said you are asking their PC, but run_on_pc did not succeed in this turn, so the PC has been asked "
+                "nothing. If the job needs the PC, call run_on_pc now with the whole task (for a file, say they want it sent to this "
+                "chat). If you cannot, tell them plainly that nothing has been asked of the PC.")
     sent = any(m["role"] == "tool" and ('"sent": true' in (m.get("content") or "") or '"files_sent_to_owner": ["' in (m.get("content") or "")) for m in turn)
     if not sent and handed_to_pc(messages):
         if not claims(_CLAIM_FILE, _JOB_SENT.sub(" . ", reply)):
