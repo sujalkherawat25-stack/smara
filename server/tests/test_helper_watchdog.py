@@ -58,6 +58,24 @@ def test_current_watchdog_is_left_alone(windows):
     assert not [c for c in calls if c[0][0] == "powershell.exe"], "an up-to-date task is never rewritten"
 
 
+def test_watchdog_left_turned_off_by_a_cut_off_update_is_turned_on_again(windows):
+    calls, state = windows
+    script = str(Path(mb.__file__).resolve())
+    state["xml"] = f"<Task><Settings><Hidden>true</Hidden><Enabled>false</Enabled></Settings>{script} ensure</Task>"
+    assert mb.watchdog_state() == "stale"
+    assert mb.ensure_watchdog() == "registered"
+    assert [c for c in calls if c[0][0] == "powershell.exe" and "-Force" in c[0][-1]], "registering again replaces it, on"
+
+
+def test_a_switch_outside_the_task_settings_does_not_rewrite_a_working_watchdog(windows):
+    calls, state = windows
+    script = str(Path(mb.__file__).resolve())
+    state["xml"] = (f"<Task><Settings><Hidden>true</Hidden></Settings><Triggers><TimeTrigger><Enabled>false</Enabled>"
+                    f"</TimeTrigger></Triggers>{script} ensure</Task>")
+    assert mb.ensure_watchdog() == "current"
+    assert not [c for c in calls if c[0][0] == "powershell.exe"]
+
+
 def test_watchdog_for_an_old_install_path_is_replaced(windows):
     calls, state = windows
     state["xml"] = r"<Task>C:\Users\x\smara\bridge\smara_bridge.py ensure</Task>"

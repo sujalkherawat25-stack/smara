@@ -1681,7 +1681,7 @@ def _run_quiet(args: list[str], env: dict | None = None, timeout: int = 60):
 
 
 def watchdog_state() -> str:
-    """'current' (registered and pointing at this script), 'stale' (registered for another path) or 'missing'."""
+    """'current' (registered, on and pointing at this script), 'stale' (another path, or turned off) or 'missing'."""
     if platform.system() != "Windows":
         return "missing"
     try:
@@ -1691,6 +1691,9 @@ def watchdog_state() -> str:
     if out.returncode != 0:
         return "missing"
     xml = (out.stdout or "").lower()
+    settings = re.search(r"<settings>(.*?)</settings>", xml, re.S)
+    if settings and "<enabled>false</enabled>" in settings.group(1):
+        return "stale"                                # Desktop's setup pauses it; if setup was cut off, turn it on again
     run = launcher()                                  # the script (source) or the app and its flag (Smara Desktop)
     wanted = run if getattr(sys, "frozen", False) else run[1:]
     return "current" if all(part.lower() in xml for part in wanted) else "stale"
