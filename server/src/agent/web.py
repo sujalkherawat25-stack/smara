@@ -136,8 +136,11 @@ async def web_search(app, ctx: SessionCtx, args: dict) -> dict:
         elif await reachable_device(app.state.pool, ctx.tenant_id):
             note = ("The owner's PC browser is connected, but the search pages returned no readable result links. "
                     "Do NOT describe this as a PC connection problem; tell the owner the search results could not be read.")
+        elif paired := await paired_device(app.state.pool, ctx.tenant_id):
+            note = ("The owner's PC is off, so Smara's cloud browser ran this search, and the search pages returned no readable "
+                    "result links. Try other words or open a site you know directly. " + offline_note(paired))
         else:
-            note = offline_note(await paired_device(app.state.pool, ctx.tenant_id))
+            note = ""
     except Exception:
         note = "The search failed and the PC connection could not be checked. Do not say the PC helper is disconnected without evidence."
     return {"error": f"search did not work: {last_error[:200]}.",
