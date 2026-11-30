@@ -120,10 +120,16 @@ def offline_note(dev: dict | None) -> str:
         return ""
     from src import clock
     seen = dev["last_seen_at"].astimezone(clock.IST).strftime("%d %b %H:%M") if dev.get("last_seen_at") else "never"
-    return (f"The owner's PC ({dev['name']}) is already paired, but it is not connected right now (last seen {seen} IST), "
-            "and Smara only browses on the owner's own PC, so nothing was opened. Do NOT ask the owner to pair again or to run commands: tell "
-            "them their PC just needs to be on (the helper starts by itself with Windows and with Smara Desktop), and offer to "
-            "retry in a few minutes with schedule_followup.")
+    return (f"The owner's PC ({dev['name']}) is already paired, but it is not connected right now (last seen {seen} IST). "
+            "Do NOT ask the owner to pair again or to run commands: tell them their PC just needs to be on (the helper starts "
+            "by itself with Windows and with Smara Desktop), and offer to retry in a few minutes with schedule_followup.")
+
+
+def cloud_note(dev: dict) -> str:
+    """Added to a page opened in Smara's cloud browser because the owner's paired PC is off."""
+    return (f"The owner's PC ({dev['name']}) is off, so this page opened in Smara's cloud browser instead. Sites the owner "
+            "is signed in to on their PC are not signed in here. If a page needs their login or the site blocks this browser, "
+            "say so plainly and offer to try again when their PC is on (schedule_followup). Do not ask them to pair again.")
 
 
 async def claim_job(pool, device: dict) -> dict | None:
@@ -246,7 +252,8 @@ class DeviceBrowser:
 
 class BrowserRouter:
     """Picks the browser for each agent session: the owner's own device when their bridge is online,
-    otherwise the server's browser (a hosted remote browser when BROWSER_CDP_URL is set)."""
+    otherwise the server's browser (a hosted remote browser when BROWSER_CDP_URL is set). A paired PC that is off does not
+    stop the chat: the page opens in the server's browser, and the result says so, so the agent never pretends it was the PC."""
 
     def __init__(self, pool, server_browser, device_browser: DeviceBrowser | None = None, pc_allowed=None):
         self.server, self.device = server_browser, device_browser or DeviceBrowser(pool)
@@ -280,7 +287,7 @@ class BrowserRouter:
             # A new page is a fresh start: use the owner's PC if it came online (or the server if it went away) instead
             # of keeping whatever was picked when this chat first browsed.
             paired = await self._paired(tenant_id)
-            on_device = bool(paired) if paired else False      # a paired PC is always the browser; the server only serves shops with none
+            on_device = bool(paired) and bool(await reachable_device(self.pool, tenant_id))
             if on_device != (b is self.device):
                 await b.close(sid)
                 self._route.pop(sid, None)
@@ -289,15 +296,14 @@ class BrowserRouter:
             if args.get("action") != "navigate":
                 return {"error": "no open page: navigate first"}
             paired = await self._paired(tenant_id)
-            if paired:
-                # The owner's PC is the browser. No silent fallback to the server's, which many sites block (and which would
-                # look like the PC's helper is broken): if the PC is away, say so and let the agent retry later.
-                if not await reachable_device(self.pool, tenant_id):
-                    return {"error": offline_note(paired)}
-                b = self._route[sid] = self.device
+            if paired and await reachable_device(self.pool, tenant_id):
+                b = self._route[sid] = self.device               # the owner's own PC: their logins and home network
             else:
                 b = self._route[sid] = self.server
-                return await b.step(sid, args, tenant_id=tenant_id)
+                out = await b.step(sid, args, tenant_id=tenant_id)
+                if paired and isinstance(out, dict):            # the PC is off: say where the page opened, never silently
+                    out = {**out, "browser": "cloud", "note": cloud_note(paired)}
+                return out
         if b is self.device:
             return await b.step(sid, args, tenant_id=tenant_id)
         return await b.step(sid, args, tenant_id=tenant_id)
