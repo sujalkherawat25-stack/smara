@@ -8,6 +8,7 @@ import pytest
 from evals import ca_data as cd
 from src.agent import gst, skills
 from src.agent.ca_reports import rs
+from src.agent.money import inr
 
 
 def full_result() -> dict:
@@ -29,7 +30,7 @@ def test_the_only_figure_called_itc_at_risk_is_the_total_the_report_shows():
     assert line.startswith(f"ITC at risk: {rs(total)} in all") and rs(missing) in line and rs(short) in line
     assert gst.summary_lines(full).index(line) == 1                             # said before any of its parts
     stat = next(i for i in gst.report_blocks(full)[0]["items"] if i["label"] == "ITC at risk")
-    assert stat["value"] == f"Rs {total:,.2f}"                                  # the PDF's headline box
+    assert stat["value"] == inr(total)                                          # the PDF's headline box
     assert ["ITC at risk (Rs)", total] in gst.excel_sheets(full)[0][2]          # the Excel's Summary sheet
 
 

@@ -14,6 +14,18 @@ from decimal import ROUND_HALF_UP, Decimal
 ACCENT = "#0b5d4b"
 TONES = {"bad": "#b42318", "good": "#067647", "warn": "#b54708", "neutral": "#1f2933"}
 BLOCK_TYPES = frozenset({"heading", "paragraph", "table", "stats", "keyvalues", "bar_chart", "note", "letter", "signature"})
+STAT_PT, STAT_MIN_PT = 15.0, 7.0
+STAT_ROW_PT, STAT_GAP_PT, STAT_INSET_PT = 516.6, 6.0, 16.5     # the row of boxes on A4, the space between two, padding + border
+
+
+def _stat_size(items: list[dict]) -> float:
+    """The type size, one for the whole row, at which the longest unbroken word stays inside its box: a crore figure in a
+    row of five ran past the edge at full size. Character widths are rough figures for Noto Sans Bold, rounded up."""
+    room = (STAT_ROW_PT - STAT_GAP_PT * (len(items) + 1)) / max(len(items), 1) - STAT_INSET_PT
+    em = lambda c: 0.32 if c in " .,:;'|!ijl" else 0.95 if c in "MWmw%@" else 0.74 if c.isupper() else 0.62
+    longest = max((sum(map(em, word)) for s in items for word in str(s.get("value", "")).split()), default=0)
+    fit = int(room / longest * 10) / 10 if longest else STAT_PT
+    return max(STAT_MIN_PT, min(STAT_PT, fit))
 
 
 def inr(value, decimals: int = 2, symbol: bool = True) -> str:
@@ -69,7 +81,7 @@ div.statwrap {{ margin: 4px -8px 10px; }}
 table.stats {{ width: 100%; border-collapse: separate; border-spacing: 8px 0; table-layout: fixed; }}
 table.stats td {{ background: #f4f7f6; border: 1px solid #dfe7e4; border-radius: 6px; padding: 8px 10px; vertical-align: top; }}
 .stat-l {{ font-size: 7.5pt; text-transform: uppercase; letter-spacing: .07em; color: #616e7c; }}
-.stat-v {{ font-size: 15pt; font-weight: 700; margin-top: 1px; line-height: 1.2; }}
+.stat-v {{ font-size: {STAT_PT:g}pt; font-weight: 700; margin-top: 1px; line-height: 1.2; overflow-wrap: break-word; }}
 .stat-h {{ font-size: 7.5pt; color: #7b8794; }}
 table.data {{ width: 100%; border-collapse: collapse; margin: 4px 0 12px; }}
 table.data caption {{ caption-side: top; text-align: left; font-weight: 600; padding: 0 0 4px; }}
@@ -119,9 +131,11 @@ def _blocks_html(blocks: list[dict]) -> str:
             rows = "".join(f"<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>" for k, v in b.get("items", []))
             out.append(f"<table class='kv'>{rows}</table>")
         elif t == "stats":
+            size = _stat_size(b.get("items", []))
+            smaller = f";font-size:{size:g}pt" if size < STAT_PT else ""
             cells = "".join(
                 f"<td><div class='stat-l'>{_e(s.get('label'))}</div>"
-                f"<div class='stat-v' style='color:{TONES.get(s.get('tone', 'neutral'), TONES['neutral'])}'>{_e(s.get('value'))}</div>"
+                f"<div class='stat-v' style='color:{TONES.get(s.get('tone', 'neutral'), TONES['neutral'])}{smaller}'>{_e(s.get('value'))}</div>"
                 f"{('<div class=stat-h>' + _e(s.get('hint')) + '</div>') if s.get('hint') else ''}</td>"
                 for s in b.get("items", []))
             out.append(f"<div class='statwrap'><table class='stats'><tr>{cells}</tr></table></div>")
