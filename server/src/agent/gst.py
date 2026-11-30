@@ -361,7 +361,8 @@ async def gst_reconcile(app, ctx, args: dict) -> dict:
     res["next"] = ("Tell the owner the answer in their language using summary_lines (the figures are final: quote them, never recompute them, "
                    "never redo this with code). " + ("The PDF and the full Excel have already been sent to them. " if res.get("files_sent_to_owner") else
                                                      "The files could not be sent; say so and offer to try again. ") +
-                   "Offer a short message per supplier to chase, for their approval.")
+                   "Offer to write a short message for each supplier to chase, which the owner copies and sends from their own WhatsApp. "
+                   "You cannot message a supplier: do not offer to send it, to show an approval card, or to save the supplier in the ledger.")
     return ca_reports.compact(res, ("summary_lines", "next", "files_sent_to_owner", "files_not_sent", "counts", "counts_reconcile", "claimable_itc_rupees",
                                     "claimable_basis", "itc_at_risk_rupees"))
 

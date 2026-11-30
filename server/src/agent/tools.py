@@ -316,7 +316,8 @@ TOOLS = [
          "text": {"type": "string", "description": "write: the full file content"},
          "overwrite": {"type": "boolean", "description": "write: replace a file that already exists"}}, ["action"]),
     _fn("send_whatsapp_message", "Send a WhatsApp message. to='owner' messages the shop owner directly; "
-        "to=<party_id> messages a customer and needs the owner's approval first.",
+        "to=<party_id> messages a customer and needs the owner's approval first. It cannot reach a phone number, or a supplier who "
+        "is not also a saved customer: for those, write the text for the owner to send from their own WhatsApp.",
         {"to": _S, "text": _S, "obligation_id": _S}, ["to", "text"]),
 ]
 TOOL_NAMES = frozenset(t["function"]["name"] for t in TOOLS)
