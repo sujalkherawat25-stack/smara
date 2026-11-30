@@ -166,7 +166,9 @@ async def validate_gated(app, ctx: SessionCtx, name: str, args: dict) -> str | N
         p = await party_in_tenant(pool, ctx.tenant_id, args.get("to"))
         if not p:
             return ("to must be 'owner' or a party_id of this shop: the `id` column of the parties table (query_ledger_sql: "
-                    "SELECT id, canonical_name FROM parties ...), not the customer's name or phone number")
+                    "SELECT id, canonical_name FROM parties ...), not the customer's name or phone number. A supplier, or anyone else "
+                    "who is not a saved customer, cannot be messaged: give the owner the text to send from their own WhatsApp. Do not "
+                    "save them as a customer or record a sale to get an id.")
         if p.get("opted_out_at"):
             return (f"{p['canonical_name']} replied STOP on {p['opted_out_at']:%d %b} and must not be messaged on WhatsApp. "
                     "Tell the owner; they can call the customer themselves.")

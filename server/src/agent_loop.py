@@ -599,7 +599,8 @@ async def _run(app, sid: str, fallback=None) -> None:
                 messages.append({"role": "user", "content": "[system note] You said a reminder is ready or asked whether to send it, "
                                  "but you did not call send_whatsapp_message to the CUSTOMER, so the owner has no approval card (a draft sent to the owner "
                                  "is not one). Call send_whatsapp_message now with to set to the customer and the exact message (the owner's tap sends it). "
-                                 "If it cannot be sent (no phone number, unknown customer), say that plainly instead."})
+                                 "If it cannot be sent (no phone number, unknown customer, or a supplier who is not a customer), say that "
+                                 "plainly instead; for a supplier, give the owner the text to send from their own WhatsApp."})
                 continue
             if not calls and not language_nudged and row["trust"] == "TRUSTED" and \
                     (note := prefs.wrong_language((await prefs.get(pool, str(row["tenant_id"])))["language"], msg.get("content") or "")):
