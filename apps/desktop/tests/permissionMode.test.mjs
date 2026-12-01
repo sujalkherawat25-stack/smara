@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+
+function load(path, imports = () => assert.fail("no imports expected")) {
+  const module = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+  { module, exports: module.exports, require: imports });
+  return module.exports;
+}
+const modes = load("../src/permissionMode.ts");
+const settings = load("../src/settingsModel.ts");
+
+test("each mode starts a message with both an approval rule and a sandbox, so leaving Plan restores writing", () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(modes.turnOverrides("ask"))), { approvalPolicy: "untrusted", sandboxPolicy: { type: "workspaceWrite" } });
+  assert.deepEqual(JSON.parse(JSON.stringify(modes.turnOverrides("normal"))), { approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
+  assert.deepEqual(JSON.parse(JSON.stringify(modes.turnOverrides("plan"))), { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } });
+});
+
+test("Plan only says No to every change request but still lets the owner answer questions", () => {
+  for (const method of ["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"]) {
+    assert.equal(modes.planDeclines("plan", method, {}), true);
+    assert.equal(modes.planDeclines("normal", method, {}), false);
+    assert.equal(modes.planDeclines("ask", method, {}), false);
+  }
+  assert.equal(modes.planDeclines("plan", "mcpServer/elicitation/request", { _meta: { codex_approval_kind: "mcp_tool_call" } }), true);
+  assert.equal(modes.planDeclines("plan", "mcpServer/elicitation/request", { _meta: {} }), false);         // a real form is not an action
+  assert.equal(modes.planDeclines("plan", "item/tool/requestUserInput", {}), false);
+});
+
+test("the saved mode survives a restart; anything unreadable falls back to Normal", () => {
+  const store = new Map();
+  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  assert.equal(modes.loadMode(storage), "normal");
+  modes.saveMode(storage, "plan");
+  assert.equal(modes.loadMode(storage), "plan");
+  store.set("smara.permissionMode", "everything");
+  assert.equal(modes.loadMode(storage), "normal");
+  assert.equal(modes.loadMode({ getItem() { throw new Error("blocked"); } }), "normal");
+  assert.equal(modes.loadMode(undefined), "normal");
+});
+
+test("your own API key needs a model that reads at least a million tokens", () => {
+  assert.equal(settings.BYOK_MIN_CONTEXT, 1_000_000);
+  assert.equal(settings.longContext("1000000"), true);
+  assert.equal(settings.longContext(2_000_000), true);
+  assert.equal(settings.longContext("131072"), false);
+  assert.equal(settings.longContext(""), false);
+  assert.equal(settings.longContext(null), false);
+});
+
+test("only the profile sign-in installs counts as Smara's own model", () => {
+  assert.equal(settings.isSmaraModel({ id: "smara", provider: "smara" }), true);
+  assert.equal(settings.isSmaraModel({ id: "smara", provider: "openai" }), false);
+  assert.equal(settings.isSmaraModel({ id: "gemini", provider: "smara" }), false);
+});
+
+test("the Memory page says in one line whether memory is on and how", () => {
+  const { memoryLine } = load("../src/NativeMemorySettings.tsx", name => {
+    if (name === "react") return { useState: v => [v, () => {}], useEffect: () => {} };
+    if (name === "react/jsx-runtime") return { jsx: () => null, jsxs: () => null };
+    if (name === "./nativeApi") return {};
+    return assert.fail(name);
+  });
+  assert.deepEqual({ ...memoryLine({ via: "smara", account: { signed_in: true, on: true, shop: "" } }) }, { on: true, text: "On · with your Smara account" });
+  assert.equal(memoryLine({ via: "key" }).text, "On · using your own Syntarus key (Advanced)");
+  assert.equal(memoryLine({ via: "", account: { signed_in: true, on: false, shop: "" } }).on, false);
+  assert.match(memoryLine(undefined).text, /Sign in to Smara/);
+});

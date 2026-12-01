@@ -33,3 +33,9 @@ test("the connected line follows the helper chip", () => {
   assert.equal(s.connectedLine("Demo Shop", "Hosted: offline"), "Signed in to Demo Shop · reconnecting");
   assert.equal(s.connectedLine("", "Hosted: paused"), "Signed in to your shop · paused");
 });
+
+test("the sign-in check keeps running while the window redraws (it must not restart on a new onChange)", () => {
+  const source = readFileSync(new URL("../src/ui/SignInCard.tsx", import.meta.url), "utf8");
+  assert.match(source, /changed\.current = onChange/);
+  assert.match(source, /\}, POLL_MS\);\s*return \(\) => window\.clearInterval\(timer\);\s*\}, \[state\.waiting\]\);/);
+});

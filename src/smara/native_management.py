@@ -15,6 +15,8 @@ from .native_profiles import load_profiles, protect, read_object, resolve_creden
 from .native_search import PROVIDERS, SearchError, probe_search, search_status
 
 PROFILE_FIELDS = {"id", "label", "model", "provider", "base_url", "auth_header", "credential_name", "updated_at", "context_window"}
+BYOK_MIN_CONTEXT = 1_000_000     # tokens; a model on the owner's own key must read at least this much
+BYOK_EXEMPT_ID = "smara"         # Smara's own model (installed at sign-in, see hosted_login.install_smara_model)
 
 
 def settings_path():
@@ -380,6 +382,12 @@ def manage(request):
             # profile or replacing its protected key.
             from .native_provider import ChatEndpoint
             ChatEndpoint(base, profile["model"].strip(), "", header, context_window)
+            # Your own key (BYOK) is for long-context models only: Smara's chats, files and tool results are large, and a
+            # small window means constant summarising and lost detail. Smara's own model is set up by sign-in, not here.
+            smara_model = identity == BYOK_EXEMPT_ID and base.endswith("/bridge/llm/v1")
+            if not smara_model and (context_window is None or context_window < BYOK_MIN_CONTEXT):
+                raise ValueError("Your own API key works only with a model that reads at least 1,000,000 tokens (its context "
+                                 "window). Enter the model's real context window, for example 1000000 or more.")
             secret = profile.get("api_key") or ""
             if secret:
                 alias = alias.strip().upper()  # put_credential stores this exact alias.

@@ -20,6 +20,10 @@ export type MemoryStatus = {
   sdk_available: boolean; endpoint: string; network_tested: boolean; detail: string;
   writes: Record<string, number>; last_activity: { detail: string; updated: number } | null;
   level?: "disabled" | "unconfigured" | "ready" | "pending" | "warning";
+  /** Memory that comes with the Smara account (the default once this PC is signed in). */
+  account?: { signed_in: boolean; on: boolean; shop: string };
+  /** What this PC uses right now: "smara" (account), "key" (the owner's own Syntarus key) or "" (none). */
+  via?: "smara" | "key" | "";
 };
 export type NativeProbe = {
   kind: "model" | "search" | "memory"; ok: boolean; model?: string; elapsed_ms?: number; detail?: string;
@@ -27,6 +31,9 @@ export type NativeProbe = {
 };
 export const nativeSettings = (operation = "bootstrap", values: Record<string, unknown> = {}) =>
   invoke<NativeSetup>("native_manage", { request: { operation, ...values } });
+/** Memory through the Smara account: turn it on or off, switch it on by default after sign-in, or erase what Desktop shared. */
+export const nativeAccountMemory = (action: "set" | "default" | "forget", enabled?: boolean) =>
+  invoke<{ connected: boolean; shop: string; enabled: boolean }>("native_manage", { request: { operation: "hosted_memory", action, ...(enabled === undefined ? {} : { enabled }) } });
 export const nativeProbe = (operation: "test_model" | "test_search" | "test_memory", values: Record<string, unknown> = {}) =>
   invoke<NativeProbe>("native_manage", { request: { operation, ...values } });
 export function sameWorkspace(a: string, b: string): boolean {

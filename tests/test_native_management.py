@@ -43,7 +43,7 @@ def test_runtime_health_is_local_project_bound_and_never_returns_credentials(set
 
 def test_goal_management_uses_registered_project_model_and_shared_ledger(setup):
     root, _, _ = setup
-    management.manage({"operation": "save_model", "profile": {"id": "goal-fixture", "label": "Synthetic goal model", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9999/v1", "api_key": "local-fixture"}})
+    management.manage({"operation": "save_model", "profile": {"id": "goal-fixture", "label": "Synthetic goal model", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9999/v1", "api_key": "local-fixture", "context_window": 1_000_000}})
     management.manage({"operation": "save_project_options", "workspace": str(root), "options": {"tools_enabled": True}})
     request = {"action": "create", "workspace": str(root), "profile_id": "goal-fixture", "objective": "Inspect the fixture", "success_criteria": "Show evidence"}
     goal = management.manage({"operation": "goals", "goal": request})
@@ -126,7 +126,7 @@ def test_cannot_change_options_for_an_inactive_project(setup):
 
 def test_model_and_credential_are_saved_separately_blank_key_edit_reuses_vault(setup):
     root, _, vault = setup
-    profile = {"id": "test", "label": "Synthetic", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9999/v1", "api_key": "synthetic-sensitive"}
+    profile = {"id": "test", "label": "Synthetic", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9999/v1", "api_key": "synthetic-sensitive", "context_window": 1_000_000}
     result = management.manage({"operation": "save_model", "profile": profile})
     assert "synthetic-sensitive" not in (root / "native-settings.json").read_text()
     assert "api_key" not in result["profiles"][0]
@@ -162,17 +162,17 @@ def test_legacy_operation_is_rejected(setup):
 
 def test_edit_preserves_model_context_window(setup):
     root, _, _ = setup
-    profile = {"id": "test", "label": "Synthetic", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9/v1", "api_key": "synthetic", "context_window": 200000}
+    profile = {"id": "test", "label": "Synthetic", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9/v1", "api_key": "synthetic", "context_window": 2_000_000}
     management.manage({"operation": "save_model", "profile": profile})
     profile.pop("context_window")
     profile["api_key"] = ""
     result = management.manage({"operation": "save_model", "profile": profile})
-    assert result["profiles"][0]["context_window"] == 200000
+    assert result["profiles"][0]["context_window"] == 2_000_000
 
 
 def test_metadata_save_failure_restores_previous_protected_model_key(setup, monkeypatch):
     _, _, vault = setup
-    profile = {"id": "test", "label": "Synthetic", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9/v1", "api_key": "synthetic-old"}
+    profile = {"id": "test", "label": "Synthetic", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9/v1", "api_key": "synthetic-old", "context_window": 1_000_000}
     management.manage({"operation": "save_model", "profile": profile})
     original_vault = json.loads(vault.read_text())
     original_settings = management.settings_path().read_bytes()
@@ -202,7 +202,7 @@ def test_key_rotation_uses_new_alias_and_does_not_copy_legacy_plaintext_fields(s
     other = {**old, "id": "other", "api_key": "synthetic-do-not-copy"}
     state.write_text(json.dumps({"model_profiles": [old, other], "workspace": str(root)}))
     vault.write_text(json.dumps({"legacy_key": {"protected": "synthetic-protected:old"}}))
-    result = management.manage({"operation": "save_model", "profile": {**old, "api_key": "synthetic-new"}})
+    result = management.manage({"operation": "save_model", "profile": {**old, "api_key": "synthetic-new", "context_window": 1_000_000}})
     updated = next(p for p in result["profiles"] if p["id"] == "test")
     assert updated["credential_name"] == "LEGACY_KEY"
     assert native_profiles.resolve_profile_key(updated, json.loads(vault.read_text())) == "synthetic-new"
@@ -240,3 +240,19 @@ def test_search_provider_metadata_failure_rolls_back_new_key(setup, monkeypatch)
         management.manage({"operation": "save_credential", "name": "TAVILY_API_KEY",
             "provider": "tavily", "secret": "synthetic-secret"})
     assert not vault.exists() or json.loads(vault.read_text()) == {}
+
+
+def test_your_own_key_needs_a_million_token_model_but_smaras_own_model_does_not(setup):
+    _, _, vault = setup
+    own = {"id": "small", "label": "Small", "provider": "local", "model": "synthetic", "base_url": "http://127.0.0.1:9/v1", "api_key": "synthetic"}
+    for window in (None, 131_072, 999_999):
+        with pytest.raises(ValueError, match="1,000,000 tokens"):
+            management.manage({"operation": "save_model", "profile": {**own, **({} if window is None else {"context_window": window})}})
+    assert not vault.exists()                                              # nothing saved, not even the key
+    saved = management.manage({"operation": "save_model", "profile": {**own, "context_window": 1_000_000}})
+    assert any(p["id"] == "small" for p in saved["profiles"])
+    smara = {"id": "smara", "label": "Smara (included)", "provider": "smara", "model": "smara", "api_key": "synthetic-owner",
+             "base_url": "https://smara.example.test/smara/bridge/llm/v1", "context_window": 131072}
+    assert any(p["id"] == "smara" for p in management.manage({"operation": "save_model", "profile": smara})["profiles"])
+    with pytest.raises(ValueError, match="1,000,000 tokens"):              # the name alone does not exempt another endpoint
+        management.manage({"operation": "save_model", "profile": {**smara, "base_url": "https://other.example.test/v1"}})

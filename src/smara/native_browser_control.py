@@ -57,6 +57,25 @@ def alive(value):
     except (KeyError, psutil.Error): return False
 
 
+def clear_browser_data():
+    """Sign Smara's own browser out of everything: delete its profile (cookies, history, saved pages) and the sign-ins
+    copied for other chats' windows. Saved site logins in the vault are separate and keep their own Remove buttons.
+    Refused while a Smara browser window is open, because Chromium holds the profile until it closes."""
+    import shutil
+    from .native_runtime import runtime_home
+    directory = state_path().parent / "browser-sessions"
+    if directory.exists() and any(not value.get("closed") and alive(value) for value in map(read_object, directory.glob("*.json"))):
+        raise ValueError("Close Smara's browser first (Stop it here, or finish the chat that uses it), then clear its data")
+    profile = runtime_home() / "playwright-profile"
+    try:
+        if profile.exists():
+            shutil.rmtree(profile)
+    except OSError:
+        raise ValueError("Smara's browser is still open somewhere (perhaps Teach). Close it, then try again") from None
+    for leftover in (profile.parent / (profile.name + "-logins.dat"), profile.parent / (profile.name + "-logins.dat.tmp")):
+        leftover.unlink(missing_ok=True)
+
+
 def manage(request):
     from .native_management import preferences, management_lock, settings_path
     workspace = request.get("workspace", "")
@@ -87,6 +106,8 @@ def manage(request):
         if action == "stop":
             stop_owned(value)
             with management_lock(): write_object(path, {**read_object(path), "closed": True})
+    elif action == "clear_data":
+        clear_browser_data()
     elif action != "status": raise ValueError("Unsupported browser control")
     sessions = []
     directory = state_path().parent / "browser-sessions"

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { nativeProbe, nativeSettings, type NativeSetup, type SiteLogin } from "./nativeApi";
 import type { LocalModelProfile } from "./types";
-import { ANY_SITE, browsesAnySite, modelPayload, profileId } from "./settingsModel";
+import { ANY_SITE, BYOK_RULE, browsesAnySite, isSmaraModel, longContext, modelPayload, profileId } from "./settingsModel";
 import NativeTelegramSettings from "./NativeTelegramSettings";
 import NativeMemorySettings from "./NativeMemorySettings";
 import NativeEmail from "./NativeEmail";
@@ -14,7 +14,7 @@ import NativeAudit from "./NativeAudit";
 import NativeArchived, { type ArchivedActions } from "./NativeArchived";
 
 const aliases: Record<string, string> = { tavily: "TAVILY_API_KEY", exa: "EXA_API_KEY", serper: "SERPER_API_KEY", brave: "BRAVE_SEARCH_API_KEY" };
-const emptyModel = { id: "", label: "", provider: "", base_url: "", model: "", api_key: "", auth_header: "authorization", context_window: "" as string | number | null };
+const emptyModel = { id: "", label: "", provider: "", base_url: "", model: "", api_key: "", auth_header: "authorization", context_window: "1000000" as string | number | null };
 type Tab = "models" | "memory" | "browser" | "connectors" | "activity" | "archived" | "tools" | "email" | "background" | "telegram" | "help";
 const NAV: { id: Tab; label: string }[] = [
   { id: "models", label: "Models" },
@@ -54,6 +54,8 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
   const [probePending, setProbePending] = useState("");
   const disabled = locked || pending || integrationPending;
   const activeModel = setup.profiles.find(profile => profile.id === setup.preferences.active_model);
+  const smaraModel = setup.profiles.find(isSmaraModel);
+  const ownModels = setup.profiles.filter(profile => !isSmaraModel(profile));
   const origins = browserOrigins.split(/\s+/).filter(Boolean);
   const anySite = browsesAnySite(browserOrigins);
   const integrationBusy = (value: boolean) => { setIntegrationPending(value); onPendingChange(value); };
@@ -82,7 +84,7 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
     finally { onPendingChange(false); setPending(false); setProbePending(""); }
   };
   const choose = (value: Tab) => { if (pending || integrationPending) return; setTab(value); setSecret(""); setEditing(false); setModel(current => ({ ...current, api_key: "" })); setError(""); setNotice(""); };
-  const memoryOn = !!setup.memory?.configured && !!setup.memory?.enabled;
+  const memoryOn = !!setup.memory?.via;
   return <section className="native-settings">
     <aside className="settings-nav">
       <button className="settings-back" disabled={pending || integrationPending} onClick={onClose}>Back to chat</button>
@@ -95,29 +97,33 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
       {error && <p role="alert" className="native-error">{error.replaceAll("Settings → Tools", "Search & tools")}</p>}{notice && <p role="status" className="settings-notice">{notice}</p>}
 
       {tab === "models" && <div className="set-page">
-        <header><h2>Models</h2><p>“Smara (included)” is ready once you sign in: it uses Smara’s own model through your Smara account and shares your daily limit with your WhatsApp/Telegram chat, with no API key to set up. Advanced: add your own provider and key below (BYOK) and pick it from the box next to the message field. Smara never silently swaps your model.</p></header>
+        <header><h2>Models</h2><p>Smara’s own model comes with your Smara account: nothing to set up and no API key. It shares your daily limit with your WhatsApp/Telegram chat.</p></header>
         <div className="set-group">
-          {!setup.profiles.length && <div className="set-row"><div><strong>No model yet</strong><small>Add your provider below to start chatting.</small></div></div>}
-          {setup.profiles.map(profile => <div className="set-row" key={profile.id}><div><strong>{profile.label}{profile.id === setup.preferences.active_model && <span className="set-badge">Active</span>}</strong><small>{profile.model} · {profile.provider}</small></div><button disabled={disabled} onClick={() => edit(profile)}>Edit</button></div>)}
-          <div className="set-row"><button disabled={disabled} onClick={() => { setModel(emptyModel); setEditing(true); }}>Add model</button></div>
+          {smaraModel
+            ? <div className="set-row"><div><strong>Smara (included){smaraModel.id === setup.preferences.active_model && <span className="set-badge">Active</span>}</strong><small>Ready · uses your Smara account</small></div></div>
+            : <div className="set-row"><div><strong>Smara (included)</strong><small>Sign in to Smara and it is ready, with no key to find.</small></div></div>}
         </div>
-        {(editing || !setup.profiles.length) && <form className="set-group settings-form" onSubmit={event => { event.preventDefault(); const known = setup.profiles.map(p => p.id); const id = model.id || profileId(model.label, known); void save("save_model", { profile: modelPayload({ ...model, id }) }).then(() => setEditing(false)); }}>
-          <div className="set-row stack"><strong>{setup.profiles.some(p => p.id === model.id) ? "Edit model" : "Add model"}</strong>
-            <label>Display name<input required disabled={disabled} placeholder="Sarvam GLM" value={model.label} onChange={e => setModel({ ...model, label: e.target.value })} /></label>
-            <label>Provider<input required disabled={disabled} placeholder="sarvam" value={model.provider} onChange={e => setModel({ ...model, provider: e.target.value })} /></label>
-            <label>Endpoint<input required disabled={disabled} placeholder="https://api.sarvam.ai/v2" value={model.base_url} onChange={e => setModel({ ...model, base_url: e.target.value })} /></label>
-            <label>Model ID<input required disabled={disabled} placeholder="Your provider's exact model ID" value={model.model} onChange={e => setModel({ ...model, model: e.target.value })} /></label>
-            <label>API key<input type="password" autoComplete="off" disabled={disabled} value={model.api_key} placeholder="Leave blank when editing to keep the saved key" onChange={e => setModel({ ...model, api_key: e.target.value })} /></label>
-            <small>Encrypted with Windows DPAPI; key values are never shown again. Only chat-compatible APIs are supported.</small>
-            <details><summary>Advanced</summary>
-              <label>Profile ID<input disabled={disabled || setup.profiles.some(p => p.id === model.id)} placeholder="Made from the display name" value={model.id} onChange={e => setModel({ ...model, id: e.target.value })} /></label>
-              <label>Authentication<select disabled={disabled} value={model.auth_header} onChange={e => setModel({ ...model, auth_header: e.target.value })}><option value="authorization">Bearer authorization</option><option value="api-subscription-key">Sarvam · api-subscription-key</option></select></label>
-              <label>Context window (tokens)<input inputMode="numeric" disabled={disabled} placeholder="Blank = assume 128,000" value={model.context_window ?? ""} onChange={e => setModel({ ...model, context_window: e.target.value.replace(/[^0-9]/g, "") })} /></label>
-              <small>Smara summarises older turns automatically at 80% of this size so long chats keep working. Set it to your model's real limit.</small>
-            </details>
-            <div className="set-actions"><button className="primary" disabled={disabled}>Save model</button>{!!setup.profiles.length && <button type="button" disabled={disabled} onClick={() => setEditing(false)}>Cancel</button>}</div>
-          </div>
-        </form>}
+        <details className="set-group set-advanced" open={editing || undefined}><summary>Advanced <small>use your own API key (BYOK)</small></summary>
+          <div className="set-row"><div><small>For people who already pay for a model. Only models that read at least 1,000,000 tokens are accepted (for example Gemini 2.5 Pro, GPT-4.1 or a 1M-context Claude), because Smara’s chats, files and tool results are long. Pick the model next to the message box. Smara never swaps your model by itself.</small></div></div>
+          {ownModels.map(profile => <div className="set-row" key={profile.id}><div><strong>{profile.label}{profile.id === setup.preferences.active_model && <span className="set-badge">Active</span>}</strong><small>{profile.model} · {profile.provider}{longContext(profile.context_window) ? "" : " · under 1M tokens, kept as it is; a new or edited own model needs 1M+"}</small></div><button disabled={disabled} onClick={() => edit(profile)}>Edit</button></div>)}
+          <div className="set-row"><button disabled={disabled} onClick={() => { setModel(emptyModel); setEditing(true); }}>Add your own model</button></div>
+          {editing && <form className="settings-form" onSubmit={event => { event.preventDefault(); if (!longContext(model.context_window)) { setError(BYOK_RULE); return; } const known = setup.profiles.map(p => p.id); const id = model.id || profileId(model.label, known); void save("save_model", { profile: modelPayload({ ...model, id }) }).then(() => setEditing(false)); }}>
+            <div className="set-row stack"><strong>{setup.profiles.some(p => p.id === model.id) ? "Edit model" : "Add your own model"}</strong>
+              <label>Display name<input required disabled={disabled} placeholder="Gemini 2.5 Pro" value={model.label} onChange={e => setModel({ ...model, label: e.target.value })} /></label>
+              <label>Provider<input required disabled={disabled} placeholder="google" value={model.provider} onChange={e => setModel({ ...model, provider: e.target.value })} /></label>
+              <label>Endpoint<input required disabled={disabled} placeholder="https://generativelanguage.googleapis.com/v1beta/openai" value={model.base_url} onChange={e => setModel({ ...model, base_url: e.target.value })} /></label>
+              <label>Model ID<input required disabled={disabled} placeholder="The provider's exact model ID" value={model.model} onChange={e => setModel({ ...model, model: e.target.value })} /></label>
+              <label>API key<input type="password" autoComplete="off" disabled={disabled} value={model.api_key} placeholder="Leave blank when editing to keep the saved key" onChange={e => setModel({ ...model, api_key: e.target.value })} /></label>
+              <label>Context window (tokens)<input required inputMode="numeric" disabled={disabled} placeholder="1000000" value={model.context_window ?? ""} onChange={e => setModel({ ...model, context_window: e.target.value.replace(/[^0-9]/g, "") })} /></label>
+              <small>The model’s real limit, at least 1,000,000. Smara summarises older turns at 80% of it so long chats keep working. The key is encrypted with Windows DPAPI and never shown again. Only chat-compatible (OpenAI-style) APIs work.</small>
+              <details><summary>More</summary>
+                <label>Profile ID<input disabled={disabled || setup.profiles.some(p => p.id === model.id)} placeholder="Made from the display name" value={model.id} onChange={e => setModel({ ...model, id: e.target.value })} /></label>
+                <label>Authentication<select disabled={disabled} value={model.auth_header} onChange={e => setModel({ ...model, auth_header: e.target.value })}><option value="authorization">Bearer authorization</option><option value="api-subscription-key">Sarvam · api-subscription-key</option></select></label>
+              </details>
+              <div className="set-actions"><button className="primary" disabled={disabled}>Save model</button><button type="button" disabled={disabled} onClick={() => setEditing(false)}>Cancel</button></div>
+            </div>
+          </form>}
+        </details>
       </div>}
 
       {tab === "memory" && <NativeMemorySettings setup={setup} locked={disabled} onUpdate={onUpdate} onPendingChange={integrationBusy} />}
@@ -171,9 +177,9 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
         <header><h2>Help & setup</h2><p>Smara {version} · Native runtime: <strong>{runtimeBuilt ? "available" : "not built"}</strong></p></header>
         <section className="set-group">
           <div className="set-row stack"><strong>Get started</strong>
-            <ol><li>Add a chat-compatible model in <strong>Models</strong>, then choose it next to the message field.</li>
-              <li>Connect <strong>Memory</strong> with your Syntarus key so Smara remembers you.</li>
-              <li>Choose a trusted project folder from the sidebar. Avoid folders you do not trust.</li></ol>
+            <ol><li>Sign in to Smara. Smara’s own model and memory are then ready, with no keys to set up.</li>
+              <li>Type what you need in the message box. Smara asks before anything is sent, paid, deleted or signed in to.</li>
+              <li>Choose a project folder from the sidebar when you want Smara to work with your files.</li></ol>
             <small>Use <strong>Attach</strong> in the composer to add project files. Smara can read images and scanned PDFs with Sarvam after approval.</small></div>
           <div className="set-row stack"><strong>Checks</strong>
             <small>Models: {setup.profiles.length ? `${setup.profiles.length} saved${activeModel ? ` · active: ${activeModel.label}` : " · choose one in the composer"}` : "none yet."} Web search: {setup.search.configured ? `${setup.search.provider} key readable locally.` : "no readable key."}</small>

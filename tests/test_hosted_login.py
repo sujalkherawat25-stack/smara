@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from smara import hosted_approvals, hosted_login
+from smara import hosted_approvals, hosted_login, hosted_memory
 
 
 class Fake:
@@ -24,6 +24,9 @@ class Fake:
         return Client()
 
 
+MEMORY_CALLS: list[str] = []
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("SMARA_BRIDGE_HOME", str(tmp_path / "bridge"))
@@ -33,6 +36,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(hosted_login, "protect", lambda v: v[::-1])
     monkeypatch.setattr(hosted_login, "unprotect", lambda v: v[::-1])
     monkeypatch.setattr(hosted_approvals, "unprotect", lambda v: v[::-1])
+    # Memory is switched on after a sign-in; here it only records the call (a test must never reach a real server).
+    MEMORY_CALLS.clear()
+    monkeypatch.setattr(hosted_memory, "turn_on_by_default", lambda: MEMORY_CALLS.append("on"))
     return tmp_path
 
 
@@ -67,6 +73,7 @@ def test_pending_then_approved_stores_both_tokens_and_clears_the_pending_login(h
     assert cfg["token"] == "dev-t" and cfg["shop"] == "Demo Shop" and cfg["server"].startswith("https://")
     assert "sma_own" not in (home / "hosted-approvals.json").read_text()          # protected, not plain
     assert hosted_login.poll()["state"] == "none"
+    assert MEMORY_CALLS == ["on"]                                            # memory comes with the account
 
 
 @pytest.mark.parametrize("word", ["denied", "expired"])

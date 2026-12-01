@@ -76,7 +76,7 @@ def native_settings(tmp_path, monkeypatch):
 def test_settings_model_probe_uses_only_saved_credential(native_settings, monkeypatch):
     native_management.manage({"operation": "save_model", "profile": {
         "id": "fixture", "label": "Fixture", "provider": "fixture", "model": "fixture-model",
-        "base_url": "https://model.example/v1", "api_key": "synthetic-saved-key",
+        "base_url": "https://model.example/v1", "api_key": "synthetic-saved-key", "context_window": 1_000_000,
     }})
     monkeypatch.setenv("SMARA_MODEL_FIXTURE_API_KEY", "synthetic-environment-key")
     observed = {}
