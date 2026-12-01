@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-from .native_limits import ResearchGuard, ResearchLimitError
+from .native_limits import ResearchGuard, ResearchLimitError, stop_refusal_loop
 from .native_limits import research_tool
 from .native_admission import AdmissionError, peer_context
 from .native_budget import BudgetLimitError
@@ -475,6 +475,26 @@ def translate_request(
     return payload, mapping
 
 
+COMMAND_TOOLS = {"exec_command", "shell", "shell_command", "local_shell"}
+
+
+def tidy_command_arguments(arguments: dict) -> bool:
+    """Drop optional fields a model sends empty (or half-filled) that make the command tool refuse the whole call.
+
+    The runtime rejects any `justification`, even "", unless `sandbox_permissions` is set too. A model that always sends the
+    field then repeats the refused call forever (1 Dec 2026: 275 refusals in 24 minutes, about 23 million input tokens).
+    Without `sandbox_permissions` a command runs inside the sandbox, so dropping these fields never widens what it may do."""
+    changed = False
+    for name in ("sandbox_permissions", "prefix_rule"):
+        if name in arguments and not arguments[name]:
+            del arguments[name]
+            changed = True
+    if "justification" in arguments and "sandbox_permissions" not in arguments:
+        del arguments["justification"]
+        changed = True
+    return changed
+
+
 def response_tool(call: dict, mapping: dict[str, dict]) -> dict:
     function = call["function"]
     spec = mapping.get(function["name"])
@@ -487,6 +507,8 @@ def response_tool(call: dict, mapping: dict[str, dict]) -> dict:
     parsed = json.loads(arguments)
     if not isinstance(parsed, dict):
         raise UnsupportedWireFeature("Tool arguments must be an object")
+    if spec["type"] == "function" and spec["name"] in COMMAND_TOOLS and tidy_command_arguments(parsed):
+        arguments = json.dumps(parsed, ensure_ascii=False)
     if spec["type"] == "custom":
         if set(parsed) != {"input"} or not isinstance(parsed["input"], str):
             raise UnsupportedWireFeature("Invalid freeform tool input")
@@ -554,6 +576,8 @@ class ResponsesAdapter:
                             # Memory cannot take down the native execution path.
                             # SDK errors/prompt contents are never exposed here.
                             pass
+                    if not is_checkpoint:
+                        stop_refusal_loop(request, payload, mapping)
                     owner.research_guard.admit(request, payload, mapping, self.headers)
                 except ResearchLimitError as exc:
                     self._json_error(400, str(exc))

@@ -80,6 +80,7 @@ try {
         '--hidden-import', 'smara.native_team'
         '--hidden-import', 'smara.native_provider'
         '--hidden-import', 'smara.native_memory'
+        '--hidden-import', 'smara.native_views'
         '--collect-all', 'syntarus'
         '--hidden-import', 'smara.native_tools'
         '--hidden-import', 'smara.native_sources'

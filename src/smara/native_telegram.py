@@ -120,7 +120,7 @@ class TelegramConnector:
             return
         configuration = self.store.meta(db, "telegram_options", {})
         if command == "/project":
-            self.enqueue(db, chat_id, configuration.get("workspace") or "Choose the Telegram project in Desktop Settings → Integrations.")
+            self.enqueue(db, chat_id, configuration.get("workspace") or "Choose the Telegram project in Desktop Settings → Telegram.")
             return
         if command == "/status" and not args.strip():
             goals = self.store.list(db=db)
@@ -173,7 +173,7 @@ class TelegramConnector:
                 kind, objective = prefix, objective.strip()[len(prefix) + 1:].strip()
                 break
         if not configuration.get("workspace") or not configuration.get("profile_id"):
-            raise ValueError("Choose the Telegram project and model in Desktop Settings → Integrations")
+            raise ValueError("Choose the Telegram project and model in Desktop Settings → Telegram")
         # Goal creation and receipt/offset/outbox are one SQLite transaction.
         identity = uuid.uuid5(uuid.NAMESPACE_URL, f"smara:{self.namespace}:{update_id}").hex
         self.store.action({**configuration, "action": "create", "identity": identity,

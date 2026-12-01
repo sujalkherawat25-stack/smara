@@ -1,0 +1,158 @@
+"""What the latest look at a window or page showed, so an approval card can say what the owner is allowing.
+
+The runtime asks the owner BEFORE a tool runs and tells the app only the tool's name and its arguments (an element
+number). The card then read "Allow the smara_computer MCP server to run tool computer_act_confirmed?", which nobody can
+judge. The computer and browser tools keep their latest views here, on this PC, and the card is worded from them: the
+button or box, the app or site, and why it asks. The words come from what was on screen, never from the model."""
+from __future__ import annotations
+
+import json
+import re
+from urllib.parse import urlsplit
+
+from .native_profiles import read_object, state_path, write_object
+
+KEEP = 60
+IDENTITY = re.compile(r"[A-Za-z0-9_-]{6,80}")
+APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox",
+             "excel.exe": "Excel", "winword.exe": "Word", "explorer.exe": "File Explorer", "notepad.exe": "Notepad",
+             "tally.exe": "Tally", "tallyprime.exe": "TallyPrime"}
+KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
+         "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
+         "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "option": "option", "document": "page"}
+DESCRIBED = {"smara_computer", "smara_browser"}
+
+
+def folder():
+    return state_path().parent / "approval-views"
+
+
+def save(identity, view: dict) -> None:
+    if not isinstance(identity, str) or not IDENTITY.fullmatch(identity):
+        return
+    try:
+        write_object(folder() / (identity + ".json"), view)
+        for old in sorted(folder().glob("*.json"), key=lambda p: p.stat().st_mtime)[:-KEEP]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        pass                     # without it the card is only less specific; the step itself must not fail
+
+
+def load(identity) -> dict:
+    if not isinstance(identity, str) or not IDENTITY.fullmatch(identity):
+        return {}
+    try:
+        return read_object(folder() / (identity + ".json"))
+    except (OSError, RuntimeError):
+        return {}
+
+
+def _words(text, limit=120) -> str:
+    return " ".join(str(text or "").split())[:limit]
+
+
+def _thing(kind: str, name: str) -> str:
+    noun = KINDS.get(str(kind).lower(), "control")
+    return f"the “{_words(name, 80)}” {noun}" if _words(name) else f"a {noun} with no name"
+
+
+def _computer(tool: str, args: dict) -> str:
+    if tool not in {"computer_act", "computer_act_confirmed"}:
+        return ""
+    view = load(args.get("observation_id"))
+    if not view:
+        return ""
+    from .native_computer import critical_reason, target_element
+    elements, focused = view.get("elements") or [], view.get("focused")
+    app = str(view.get("app") or "")
+    where = f"in {APP_NAMES.get(app, app.removesuffix('.exe').title() or 'an app')}, window “{_words(view.get('title'))}”"
+    action = str(args.get("action") or "")
+    try:
+        target = target_element(elements, args)
+        why = critical_reason(app, view.get("title"), view.get("blob"), elements, args, focused, view.get("file_window"))
+    except (KeyError, TypeError, ValueError):
+        return ""
+    on = _thing(target["type"], target.get("name")) if target else \
+        f"the point ({args.get('x')}, {args.get('y')}), where Smara sees no named control" if "x" in args else ""
+    focus = f" (now on {_thing(focused['type'], focused.get('name'))})" if focused else ""
+    if action in {"click", "double_click", "right_click"}:
+        lines = [f"{ {'click': 'Click', 'double_click': 'Double-click', 'right_click': 'Right-click'}[action]} {on or 'a control'} {where}."]
+    elif action == "press_key":
+        lines = [f"Press {_words(args.get('key'), 40)} {where}{focus}."]
+    elif action in {"type_text", "set_value"}:
+        text = str(args.get("text") if action == "type_text" else args.get("value") or "")
+        hidden = (target or focused or {}).get("sensitive")
+        lines = [f"Type “{'(hidden)' if hidden else text[:400]}” into {on or 'the box in use'} {where}."]
+    else:
+        lines = [f"{action.replace('_', ' ').capitalize()} {where}."]
+    if why:
+        lines.append(f"Why it asks: this {why}.")
+    if view.get("file_window") == "open":
+        named = next((e.get("value") for e in elements if e.get("type") == "Edit" and e.get("value")
+                      and re.match(r"(?i)file ?name:?$", str(e.get("name") or ""))), "")
+        if named:
+            lines.append(f"File name box shows: {_words(named, 200)}")
+    return "\n".join(lines)
+
+
+def _browser(tool: str, args: dict) -> str:
+    if tool == "browser_open":
+        return f"Open {_words(args.get('url'), 300)} in Smara's browser."
+    view = load(args.get("observation_id"))
+    if not view:
+        return ""
+    url = urlsplit(str(view.get("url") or ""))
+    where = f"on {(url.hostname or 'this page').removeprefix('www.')}" + (f" (“{_words(view.get('title'), 80)}”)" if view.get("title") else "")
+
+    def named(ref):
+        found = (view.get("elements") or {}).get(str(ref or "").strip().strip("[]"))
+        return _thing(found[0], found[1]) if found else "a control Smara cannot name"
+
+    if tool == "browser_act":
+        action, value = str(args.get("action") or ""), str(args.get("value") or "")
+        if action == "fill":
+            return f"Type “{value[:400]}” into {named(args.get('ref'))} {where}."
+        if action == "select":
+            return f"Choose “{_words(value)}” in {named(args.get('ref'))} {where}."
+        return f"{'Tick' if action == 'check' else 'Click'} {named(args.get('ref'))} {where}."
+    if tool == "browser_login":
+        return f"Sign in {where} with the login you saved for this site. Smara never sees the password."
+    if tool == "browser_fill_code":
+        return f"Type the code you gave into {named(args.get('ref'))} {where}."
+    if tool == "browser_upload":
+        return f"SEND the file “{_words(args.get('path'), 200)}” to {where.removeprefix('on ')}, into {named(args.get('ref'))}."
+    if tool == "browser_download":
+        return f"Download a file {where} by clicking {named(args.get('ref'))}."
+    return ""
+
+
+def describe(server: str, tool: str, arguments) -> str:
+    """The approval in plain words, or "" when there is nothing better than the engine's own text."""
+    if server not in DESCRIBED or not isinstance(arguments, dict):
+        return ""
+    return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
+
+
+def tool_of(params: dict) -> str:
+    meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+    if meta.get("tool_name"):
+        return str(meta["tool_name"])
+    found = re.search(r'tool "([\w.-]+)"', str(params.get("message") or ""))
+    return found.group(1) if found else ""
+
+
+def add_summary(message: dict, line: str) -> str:
+    """The engine's approval request with our plain-words summary added; any other line comes back untouched."""
+    if message.get("method") != "mcpServer/elicitation/request":
+        return line
+    try:
+        params = message["params"]
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        meta.pop("smara_summary", None)                       # only ever written here
+        text = describe(str(params.get("serverName") or ""), tool_of(params), meta.get("tool_params") or {})
+        if not text:
+            return line
+        params["_meta"] = {**meta, "smara_summary": text}
+        return json.dumps(message, ensure_ascii=False) + "\n"
+    except Exception:  # noqa: BLE001 - a wording problem must never lose an approval request
+        return line

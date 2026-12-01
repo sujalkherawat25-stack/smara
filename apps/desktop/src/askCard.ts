@@ -162,6 +162,14 @@ export function askView(request: { method: string; params: Record<string, unknow
   const team = teamView(server, str(meta.tool_name) || toolFromTitle(str(meta.tool_title)), params);
   if (team) return team;
   if (str(meta.tool_name) === "computer_request_access" || /computer_request_access/.test(message)) return accessView(params);
+  // The engine only says which tool wants to run. For screen and browser steps the PC adds, from what was on screen, the
+  // button or box, the app or site, and why it asks.
+  const plain = str(meta.smara_summary);
+  if (plain && (server === "smara_computer" || server === "smara_browser")) {
+    const sends = /sends it to the website|\bSEND the file\b|replaces a file/.test(plain);
+    return { kind: server === "smara_computer" ? "computer" : "browser", title: server === "smara_computer" ? "Let Smara do this on your PC?" : "Let Smara do this in the browser?",
+      summary: plain, detail: message, risky: sends || RISKY.test(plain) };
+  }
   const parsed = parseToolMessage(message);
   if (isConnectorServer(server)) {
     const tool = str(meta.tool_name) || parsed?.tool || "";

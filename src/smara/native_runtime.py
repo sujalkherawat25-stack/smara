@@ -412,6 +412,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         project_activity = NativeProjectActivity()
         # Every tool call and approval answer in this chat goes to the owner's local audit log (read-only watch).
         from .agent_audit import RuntimeAuditor
+        from . import native_views
         auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser")
         ended = threading.Event()
 
@@ -478,7 +479,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                     project_activity.observe(message)
                     if not project_activity.busy:
                         goals.interactive(workspace, owner, False)
-                write_output(line)
+                write_output(native_views.add_summary(message, line))
             return process.wait()
         finally:
             if process.poll() is None:

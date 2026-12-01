@@ -61,7 +61,7 @@ def test_missing_key_directs_to_protected_settings_not_chat(monkeypatch):
     monkeypatch.setenv("SMARA_SEARCH_PROVIDER", "tavily")
     with pytest.raises(native_search.SearchError, match="never paste API keys into chat") as error:
         asyncio.run(native_search.web_search("synthetic query"))
-    assert "Settings → Integrations → Web search" in str(error.value)
+    assert "Settings → Search & tools" in str(error.value)
 
 
 def test_tavily_uses_documented_bearer_header_without_putting_key_in_body(monkeypatch):

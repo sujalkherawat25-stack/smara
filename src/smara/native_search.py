@@ -39,7 +39,7 @@ def search_configuration(*, allow_environment: bool = True):
 
     if selected:
         if selected not in PROVIDERS:
-            raise SearchError("Unsupported search provider. Select Tavily, Exa, Serper or Brave in Settings → Integrations.")
+            raise SearchError("Unsupported search provider. Select Tavily, Exa, Serper or Brave in Settings → Search & tools.")
         key = credential_for(PROVIDERS[selected][1])
     else:
         selected, key = next(((name, key) for name, (_, alias) in PROVIDERS.items()
@@ -57,10 +57,10 @@ def search_status(*, protected_only: bool = False):
         provider, endpoint, alias, key = search_configuration(allow_environment=not protected_only)
         return {"provider": provider, "endpoint": endpoint, "credential_alias": alias,
                 "configured": bool(key), "network_tested": False,
-                "detail": "Credential readable; live authentication not tested" if key else "Save a search API key in Settings → Integrations → Web search"}
+                "detail": "Credential readable; live authentication not tested" if key else "Save a search API key in Settings → Search & tools"}
     except (SearchError, RuntimeError):
         return {"provider": "", "configured": False, "network_tested": False,
-                "detail": "Search configuration needs attention in Settings → Integrations → Web search; check provider and protected key"}
+                "detail": "Search configuration needs attention in Settings → Search & tools; check provider and protected key"}
 
 
 async def web_search(query: str, count: int = 5, client=None):
@@ -70,7 +70,7 @@ async def web_search(query: str, count: int = 5, client=None):
         raise SearchError("Search result count must be 1..8.")
     provider, endpoint, _, key = search_configuration()
     if not key:
-        raise SearchError("No readable key for the selected search provider. Add or replace it in Smara Settings → Integrations → Web search; never paste API keys into chat. No fallback provider was used.")
+        raise SearchError("No readable key for the selected search provider. Add or replace it in Smara Settings → Search & tools; never paste API keys into chat. No fallback provider was used.")
     owns = client is None
     client = client or httpx.AsyncClient(timeout=20, follow_redirects=False, trust_env=False)
     try:
@@ -85,7 +85,7 @@ async def web_search(query: str, count: int = 5, client=None):
             response = await client.post(endpoint, json={"query": query, "numResults": count, "type": "auto",
                 "contents": {"highlights": {"maxCharacters": 1200}}}, headers={"x-api-key": key})
         if response.status_code in (401, 403):
-            raise SearchError(f"{provider.title()} rejected authentication/access for the saved API key (HTTP {response.status_code}). Replace/check it in Smara Settings → Integrations → Web search; never paste API keys into chat.")
+            raise SearchError(f"{provider.title()} rejected authentication/access for the saved API key (HTTP {response.status_code}). Replace/check it in Smara Settings → Search & tools; never paste API keys into chat.")
         if response.status_code in (402, 429, 432, 433):
             raise SearchError("Search provider quota/rate limit reached. Check its plan or try later; no automatic retries or provider substitutions.")
         if response.is_redirect:
@@ -117,7 +117,7 @@ async def web_search(query: str, count: int = 5, client=None):
     except httpx.TimeoutException:
         raise SearchError("Search provider timed out. Try a shorter query or try later; no result was fabricated.") from None
     except httpx.HTTPError:
-        raise SearchError("Search provider is unreachable or returned an HTTP error. Check connectivity and Settings → Integrations.") from None
+        raise SearchError("Search provider is unreachable or returned an HTTP error. Check connectivity and Settings → Search & tools.") from None
     except (ValueError, TypeError, AttributeError):
         raise SearchError("Search provider returned an invalid response; no results were invented.") from None
     finally:
@@ -137,7 +137,7 @@ def probe_search(query: str, *, count: int = 1, client: httpx.Client | None = No
         raise SearchError("Search result count must be 1..8.")
     provider, endpoint, _, key = search_configuration(allow_environment=False)
     if not key:
-        raise SearchError("No readable key for the selected search provider. Add or replace it in Smara Settings → Integrations → Web search; never paste API keys into chat.")
+        raise SearchError("No readable key for the selected search provider. Add or replace it in Smara Settings → Search & tools; never paste API keys into chat.")
     owns = client is None
     client = client or httpx.Client(timeout=20, follow_redirects=False, trust_env=False)
     try:
@@ -152,7 +152,7 @@ def probe_search(query: str, *, count: int = 1, client: httpx.Client | None = No
             response = client.post(endpoint, json={"query": query, "numResults": count, "type": "auto",
                 "contents": {"highlights": {"maxCharacters": 1200}}}, headers={"x-api-key": key})
         if response.status_code in (401, 403):
-            raise SearchError(f"{provider.title()} rejected authentication/access for the saved API key (HTTP {response.status_code}). Replace/check it in Settings → Integrations → Web search; never paste API keys into chat.")
+            raise SearchError(f"{provider.title()} rejected authentication/access for the saved API key (HTTP {response.status_code}). Replace/check it in Settings → Search & tools; never paste API keys into chat.")
         if response.status_code in (402, 429, 432, 433):
             raise SearchError("Search provider quota/rate limit reached. Check its plan or try later; no automatic retries or provider substitutions.")
         if response.is_redirect:
@@ -180,7 +180,7 @@ def probe_search(query: str, *, count: int = 1, client: httpx.Client | None = No
     except httpx.TimeoutException:
         raise SearchError("Search provider timed out. Try later; no result was fabricated.") from None
     except httpx.HTTPError:
-        raise SearchError("Search provider is unreachable or returned an HTTP error. Check connectivity and Settings → Integrations.") from None
+        raise SearchError("Search provider is unreachable or returned an HTTP error. Check connectivity and Settings → Search & tools.") from None
     except (ValueError, TypeError, AttributeError):
         raise SearchError("Search provider returned an invalid response; no results were invented.") from None
     finally:

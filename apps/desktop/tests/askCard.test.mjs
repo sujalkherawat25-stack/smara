@@ -20,6 +20,17 @@ test("a browser step reads as a plain question, and outward steps are marked", (
   assert.equal(quiet.risky, false);
 });
 
+test("a screen step names the button and window, and sending a file is marked", () => {
+  const ask = (serverName, smara_summary) => askView({ method: "mcpServer/elicitation/request", params: { serverName,
+    message: `Allow the ${serverName} MCP server to run tool "computer_act_confirmed"?`, _meta: { smara_summary } } });
+  const upload = ask("smara_computer", "Click the “Open” button in Brave, window “www.instagram.com wants to open”.\nWhy it asks: this chooses a file on this PC and sends it to the website.");
+  assert.equal(upload.title, "Let Smara do this on your PC?");
+  assert.match(upload.summary, /“Open” button in Brave/);
+  assert.equal(upload.risky, true);
+  assert.equal(ask("smara_browser", "Click the “Next” button on example.com.").title, "Let Smara do this in the browser?");
+  assert.equal(ask("someone_else", "Click anything").title, "Allow this step?");       // only the PC's own tools are trusted to word it
+});
+
 test("commands, file changes and access requests each get their own wording", () => {
   const command = askView({ method: "item/commandExecution/requestApproval", params: { command: "python report.py", cwd: "C:/Shop", reason: "Build the report" } });
   assert.equal(command.title, "Run a command on this PC?");

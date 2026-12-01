@@ -8,6 +8,8 @@ import { ToolGroup } from "./ui/ToolCard";
 import NativeFiles from "./ui/NativeFiles";
 import HostedPanel from "./ui/HostedPanel";
 import UpdateBanner from "./ui/UpdateBanner";
+import BrowserHandoff from "./ui/BrowserHandoff";
+import { handoffsAsked } from "./handoff";
 import TeachPanel from "./ui/TeachPanel";
 import { EmptyChat } from "./ui/EmptyChat";
 import { jobNotices, type JobNotice } from "./jobNotices";
@@ -89,7 +91,7 @@ const NATIVE_DEVELOPER_INSTRUCTIONS = [
   "You are Smara. Be honest about tool outcomes. Do not claim tests passed without evidence. Ask before external writes, payments, publishing, or messaging people.",
   "Work output-first: use tools to create requested files instead of repeatedly narrating future actions. Give brief progress only when blocked, waiting, or needing approval. Never claim an artifact exists until you have created and verified it.",
   "For latest, current, today, news, or other time-sensitive questions, use current_time and web_search when those tools are available, then read relevant public source pages before answering. Do not pretend to have searched.",
-  "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Integrations → Web search. If the provider rejects the saved key, say so and direct them to replace it there.",
+  "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Search & tools. If the provider rejects the saved key, say so and direct them to replace it there.",
 ].join(" ");
 
 export default function NativeApp() {
@@ -1409,7 +1411,7 @@ export default function NativeApp() {
         {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, approvals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
         <div ref={bottom} />
       </div>
-      <footer>{approvals[0] ? <NativeAskCard key={String(approvals[0].id)} request={approvals[0]} waiting={approvals.length} relevant={approvalRelevant(approvals[0])} agentName={currentAgent?.name ?? "Smara"}
+      <footer><BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{approvals[0] ? <NativeAskCard key={String(approvals[0].id)} request={approvals[0]} waiting={approvals.length} relevant={approvalRelevant(approvals[0])} agentName={currentAgent?.name ?? "Smara"}
           onDecide={allow => void decide(approvals[0], allow)} onAnswer={given => void answerQuestions(approvals[0], given)}
           onOpenOwner={typeof approvals[0].params.threadId === "string" && threads.some(thread => thread.id === approvals[0].params.threadId) ? () => void selectThread(String(approvals[0].params.threadId)) : undefined} />
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
