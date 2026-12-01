@@ -83,8 +83,9 @@ TOOLS = [
         "read_attachment. Call this BEFORE you say you no longer have a file.",
         {"name_contains": _S}, []),
     _fn("cancel_followup", "Cancel one of the owner's scheduled reminders or follow-ups ('GSTR wala hata do'): call list_followups, pick "
-        "the task whose text matches what they said, then cancel it by task_id and tell them which one you cancelled. Ask only if several "
-        "match.", {"task_id": _S}, ["task_id"]),
+        "the task whose text matches what they said, then call this with its task_id (ask first only if several match). The owner gets a "
+        "card showing that reminder and it is deleted only when they tap Approve: do not say it is cancelled until the result says "
+        "cancelled.", {"task_id": _S}, ["task_id"]),
     _fn("calculate", "Calculator. Use it for ANY arithmetic on money or quantities that has more than one step (GST, a discount and then GST, interest, a total, an average, a percentage of a total): pass ONE expression such as 84500*(1-2.5%)*(1+5%). Percent signs, commas and Rs are fine. It returns the exact result and the rounded figure: quote it, never work the sum out yourself.", {"expression": _S, "round_to": {"type": "integer"}}, ["expression"]),
     _fn("check_gstin", "Validate a GSTIN's format and checksum (does not check live registration status).",
         {"gstin": _S}, ["gstin"]),
@@ -142,7 +143,8 @@ TOOLS = [
         "after an error), what to ask the owner each time, and how to check the result. Never put passwords, OTPs, card "
         "numbers or keys in it. The same name improves an existing skill. Only for the owner's own conversation.",
         {"name": _S, "description": _S, "instructions": _S}, ["name", "description", "instructions"]),
-    _fn("delete_skill", "Delete one of this shop's own saved skills, when the owner asks.", {"name": _S}, ["name"]),
+    _fn("delete_skill", "Delete one of this shop's own saved skills, when the owner asks. The owner confirms on a card first; it is "
+        "deleted only when they tap Approve.", {"name": _S}, ["name"]),
     _fn("read_attachment", "Read ANY file the owner attached: PDF, Word, PowerPoint, text, photo or scan (OCR), voice note, "
         "or a zip (lists what is inside). Returns the text so you can answer from it. For spreadsheets use inspect_and_import_file; "
         "for heavy processing use run_python. A bank statement PDF comes back already read by a program (totals, rows, tie-out): quote those "
@@ -150,7 +152,8 @@ TOOLS = [
     _fn("inspect_and_import_file", "Open a file attached to this conversation: an Excel/CSV sheet, or a Tally Prime XML export "
         "(sales invoices are read directly). Not for PDFs: read a PDF with read_attachment. mode=inspect previews the rows and totals; mode=import loads them into the ledger "
         "and reports sheet vs ledger totals to verify. The result lists open invoices in Smara that this file does not "
-        "contain (open_in_smara_not_in_file). Pass close_missing=true ONLY after the owner has said yes to marking those paid.",
+        "contain (open_in_smara_not_in_file). Pass close_missing=true ONLY when the owner wants those marked paid; they confirm on a "
+        "card that lists them before anything is imported or closed.",
         {"file_ref": _S, "mode": {"type": "string", "enum": ["inspect", "import"]},
          "close_missing": {"type": "boolean"}}, ["file_ref", "mode"]),
     _fn("browser_step", "Drive the browser like a person: one step, then you get the page back. The result has url, title, "

@@ -206,6 +206,39 @@ async def validate_gated(app, ctx: SessionCtx, name: str, args: dict) -> str | N
         if err:
             return err
         args["_plan"] = plan                     # overwrites anything the model sent: the card and the write use only this
+    elif name == "cancel_followup":
+        args.pop("_what", None)                  # only ever filled in here, from the database
+        try:
+            async with pool.connection() as conn:
+                row = await (await conn.execute(
+                    "SELECT run_at, payload FROM agent_tasks WHERE id::text = %s AND tenant_id = %s AND status = 'PENDING'",
+                    (str(args.get("task_id")), ctx.tenant_id))).fetchone()
+        except Exception:
+            row = None
+        if not row:
+            return "no pending reminder with that task_id: call list_followups and use a task_id from it"
+        p = row["payload"] or {}
+        args["_what"] = {"text": str(p.get("instruction") or p.get("text") or p.get("owner_said") or "")[:400],
+                         "when": row["run_at"].astimezone(clock.IST).strftime("%d %b %Y, %I:%M %p"),
+                         "repeats": (p.get("recur") or {}).get("every", "")}
+    elif name == "delete_skill":
+        args.pop("_what", None)
+        async with pool.connection() as conn:
+            row = await (await conn.execute("SELECT description FROM owner_skills WHERE tenant_id = %s AND name = %s",
+                                            (ctx.tenant_id, str(args.get("name", "")).strip()))).fetchone()
+        if not row:
+            return "no saved skill with that name; the owner's skills are listed in your instructions"
+        args["_what"] = {"description": row["description"]}
+    elif name == "inspect_and_import_file":      # import that also closes the open invoices missing from the file
+        args.pop("_what", None)
+        preview = await inspect_and_import_file(app, ctx, {**args, "mode": "inspect"})
+        if preview.get("error"):
+            return preview["error"]
+        n = int(preview.get("open_in_smara_not_in_file") or 0)
+        if not n:
+            return "no open invoice is missing from this file, so nothing would be closed: import it without close_missing"
+        args["_what"] = {"count": n, "sample": list(preview.get("not_in_file_sample") or [])[:5],
+                         "file": str(args.get("file_ref", "")).split(":", 2)[-1]}
     elif name == "browser_step" and not app.state.browsers.alive(ctx.id):
         return "no open page: call browser_step with action=navigate first"
     elif name == "browser_step" and args.get("action") == "fill" and SECRET_FIELD.search(
@@ -261,6 +294,14 @@ async def execute_approved(app, ctx: SessionCtx, tenant, name: str, args: dict) 
     if name == "hand_off_to_owner":
         page = await app.state.browsers.step(ctx.id, {"action": "read"}, tenant_id=ctx.tenant_id) if app.state.browsers.alive(ctx.id) else {}
         return {"owner_done": True, "note": "The owner says they finished their part. Check the page below and continue.", **page}
+    if name == "cancel_followup":
+        from src.agent import extras
+        return await extras.cancel_followup(app, ctx, args)
+    if name == "delete_skill":
+        from src.agent import skills
+        return await skills.delete_skill(app, ctx, args)
+    if name == "inspect_and_import_file":
+        return await inspect_and_import_file(app, ctx, args)
     if name in ("record_sale", "record_payment"):
         plan = args.get("_plan")
         if not isinstance(plan, dict):
