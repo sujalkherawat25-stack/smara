@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Smara">
+  <defs>
+    <linearGradient id="smara-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8ef0b4"/>
+      <stop offset="1" stop-color="#3ccf7e"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#smara-bg)"/>
+  <text x="32" y="45" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="38" font-weight="800" fill="#ffffff">S</text>
+</svg>
