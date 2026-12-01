@@ -9,7 +9,8 @@ import NativeFiles from "./ui/NativeFiles";
 import HostedPanel from "./ui/HostedPanel";
 import UpdateBanner from "./ui/UpdateBanner";
 import BrowserHandoff from "./ui/BrowserHandoff";
-import { handoffsAsked } from "./handoff";
+import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
+import { nothingRunning, whileClosing } from "./chatRelease";
 import TeachPanel from "./ui/TeachPanel";
 import { EmptyChat } from "./ui/EmptyChat";
 import { jobNotices, type JobNotice } from "./jobNotices";
@@ -304,6 +305,7 @@ export default function NativeApp() {
   const lifecycleRef = useRef(false);
   const loadingThreadRef = useRef(false);
   const restoreThreadRef = useRef("");
+  const openingRef = useRef("");
   const settingsPendingRef = useRef(false);
   const reviewBusyRef = useRef(false);
   const goalSubmittingRef = useRef(false);
@@ -867,15 +869,31 @@ export default function NativeApp() {
     void client.request("command/exec/resize", { processId, size: { cols, rows } }).catch(() => {});
   };
   const terminalActive = !!terminalSession && ["starting", "running", "stopping"].includes(terminalSession.status);
+  // The engine runs five helper programs for every chat it has loaded. Letting go of the chat the owner leaves lets it
+  // close them once that chat has been idle for a while; opening the chat again starts them again.
+  const releaseChat = (client: NativeRpc, id: string) => {
+    if (!nothingRunning(items, workers.some(workerOutstanding), approvals.length)) return;
+    const askedForBrowser = handoffsAsked(items);
+    void (async () => {
+      // Closing the helpers would also close a browser that still waits for the owner to sign in.
+      if (askedForBrowser && waitingBrowsers(await invoke<BrowserSessions>("native_manage", { request: { operation: "browser_control", action: "status", workspace } })).length) return;
+      // Never let go of a chat the owner has come back to in the meantime.
+      if (client !== clientRef.current || threadRef.current === id || openingRef.current === id) return;
+      await client.request("thread/unsubscribe", { threadId: id });
+    })().catch(() => { /* The chat stays loaded; nothing is lost. */ });
+  };
   const loadThread = async (client: NativeRpc, id: string) => {
     const generation = client.generation;
+    openingRef.current = id;
     loadingThreadRef.current = true; setLoadingThread(true); setError(""); setStatus("Loading saved conversation…");
     try {
       const saved = await client.request<{ thread: { cwd: string } }>("thread/read", { threadId: id });
       if (!sameWorkspace(saved.thread.cwd, workspace)) throw new Error("This conversation belongs to another project. Open that project to resume it.");
-      const response = await client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", sandbox: "workspace-write" });
+      const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", sandbox: "workspace-write" }));
       if (client !== clientRef.current || client.generation !== generation) return false;
+      const left = threadRef.current;
       threadRef.current = id; setThreadId(id); setItems([]); stickRef.current = true;
+      if (left && left !== id) releaseChat(client, left);
       setTurnDiff(""); setReviewNotice("");
       restoreThreadRef.current = "";
       setItems((response.thread.turns ?? []).flatMap(turn => turn.items.map(displayItem)));
@@ -890,7 +908,7 @@ export default function NativeApp() {
       if (!active && turnSnapshot.current?.thread === id) void sealTurn();
       return true;
     } catch (reason) { if (client === clientRef.current && client.generation === generation) setError(String(reason)); return false; }
-    finally { loadingThreadRef.current = false; setLoadingThread(false); }
+    finally { openingRef.current = ""; loadingThreadRef.current = false; setLoadingThread(false); }
   };
   const selectThread = async (id: string) => {
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || !connected) return;
@@ -1092,7 +1110,9 @@ export default function NativeApp() {
   };
   const newConversation = () => {
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
+    const left = threadRef.current, client = clientRef.current;
     setThreadId(""); threadRef.current = ""; restoreThreadRef.current = ""; setItems([]); stickRef.current = true; setWorkers([]); setCanContinueTurn(false); setEditingPrompt(false); setError(""); setSettingsOpen(false); setTurnDiff(""); setReviewNotice(""); setPreviewPath(null); setReviewRevision(value => value + 1);
+    if (left && client && connected) releaseChat(client, left);
   };
   const switchProject = async (path: string, add = false) => {
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;

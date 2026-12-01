@@ -26,6 +26,7 @@ from typing import Any
 # limits (32k, then 96k) compacted every few steps once pages and screenshots were in play, and the agent lost track of
 # what it had done.
 COMPACT_CONTEXT_TOKENS = 800_000
+CHAT_UNLOAD_DELAY_SECONDS = 600
 
 
 class NativeProjectActivity:
@@ -186,6 +187,9 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         # Chats answer at low reasoning: measured on GLM-5.3, a one-line reply took 1.3-1.8 s with ~130 hidden reasoning
         # tokens at the provider default, 0.9-1.1 s and none at low. Background tasks keep the default for harder work.
         settings["model_reasoning_effort"] = "low"
+        # The engine runs a set of helper programs per loaded chat and closes them once the app has let go of the chat and it
+        # has been idle this long. Long enough to switch back and forth, or to sign in on Smara's browser, without a restart.
+        settings["thread_unload_delay_secs"] = CHAT_UNLOAD_DELAY_SECONDS
     # Smara's short base prompt instead of the generic 21 KB Codex CLI coding prompt (sent with every message).
     from .native_prompt import write_base_prompt
     settings["model_instructions_file"] = str(write_base_prompt(home))
