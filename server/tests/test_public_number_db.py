@@ -1,4 +1,6 @@
 """The public Smara number: invite codes, sign-up chat, waitlist, daily limits, legal pages."""
+import re
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -134,14 +136,16 @@ async def test_home_page_describes_smara_and_links_the_policies():
                    "not a debt collection agency", "agreed to hear from you"):
         assert needle in r.text, needle
     assert "Continuum" not in r.text and "munim" not in r.text.lower()
-    assert "collections" not in r.text.lower() and "chase" not in r.text.lower()
+    assert "collections" not in r.text.lower()
+    assert not re.search(r"chas(e|es|ed|ing)", r.text.lower())      # whole words: "purchase register" is fine
 
 
-async def test_page_links_follow_public_base_url_when_set():
+async def test_page_links_work_behind_any_path_prefix():
     from types import SimpleNamespace
     app = FastAPI()
     app.include_router(legal.router)
     app.state.settings = SimpleNamespace(public_base_url="https://smara.example.com/app/")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://smara.test") as http:
         r = await http.get("/privacy")
-    assert 'href="https://smara.example.com/app/terms"' in r.text and 'href="https://smara.example.com/app/"' in r.text
+    assert 'href="terms"' in r.text and 'href="./"' in r.text and 'href="site/site.css?v=' in r.text
+    assert 'content="https://smara.example.com/app/site/icon.png"' in r.text          # link previews need the full address
