@@ -47,7 +47,7 @@ def server(tmp_path, monkeypatch):
 
 def test_off_by_default_and_nothing_is_sent_until_turned_on(server):
     assert hm.status() == {"connected": False, "shop": "", "enabled": False}
-    with pytest.raises(ValueError, match="Connect this PC"):
+    with pytest.raises(ValueError, match="Sign in to Smara"):
         hm.set_enabled(True)
     ha.pair("ABCD-EFGH")
     assert hm.status()["enabled"] is False
@@ -92,3 +92,28 @@ def test_a_failing_server_never_breaks_a_chat_turn(server, monkeypatch):
     hm.set_enabled(True)
     monkeypatch.setattr(ha, "_client", lambda base: (_ for _ in ()).throw(RuntimeError("offline")))
     assert hm.share_turn("a", "b") is False
+
+
+def test_signing_in_turns_memory_on_but_never_undoes_the_owner_turning_it_off(server):
+    assert hm.turn_on_by_default()["enabled"] is False          # not signed in: nothing happens, nothing is sent
+    ha.pair("ABCD-EFGH")
+    assert hm.turn_on_by_default()["enabled"] is True and server["enabled"] is True
+    hm.manage({"operation": "hosted_memory", "action": "set", "enabled": False})     # the owner's own choice
+    assert hm.manage({"operation": "hosted_memory", "action": "default"})["enabled"] is False and server["enabled"] is False
+    server["shop"] = "Another Shop"
+    ha.disconnect()
+    ha.pair("ABCD-EFGH")                                         # a different shop: its own default, on
+    assert hm.turn_on_by_default()["enabled"] is True
+
+
+def test_recall_is_scrubbed_and_empty_when_off_or_unreachable(server, monkeypatch):
+    ha.pair("ABCD-EFGH")
+    assert hm.recall("opening hours") == ""                       # off: nothing asked
+    hm.set_enabled(True)
+    card = hm.recall("opening hours")
+    assert "Sundays" in card and "sk_live_abcdefghijkl" not in card
+
+    def broken(base):
+        raise httpx.ConnectError("offline")
+    monkeypatch.setattr(ha, "_client", broken)
+    assert hm.recall("opening hours") == ""                       # never raises into a chat turn

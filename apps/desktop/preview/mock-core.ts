@@ -16,7 +16,8 @@ const setup = {
   credentials: [],
   search: { provider: "tavily", configured: true, network_tested: false, detail: "" },
   memory: { enabled: false, user_id: "", scope: "project", configured: false, sdk_available: false, endpoint: "",
-    network_tested: false, detail: "", writes: {}, last_activity: null },
+    network_tested: false, detail: "", writes: {}, last_activity: null,
+    account: { signed_in: true, on: true, shop: "Sharma Traders" }, via: "smara" } as Record<string, unknown>,
   skills_roots: [],
   computer: { enabled: false, expires: null },
   agents: {
@@ -206,6 +207,15 @@ function hostedPreview(request: Record<string, unknown>) {
 
 // Sign-in mock: Sign in -> waiting (code + links) -> after two polls "asked" -> next poll approved.
 let loginStep = -1;
+// `?new` in the preview address shows what someone new sees: not signed in and no model, so the welcome sign-in comes first.
+const NEW_PERSON = typeof location !== "undefined" && new URLSearchParams(location.search).has("new");
+const SMARA_MODEL = { id: "smara", label: "Smara (included)", provider: "smara", base_url: "https://ai.syntarus.com/munim/bridge/llm/v1", model: "smara",
+  auth_header: "authorization", credential_name: "SMARA_MODEL_SMARA_API_KEY", updated_at: "", context_window: 131072 };
+if (NEW_PERSON) {
+  setup.profiles = [];
+  setup.preferences.active_model = "";
+  setup.memory = { ...setup.memory, account: { signed_in: false, on: false, shop: "" }, via: "" };
+} else setup.profiles = [SMARA_MODEL, ...setup.profiles];
 function loginPreview(action: string) {
   const base = { signed_in: false, partial: false, waiting: false, shop: "", server: "https://ai.syntarus.com/munim", code: "", message: "", links: {}, expires_at: 0 };
   if (action === "start") loginStep = 0;
@@ -214,6 +224,11 @@ function loginPreview(action: string) {
   if (loginStep === -2 || loginStep === -1) return { ...base, state: "none" };
   if (loginStep >= 0 && loginStep < 4) return { ...base, waiting: true, code: "K7QM-4TNP", message: "login K7QM-4TNP", expires_at: Date.now() / 1000 + 540,
     links: { telegram: "https://t.me/SmaraBot?start=login_K7QM-4TNP", whatsapp: "https://wa.me/919876543210?text=login%20K7QM-4TNP" }, state: loginStep >= 2 ? "asked" : "pending" };
+  if (NEW_PERSON && !setup.profiles.length) {          // what the engine does on approval: Smara's model and memory are ready
+    setup.profiles = [SMARA_MODEL];
+    setup.preferences.active_model = "smara";
+    setup.memory = { ...setup.memory, account: { signed_in: true, on: true, shop: "Sharma Traders" }, via: "smara" };
+  }
   return { ...base, signed_in: true, shop: "Sharma Traders", state: "approved" };
 }
 

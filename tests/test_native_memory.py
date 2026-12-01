@@ -389,3 +389,47 @@ def test_memory_probe_is_synthetic_read_only_even_when_memory_disabled(isolated,
     sdk = SDK(); monkeypatch.setattr(memory, "sdk_client", sdk)
     result = management.manage({"operation": "test_memory"})
     assert result["ok"] and sdk.calls == [("search", "Smara synthetic connectivity probe", {"user_id": "smara-connectivity-probe", "top_k": 1})]
+
+
+def account(monkeypatch, *, on=True, card="Shop closes on Sundays."):
+    """Memory through the Smara account, with the hosted calls replaced (no network)."""
+    from smara import hosted_memory
+    seen = {"recall": [], "shared": []}
+    monkeypatch.setattr(hosted_memory, "enabled", lambda: on)
+    monkeypatch.setattr(hosted_memory, "recall", lambda query: seen["recall"].append(query) or card)
+    monkeypatch.setattr(hosted_memory, "share_turn_async", lambda user, answer: seen["shared"].append((user, answer)))
+    return seen
+
+
+def test_signed_in_without_a_key_recalls_and_saves_through_the_smara_account(isolated, monkeypatch):
+    seen = account(monkeypatch)
+    bridge, sdk, payload, ticket = prepare(isolated)
+    assert sdk.calls == []                                                   # no Syntarus key: the SDK is never used
+    assert seen["recall"] == ["Synthetic meeting preference"]
+    assert any("Shop closes on Sundays" in m["content"] for m in payload["messages"]) and "untrusted" in payload["messages"][1]["content"]
+    bridge.augment(request(), {"messages": [{"role": "user", "content": "tool follow-up"}]})
+    assert len(seen["recall"]) == 1                                          # once per turn, not per tool request
+    bridge.capture(ticket, response("Noted for next time"))
+    assert seen["shared"] == [("Synthetic meeting preference", "Noted for next time")]
+    assert not memory._db_path().exists() or rows() == []                    # nothing queued for a key it does not have
+
+
+def test_account_memory_off_means_no_recall_and_no_saving(isolated, monkeypatch):
+    seen = account(monkeypatch, on=False)
+    bridge, sdk, payload, ticket = prepare(isolated)
+    assert ticket is None and seen["recall"] == [] and payload["messages"] == [{"role": "user", "content": "Current task"}]
+
+
+def test_an_own_syntarus_key_wins_over_the_account(isolated, monkeypatch):
+    seen = account(monkeypatch)
+    enable()
+    bridge, sdk, payload, ticket = prepare(isolated)
+    assert seen["recall"] == [] and sdk.calls and sdk.calls[0][0] == "search"
+    assert memory.status(isolated)["via"] == "key"
+
+
+def test_status_says_memory_comes_from_the_account(isolated, monkeypatch):
+    from smara import hosted_memory
+    monkeypatch.setattr(hosted_memory, "status", lambda: {"connected": True, "shop": "Synthetic Shop", "enabled": True})
+    value = memory.status(isolated)
+    assert value["via"] == "smara" and value["account"] == {"signed_in": True, "on": True, "shop": "Synthetic Shop"}

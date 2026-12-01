@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
+import os
 import sys
 import threading
 import time
@@ -50,10 +52,48 @@ class ManagedBrowser:
         # program can hold a profile at a time; when it is busy this browser starts fresh instead of failing.
         self.profile_dir = Path(profile_dir) if profile_dir else None
         self.shared = None
+        self._logins_saved = 0.0
         self.runtime = None
         self.browser = None
         self.sessions: dict[str, BrowserSession] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
+
+    # ------------------------------------------------------------------ logins that follow every chat's browser
+    # Each chat has its own Smara browser window. Only one window can hold the profile folder; a second chat at the same time
+    # gets a fresh window. So that a site the owner signed in to once works in that window too, the profile's cookies are
+    # kept beside it, DPAPI-protected for this Windows user only (Chrome protects its own cookie file the same way), and a
+    # fresh window starts with them. Clearing Smara's browser data removes this file with the profile.
+    LOGINS_SAVE_EVERY_S = 30
+
+    def logins_file(self) -> Path | None:
+        return self.profile_dir.parent / (self.profile_dir.name + "-logins.dat") if self.profile_dir is not None else None
+
+    async def _save_logins(self, force: bool = False) -> None:
+        path = self.logins_file()
+        if self.shared is None or path is None or os.name != "nt":
+            return
+        if not force and time.monotonic() - self._logins_saved < self.LOGINS_SAVE_EVERY_S:
+            return
+        try:
+            from .native_profiles import protect
+            cookies = (await self.shared.storage_state()).get("cookies", [])
+            temp = path.with_name(path.name + ".tmp")
+            temp.write_text(protect(json.dumps({"cookies": cookies, "origins": []})), encoding="ascii")
+            os.replace(temp, path)
+            self._logins_saved = time.monotonic()
+        except Exception:
+            pass                       # a window that cannot save logins still works; the next save tries again
+
+    def _saved_logins(self) -> dict | None:
+        path = self.logins_file()
+        if path is None or os.name != "nt" or not path.is_file():
+            return None
+        try:
+            from .native_profiles import unprotect
+            value = json.loads(unprotect(path.read_text(encoding="ascii")))
+            return value if isinstance(value, dict) and isinstance(value.get("cookies"), list) else None
+        except Exception:
+            return None
 
     @staticmethod
     def _find() -> str | None:
@@ -120,7 +160,11 @@ class ManagedBrowser:
             self.sessions[ident] = session
             self._attach(session, blank[0] if blank else await context.new_page())
             return ident
-        context = await self.browser.new_context(**(context_options or {"accept_downloads": True}))
+        options = dict(context_options or {"accept_downloads": True})
+        logins = self._saved_logins() if self.profile_dir is not None else None
+        if logins and "storage_state" not in options:
+            options["storage_state"] = logins          # the profile is busy with another chat: start with its sign-ins
+        context = await self.browser.new_context(**options)
         try:
             if configure_context:
                 configured = configure_context(context)
@@ -199,6 +243,7 @@ class ManagedBrowser:
         await page.goto(url, wait_until="domcontentloaded")
         await mb.settle(page, max_ms=6000)
         session.generation += 1
+        await self._save_logins()
         return await self._observe(session_id)
 
     def observe(self, session_id: str) -> dict:
@@ -364,6 +409,7 @@ class ManagedBrowser:
                 if not page.is_closed():
                     await page.close()
             if not self.sessions:
+                await self._save_logins(force=True)
                 await self.shared.close()                   # last session: release the profile for other Smara tasks
                 self.shared = self.browser = None
             return

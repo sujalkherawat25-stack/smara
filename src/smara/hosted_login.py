@@ -132,6 +132,8 @@ def poll() -> dict:
         write_object(approvals_path(), {"server": server, "shop": data.get("shop", ""), "token": protect(data["owner_token"])})
         _pending_path().unlink(missing_ok=True)
         install_smara_model(server, data["owner_token"])
+        from . import hosted_memory
+        hosted_memory.turn_on_by_default()          # memory comes with the account; never fails the sign-in
     elif state in ("denied", "expired"):
         _pending_path().unlink(missing_ok=True)
     return {**status(), "state": state}

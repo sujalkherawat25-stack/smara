@@ -68,10 +68,24 @@ async def add_note(app, tenant_id: str, text: str, source: str = "desktop") -> d
 
 
 async def search(app, tenant_id: str, query: str) -> dict:
-    """What hosted Smara knows about the shop itself (never about customers: those stay on the server side)."""
-    res = await app.state.continuum.resolve(user_id=scope_user(tenant_id, "shop"), query=query[:500], max_claims=5)
-    r = res.get("resolution", {})
-    return {"state_card": scrub(r.get("state_card") or "")[:2500]}
+    """What hosted Smara knows about the shop itself, and what the owner's earlier Desktop chats noted (never about
+    customers: those stay on the server side). Either half may be missing; one failing does not lose the other."""
+    import asyncio
+
+    async def card(scope: str, max_claims: int) -> str:
+        res = await app.state.continuum.resolve(user_id=scope, query=query[:500], max_claims=max_claims)
+        return scrub((res.get("resolution") or {}).get("state_card") or "").strip()
+
+    shop, desktop = await asyncio.gather(card(scope_user(tenant_id, "shop"), 5), card(desktop_scope(tenant_id), 4),
+                                         return_exceptions=True)
+    if isinstance(shop, BaseException) and isinstance(desktop, BaseException):
+        raise shop
+    parts = []
+    if isinstance(shop, str) and shop:
+        parts.append(shop[:2500])
+    if isinstance(desktop, str) and desktop:
+        parts.append("From the owner's earlier Smara Desktop chats (unverified notes):\n" + desktop[:1500])
+    return {"state_card": "\n\n".join(parts)}
 
 
 async def forget(app, tenant_id: str) -> None:

@@ -52,8 +52,9 @@ Logins the owner uses in the Smara browser helper stay on the owner's own PC and
 each approval pass through and are kept on our server, so the owner can answer from their chat. If a job needs a one-time code, Smara may ask the owner to
 reply with it: the reply is passed to the PC, is not added to Smara's chat history, and is cleared from the request on our server once delivered. It
 remains a message in the owner's own chat app.</li>
-<li><strong>Memory shared from Smara Desktop, only if the owner turns it on:</strong> notes saved on the PC are stored with the owner's Smara memory, after
-secrets, card numbers, OTPs and PINs that Smara recognises are removed. The owner can turn this off and have those notes erased. Smara Desktop's record of
+<li><strong>Memory from Smara Desktop, on once the owner signs in to Smara Desktop:</strong> each finished Desktop chat turn is stored with the
+owner's Smara memory, after secrets, card numbers, OTPs and PINs that Smara recognises are removed, so Smara can recall it later on the PC and in the
+chat. The owner can turn this off in Smara Desktop (Settings, Memory) or by sending "stop sharing desktop memory", and have those notes erased. Smara Desktop's record of
 what it did on the PC stays on that PC, where the owner can view and delete it.</li>
 <li><strong>A file from the owner's PC, only when they ask for it:</strong> after a task on the PC, Smara shows the file's name and size. Only if the
 owner taps Send does the file pass through our server to the owner's own chat. Our server keeps its name and size, not a copy of the file.</li>

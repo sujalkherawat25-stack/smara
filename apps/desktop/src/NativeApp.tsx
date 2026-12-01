@@ -7,6 +7,8 @@ import { AgentForm, type AgentDraft } from "./ui/AgentRoster";
 import { ToolGroup } from "./ui/ToolCard";
 import NativeFiles from "./ui/NativeFiles";
 import HostedPanel from "./ui/HostedPanel";
+import WelcomeSignIn from "./ui/WelcomeSignIn";
+import { MODES, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
 import UpdateBanner from "./ui/UpdateBanner";
 import BrowserHandoff from "./ui/BrowserHandoff";
 import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
@@ -39,7 +41,7 @@ import NativeAskCard from "./NativeAskCard";
 import type { ArchivedActions } from "./NativeArchived";
 import { HIRE_STARTER, MANAGER_ID, blocksChat, changesTeam, initials, memberStatus, newMembers, sameRoster, splitRoster } from "./team";
 import JobPanel from "./ui/JobPanel";
-import { nativeSettings, sameWorkspace, type NativeSetup } from "./nativeApi";
+import { nativeAccountMemory, nativeSettings, sameWorkspace, type NativeSetup } from "./nativeApi";
 import { NativeRpc, RpcOutcomeUnknown, type RpcMessage } from "./nativeRpc";
 import { appendTerminalOutput, decodeTerminalOutput, encodeTerminalInput, terminalExecParams, type TerminalSession } from "./terminalProtocol";
 import { activeTurn, answerKey, approvalResponse, displayItem, displayRuntimeError, mergeItem, mergeWorkers, workerActivity, workerOutstanding, workerSnapshot, resumeStatus, routeMessage, supportsApproval, threadLabel, type NativeTurn, type ViewItem, type WorkerView } from "./nativeView";
@@ -114,6 +116,12 @@ export default function NativeApp() {
   const [workspace, setWorkspace] = useState("");
   const [profiles, setProfiles] = useState<LocalModelProfile[]>([]);
   const [profile, setProfile] = useState("");
+  /** Signed in to the Smara account on this PC (null until known). Someone new sees the welcome sign-in first. */
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [ownKeyChosen, setOwnKeyChosen] = useState(false);
+  /** Ask first / Normal / Plan only: applies from the next message; the ref lets incoming requests read it at once. */
+  const [mode, setMode] = useState<PermissionMode>(() => loadMode(typeof window === "undefined" ? undefined : window.localStorage));
+  const modeRef = useRef(mode); modeRef.current = mode;
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -656,6 +664,12 @@ export default function NativeApp() {
     }
     if (route === "request") {
       lastNativeEventRef.current = Date.now();
+      if (planDeclines(modeRef.current, message.method!, params)) {
+        // Plan only: nothing is changed. The model is told No and carries on with its plan.
+        void clientRef.current?.respond(message.id!, approvalResponse(message.method!, params, false)).catch(reason => setError(String(reason)));
+        setStatus("Plan only: Smara suggested a change and did not make it");
+        return;
+      }
       setSettingsOpen(false);
       setApprovals(current => [...current.filter(item => item.id !== message.id), { id: message.id!, method: message.method!, params }]);
       setStatus("Waiting for your response");
@@ -986,7 +1000,7 @@ export default function NativeApp() {
       }
       // Keep the draft until native confirms acceptance. A timeout is not
       // permission to repeat a potentially accepted turn automatically.
-      await clientRef.current!.request("turn/start", { threadId: id, input: [{ type: "text", text, text_elements: [] }] });
+      await clientRef.current!.request("turn/start", { threadId: id, input: [{ type: "text", text, text_elements: [] }], ...turnOverrides(modeRef.current) });
       accepted();
     } catch (reason) {
       setError(String(reason));
@@ -1096,6 +1110,29 @@ export default function NativeApp() {
     } else { setUncertain(true); setStatus("Worker shutdown is unconfirmed. Recover chat before starting more work."); }
   };
 
+  /** Reads whether this PC is signed in; when it is, memory through the account is switched on unless the owner turned it off. */
+  const refreshSignIn = useCallback(async () => {
+    try {
+      const state = await invoke<{ signed_in: boolean }>("native_manage", { request: { operation: "hosted_login", action: "status" } });
+      setSignedIn(!!state.signed_in);
+      return !!state.signed_in;
+    } catch { setSignedIn(false); return false; }
+  }, []);
+  useEffect(() => {
+    void refreshSignIn().then(on => {
+      if (on) void nativeAccountMemory("default").then(() => nativeSettings()).then(value => { setSetup(value); setProfiles(value.profiles); }).catch(() => undefined);
+    });
+  }, [refreshSignIn]);
+  /** After a sign-in: Smara's own model was installed and memory switched on by the engine; pick them up here. */
+  const afterSignIn = useCallback(async () => {
+    if (!(await refreshSignIn())) return;
+    try {
+      const value = await nativeSettings();
+      setSetup(value); setProfiles(value.profiles);
+      const active = value.preferences.active_model;
+      if (value.profiles.some(model => model.id === active)) { setProfile(active); setStatus("Ready"); }
+    } catch { /* Settings shows the reason. */ }
+  }, [refreshSignIn]);
   const memoryRepaired = useRef(false);
   useEffect(() => {
     const memory = setup?.memory;
@@ -1288,6 +1325,10 @@ export default function NativeApp() {
     // Context changes prepare a new transport, not a turn. Crashes/timeouts do
     // not trigger a retry loop or automatically repeat user work.
   }, [built, workspace, profile, settingsOpen]);
+  // Someone new (not signed in, no model of their own yet) starts on the sign-in page, not an empty chat that cannot answer.
+  if (signedIn === false && setup && !setup.profiles.length && !ownKeyChosen) {
+    return <WelcomeSignIn onSignedIn={() => void afterSignIn()} onOwnKey={() => { setOwnKeyChosen(true); setSettingsTab("models"); setSettingsOpen(true); }} />;
+  }
   return <div className="native-app">
     <div className={`native-layout${settingsOpen ? " settings-mode" : ""}`}><aside>
       <div className="sidebar-top">
@@ -1450,6 +1491,7 @@ export default function NativeApp() {
         }} />
         <div className="composer-toolbar"><div className="composer-context"><button type="button" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => setContextOpen(true)}>Attach</button><NativeVoice key={workspace + threadId} disabled={navigationLocked} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} /><small>{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
+          <select className="mode-picker" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy} onChange={event => { const next = event.target.value as PermissionMode; setMode(next); saveMode(window.localStorage, next); }}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           <select aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>
           {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
           {(!busy || draft.trim()) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || !draft.trim() || approvals.length > 0)}>Send</button>}
@@ -1463,7 +1505,7 @@ export default function NativeApp() {
       {panel === "tasks" && <NativeGoals workspace={workspace} profile={profile} locked={navigationLocked} onClose={() => setPanel(null)} onPreview={setPreviewPath} />}
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
       {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={navigationLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
-      {panel === "hosted" && <HostedPanel snapshot={helper} locked={navigationLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); }} />}
+      {panel === "hosted" && <HostedPanel snapshot={helper} locked={navigationLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}
       {panel === "terminal" && <NativeTerminal workspace={workspace} connected={connected} session={terminalSession} interactiveSupported={terminalPlatformSupported} onConnect={() => { void connect(); }} onStart={() => startTerminal()} onInput={value => { void writeTerminal(value); }} onInterrupt={interruptTerminal} onStop={() => { void stopTerminal(); }} onResize={resizeTerminal} onClear={() => setTerminalSession(current => current ? { ...current, output: "", truncated: false } : current)} onClose={() => setPanel(null)} />}
       </div>
       </>}

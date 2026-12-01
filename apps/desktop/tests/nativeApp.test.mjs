@@ -93,6 +93,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   const chatStatus = evaluate("../src/chatStatus.ts", () => assert.fail("Status formatting must have no side-effect imports"));
   const transcriptWindow = evaluate("../src/transcriptWindow.ts", () => assert.fail("Windowing must have no side-effect imports"));
   const settingsPolicy = evaluate("../src/nativeSettingsPolicy.ts", () => assert.fail("Settings policy must have no side-effect imports"));
+  const permissionModule = evaluate("../src/permissionMode.ts", () => assert.fail("Permission modes must have no side-effect imports"));
   const agentsModule = evaluate("../src/agents.ts", () => assert.fail("Agent helpers must have no side-effect imports"));
   const toolCardsModule = evaluate("../src/toolCards.ts", () => assert.fail("Tool summaries must have no side-effect imports"));
   const hostedStatusModule = evaluate("../src/hostedStatus.ts", () => assert.fail("Hosted status must have no side-effect imports"));
@@ -154,6 +155,8 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/ToolCard")) return toolCard;
     if (name.endsWith("ui/NativeFiles")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/HostedPanel")) return { default: () => null, __esModule: true };
+    if (name.endsWith("ui/WelcomeSignIn")) return { default: () => null, __esModule: true };
+    if (name === "./permissionMode") return permissionModule;
     if (name.endsWith("ui/TeachPanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/UpdateBanner")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/BrowserHandoff")) return { default: () => null, __esModule: true };

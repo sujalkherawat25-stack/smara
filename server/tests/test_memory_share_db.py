@@ -43,7 +43,8 @@ async def test_off_by_default_then_notes_are_stored_untrusted_in_their_own_scope
         assert "hunter2" not in row["text"] and "Owner prefers Hindi" in row["text"]
         found = (await http.post("/bridge/memory/search", json={"query": "opening hours"}, headers=h)).json()
         assert "Sundays" in found["state_card"] and "sk_mem_abcdefghijklmnop" not in found["state_card"]
-        assert env.app.state.continuum.asked[-1] == f"{env.t.id}_shop"
+        assert set(env.app.state.continuum.asked[-2:]) == {f"{env.t.id}_shop", f"{env.t.id}_desktop"}   # shop facts and earlier Desktop notes
+        assert "earlier Smara Desktop chats" in found["state_card"]
 
 
 async def test_turning_off_stops_both_directions_and_forget_erases_only_the_desktop_scope(env):

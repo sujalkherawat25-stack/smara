@@ -17,3 +17,15 @@ export const ANY_SITE = "*";
 export function browsesAnySite(origins: string): boolean {
   return origins.split(/\s+/).includes(ANY_SITE);
 }
+
+/** Your own API key (BYOK) works only with a long-context model. Must agree with BYOK_MIN_CONTEXT in native_management.py. */
+export const BYOK_MIN_CONTEXT = 1_000_000;
+export const BYOK_RULE = "Your own API key works only with a model that reads at least 1,000,000 tokens. Enter the model's real context window (1000000 or more).";
+export function longContext(value: unknown): boolean {
+  const tokens = Number(String(value ?? "").trim() || 0);
+  return Number.isFinite(tokens) && tokens >= BYOK_MIN_CONTEXT;
+}
+/** Smara's own model, installed at sign-in: it uses the Smara account, not a key of the owner's. */
+export function isSmaraModel(profile: { id: string; provider?: string }): boolean {
+  return profile.id === "smara" && profile.provider === "smara";
+}

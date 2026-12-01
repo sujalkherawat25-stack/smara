@@ -13,6 +13,9 @@ export default function SignInCard({ helperLabel, onChange, locked }: { helperLa
   const [busy, setBusy] = useState(false);
   const [confirmOut, setConfirmOut] = useState(false);
   const alive = useRef(true);
+  // The parent passes a new onChange on every redraw; keeping it in a ref stops each redraw from restarting the check below
+  // (the main window redraws more often than every 3 s, so the check never ran and a YES in the chat was never noticed).
+  const changed = useRef(onChange); changed.current = onChange;
 
   const refresh = useCallback(async () => {
     try { const value = await login("status"); if (alive.current) setState(value); } catch (reason) { if (alive.current) setError(String(reason)); }
@@ -27,11 +30,11 @@ export default function SignInCard({ helperLabel, onChange, locked }: { helperLa
         const next = await login("poll");
         if (!alive.current) return;
         setState(next);
-        if (next.state === "approved") { await bridgeEnsure().catch(() => undefined); onChange(); }
+        if (next.state === "approved") { await bridgeEnsure().catch(() => undefined); changed.current(); }
       } catch (reason) { if (alive.current) setError(String(reason)); }
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [state.waiting, onChange]);
+  }, [state.waiting]);
 
   const run = async (work: () => Promise<SignIn | void>) => {
     setBusy(true); setError("");
@@ -70,7 +73,7 @@ export default function SignInCard({ helperLabel, onChange, locked }: { helperLa
 
   return <section className="signin-card" aria-label="Sign in to Smara">
     <h2>{state.signed_out ? "Signed out of Smara" : state.partial ? "Finish connecting this PC" : "Sign in to Smara"}</h2>
-    <p className="signin-help">{state.signed_out ? "Smara no longer accepts this PC (you signed out from the chat, or your account was reset). Sign in again to reconnect: it takes one tap in your chat." : state.partial ? "Part of the old pairing is still on this PC. Sign in once to connect everything." : "Connect this PC to your shop: answer Smara's steps here and let it use your own browser. You confirm in your own chat, so there is no password."}</p>
+    <p className="signin-help">{state.signed_out ? "Smara no longer accepts this PC (you signed out from the chat, or your account was reset). Sign in again to reconnect: it takes one tap in your chat." : state.partial ? "Part of the old pairing is still on this PC. Sign in once to connect everything." : "Connect this PC to your Smara account. You confirm in your own WhatsApp or Telegram chat, so there is no password."}</p>
     <div className="signin-actions"><button className="primary" disabled={busy || locked} onClick={() => void run(() => login("start"))}>{busy ? "Starting…" : "Sign in"}</button></div>
     {error && <p role="alert" className="native-error">{error}</p>}
   </section>;
