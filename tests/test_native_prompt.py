@@ -25,6 +25,15 @@ def test_long_chats_compact_at_800k_for_1m_window_models():
     assert 'settings["model_auto_compact_token_limit"] = COMPACT_CONTEXT_TOKENS' in source
 
 
+def test_a_chat_the_app_has_left_gives_back_its_helper_programs():
+    # The engine closes a chat's helpers this long after the app lets go of it (thread/unsubscribe). Only chats get the
+    # longer wait; background tasks run in their own short-lived engine.
+    from smara.native_runtime import CHAT_UNLOAD_DELAY_SECONDS
+    assert CHAT_UNLOAD_DELAY_SECONDS == 600
+    source = Path(native_prompt.__file__).with_name("native_runtime.py").read_text(encoding="utf-8")
+    assert 'settings["thread_unload_delay_secs"] = CHAT_UNLOAD_DELAY_SECONDS' in source
+
+
 def test_chats_reply_at_low_reasoning_and_greetings_skip_memory_lookup():
     source = Path(native_prompt.__file__).with_name("native_runtime.py").read_text(encoding="utf-8")
     assert 'settings["model_reasoning_effort"] = "low"' in source

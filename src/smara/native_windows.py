@@ -133,7 +133,7 @@ class WindowsBackend:
         process = self.psutil.Process(pid)
         exe = process.exe()
         return {"id": str(hwnd), "handle": hwnd, "pid": pid, "created": process.create_time(), "exe": exe,
-                "app": Path(exe).name.lower(), "title": self.gui.GetWindowText(hwnd)[:240]}
+                "app": Path(exe).name.lower(), "title": self.gui.GetWindowText(hwnd)[:240], "class": self.gui.GetClassName(hwnd)}
 
     def _denied(self, info):
         return info["app"] in DENIED_EXES or bool(DENIED_TITLES.match(info["title"])) and info["app"] in {"explorer.exe", "securityhealthui.exe", "consent.exe"}
@@ -325,7 +325,8 @@ class WindowsBackend:
     def _assert_target_point(self, hwnd, x, y):
         under = self.user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
         if not under or self.proc.GetWindowThreadProcessId(under)[1] != self.proc.GetWindowThreadProcessId(hwnd)[1]:
-            raise ForegroundRequired("The point is over a non-target window; re-activate and re-observe")
+            raise ForegroundRequired("The point is over a non-target window; re-activate and re-observe. Another window (a pop-up or a "
+                                     "file window) may be on top: call computer_windows and observe that one")
 
     def _absolute(self, target, x, y):
         hwnd = self.activate(target)

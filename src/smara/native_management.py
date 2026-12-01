@@ -154,7 +154,7 @@ def _test_model(request):
 def _test_search():
     readiness = search_status(protected_only=True)
     if not readiness.get("configured"):
-        raise ValueError("No readable search key is saved. Add one in Settings → Integrations → Web search.")
+        raise ValueError("No readable search key is saved. Add one in Settings → Search & tools.")
     query = "Smara web search connectivity test"
     try:
         result = probe_search(query, count=1)

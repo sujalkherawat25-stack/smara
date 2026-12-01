@@ -29,6 +29,7 @@ from .native_profiles import read_object, write_object, state_path
 from .native_goals import workspace_key
 from .mcp_tool import tool, MAX_BYTES
 from . import computer_control as control
+from . import native_views
 
 ACTION_LIMIT = 400
 BROWSER_EXES = {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe"}
@@ -105,24 +106,73 @@ def canonical_chord(chord):
     return "+".join([names[m] for m in sorted(set(mods))] + [keyname])
 
 
-def critical_reason(app, title, blob, elements, args, focused):
+FILE_WINDOW_CLASS = "#32770"     # the Windows "choose a file" / "save as" window
+FILE_NAME_FIELD = re.compile(r"^file ?name:?$", re.I)
+OVERWRITE_PROMPT = re.compile(r"^(confirm save as|confirm file replace|replace or skip)", re.I)
+
+
+def file_window(window, elements):
+    """"open" or "save" when this is a browser's own Windows file window (choose a file to send, or where to save a download).
+
+    It has no web page in it, a "File name" box, a Cancel button and an Open or Save button. Its text boxes are not the
+    browser's address bar. Choosing a file in an "open" one sends that file to the website."""
+    if not window or window.get("app") not in BROWSER_EXES or window.get("class", FILE_WINDOW_CLASS) != FILE_WINDOW_CLASS: return None
+    if any(e.get("type") == "Document" for e in elements): return None
+    named = {(e.get("type"), (e.get("name") or "").strip().lower()) for e in elements}
+    if not any(kind in {"Edit", "ComboBox"} and FILE_NAME_FIELD.match(name) for kind, name in named): return None
+    if ("Button", "cancel") not in named: return None
+    return next((word for word in ("save", "open") if named & {("Button", word), ("SplitButton", word)}), None)
+
+
+def target_element(elements, args):
+    """The element an action points at: the named one, else the smallest under the point, else None."""
+    if "element_index" in args:
+        return next((e for e in elements if e["index"] == args["element_index"]), None)
+    if "x" not in args or "y" not in args: return None
+    hits = [e for e in elements if e["rel"][0] <= args["x"] <= e["rel"][2] and e["rel"][1] <= args["y"] <= e["rel"][3]]
+    return min(hits, key=lambda e: (e["rel"][2] - e["rel"][0]) * (e["rel"][3] - e["rel"][1]), default=None)
+
+
+def _is_open_button(item):
+    """The window's own Open button, not the small unnamed-looking arrows beside the boxes that are also called "Open"."""
+    if not item or item.get("type") not in {"Button", "SplitButton"} or (item.get("name") or "").strip().lower() != "open": return False
+    return item["rel"][2] - item["rel"][0] >= 40
+
+
+def chooses_file(elements, args, focused):
+    """True when this step in an "open file" window picks the file, which hands it to the website."""
+    action = args["action"]
+    if action == "double_click": return True
+    if action == "click":
+        target = target_element(elements, args)
+        return target is None or _is_open_button(target)
+    if action == "press_key":
+        chord = canonical_chord(args["key"])
+        return chord in {"return", "control+return", "alt+o"} or chord == "space" and bool(focused) and \
+            (focused.get("name") or "").strip().lower() == "open"
+    return action == "type_text" and "\n" in args.get("text", "")
+
+
+def critical_reason(app, title, blob, elements, args, focused, dialog=None):
     """Why an action must be human-approved, else None. Heuristic, deliberately conservative."""
     action = args["action"]
     def label_hit(item): return item and CRITICAL.search((item.get("name") or "") + " " + (item.get("automation_id") or ""))
+    if dialog == "open" and chooses_file(elements, args, focused):
+        return "chooses a file on this PC and sends it to the website"
     target = None
     if action in {"click", "double_click", "right_click"}:
-        if "element_index" in args:
-            target = next((e for e in elements if e["index"] == args["element_index"]), None)
-        else:  # smallest element under the point
-            hits = [e for e in elements if e["rel"][0] <= args["x"] <= e["rel"][2] and e["rel"][1] <= args["y"] <= e["rel"][3]]
-            target = min(hits, key=lambda e: (e["rel"][2] - e["rel"][0]) * (e["rel"][3] - e["rel"][1]), default=None)
+        target = target_element(elements, args)
+        if OVERWRITE_PROMPT.match(title or "") and target and (target.get("name") or "").strip().lstrip("&").lower() in {"yes", "replace"}:
+            return "replaces a file that already exists"
         if label_hit(target): return "clicks '" + (target["name"] or target["automation_id"])[:60] + "'"
         if target is None and CRITICAL.search(title or ""): return "blind click in a dialog titled '" + title[:60] + "'"
     elif action == "press_key":
         chord = canonical_chord(args["key"])
         if chord in CRITICAL_CHORDS: return "key " + chord + " closes or discards"
         if chord in {"return", "space", "control+return"} and label_hit(focused): return "activates focused '" + (focused.get("name") or "")[:60] + "'"
-        if chord == "delete" and not (focused and focused.get("type") in {"Edit", "Document", "ComboBox"}): return "Delete outside a text field"
+        deletes = {"delete", "shift+delete"} | ({"control+d"} if app == "explorer.exe" else set())       # shift+delete skips the bin
+        if chord in deletes and not (focused and focused.get("type") in {"Edit", "Document", "ComboBox"}): return "Delete outside a text field"
+        if OVERWRITE_PROMPT.match(title or "") and chord in {"return", "y", "alt+y", "space"}: return "may replace a file that already exists"
         if chord in {"return", "y", "control+a", "alt+d", "alt+x"} and app.startswith("tally") and (chord != "return" or re.search(r"\b(accept|delete|cancel|alter)\b", blob or "", re.I)) and \
                 (chord != "y" or re.search(r"\b(accept|delete|cancel)\b", blob or "", re.I)): return "Tally accept/delete/cancel shortcut"
         if chord == "return" and CRITICAL.search(title or "") and not (focused and focused.get("type") in {"Edit", "Document"}): return "Enter in a dialog titled '" + title[:60] + "'"
@@ -171,13 +221,20 @@ def _refused_address(text):
     return looks_like_address and not _is_public_http_url(candidate)
 
 
-def address_bar_reason(app, elements, args, focused):
+def address_bar_reason(app, elements, args, focused, dialog=None):
     """Hard refusal (no approval overrides it): the agent never edits or submits the address bar of the owner's browser.
 
     Typing there takes over the owner's open tab (a video, a half-written mail), and it was used to route around a
-    refused computer_open_url. Pages are opened only with computer_open_url, as a new tab, behind its URL check."""
+    refused computer_open_url. Pages are opened only with computer_open_url, as a new tab, behind its URL check.
+    In the browser's file window there is no address bar to protect: a file's path may be typed there (choosing it still
+    waits for the owner), but never a web address or a network path, which the window would fetch."""
     if app not in BROWSER_EXES: return None
     action = args["action"]
+    if dialog:
+        typed = args.get("text") if action == "type_text" else args.get("value") if action == "set_value" else ""
+        if re.search(r"://|^[\s\"']*(\\\\|//)", typed or ""):
+            return "a web address or a network path is never typed into a file window; use a file saved on this PC"
+        return None
     if action == "set_value": target, text = next((e for e in elements if e["index"] == args.get("element_index")), None), args.get("value")
     elif action == "type_text":   # into a named field, the field under a point (clicked first), or the focused one
         text = args.get("text")
@@ -363,8 +420,11 @@ class Computer:
         blob = " ".join(e["name"] for e in raw["elements"])
         elements = raw["elements"]
         kept, gone = self._renumber(window["id"], elements)
+        dialog = file_window(window, elements)
         self.latest = {"observation_id": identity, "window": window, "created": time.monotonic(), "grant_id": grant["id"], "rect": raw["rect"],
-                       "elements": elements, "focused": raw["focused"], "title": raw["title"], "blob": blob, "fingerprint": raw["fingerprint"]}
+                       "elements": elements, "focused": raw["focused"], "title": raw["title"], "blob": blob, "fingerprint": raw["fingerprint"],
+                       "file_window": dialog}
+        native_views.save(identity, approval_view(window["app"], raw["title"], elements, raw["focused"], dialog))
         shown = [e for e in elements if is_shown(e)]
         changes = delta and kept is not None and self.view["run"] < MAX_DELTA_RUN and \
             2 * sum(1 for e in shown if e["index"] not in kept) <= len(shown)
@@ -381,6 +441,12 @@ class Computer:
         if not changes: out["window_size"] = [raw["rect"][2] - raw["rect"][0], raw["rect"][3] - raw["rect"][1]]
         if raw["truncated"]: out["elements_truncated"] = True
         if not raw["foreground"]: out["foreground"] = False
+        if dialog:
+            out["file_window"] = dialog
+            if dialog == "open":
+                out["file_window_help"] = ("This is the browser's file window. Type the file's full path into the \"File name\" box (do not "
+                                           "copy the file elsewhere), then press the Open button with computer_act_confirmed: the owner "
+                                           "approves sending the file.")
         return {**out, **shot, "uploaded": False, "actions_used": (selected(self.workspace) or grant).get("actions", 0), "action_limit": ACTION_LIMIT, "untrusted": True, **extra}
 
     def _renumber(self, window_id, elements):
@@ -415,10 +481,15 @@ class Computer:
         action = args["action"]
         if action not in _NEEDS: raise ValueError("Unsupported computer action")
         given = set(args) - {"observation_id", "action"}
-        if not any(option <= given for option in _NEEDS[action]): raise ValueError("Missing arguments for " + action)
+        if not any(option <= given for option in _NEEDS[action]):
+            wanted = " or ".join(" and ".join(sorted(option)) for option in _NEEDS[action])
+            raise ValueError(f"Missing arguments for {action}: it needs {wanted}")
         allowed = set().union(*[o for o in _NEEDS[action]]) | _OPTIONAL.get(action, set())
         extra = given - allowed
-        if extra: raise ValueError(f"Unexpected arguments for {action}: {', '.join(sorted(extra))} (it takes {', '.join(sorted(allowed))})")
+        if extra:
+            hint = ". A key goes to whatever is focused: click that element first, then send only key" \
+                if action == "press_key" and "element_index" in extra else ""
+            raise ValueError(f"Unexpected arguments for {action}: {', '.join(sorted(extra))} (it takes {', '.join(sorted(allowed))}){hint}")
         if action == "type_text" and given & {"x", "y"} and not {"x", "y"} <= given: raise ValueError("type_text needs both x and y, or neither")
         if ("element_index" in args) and ({"x", "y"} & given): raise ValueError("Use an element index or coordinates, not both")
         for key in ("text", "value"):
@@ -428,7 +499,19 @@ class Computer:
             from .native_windows import parse_chord
             parse_chord(args["key"])
 
+    def _scroll_at_element(self, args):
+        """Models scroll "this list" by naming it. Scroll at its middle instead of refusing; to_x/to_y mean nothing to a scroll."""
+        if not isinstance(args, dict) or args.get("action") != "scroll": return args
+        args = {k: v for k, v in args.items() if k not in {"to_x", "to_y"}}
+        if "element_index" in args and not {"x", "y"} & set(args) and self.latest:
+            element = next((e for e in self.latest["elements"] if e["index"] == args["element_index"]), None)
+            if element:
+                del args["element_index"]
+                args["x"], args["y"] = (element["rel"][0] + element["rel"][2]) // 2, (element["rel"][1] + element["rel"][3]) // 2
+        return args
+
     def act(self, args, confirmed):
+        args = self._scroll_at_element(args)
         self.validate(args)
         grant, prior = self.grant(), self.latest
         if not prior or grant["id"] != prior["grant_id"] or args["observation_id"] != prior["observation_id"] or time.monotonic() - prior["created"] > OBSERVATION_TTL:
@@ -440,9 +523,10 @@ class Computer:
         focused = prior["focused"]
         reason = sensitive_reason(action, args, focused)
         if reason: raise ValueError("Refused: " + reason + ". Smara never types passwords, OTPs or card numbers; ask the owner to do this step.")
-        reason = address_bar_reason(prior["window"]["app"], prior["elements"], args, focused)
+        dialog = prior.get("file_window")
+        reason = address_bar_reason(prior["window"]["app"], prior["elements"], args, focused, dialog)
         if reason: raise ValueError("Refused: " + reason + ".")
-        why = critical_reason(prior["window"]["app"], prior["title"], prior["blob"], prior["elements"], args, focused)
+        why = critical_reason(prior["window"]["app"], prior["title"], prior["blob"], prior["elements"], args, focused, dialog)
         if why and not confirmed: raise ValueError("Critical action (" + why + "): call computer_act_confirmed with the same arguments so the owner can approve it.")
         # The window must still be what was observed.
         if list(self.backend.rect(prior["window"])) != list(prior["rect"]): raise ValueError("Window moved or resized; observe again")
@@ -459,8 +543,9 @@ class Computer:
         self.backend.halt = lambda: not permitted()
         def check_focus():
             live = self.backend.focused(window)
-            bad = sensitive_reason(action, args, live) or address_bar_reason(window["app"], prior["elements"], args, live)
+            bad = sensitive_reason(action, args, live) or address_bar_reason(window["app"], prior["elements"], args, live, dialog)
             if bad: raise ValueError("Refused: " + bad)
+        already_open = {w["id"] for w in self.eligible(grant)}
         try:
             if action in {"click", "double_click", "right_click"}:
                 button = "right" if action == "right_click" else "left"; count = 2 if action == "double_click" else 1
@@ -487,13 +572,16 @@ class Computer:
         finally:
             self.backend.halt = None
         time.sleep(.35)  # let the UI settle before confirming the effect
+        # A click can open a pop-up or a file window on top of this one: say so, or the model keeps clicking underneath it.
+        opened = [{k: w[k] for k in ("id", "app", "title") if k in w} for w in self.eligible(grant) if w["id"] not in already_open]
+        extra = {"new_windows": opened, "next": "A new window opened on top: computer_observe it before clicking anything else."} if opened else {}
         try: result = self.observe(window["id"], delta=True)
         except ValueError:
-            return {"effect": {"action": action, "window_closed_or_gone": True}, "note": "The window is gone or no longer eligible; call computer_windows."}
+            return {"effect": {"action": action, "window_closed_or_gone": True}, "note": "The window is gone or no longer eligible; call computer_windows.", **extra}
         before, after = prior["fingerprint"], self.latest["fingerprint"] if self.latest else None
         result["effect"] = {"action": action, "changed_ui_text": before != after,
                             "note": "Compare with your previous observation; if nothing changed, try another route instead of repeating."}
-        return result
+        return {**result, **extra}
 
     def call(self, name, args):
         args = args or {}
@@ -501,8 +589,10 @@ class Computer:
         if name == "computer_windows" and args == {}: return self.list_windows()
         if name == "computer_launch" and set(args) == {"app"}: return self.launch(args["app"])
         if name == "computer_open_url" and {"url"} <= set(args) <= {"url", "browser"}: return self.open_url(args["url"], args.get("browser"))
-        if name == "computer_observe" and "window_id" in args and set(args) <= {"window_id", "screenshot", "text"}:
-            return self.observe(args["window_id"], args.get("screenshot", True), args.get("text", True))
+        if name == "computer_observe" and set(args) <= {"window_id", "screenshot", "text"}:
+            window_id = args.get("window_id") or (self.view or {}).get("window")      # "look again" means the same window
+            if not window_id: raise ValueError("computer_observe needs window_id: call computer_windows and pick one")
+            return self.observe(window_id, args.get("screenshot", True), args.get("text", True))
         if name in {"computer_act", "computer_act_confirmed"}: return self.act(args, name == "computer_act_confirmed")
         if name in {"excel_live", "excel_save", "tally_read"}:
             grant = self.grant()
@@ -525,6 +615,18 @@ def redact(text):
 
 def format_focus(item):
     return None if not item else f'{item["type"]} "{redact(item["name"])}"' + (" [sensitive]" if item.get("sensitive") else "")
+
+
+def approval_view(app, title, elements, focused, dialog):
+    """What an approval card needs from this look: names and places only, secrets hidden."""
+    def kept(e):
+        out = {k: e[k] for k in ("index", "type", "rel", "sensitive") if k in e}
+        out.update(name=redact(e.get("name") or "")[:120], automation_id=(e.get("automation_id") or "")[:60])
+        if e.get("value") and not e.get("sensitive") and FILE_NAME_FIELD.match(e.get("name") or ""): out["value"] = redact(e["value"])[:300]
+        return out
+    return {"app": app, "title": redact(title or "")[:200], "file_window": dialog, "elements": [kept(e) for e in elements],
+            "focused": kept(focused) if focused else None,
+            "blob": " ".join(re.findall(r"(?i)\b(accept|delete|cancel|alter)\b", " ".join(e.get("name") or "" for e in elements)))}
 
 
 MAX_DELTA_RUN = 8    # after this many answers that list only changes, the next one lists the whole tree again

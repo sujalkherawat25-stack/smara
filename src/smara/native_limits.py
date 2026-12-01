@@ -9,8 +9,67 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 import hashlib
 import json
+import re
 import threading
 import time
+
+
+# A tool result that says the call itself was refused or broken. An ordinary command that exits with an error is not one:
+# a failing test or a search with no match is normal work.
+REFUSED = re.compile(r"(`justification` requires|computer call (rejected|refused)|computer control refused|browser action failed|"
+                     r"failed to parse (function )?arguments|unsupported call|apply_patch verification failed|exec_command failed|"
+                     r"tool call (error|failed)|(exec command |patch )?(rejected|denied|declined) by (the )?user)", re.I)
+LOOP_WARN, LOOP_STOP, LOOP_WINDOW = 3, 6, 12
+
+
+def _result_text(output):
+    if isinstance(output, list):
+        output = " ".join(str(part.get("text") or "") for part in output if isinstance(part, dict))
+    elif not isinstance(output, str):
+        output = json.dumps(output, ensure_ascii=False)
+    return re.sub(r"^\s*(Wall time:[^\n]*?seconds\s*)?(Output:\s*)?", "", output[:600])
+
+
+def refusal_loop(inputs):
+    """(how often, the error) when the latest tool result is a refusal that keeps coming back since the owner's last message.
+
+    Only the last few results are looked at, and look-ups in between (observe, list) do not reset the count: a model can
+    alternate between looking and repeating the same refused step."""
+    results = []
+    for item in reversed(inputs if isinstance(inputs, list) else []):
+        if not isinstance(item, dict):
+            continue
+        if item.get("role") == "user" and "<subagent_notification>" not in json.dumps(item.get("content", "")):
+            break
+        if item.get("type") in {"function_call_output", "custom_tool_call_output"}:
+            text = _result_text(item.get("output", ""))
+            results.append(re.sub(r"[0-9a-f]{8,}|\d+", "N", " ".join(text.split())[:160]) if REFUSED.match(text) else None)
+            if len(results) >= LOOP_WINDOW:
+                break
+    if not results or results[0] is None:
+        return 0, ""
+    return results.count(results[0]), results[0]
+
+
+def stop_refusal_loop(request, payload, mapping):
+    """Break a model out of repeating a refused tool call: first tell it to change course, then take the tools away so it
+    has to tell the owner what is blocking it. Returns "", "warned" or "stopped"."""
+    count, error = refusal_loop(request.get("input", []))
+    if count < LOOP_WARN:
+        return ""
+    if count < LOOP_STOP:
+        payload["messages"].append({"role": "system", "content":
+            f"The same tool refusal has now happened {count} times: {error} Do not send that call again unchanged. Read the error, "
+            "change what it names (or use another tool or route), or stop and tell the owner in one line what is blocking you."})
+        return "warned"
+    payload.pop("tools", None)
+    payload.pop("tool_choice", None)
+    mapping.clear()        # even a tool call the provider sends anyway cannot reach the executor
+    payload["messages"].append({"role": "system", "content":
+        f"Stop. The same tool call has been refused {count} times: {error} Tools are off for the rest of this turn. In two or "
+        "three plain lines tell the owner what you were doing, what is blocking you and what they can do. Do not say the task "
+        "is done."})
+    return "stopped"
 
 
 RESEARCH_TOOLS = frozenset({"web_search", "academic_search", "fetch_url", "source_page", "document_ocr", "image_analyze"})

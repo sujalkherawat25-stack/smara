@@ -96,6 +96,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   const agentsModule = evaluate("../src/agents.ts", () => assert.fail("Agent helpers must have no side-effect imports"));
   const toolCardsModule = evaluate("../src/toolCards.ts", () => assert.fail("Tool summaries must have no side-effect imports"));
   const hostedStatusModule = evaluate("../src/hostedStatus.ts", () => assert.fail("Hosted status must have no side-effect imports"));
+  const chatReleaseModule = evaluate("../src/chatRelease.ts", () => assert.fail("Chat release rules must have no side-effect imports"));
   function Markdown() {}
   function Voice() {}
   const toolCard = evaluate("../src/ui/ToolCard.tsx", name => {
@@ -155,6 +156,9 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/HostedPanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/TeachPanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/UpdateBanner")) return { default: () => null, __esModule: true };
+    if (name.endsWith("ui/BrowserHandoff")) return { default: () => null, __esModule: true };
+    if (name === "./handoff") return { handoffsAsked: () => 0, waitingBrowsers: () => [] };
+    if (name === "./chatRelease") return chatReleaseModule;
     if (name.endsWith("NativeBrowser")) return { default: () => null, __esModule: true };
     if (name.endsWith("/agents")) return agentsModule;
     if (name.endsWith("toolCards")) return toolCardsModule;
@@ -601,3 +605,33 @@ test("interactive terminal starts only on supported Windows builds and uses only
   assert.match(backend, /const WINDOWS_SANDBOX_STREAMING_SUPPORTED: bool = cfg!\(target_os = "windows"\)/);
   assert.match(backend, /if !activity\.windows_sandbox_ready/);
 });
+
+const released = f => f.calls.filter(call => call.method === "thread/unsubscribe").map(call => call.params.threadId);
+const submitMessage = async (f, message) => {
+  await f.enter(message);
+  f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
+  await f.flush();
+};
+
+test("leaving a chat lets the engine close that chat's helper programs", async () => {
+  const f = fixture(); await f.flush();
+  await contact(f, "Kiran").props.onClick(); await f.flush();
+  assert.deepEqual(released(f), [], "the open chat is kept");
+  f.button("New chat").props.onClick(); await f.flush();
+  assert.deepEqual(released(f), ["saved"]);
+  await submitMessage(f, "A second chat");
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  contact(f, "Kiran").props.onClick(); await f.flush();
+  assert.deepEqual(released(f), ["saved", "new"], "going back releases the chat just left, never the one being opened");
+  assert.equal(f.calls.filter(call => call.method === "thread/resume").at(-1).params.threadId, "saved", "a released chat is opened again as before");
+});
+
+test("a chat with a command still running is kept loaded", async () => {
+  const f = fixture(); await f.flush();
+  await submitMessage(f, "Start the local server");
+  f.emit({ method: "item/started", params: { threadId: "new", item: { id: "run", type: "commandExecution", command: "serve", status: "inProgress" } } }); await f.flush();
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  f.button("New chat").props.onClick(); await f.flush();
+  assert.deepEqual(released(f), []);
+});
+

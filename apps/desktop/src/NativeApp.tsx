@@ -8,6 +8,9 @@ import { ToolGroup } from "./ui/ToolCard";
 import NativeFiles from "./ui/NativeFiles";
 import HostedPanel from "./ui/HostedPanel";
 import UpdateBanner from "./ui/UpdateBanner";
+import BrowserHandoff from "./ui/BrowserHandoff";
+import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
+import { nothingRunning, whileClosing } from "./chatRelease";
 import TeachPanel from "./ui/TeachPanel";
 import { EmptyChat } from "./ui/EmptyChat";
 import { jobNotices, type JobNotice } from "./jobNotices";
@@ -89,7 +92,7 @@ const NATIVE_DEVELOPER_INSTRUCTIONS = [
   "You are Smara. Be honest about tool outcomes. Do not claim tests passed without evidence. Ask before external writes, payments, publishing, or messaging people.",
   "Work output-first: use tools to create requested files instead of repeatedly narrating future actions. Give brief progress only when blocked, waiting, or needing approval. Never claim an artifact exists until you have created and verified it.",
   "For latest, current, today, news, or other time-sensitive questions, use current_time and web_search when those tools are available, then read relevant public source pages before answering. Do not pretend to have searched.",
-  "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Integrations → Web search. If the provider rejects the saved key, say so and direct them to replace it there.",
+  "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Search & tools. If the provider rejects the saved key, say so and direct them to replace it there.",
 ].join(" ");
 
 export default function NativeApp() {
@@ -302,6 +305,7 @@ export default function NativeApp() {
   const lifecycleRef = useRef(false);
   const loadingThreadRef = useRef(false);
   const restoreThreadRef = useRef("");
+  const openingRef = useRef("");
   const settingsPendingRef = useRef(false);
   const reviewBusyRef = useRef(false);
   const goalSubmittingRef = useRef(false);
@@ -865,15 +869,31 @@ export default function NativeApp() {
     void client.request("command/exec/resize", { processId, size: { cols, rows } }).catch(() => {});
   };
   const terminalActive = !!terminalSession && ["starting", "running", "stopping"].includes(terminalSession.status);
+  // The engine runs five helper programs for every chat it has loaded. Letting go of the chat the owner leaves lets it
+  // close them once that chat has been idle for a while; opening the chat again starts them again.
+  const releaseChat = (client: NativeRpc, id: string) => {
+    if (!nothingRunning(items, workers.some(workerOutstanding), approvals.length)) return;
+    const askedForBrowser = handoffsAsked(items);
+    void (async () => {
+      // Closing the helpers would also close a browser that still waits for the owner to sign in.
+      if (askedForBrowser && waitingBrowsers(await invoke<BrowserSessions>("native_manage", { request: { operation: "browser_control", action: "status", workspace } })).length) return;
+      // Never let go of a chat the owner has come back to in the meantime.
+      if (client !== clientRef.current || threadRef.current === id || openingRef.current === id) return;
+      await client.request("thread/unsubscribe", { threadId: id });
+    })().catch(() => { /* The chat stays loaded; nothing is lost. */ });
+  };
   const loadThread = async (client: NativeRpc, id: string) => {
     const generation = client.generation;
+    openingRef.current = id;
     loadingThreadRef.current = true; setLoadingThread(true); setError(""); setStatus("Loading saved conversation…");
     try {
       const saved = await client.request<{ thread: { cwd: string } }>("thread/read", { threadId: id });
       if (!sameWorkspace(saved.thread.cwd, workspace)) throw new Error("This conversation belongs to another project. Open that project to resume it.");
-      const response = await client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", sandbox: "workspace-write" });
+      const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", sandbox: "workspace-write" }));
       if (client !== clientRef.current || client.generation !== generation) return false;
+      const left = threadRef.current;
       threadRef.current = id; setThreadId(id); setItems([]); stickRef.current = true;
+      if (left && left !== id) releaseChat(client, left);
       setTurnDiff(""); setReviewNotice("");
       restoreThreadRef.current = "";
       setItems((response.thread.turns ?? []).flatMap(turn => turn.items.map(displayItem)));
@@ -888,7 +908,7 @@ export default function NativeApp() {
       if (!active && turnSnapshot.current?.thread === id) void sealTurn();
       return true;
     } catch (reason) { if (client === clientRef.current && client.generation === generation) setError(String(reason)); return false; }
-    finally { loadingThreadRef.current = false; setLoadingThread(false); }
+    finally { openingRef.current = ""; loadingThreadRef.current = false; setLoadingThread(false); }
   };
   const selectThread = async (id: string) => {
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || !connected) return;
@@ -1090,7 +1110,9 @@ export default function NativeApp() {
   };
   const newConversation = () => {
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
+    const left = threadRef.current, client = clientRef.current;
     setThreadId(""); threadRef.current = ""; restoreThreadRef.current = ""; setItems([]); stickRef.current = true; setWorkers([]); setCanContinueTurn(false); setEditingPrompt(false); setError(""); setSettingsOpen(false); setTurnDiff(""); setReviewNotice(""); setPreviewPath(null); setReviewRevision(value => value + 1);
+    if (left && client && connected) releaseChat(client, left);
   };
   const switchProject = async (path: string, add = false) => {
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
@@ -1409,7 +1431,7 @@ export default function NativeApp() {
         {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, approvals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
         <div ref={bottom} />
       </div>
-      <footer>{approvals[0] ? <NativeAskCard key={String(approvals[0].id)} request={approvals[0]} waiting={approvals.length} relevant={approvalRelevant(approvals[0])} agentName={currentAgent?.name ?? "Smara"}
+      <footer><BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{approvals[0] ? <NativeAskCard key={String(approvals[0].id)} request={approvals[0]} waiting={approvals.length} relevant={approvalRelevant(approvals[0])} agentName={currentAgent?.name ?? "Smara"}
           onDecide={allow => void decide(approvals[0], allow)} onAnswer={given => void answerQuestions(approvals[0], given)}
           onOpenOwner={typeof approvals[0].params.threadId === "string" && threads.some(thread => thread.id === approvals[0].params.threadId) ? () => void selectThread(String(approvals[0].params.threadId)) : undefined} />
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
