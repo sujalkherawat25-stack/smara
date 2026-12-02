@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentRecord } from "../agents";
-type SkillDetail = { name: string; when: string; steps: number; version: number; uses: number; steps_text: string[]; checks: string[]; output: string; never: string[] };
+type SkillDetail = { name: string; when: string; steps: number; version: number; uses: number; steps_text: string[]; checks: string[]; output: string; never: string[]; built_in?: boolean };
 import { MANAGER_ID, splitJob, routinesFor, routineLine, type Routine } from "../team";
 
 /** An employee's job and the standing rules the owner gave them. Changing them is done by just saying so in chat. */
@@ -35,14 +35,16 @@ export default function JobPanel({ agent, onEdit, onClose }: { agent: AgentRecor
     {skills.length ? <ul className="job-skills">{skills.map(skill => <li key={skill.name}>
       <button className="skill-head" aria-expanded={openSkill === skill.name} onClick={() => setOpenSkill(current => current === skill.name ? "" : skill.name)}>
         <strong>{skill.name}</strong><small>{skill.when}</small>
-        <span className="skill-meta">{skill.steps} steps · v{skill.version} · used {skill.uses}×</span>
+        <span className="skill-meta">{skill.built_in ? `${skill.steps} steps · built in` : `${skill.steps} steps · v${skill.version} · used ${skill.uses}×`}</span>
       </button>
       {openSkill === skill.name && <div className="skill-body">
         <ol>{skill.steps_text.map((step, i) => <li key={i}>{step}</li>)}</ol>
         {!!skill.checks.length && <p><b>Checks:</b> {skill.checks.join("; ")}</p>}
         {skill.output && <p><b>Output:</b> {skill.output}</p>}
         {!!skill.never.length && <p><b>Never:</b> {skill.never.join("; ")}</p>}
-        <button className="text-button" onClick={() => { if (window.confirm(`Forget “${skill.name}”? ${agent.name} will stop doing it this way.`)) void loadSkills("forget_skill", skill.name); }}>Forget</button>
+        {skill.built_in
+          ? <p className="job-empty">Comes with {agent.name}. To change it, tell {agent.name} in chat how you want it done.</p>
+          : <button className="text-button" onClick={() => { if (window.confirm(`Forget “${skill.name}”? ${agent.name} will stop doing it this way.`)) void loadSkills("forget_skill", skill.name); }}>Forget</button>}
       </div>}
     </li>)}</ul>
       : <p className="job-empty">None yet. Show {agent.name} how a job is done once (“this is how I want …”) and they will ask to save it as a skill.</p>}

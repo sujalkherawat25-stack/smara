@@ -16,10 +16,10 @@ def setup(tmp_path, monkeypatch):
     return tmp_path, state
 
 
-def test_bootstrap_lists_smara_the_manager_first_then_four_employees(setup):
+def test_bootstrap_lists_smara_the_manager_first_then_five_employees(setup):
     value = management.manage({"operation": "bootstrap"})
     roster = value["agents"]["roster"]
-    assert [agent["name"] for agent in roster] == ["Smara", "Kiran", "Rohan", "Scout", "Nisha"]
+    assert [agent["name"] for agent in roster] == ["Smara", "Kiran", "Rohan", "Scout", "Nisha", "Kavya"]
     assert roster[0]["role"] == "Assistant" and "team_delegate" in roster[0]["instructions"]
     assert all(agent["preset"] for agent in roster)
     assert value["agents"]["default"] == "smara"

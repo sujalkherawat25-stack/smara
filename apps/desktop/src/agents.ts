@@ -67,7 +67,7 @@ export function chatsNewestFirst<T extends { id: string; updatedAt?: string | nu
   return chatsForAgent(chats, roster, agentId).slice().sort((a, b) => threadTime(b) - threadTime(a));
 }
 
-const BUILT_IN_TONE = new Map<string, string>([["kiran", "teal"], ["rohan", "amber"], ["scout", "blue"], ["nisha", "violet"]]);
+const BUILT_IN_TONE = new Map<string, string>([["kiran", "teal"], ["rohan", "amber"], ["scout", "blue"], ["nisha", "violet"], ["kavya", "amber"]]);
 const TONES = ["teal", "amber", "blue", "violet"];
 
 /** The avatar colour for an agent, one of the palette in tokens.css. Built-in agents keep their colour everywhere. */
