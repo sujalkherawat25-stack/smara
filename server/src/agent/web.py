@@ -1,7 +1,7 @@
 """Web search for the agent.
 
-Runs in the same browser the agent browses with: the owner's own PC when their bridge is online (their IP,
-so search engines do not treat it as a datacenter bot), otherwise the server's browser. Read-only, so it
+Runs the search API when one is set up, then Smara's cloud browser; the owner's own PC browser (their home IP, so
+search engines do not treat it as a datacenter bot) only when the cloud found nothing and the PC is on and answering. Read-only, so it
 runs without a tap; it returns a short list the agent can then open with browser_step.
 """
 import base64
@@ -91,58 +91,69 @@ async def web_search(app, ctx: SessionCtx, args: dict) -> dict:
         return {"error": "query is too short"}
     browsers, sid, last_error = app.state.browsers, f"{ctx.id}:search", ""
     used_device = False
-    on_device = bool(await _device_online(app, ctx))
     key = getattr(app.state.settings, "brave_search_api_key", "")
-    if key and not on_device:        # a PC browser (real, headed, home IP) is the better searcher when it is connected
+    if key:                          # the search API first: reliable from a server, no browser needed
         try:
             if results := await api_search(key, query):
                 return {"query": query, "engine": "brave-api", "via": "api", "results": results,
                         "next": "open a result with browser_step navigate, then read it"}
         except Exception as e:
             last_error = f"search api failed: {type(e).__name__}"
+    # Smara's cloud browser first; the owner's PC browser (their home IP) only when the cloud got nothing and the PC answers.
+    tries = [False]
+    if await _device_online(app, ctx) and getattr(browsers, "pc_ready", None) and await browsers.pc_ready(ctx.tenant_id):
+        tries.append(True)
     try:
-        for name, template in ENGINES:
-            out = await browsers.step(sid, {"action": "navigate", "url": template.format(q=quote_plus(query)), "links": True},
-                                      tenant_id=ctx.tenant_id)
-            if out.get("error"):
-                last_error = out["error"]
+        for on_pc in tries:
+            if on_pc and not await browsers.pc_ready(ctx.tenant_id):
+                break
+            for name, template in ENGINES:
+                step = {"action": "navigate", "url": template.format(q=quote_plus(query)), "links": True}
+                if on_pc:
+                    step["on_pc"] = True
+                out = await browsers.step(sid, step, tenant_id=ctx.tenant_id)
+                via = browsers.where(sid) if hasattr(browsers, "where") else ""
+                used_device = used_device or via == "device"
+                if out.get("error"):
+                    last_error = out["error"]
+                    await browsers.close(sid)
+                    if via == "device" and ("did not respond" in last_error or "did not answer" in last_error):
+                        break                # the PC browser is stalled: a second engine would only wait again
+                    continue
+                results = parse_results(out.get("links") or [])
+                if results:
+                    return {"query": query, "engine": name, "via": via or "server", "results": results,
+                            "next": "open a result with browser_step navigate, then read it"}
+                last_error = f"{name} returned no results (possibly a bot check)"
                 await browsers.close(sid)
-                if "did not respond" in last_error or "did not answer" in last_error:
-                    break                    # the PC browser is stalled: a second engine would only wait again
-                continue
-            via = browsers.where(sid) if hasattr(browsers, "where") else ""
-            used_device = used_device or via == "device"
-            results = parse_results(out.get("links") or [])
-            if results:
-                return {"query": query, "engine": name, "via": via or "server", "results": results,
-                        "next": "open a result with browser_step navigate, then read it"}
-            last_error = f"{name} returned no results (possibly a bot check)"
-            await browsers.close(sid)
     finally:
         await browsers.close(sid)
-    from src.bridge.device import offline_note, paired_device, reachable_device
+    from src.bridge.device import paired_device, reachable_device
     from src.config import pc_allowed
     if not pc_allowed(app.state.settings, ctx.tenant_id):
         return {"error": f"search did not work: {last_error[:200]}.",
                 "next": "Smara's cloud browser could not read search results just now. Try other words, or open a site you "
                         "know directly with browser_step navigate. Do not suggest pairing a PC or Smara Desktop."}
     try:
-        from src.bridge.device import STALL_NOTE, is_stalled
-        if is_stalled(ctx.tenant_id):
-            note = STALL_NOTE
-        elif used_device:
-            note = ("The owner's PC browser opened the search pages, but they returned no readable result links. "
-                    "Do NOT say the PC helper is disconnected; tell the owner the search results could not be read.")
+        from src.bridge.device import is_stalled
+        tail = ("Try other words, or open a site you know directly with browser_step navigate (the cloud browser opens "
+                "it). Never say web browsing needs the PC.")
+        if used_device:
+            note = ("Smara's cloud browser and then the owner's PC browser ran this search, and neither got readable result "
+                    "links. Tell the owner the search results could not be read; do NOT call it a PC problem. " + tail)
+        elif is_stalled(ctx.tenant_id):
+            note = ("Smara's cloud browser ran this search and got no readable result links; the owner's PC browser is not "
+                    "answering right now, so it was not tried. " + tail)
         elif await reachable_device(app.state.pool, ctx.tenant_id):
-            note = ("The owner's PC browser is connected, but the search pages returned no readable result links. "
-                    "Do NOT describe this as a PC connection problem; tell the owner the search results could not be read.")
+            note = ("Smara's cloud browser ran this search and got no readable result links. Do NOT describe this as a PC "
+                    "problem. " + tail)
         elif paired := await paired_device(app.state.pool, ctx.tenant_id):
-            note = ("The owner's PC is off, so Smara's cloud browser ran this search, and the search pages returned no readable "
-                    "result links. Try other words or open a site you know directly. " + offline_note(paired))
+            note = ("Smara's cloud browser ran this search and got no readable result links (the owner's PC is off, which "
+                    "only matters for their own sign-ins). " + tail)
         else:
             note = ""
     except Exception:
         note = "The search failed and the PC connection could not be checked. Do not say the PC helper is disconnected without evidence."
     return {"error": f"search did not work: {last_error[:200]}.",
-            "next": note or "The owner has no PC connected. Searches work best through their own browser: suggest they "
-                            "open Smara Desktop (Settings > Browser) or send 'pair browser' once."}
+            "next": note or ("Smara's cloud browser ran this search and got no readable result links. Try other words, or "
+                             "open a site you know directly with browser_step navigate.")}

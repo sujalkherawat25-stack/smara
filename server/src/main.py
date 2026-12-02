@@ -64,7 +64,7 @@ async def lifespan(app: FastAPI):
                         agent_burst=s.llm_agent_burst, fallback_on_busy=s.llm_fallback_on_busy,
                         api_keys=s.llm_keys(), reasoning_effort=s.llm_reasoning_effort)
     app.state.bg = set()
-    app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(), pc_allowed=lambda t: pc_allowed(s, t))   # the owner's own device first, else the server browser
+    app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(), pc_allowed=lambda t: pc_allowed(s, t))   # cloud browser first; the owner's PC for sign-ins and blocked sites
     app.state.sandbox = Sandbox(s.sandbox_jobs_dir, s.sandbox_mode)
     app.state.tg = TelegramClient(s.telegram_bot_token) if s.telegram_bot_token else None
     health_watch.install()                 # counts logged exceptions for the hourly ops report

@@ -127,7 +127,7 @@ def offline_note(dev: dict | None) -> str:
 
 def cloud_note(dev: dict) -> str:
     """Added to a page opened in Smara's cloud browser because the owner's paired PC is off."""
-    return (f"The owner's PC ({dev['name']}) is off, so this page opened in Smara's cloud browser instead. Sites the owner "
+    return (f"The owner's PC ({dev['name']}) is off or not answering, so this page opened in Smara's cloud browser. Sites the owner "
             "is signed in to on their PC are not signed in here. If a page needs their login or the site blocks this browser, "
             "say so plainly and offer to try again when their PC is on (schedule_followup). Do not ask them to pair again.")
 
@@ -251,9 +251,15 @@ class DeviceBrowser:
 
 
 class BrowserRouter:
-    """Picks the browser for each agent session: the owner's own device when their bridge is online,
-    otherwise the server's browser (a hosted remote browser when BROWSER_CDP_URL is set). A paired PC that is off does not
-    stop the chat: the page opens in the server's browser, and the result says so, so the agent never pretends it was the PC."""
+    """Picks the browser for each agent session. Smara's cloud browser (on the server, or a hosted remote browser when
+    BROWSER_CDP_URL is set) is used FIRST, for every new page. The owner's own PC browser is used only when the cloud
+    cannot do the job and the PC is on and answering:
+      - the agent asks for it (browser_step on_pc=true: the owner's own accounts, which are signed in only on their PC), or
+      - the cloud page needs a sign-in, an OTP, a payment or a CAPTCHA, or the site blocks or refuses the cloud browser.
+    Once a chat is on the PC it stays there (a sign-in carries on there) until the PC stops answering; then the next page
+    goes back to the cloud. Every result from a paired shop says which browser it came from, so the agent never pretends."""
+
+    PC_NEEDS = frozenset({"login", "otp", "payment", "captcha", "blocked", "login_or_payment"})
 
     def __init__(self, pool, server_browser, device_browser: DeviceBrowser | None = None, pc_allowed=None):
         self.server, self.device = server_browser, device_browser or DeviceBrowser(pool)
@@ -265,6 +271,12 @@ class BrowserRouter:
         if not tenant_id or not self._pc_allowed(tenant_id):
             return None
         return await paired_device(self.pool, tenant_id)
+
+    async def pc_ready(self, tenant_id: str | None) -> bool:
+        """The owner's PC can take a page right now: allowed, paired, seen recently and not stalled."""
+        if not tenant_id or is_stalled(tenant_id) or not await self._paired(tenant_id):
+            return False
+        return bool(await reachable_device(self.pool, tenant_id))
 
     def _backend(self, sid: str):
         return self._route.get(sid)
@@ -281,32 +293,66 @@ class BrowserRouter:
         b = self._backend(sid)
         return "device" if b is self.device else ("server" if b else "")
 
+    def _cloud_failed(self, out) -> bool:
+        if not isinstance(out, dict):
+            return False
+        return bool(self.PC_NEEDS & set(out.get("needs_owner") or [])) or bool(out.get("error"))
+
+    async def _on_pc(self, sid: str, args: dict, tenant_id: str, why: str) -> dict | None:
+        """Open this page in the owner's PC browser. None when the PC did not take it (the caller stays in the cloud)."""
+        out = await self.device.step(sid, args, tenant_id=tenant_id)
+        if not isinstance(out, dict) or out.get("error"):
+            await self.device.close(sid)
+            return None
+        old = self._route.get(sid)
+        if old is not None and old is not self.device:
+            await old.close(sid)
+        self._route[sid] = self.device
+        return {**out, "browser": "pc", "note": why}
+
     async def step(self, sid: str, args: dict, tenant_id: str | None = None) -> dict:
+        args = dict(args)
+        want_pc = bool(args.pop("on_pc", False))
         b = self._backend(sid)
-        if b is not None and args.get("action") == "navigate" and tenant_id:
-            # A new page is a fresh start: use the owner's PC if it came online (or the server if it went away) instead
-            # of keeping whatever was picked when this chat first browsed.
-            paired = await self._paired(tenant_id)
-            on_device = bool(paired) and bool(await reachable_device(self.pool, tenant_id))
-            if on_device != (b is self.device):
-                await b.close(sid)
-                self._route.pop(sid, None)
-                b = None
-        if b is None:
-            if args.get("action") != "navigate":
-                return {"error": "no open page: navigate first"}
-            paired = await self._paired(tenant_id)
-            if paired and await reachable_device(self.pool, tenant_id):
-                b = self._route[sid] = self.device               # the owner's own PC: their logins and home network
-            else:
-                b = self._route[sid] = self.server
-                out = await b.step(sid, args, tenant_id=tenant_id)
-                if paired and isinstance(out, dict):            # the PC is off: say where the page opened, never silently
-                    out = {**out, "browser": "cloud", "note": cloud_note(paired)}
-                return out
+        navigate = args.get("action") == "navigate"
+        if b is self.device and navigate and not await self.pc_ready(tenant_id):
+            await b.close(sid)                                   # the PC went away or stopped answering: back to the cloud
+            self._route.pop(sid, None)
+            b = None
         if b is self.device:
+            out = await b.step(sid, args, tenant_id=tenant_id)
+            if navigate and isinstance(out, dict) and out.get("error") and not await self.pc_ready(tenant_id):
+                await b.close(sid)                               # it stalled on this page: open it in the cloud instead
+                self._route.pop(sid, None)
+                return await self._cloud(sid, args, tenant_id, pc_failed=True)
+            return out
+        if b is not None and not (navigate and want_pc):
             return await b.step(sid, args, tenant_id=tenant_id)
-        return await b.step(sid, args, tenant_id=tenant_id)
+        if not navigate:
+            return {"error": "no open page: navigate first"}
+        if want_pc and await self.pc_ready(tenant_id):
+            got = await self._on_pc(sid, args, tenant_id, "Opened in the owner's own PC browser, as asked: their sign-ins are there.")
+            if got is not None:
+                return got
+        return await self._cloud(sid, args, tenant_id, pc_failed=want_pc)
+
+    async def _cloud(self, sid: str, args: dict, tenant_id: str | None, pc_failed: bool = False) -> dict:
+        self._route[sid] = self.server
+        out = await self.server.step(sid, args, tenant_id=tenant_id)
+        paired = await self._paired(tenant_id)
+        if not paired or not isinstance(out, dict):
+            return out
+        if self._cloud_failed(out) and not pc_failed and await self.pc_ready(tenant_id):
+            why = ("This page needed a sign-in or was blocked in Smara's cloud browser, so it opened in the owner's own PC "
+                   "browser instead.")
+            if got := await self._on_pc(sid, args, tenant_id, why):
+                return got
+        if await self.pc_ready(tenant_id):
+            note = ("Opened in Smara's cloud browser (used first). The owner's sign-ins are not here: for their own accounts "
+                    "navigate again with on_pc=true.")
+        else:
+            note = cloud_note(paired)
+        return {**out, "browser": "cloud", "note": note}
 
     async def close(self, sid: str) -> None:
         b = self._route.pop(sid, None)

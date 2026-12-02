@@ -174,7 +174,11 @@ TOOLS = [
                                                "back", "wait", "tabs", "tab", "close_tab", "download", "upload"]},
          "url": _S, "ref": {"type": "integer", "description": "the number in [ ] before a control in the latest page"},
          "text": {"type": "string", "description": "exact visible words of a control that has no ref"},
-         "value": _S}, ["action"]),
+         "value": _S,
+         "on_pc": {"type": "boolean", "description": "navigate only: open the page in the owner's own PC browser instead of "
+                   "Smara's cloud browser. Only for their own accounts (sites they are signed in to on their PC) or a "
+                   "download/upload. Leave it out otherwise: the cloud browser is used first, and a page that needs a sign-in "
+                   "or blocks the cloud moves to their PC by itself when it is on."}}, ["action"]),
     _fn("hand_off_to_owner", "Pause and ask the owner to do a step themselves in the open browser: signing in, entering a password, "
         "OTP or card details, paying, or solving a CAPTCHA. Say exactly what they should do. They tap Done when finished and you "
         "get the fresh page back to continue. Use it when a page result lists needs_owner (captcha, login, otp, payment) AND you are in "
@@ -256,7 +260,8 @@ TOOLS = [
         "(what to do, where, what to send back). Approvals and one-time codes the PC needs come to this chat; the result is "
         "sent here when done. This is the only way to get a file (PDF, Excel, photo...) from their PC into this chat: say in the "
         "task that they want the file here, and after the task they get a Send button for it; do not ask the task to copy it "
-        "into any shared folder for that. Do not use it for things you can do here (web search, reading files they sent, documents).",
+        "into any shared folder for that. Do not use it for things you can do here (web search, browsing public websites with "
+        "browser_step, reading files they sent, documents).",
         {"task": _S}, ["task"]),
     _fn("set_proactive_messages", "Turn on or off the messages Smara starts by itself for the OWNER: the daily reminder cards for "
         "overdue invoices (each still needs their tap) and the morning summary. Only when the owner asks in their own words "
