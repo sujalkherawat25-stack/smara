@@ -23,7 +23,7 @@ from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, memory_pass, pc, reader, register_audit, sheet_tools, skills, tds_check, tools, web
 from src.agent.context import compact
 from src.bridge import pc_tasks
-from src.agent.policy import SessionCtx, approval_text, control, pre_tool_use, typed_into_form
+from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
 from src.agent.prompt import build_system, latest_owner_text
 from src.loop.llm import RateLimited
 from src.loop.owner_channel import CURRENT_REPLY_CHANNEL, send_to_owner
@@ -465,16 +465,114 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
         return None
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
     turn = messages[last + 1:] if last >= 0 else messages
+    body = json.dumps(args.get("blocks") or [], ensure_ascii=False)
+    if moves_cash_to_liabilities(body) and not any(_CASH_STAYS in str(m.get("content") or "") for m in turn if m["role"] == "tool"):
+        return {"error": f"This document tells the reader to take the cash or bank balance out of assets. {_CASH_STAYS}: what is missing is "
+                         "the matching liability (money owed back to the applicants or depositors), shown separately next to it. Rewrite "
+                         "those lines that way and make the document again."}
     if any(c["function"]["name"] in _LOOKUP_TOOLS for m in turn for c in (m.get("tool_calls") or [])):
         return None
     asked = str(messages[last].get("content") or "").lower() if last >= 0 else ""
-    found = {re.sub(r"\s+", " ", m.group(0).lower()) for m in _LEGAL_SPECIFIC.finditer(json.dumps(args.get("blocks") or [], ensure_ascii=False))}
+    found = {re.sub(r"\s+", " ", m.group(0).lower()) for m in _LEGAL_SPECIFIC.finditer(body)}
     if not [f for f in found if f not in asked]:
         return None
     return {"error": "This document states exact legal specifics (section or rule numbers, penalties, regulation years) and nothing was looked up "
                      "in this turn. Call web_search for each one first (official sites first: incometaxindia.gov.in, mca.gov.in, sebi.gov.in, "
                      "indiacode.nic.in; the Income-tax Act, 2025 covers tax years from 2026-27), then make the document with only what you found. "
                      "Mark anything unconfirmed as [add: confirm ...]."}
+
+
+# Telling someone to take a bank balance out of assets: the cash is still there, only a matching liability is missing. Two shapes
+# ("reclassify the cash to liabilities", "it cannot be shown as cash and bank"), each skipped when a negation sits just before it.
+_CASH_MOVED = re.compile(r"(?:move|shift|transfer|reclassif)\w*[^.\n]{0,70}\b(?:cash|bank)\b[^.\n]{0,70}liabilit|"
+                         r"(?:cannot|can't|can not|should not|must not|not to)\s+(?:be\s+)?(?:sit|shown|show|kept|stay|remain|appear|"
+                         r"treated|classified|included)\w*\s+(?:in|as|under|within)\s+(?:the\s+)?(?:current assets?\s*(?:as|under|in)?\s*)?"
+                         r"(?:\(|\")?(?:cash|bank)\b|"
+                         r"\b(?:cash|bank)\b[^.\n]{0,40}\binstead of (?:being )?(?:shown |treated |recognised |recognized )?as an? liabilit", re.I)
+_CASH_STAYS = "The cash itself is real and stays an asset"
+# Calling an earlier statement right ("correct as said", "Correct: ...", "still holds").
+_SELF_CONFIRM = re.compile(r"\bcorrect as (?:i |we )?(?:said|stated|wrote|written|mentioned)|\b(?:was|is|remains|still) (?:correct|right|valid)\b|"
+                           r"\bstill (?:holds|stands|applies)\b|\bcorrect\s*[:—–-]", re.I)
+
+
+# A sentence that quotes an old line in order to take it back ('My earlier "cannot be shown as cash" was wrong').
+_RETRACTS = re.compile(r"\b(?:was|is|were) (?:wrong|incorrect|not right|not correct)\b|\bwithdraw|\bdrop (?:it|this|that|both)\b", re.I)
+
+
+def _sentence_around(text: str, start: int, end: int) -> str:
+    a = max(text.rfind(". ", 0, start), text.rfind("\n", 0, start), text.rfind(";", 0, start)) + 1
+    ends = [i for i in (text.find(". ", end), text.find("\n", end), text.find(";", end)) if i != -1]
+    return text[a:min(ends) if ends else len(text)]
+
+
+def moves_cash_to_liabilities(text: str) -> bool:
+    text = text or ""
+    for m in _CASH_MOVED.finditer(text):
+        before = text[max(0, m.start() - 25):m.start()]
+        if re.search(r"(?:\bnot\b|n't\b|\binstead\b|\brather\b|\bnever\b|\bwrong\b|\bincorrect\b)", before, re.I):
+            continue
+        if _RETRACTS.search(_sentence_around(text, m.start(), m.end())):
+            continue
+        return True
+    return False
+
+
+_CLICK_WAITS = "A click on this page waits for the owner's tap"
+
+
+def click_to_read(messages: list[dict], name: str, args, ctx: SessionCtx) -> dict | None:
+    """A plain click in Smara's server browser that waits for the owner only because the page's address or title reads like a
+    payment or sign-in page. Law articles often do ('... Delayed Payment Interest'), and a CA asking for corrections got an
+    approval card instead of an answer. The first such click in a turn comes back with 'read it with text'; the same step
+    again opens the owner's card exactly as before, so no click ever runs without the owner's tap."""
+    if name != "browser_step" or not isinstance(args, dict) or args.get("action") != "click" or ctx.on_device or ctx.trust != "TRUSTED":
+        return None
+    if not SENSITIVE_PAGE.search(ctx.page) or sensitive_step(args, ctx) or typed_into_form(ctx):
+        return None
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)
+    if any(_CLICK_WAITS in str(m.get("content") or "") for m in messages[last + 1:] if m["role"] == "tool"):
+        return None
+    return {"error": f"{_CLICK_WAITS} (its address or title reads like a payment or sign-in page). To read it, use action text: it "
+                     "returns the whole page, even behind a popup or chat box. Only if you must act on this page, make the same step "
+                     "again and the owner gets a card to approve it."}
+
+
+_CONFIRMED = re.compile(r"\bconfirmed\b", re.I)
+_CONFIRMED_DOUBT = re.compile(r"(?:\bnot\b|n't\b|\bcould\b|\bcannot\b|\bplease\b|\bneeds?\b|\bmust\b|\bshould\b|\bto be\b|\bif\b|\bunless\b|\bbefore\b)",
+                              re.I)
+
+
+def says_confirmed(text: str) -> bool:
+    """'confirmed (some site)', 'confirmed from ...': a claim that a point was checked. 'not confirmed', 'please get it confirmed' are not."""
+    text = text or ""
+    return any(not _CONFIRMED_DOUBT.search(text[max(0, m.start() - 30):m.start()]) for m in _CONFIRMED.finditer(text))
+
+
+def unchecked_recheck(messages: list[dict], reply: str) -> str:
+    """A system note for slips a CA caught when Smara re-checked its own answers: it called legal specifics confirmed after only a
+    search (no page opened), or called earlier ones correct (the earlier chat is not a source), and it told them to move a bank
+    balance to liabilities. '' when none."""
+    reply = reply or ""
+    if handed_to_pc(messages):
+        return ""
+    notes = []
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)
+    used = {c["function"]["name"] for m in messages[last + 1:] for c in (m.get("tool_calls") or [])}
+    if "web_search" in used and "browser_step" not in used and says_confirmed(reply) and _LEGAL_SPECIFIC.search(reply):
+        notes.append("Your reply says points are confirmed or verified, but you opened no page in this turn, only search results. A "
+                     "search snippet does not confirm a section, rule, penalty or year. Open the page (browser_step) for each point you "
+                     "call confirmed and name it next to the point, or say plainly that it is not confirmed.")
+    elif _SELF_CONFIRM.search(reply) and _LEGAL_SPECIFIC.search(reply):
+        notes.append("Your reply calls earlier statements correct. What was said earlier in this chat is not evidence, and a search snippet "
+                     "does not confirm a section, rule, penalty or year. For each point you call correct, open the page (browser_step) on an "
+                     "official site or the Act and name it next to the point. Search for the topic, not for the earlier claim. Anything "
+                     "you cannot back that way, say plainly is not confirmed, or that it was wrong.")
+    if moves_cash_to_liabilities(reply):
+        notes.append(f"Your reply tells them to take the cash or bank balance out of assets. {_CASH_STAYS}; what is "
+                     "missing is the matching liability (money owed back), shown separately. Say it that way.")
+    if not notes:
+        return ""
+    return "[system note] " + " ".join(notes) + " Then write your COMPLETE answer again."
 
 
 _REPORT_ASK = re.compile(r"\b(?:in|for|into)\s+(?:my|the|our)\s+(?:audit\s+|annual\s+)?report\b|\bmy\s+(?:audit\s+)?report\b", re.I)
@@ -609,7 +707,7 @@ async def _run(app, sid: str, fallback=None) -> None:
         return
     messages, steps, suspended, empties = row["messages"], row["steps"], False, 0
     budget, seen, nudged, card_nudged, claim_nudged, amount_nudged, busy = 0, {}, False, False, False, False, 0
-    language_nudged = specifics_nudged = report_nudged = False
+    language_nudged = specifics_nudged = report_nudged = recheck_nudged = False
     ticker = None
     try:
         tenant = await tenants.by_id(pool, str(row["tenant_id"]))
@@ -661,6 +759,10 @@ async def _run(app, sid: str, fallback=None) -> None:
                 continue
             if not calls and not specifics_nudged and row["trust"] == "TRUSTED" and (note := ungrounded_specifics(messages[:-1], msg.get("content") or "")):
                 specifics_nudged = True    # self-check: exact legal specifics stated from memory, nothing looked up
+                messages.append({"role": "user", "content": note})
+                continue
+            if not calls and not recheck_nudged and row["trust"] == "TRUSTED" and (note := unchecked_recheck(messages[:-1], msg.get("content") or "")):
+                recheck_nudged = True      # self-check: earlier specifics called correct from snippets, or cash moved to liabilities
                 messages.append({"role": "user", "content": note})
                 continue
             if not calls and not report_nudged and row["trust"] == "TRUSTED" and (note := owes_report_file(messages[:-1], msg.get("content") or "")):
@@ -749,6 +851,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = turned_back
         elif d.verdict == "deny":
             result = {"error": f"blocked by policy: {d.reason}"}
+        elif d.verdict == "approve" and (turned_back := click_to_read(messages, name, args, ctx)):
+            result = turned_back
         elif d.verdict == "allow":
             result = await _execute(app, ctx, tenant, name, args)
             if new := result.pop("_new_files", None):   # sandbox outputs become openable in this session
