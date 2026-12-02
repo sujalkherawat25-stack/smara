@@ -122,25 +122,26 @@ def display_name(raw: str | None) -> str:
 
 
 def welcome_done(name: str | None = None) -> str:
-    """The first message to someone new. It asks for nothing: it says what Smara can do, how it stays safe, and opens
-    with one easy question so the person tells Smara about themselves in their own words."""
+    """The first message to someone new. It asks for nothing private: it asks which language they want, then about them
+    (what they do and where their time goes), so Smara can work out how to help this particular person. It does not
+    present Smara as a tool for one kind of user: students, people with a job, business owners and the curious all get it."""
     first = (name or "").split(" ")[0] if name and name != "Friend" else ""
     hi = f"Hi {first}! " if first else "Hi! "
     return (
-        f"{hi}I'm Smara, an AI assistant. You can write to me like you would to a sharp colleague, in English, Hindi or "
-        "Hinglish, by text or voice note.\n\n"
-        "Here is some of what I can do:\n"
-        "• Write, fix and translate: emails, messages, reports, CVs, posts\n"
+        f"{hi}I'm Smara, an AI agent. I don't just chat: I do the work for you, with real tools.\n\n"
+        "First, which language should I use with you? Reply *English*, *Hindi* or *Hinglish* (or name any other "
+        "language).\n\n"
+        "Then tell me a little about yourself: what do you do (studies, a job, a business, something of your own), and what "
+        "takes up most of your time these days? I'll learn how you work and show you where I can help.\n\n"
+        "Some of what I can do:\n"
+        "• Write, fix and translate: emails, CVs, letters, posts\n"
         "• Read what you send: PDFs, photos, spreadsheets, voice notes\n"
-        "• Make files for you: Excel sheets, PDFs, Word documents, charts\n"
-        "• Research and plan: look things up on the web, compare options, make study or trip plans\n"
-        "• Remember things and remind you when it matters\n"
-        "• Keep a business running: customer dues, payment reminders, Tally or Excel lists ('export' shows how, 'sample' gives a sample file)\n"
-        "• Learn your routines: when something works well, I can save it as a skill and do it faster next time\n\n"
-        "I only act with your OK: nothing goes to anyone, and nothing changes in your records, until you approve it. "
-        "I never move money and I never need your passwords.\n\n"
-        "To start, tell me a little about yourself: what do you do, and what takes up most of your time these days? "
-        "I'll suggest where I can help.")
+        "• Make files: Excel sheets, PDFs, Word documents, charts\n"
+        "• Look things up on the web and compare options\n"
+        "• Plan, remember and remind you\n"
+        "• Learn your routines and do them faster next time\n\n"
+        "I only act with your OK: nothing goes to anyone until you approve it. I never move money and never need your "
+        "passwords.")
 
 
 async def give_back_invite(pool, code: str | None, key: str) -> None:
