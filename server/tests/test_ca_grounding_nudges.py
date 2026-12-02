@@ -115,3 +115,9 @@ def test_confirmed_after_only_a_search_is_sent_back():
     # a tool's own result, not a search, and an honest 'not confirmed' are left alone
     assert al.unchecked_recheck(turn("TDS check karo", "tds_check"), "Section 194C payments confirmed against the 30,000 limit.") == ""
     assert al.unchecked_recheck(turn("Yes please", "web_search"), "Section 16 interest: not confirmed, please get it confirmed from the Act.") == ""
+
+
+def test_reading_a_page_does_not_need_closing_its_popup():
+    from src.agent import tools
+    desc = next(t["function"]["description"] for t in tools.TOOLS if t["function"]["name"] == "browser_step")
+    assert "behind a popup" in desc and "never click those away" in desc
