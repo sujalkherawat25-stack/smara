@@ -21,7 +21,7 @@ CHAT_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 
 HOME_TITLE = "Smara: an AI agent that learns how you work"
 DESCRIPTION = ("Smara is an AI agent on WhatsApp and Telegram for students, working people, business owners and anyone "
                "curious. It asks what you do, learns how you work, then does the work: writing, files, research, plans and "
-               "reminders, with every message to someone else approved by you first.")
+               "reminders. It asks before it changes anything, and it writes messages for you to send yourself.")
 
 
 def _setting(request: Request, name: str, default: str = "") -> str:

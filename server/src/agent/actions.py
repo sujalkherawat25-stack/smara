@@ -269,7 +269,13 @@ async def open_gate(app, ctx: SessionCtx, tenant, name: str, args: dict, card: s
     who = ""
     if name == "send_whatsapp_message":
         p = await party_in_tenant(app.state.pool, ctx.tenant_id, args["to"])
-        who = f"To: {p['canonical_name']} (+{p['whatsapp_phone']})\n"
+        if app.state.settings.reminder_send_mode == "own" or not p["whatsapp_phone"]:
+            # Smara does not message the customer: the approved text comes back to the owner to send themselves
+            card = f"Message for {p['canonical_name']}, ready for you to send:\n\n\"{str(args.get('text', ''))[:700]}\""
+            who = ("After you approve, I give you a WhatsApp link with this text and you send it from your own number. "
+                   "I do not message them myself.\n\n")
+        else:
+            who = f"To: {p['canonical_name']} (+{p['whatsapp_phone']})\n"
     btn = lambda k, t: {"type": "reply", "reply": {"id": f"{k}:{ctx.id}", "title": t}}
     # "allow this site" only means something on the owner's own PC: a server browser step that still asks is one that sends
     site_choice = name == "browser_step" and ctx.on_device

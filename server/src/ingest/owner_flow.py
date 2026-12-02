@@ -35,7 +35,7 @@ HELP = ("Just talk to me, in English, Hindi or Hinglish, by text or voice note. 
         "• 'Make an Excel sheet to track my expenses', 'plan my week', 'compare these two phones'\n"
         "• 'Remind me on Friday at 5 to call Ravi'\n"
         "• For studies: 'make 10 practice questions from this chapter', 'explain this topic simply'\n"
-        "• For a business: 'Ravi ka kitna baaki hai?', 'Gupta ne 5000 cash diya', payment reminders, GST\n\n"
+        "• For a business: 'Ravi ka kitna baaki hai?', 'Gupta ne 5000 cash diya', reminder messages for you to send, GST\n\n"
         "When something works well, I can save it as a skill so it is faster next time. I only act with your OK: nothing "
         "is sent to anyone or changed until you approve it.\n\n"
         "Commands:\n• 'digest': today's summary ('digest off' stops the Monday summary and alerts)\n• 'follow-up off': no follow-up from me after we chat\n• 'style': language and length of my answers\n• 'skills': your saved skills\n"
