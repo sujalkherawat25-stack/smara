@@ -119,54 +119,64 @@ async def test_a_job_nobody_answers_times_out_instead_of_hanging(env):
     assert (await one(env.pool, "select status from bridge_jobs"))["status"] == "EXPIRED"
 
 
-async def test_router_uses_the_owners_device_when_online_else_the_server_browser(env):
+async def test_the_cloud_browser_is_used_first_even_when_the_pc_is_on(env):
     server = FakeBrowsers()
     router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
     await router.step("a", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
     assert router.where("a") == "server" and [s["action"] for s in server.steps] == ["navigate"]     # no bridge yet
     async with api(env) as http:
         token, _ = await pair(env, http)
-        out, _ = await asyncio.gather(router.step("b", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id),
+        out = await router.step("b", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
+        assert router.where("b") == "server" and out["browser"] == "cloud" and "on_pc=true" in out["note"]   # PC on: still cloud
+        out, _ = await asyncio.gather(router.step("c", {"action": "navigate", "url": "https://example.com", "on_pc": True},
+                                                  tenant_id=env.t.id),
                                       fake_bridge(http, token, rounds=1))
-    assert router.where("b") == "device" and out["title"] == "Page" and len(server.steps) == 1
-    assert router.where("a") == "server"                                                            # a running session never switches
-    await router.close("b")
-    assert not router.alive("b")
+    assert router.where("c") == "device" and out["title"] == "Page" and out["browser"] == "pc"        # asked for: the PC
+    assert all("on_pc" not in s for s in server.steps)                                               # never passed on
+    await router.close("c")
+    assert not router.alive("c")
 
 
-async def test_a_new_page_moves_to_the_owners_pc_once_its_helper_is_online(env):
+async def test_a_page_that_needs_a_sign_in_in_the_cloud_moves_to_the_pc_and_stays_there(env):
     server = FakeBrowsers()
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    await router.step("a", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert router.where("a") == "server"                                                             # helper was offline
-    await router.step("a", {"action": "read"}, tenant_id=env.t.id)
-    assert router.where("a") == "server"                                                             # same page: no switch
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        out, _ = await asyncio.gather(router.step("a", {"action": "navigate", "url": "https://example.com/menu"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-    assert router.where("a") == "device" and out["title"] == "Page"                                  # next page: the PC
-    assert "a" not in server.open                                                                    # the server page was closed
 
-
-async def test_a_pc_that_is_off_hands_the_page_to_the_cloud_browser_and_says_so(env):
-    server = FakeBrowsers()
+    async def login_page(sid, args, **kw):
+        server.steps.append(args)
+        server.open.add(sid)
+        return {"url": args.get("url", ""), "title": "Sign in", "text": "Sign in", "needs_owner": ["login"]}
+    server.step = login_page
     router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
     async with api(env) as http:
         token, _ = await pair(env, http)
-    async with env.pool.connection() as conn:                       # the PC was last seen 30 s ago: busy on a slow page, still there
-        await conn.execute("UPDATE bridge_devices SET last_seen_at = now() - interval '30 seconds'")
-    assert (await device.reachable_device(env.pool, env.t.id)) is not None
+        out, _ = await asyncio.gather(router.step("a", {"action": "navigate", "url": "https://mail.example.com"}, tenant_id=env.t.id),
+                                      fake_bridge(http, token, rounds=1))
+        assert router.where("a") == "device" and out["browser"] == "pc" and "sign-in" in out["note"]
+        assert "a" not in server.open                                                                # the cloud page was closed
+        out, _ = await asyncio.gather(router.step("a", {"action": "navigate", "url": "https://mail.example.com/inbox"},
+                                                  tenant_id=env.t.id),
+                                      fake_bridge(http, token, rounds=1))
+    assert router.where("a") == "device" and len(server.steps) == 1                                 # the sign-in carries on there
+
+
+async def test_a_pc_that_is_off_or_not_answering_never_stops_browsing(env, monkeypatch):
+    server = FakeBrowsers()
+    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
+    async with api(env) as http:
+        token, _ = await pair(env, http)
     async with env.pool.connection() as conn:                       # gone for an hour: the chat carries on in the cloud browser
         await conn.execute("UPDATE bridge_devices SET last_seen_at = now() - interval '1 hour'")
-    out = await router.step("z", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
+    out = await router.step("z", {"action": "navigate", "url": "https://example.com", "on_pc": True}, tenant_id=env.t.id)
     assert "error" not in out and router.where("z") == "server" and [s["action"] for s in server.steps] == ["navigate"]
     assert out["browser"] == "cloud" and "PC" in out["note"] and "not signed in" in out["note"]
     assert "pair" not in out["note"].replace("Do not ask them to pair again", "")
-    async with api(env) as http:                                     # the PC is back: the next page opens there
-        out, _ = await asyncio.gather(router.step("z", {"action": "navigate", "url": "https://example.com/next"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-    assert router.where("z") == "device" and out["title"] == "Page" and "z" not in server.open
+    # The PC looks connected (seen just now) but its browser never picks the step up: the page opens in the cloud anyway.
+    monkeypatch.setattr(device, "CLAIM_WAIT_S", 0.5)
+    device._stalled.clear()
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE bridge_devices SET last_seen_at = now()")
+    out = await router.step("y", {"action": "navigate", "url": "https://example.com", "on_pc": True}, tenant_id=env.t.id)
+    assert "error" not in out and router.where("y") == "server" and out["browser"] == "cloud"
+    device._stalled.clear()
 
 
 async def test_a_shop_without_a_pc_gets_no_pc_note_from_the_cloud_browser(env):
@@ -575,7 +585,7 @@ async def test_an_offline_paired_pc_is_explained_to_the_agent_not_re_paired(env)
     assert out["browser"] == "cloud" and "Do not ask them to pair again" in out["note"] and len(server.steps) == 1
     env.app.state.browsers = router
     res = await web.web_search(env.app, SessionCtx(id="w1", tenant_id=env.t.id, trust="TRUSTED"), {"query": "banarasi saree"})
-    assert "already paired" in res["next"]
+    assert "PC is off" in res["next"] and "Never say web browsing needs the PC" in res["next"]
 
 
 def test_activity_lines_never_include_typed_values():
