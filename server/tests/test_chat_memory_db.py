@@ -164,7 +164,7 @@ async def test_every_owner_message_gets_memory_about_the_customer_it_names(env):
     system = llm.seen[0][0]["content"]
     assert "Memory about this message" in system
     assert "- Ravi: Promised to pay by Friday." in system
-    assert system.split("Notes from memory about the shop")[1].count("Owner prefers Hinglish and morning reminders.") == 1
+    assert system.split("Notes from memory about this person and their work")[1].count("Owner prefers Hinglish and morning reminders.") == 1
     assert any(a.endswith(env.pid) for a in env.app.state.continuum.asked)
     assert prompt.memory_stats()["failed"] == 0
 

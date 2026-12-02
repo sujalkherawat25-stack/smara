@@ -28,7 +28,7 @@ async def test_a_bare_language_name_is_saved_without_the_model(env, said, lang):
     await smara_said(env, INTRO)
     await dispatch(env.app, typed("l1", said))
     assert await language(env) == lang
-    assert last_text(env) == prefs.CHOSEN[lang] and not env.app.state.llm.seen
+    assert last_text(env) == prefs.ABOUT_YOU[lang] and not env.app.state.llm.seen     # a new person: asked about them next
 
 
 async def test_the_first_message_ever_can_be_the_choice(env):
@@ -91,3 +91,12 @@ async def test_a_hinglish_reply_is_rewritten_before_an_english_user_sees_it(env)
     await dispatch(env.app, typed("w1", "udhari ka hisaab kaise rakhun?"))
     assert last_text(env) == "It is simple. Tell me the customer's name and the amount."
     assert not any("sambhal lungi" in str(m) for m in env.app.state.wa.sent)
+
+
+async def test_someone_who_has_chatted_before_just_gets_the_short_answer(env):
+    env.app.state.llm = ScriptLLM()
+    for i in range(prefs.NEW_USER_MESSAGES):
+        await chatlog.record(env.pool, env.t.id, "whatsapp", "owner", f"earlier {i}", ref=f"e{i}")
+    await smara_said(env, INTRO)
+    await dispatch(env.app, typed("l9", "English"))
+    assert await language(env) == "english" and last_text(env) == prefs.CHOSEN["english"]

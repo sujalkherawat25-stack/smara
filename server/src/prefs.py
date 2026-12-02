@@ -93,6 +93,19 @@ CHOSEN = {
     "hinglish": "Theek hai, ab se main aapse Hinglish mein baat karungi. Bataiye, kis kaam mein madad chahiye?",
     "english": "Sure, I'll talk with you in English from now on. What do you need help with?",
 }
+# For someone new, the language answer goes straight on to the welcome's second question: what they do. Smara learns how to
+# help this particular person (a student, someone with a job, a business owner, someone just exploring) from the answer.
+ABOUT_YOU = {
+    "hindi": "ठीक है, अब से मैं आपसे हिंदी में बात करूँगी। अब अपने बारे में थोड़ा बताइए: आप क्या करते हैं (पढ़ाई, नौकरी, "
+             "बिज़नेस या कुछ और), और आजकल सबसे ज़्यादा समय किस काम में जाता है? फिर मैं बताऊँगी कि कहाँ मदद कर सकती हूँ।",
+    "hinglish": "Theek hai, ab se main aapse Hinglish mein baat karungi. Ab thoda apne baare mein bataiye: aap kya karte hain "
+                "(padhai, job, business ya kuch aur), aur aajkal sabse zyada time kis kaam mein jaata hai? Phir main "
+                "bataungi ki kahan madad kar sakti hoon.",
+    "english": "Sure, I'll talk with you in English from now on. Now tell me a little about yourself: what do you do (studies, "
+               "a job, a business or something else), and what takes up most of your time these days? Then I'll show you "
+               "where I can help.",
+}
+NEW_USER_MESSAGES = 3     # fewer owner messages than this before the choice: still in the first chat, so ask about them
 
 
 def bare_choice(text: str) -> str | None:
@@ -119,8 +132,11 @@ async def choose(pool, tenant_id: str, text: str, ref: str) -> str | None:
                 return None
         elif not all(word in last["content"].lower() for word in ("hinglish", "english")):
             return None
+        before = await (await conn.execute(
+            "SELECT count(*) AS n FROM chat_messages WHERE tenant_id = %s AND role = 'owner' AND ref IS DISTINCT FROM %s",
+            (tenant_id, ref))).fetchone()
     await put(pool, tenant_id, language=lang)
-    return CHOSEN[lang]
+    return ABOUT_YOU[lang] if before["n"] < NEW_USER_MESSAGES else CHOSEN[lang]
 
 
 def wrong_language(lang: str, reply: str) -> str:

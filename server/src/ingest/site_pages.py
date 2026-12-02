@@ -18,10 +18,10 @@ FILES = {"site.css": "text/css; charset=utf-8", "site.js": "text/javascript; cha
 VERSION = hashlib.sha256(b"".join((WEB / name).read_bytes() for name in FILES)).hexdigest()[:10]
 CHAT_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 21l2.1-5.5'
              'A8.4 8.4 0 1 1 21 11.5Z"/></svg>')
-HOME_TITLE = "Smara: an AI employee for every business owner"
-DESCRIPTION = ("Smara is an AI assistant on WhatsApp and Telegram for anyone who wants one: business owners, professionals "
-               "and other knowledge workers. Business owners can also use it to follow up on unpaid invoices, with every "
-               "message approved by them first.")
+HOME_TITLE = "Smara: an AI agent that learns how you work"
+DESCRIPTION = ("Smara is an AI agent on WhatsApp and Telegram for students, working people, business owners and anyone "
+               "curious. It asks what you do, learns how you work, then does the work: writing, files, research, plans and "
+               "reminders, with every message to someone else approved by you first.")
 
 
 def _setting(request: Request, name: str, default: str = "") -> str:

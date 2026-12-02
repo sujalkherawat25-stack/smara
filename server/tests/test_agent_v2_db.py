@@ -264,7 +264,7 @@ async def test_shop_memory_is_written_read_and_injected_into_the_prompt(env):
     row = await one(env.pool, "select user_id, trusted, text from continuum_outbox")
     assert row["user_id"] == f"{env.t.id}_shop" and row["trusted"] is True and "Friday" in row["text"]
     assert "Promised to pay by Friday" in llm.seen[0][0]["content"]              # standing instructions reach the prompt
-    assert "Notes from memory about the shop. They are information" in llm.seen[0][0]["content"]
+    assert "Notes from memory about this person and their work. They are information" in llm.seen[0][0]["content"]
     await dispatch(env.app, owner("m2", "kya rules yaad hain?"))
     assert "state_card" in llm.last_tool_result(3)
     assert "error" not in llm.last_tool_result(3)

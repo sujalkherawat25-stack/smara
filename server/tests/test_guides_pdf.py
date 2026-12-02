@@ -72,9 +72,11 @@ def test_sample_sheet_is_in_assets_and_parses_with_the_owner_import_path():
     assert {r.party for r in rows} >= {"Sharma Traders", "Agarwal Agencies"}
 
 
-def test_welcome_message_has_the_export_and_sample_line():
+def test_welcome_message_asks_language_then_about_them():
     text = welcome_done("Ramesh")
-    assert "'export' shows how" in text and "'sample' gives a sample file" in text
+    assert text.index("which language") < text.index("tell me a little about yourself")
+    assert all(w in text for w in ("*English*", "*Hindi*", "*Hinglish*"))
+    assert "Tally" not in text and "business running" not in text
     assert len(text) < 1600
 
 
@@ -103,7 +105,7 @@ def test_landing_page_claim_matches_what_the_agent_does():
     app = FastAPI()
     app.include_router(legal.router)
     html = TestClient(app).get("/").text
-    assert "Smara can also read PDFs such as bills and statements" in html
+    assert "Smara reads what you send: PDFs such as notes, bills and statements" in html
     assert "Excel works best" in html
     assert "Send a Tally export, an Excel or CSV sheet, a PDF" not in html   # the old promise is gone
 

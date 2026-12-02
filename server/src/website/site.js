@@ -6,18 +6,18 @@
 
   /* Example conversations. All names and figures are made up. */
   const SCENES = [
+    [["files", ["Chapter 4 - Photosynthesis.pdf"]], ["me", "Is chapter se 10 practice questions bana do"],
+     ["work", ["Reading the chapter", "Picking the key ideas", "Writing the questions"]],
+     ["bot", "*10 questions ready*, with answers at the end."], ["doc", "Chapter 4 practice.pdf"]],
+    [["me", "Find 3 label printers under ₹10,000, with links"],
+     ["work", ["Searching the web", "Opening the product pages", "Comparing what they say"]],
+     ["bot", "Here are *3 options with links.*\nPrices are what each page showed today, so check before you buy."]],
+    [["voice", "0:21"], ["work", ["Turning the voice note into text", "Building the sheet", "Reading it back"]],
+     ["bot", "Done. *3 orders, ₹26,400 in total.*"], ["doc", "Orders today.xlsx"]],
     [["files", ["GSTR-2B.xlsx", "Purchase register.xlsx"]], ["me", "2B se match karke batao"],
      ["work", ["Reading both files", "Matching bill by bill", "Checking the totals"]],
      ["bot", "*3 bills need a look.*\n• 2 are in your books but not in 2B\n• 1 tax amount differs by ₹1,240"],
      ["doc", "GST match report.pdf"]],
-    [["me", "Sharma Traders ko payment reminder bhejna hai"], ["work", ["Looking up the open invoice", "Writing the reminder"]],
-     ["draft", "Reminder for Sharma Traders", "Namaste, invoice INV-0912 for ₹48,500 was due on 19 Nov. Please tell us when we can expect it. Thank you."],
-     ["bot", "Ready in your own WhatsApp. *You press send.*"]],
-    [["voice", "0:21"], ["work", ["Turning the voice note into text", "Building the sheet", "Reading it back"]],
-     ["bot", "Done. *3 orders, ₹26,400 in total.*"], ["doc", "Orders today.xlsx"]],
-    [["me", "Find 3 label printers under ₹10,000, with links"],
-     ["work", ["Searching the web", "Opening the product pages", "Comparing what they say"]],
-     ["bot", "Here are *3 options with links.*\nPrices are what each page showed today, so check before you buy."]],
   ];
 
   const el = (tag, cls, text) => {
