@@ -530,7 +530,7 @@ export default function NativeApp() {
         const client = clientRef.current;
         if (!client) throw new Error("The native chat session is not ready.");
         const result = await client.request<{ thread: Thread }>("thread/start", {
-          cwd: workspace, approvalPolicy: "on-request", sandbox: "workspace-write", developerInstructions: newChatInstructions(),
+          cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(),
         });
         threadRef.current = result.thread.id; assignChat(result.thread.id);
         setThreadId(result.thread.id);
@@ -903,7 +903,7 @@ export default function NativeApp() {
     try {
       const saved = await client.request<{ thread: { cwd: string } }>("thread/read", { threadId: id });
       if (!sameWorkspace(saved.thread.cwd, workspace)) throw new Error("This conversation belongs to another project. Open that project to resume it.");
-      const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", sandbox: "workspace-write" }));
+      const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request" }));
       if (client !== clientRef.current || client.generation !== generation) return false;
       const left = threadRef.current;
       threadRef.current = id; setThreadId(id); setItems([]); stickRef.current = true;
@@ -978,7 +978,7 @@ export default function NativeApp() {
     try {
       let id = threadRef.current;
       if (!id) {
-        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", sandbox: "workspace-write", developerInstructions: newChatInstructions() });
+        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions() });
         id = result.thread.id; threadRef.current = id; setThreadId(id); assignChat(id);
         setThreads(current => [result.thread, ...current]);
       }

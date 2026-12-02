@@ -326,7 +326,8 @@ def test_credentials_not_in_native_command_or_environment(tmp_path, monkeypatch)
         assert env["SMARA_NATIVE_WIRE_TOKEN"] == adapter.token
         assert env["CODEX_HOME"] == str((tmp_path / "smara-home").resolve())
         assert 'approval_policy="on-request"' in argv
-        assert 'sandbox_mode="workspace-write"' in argv
+        assert 'default_permissions="smara"' in argv and not any(part.startswith("sandbox_mode=") for part in argv)
+        assert any(part.startswith('permissions.smara={extends = ":workspace"') for part in argv)
         assert ('features.prefer_mxc=false' in argv) is (os.name == "nt")
         assert ('windows.sandbox="mxc"' in argv) is (os.name == "nt")
         assert 'windows.sandbox="unelevated"' not in argv
@@ -472,7 +473,7 @@ def test_isolated_workers_require_explicit_launch_opt_in(tmp_path, monkeypatch):
         assert environment["SMARA_NATIVE_WORKTREE_WORKERS"] == "1"
         assert 'features.multi_agent_v2=false' in on
         assert 'approval_policy="on-request"' in on
-        assert 'sandbox_mode="workspace-write"' in on
+        assert 'default_permissions="smara"' in on
     finally:
         adapter.server.server_close()
         adapter.client.close()

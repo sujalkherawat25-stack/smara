@@ -120,7 +120,7 @@ def _search_credential_available() -> bool:
         return False
 
 
-def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, tools_enabled: bool = False, search_enabled: bool = False, workers_enabled: bool = False, browser_origins: list[str] | None = None, interactive: bool = False, computer: bool = False, agent_label: str = "", task_id: str = "") -> tuple[list[str], dict[str, str]]:
+def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, tools_enabled: bool = False, search_enabled: bool = False, workers_enabled: bool = False, browser_origins: list[str] | None = None, interactive: bool = False, computer: bool = False, agent_label: str = "", task_id: str = "", read_only: bool = False) -> tuple[list[str], dict[str, str]]:
     if not workspace.is_dir():
         raise ValueError("Workspace must be an existing directory")
     adapter.configure_memory(workspace)
@@ -146,7 +146,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         "model_providers.smara_chat_adapter.requires_openai_auth": False,
         "model_providers.smara_chat_adapter.supports_websockets": False,
         "approval_policy": "on-request",
-        "sandbox_mode": "workspace-write",
+        # The sandbox ("workspace-write", or read-only) is set as a permission profile below, which also keeps
+        # commands out of key and credential folders (native_secret_paths).
         "web_search": "disabled",
         "analytics.enabled": False,
         "check_for_update_on_startup": False,
@@ -320,6 +321,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
     # TOML rejects JSON's surrogate-pair escapes for non-BMP characters. Keep
     # Unicode literal so emoji/non-Latin workspace paths survive native parsing.
     argv = [part for key, value in settings.items() for part in ("-c", key + "=" + json.dumps(value, ensure_ascii=False))]
+    from .native_secret_paths import profile_flags
+    argv += profile_flags(":read-only" if read_only else ":workspace", runtime_home=home.resolve())
     environment = dict(os.environ)
     environment["CODEX_HOME"] = str(home.resolve())
     # Never inherit an ambient opt-in from an unrelated runtime/test process.
