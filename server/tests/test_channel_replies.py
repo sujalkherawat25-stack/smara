@@ -425,6 +425,14 @@ def test_a_new_person_is_asked_language_and_about_themselves_not_pitched_account
     assert "a student" in chosen and "someone exploring" in chosen
 
 
+def test_exact_legal_and_product_specifics_are_checked_and_nothing_is_invented_in_the_owners_name():
+    # A CA got a section number that does not exist, a user a wrong plan name, and a letter carried a made-up personal story.
+    from src.agent.prompt import BASE
+    flat = " ".join(BASE.split())
+    assert "never give a section number or a calculated premium you have not checked" in flat
+    assert "Never invent their experiences, stories, results or numbers, even when they say 'write it yourself'" in flat
+
+
 async def test_a_user_without_a_ledger_gets_no_invoice_talk_and_no_daily_digest(env):
     from src.agent.prompt import ledger_line
     from src.loop.digest import build_digest

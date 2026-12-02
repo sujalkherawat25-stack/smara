@@ -28,6 +28,8 @@ services:
     restart: unless-stopped
     env_file: ../.env
     environment:
+      # The version being started (release.sh records it in .env only after the app is healthy, so env_file has the old one)
+      SMARA_VERSION: ${SMARA_VERSION:-local}
       DATABASE_URL: postgresql://smara:${SMARA_DB_PASSWORD}@smara_postgres:5432/smara
       # Continuum over the docker network, no public round trip
       CONTINUUM_URL: http://memoryos_backend:8000/v1
