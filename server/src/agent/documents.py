@@ -17,6 +17,7 @@ KINDS = ("statement", "payables_schedule", "owner_report", "reminder_letter", "c
 FORMATS = ("pdf", "docx")
 MAX_BLOCKS, MAX_ROWS, MAX_COLS, MAX_TEXT = 60, 500, 12, 3000
 BLOCK_TYPES = frozenset({"heading", "paragraph", "table", "stats", "keyvalues", "bar_chart", "note"})
+WORDS_BLOCKS = frozenset({"heading", "paragraph", "note"})     # blocks that are only words: with none, the page shows nothing
 AGING = (("Not yet due", None, 0), ("1–30 days", 1, 30), ("31–60 days", 31, 60), ("61–90 days", 61, 90), ("Over 90 days", 91, 10 ** 6))
 
 RENDER = '''import json, smara_docs
@@ -218,13 +219,22 @@ def clean_custom(args: dict) -> list[dict]:
     if not isinstance(blocks, list) or not blocks:
         raise ValueError("blocks must be a non-empty list for a custom document")
     out = []
-    for b in blocks[:MAX_BLOCKS]:
+    for position, b in enumerate(blocks[:MAX_BLOCKS], 1):
         if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
             raise ValueError(f"unknown block type {b.get('type') if isinstance(b, dict) else b!r}; use one of {sorted(BLOCK_TYPES)}")
         c = {"type": b["type"]}
         for k in ("text", "title", "caption", "empty"):
             if k in b:
                 c[k] = str(b[k])[:MAX_TEXT]
+        if b["type"] in WORDS_BLOCKS:
+            # The words belong in "text". Models also write them as "content" or "body"; before this they were dropped without a word
+            # and the owner got a document with only a title.
+            words = next((str(b[k]) for k in ("text", "content", "body") if str(b.get(k) or "").strip()), "")
+            if not words.strip():
+                raise ValueError(f"block {position} ({b['type']}) has no words: put them in its \"text\" field")
+            c["text"] = words[:MAX_TEXT]
+            if b["type"] == "paragraph" and str(b.get("heading") or "").strip():   # a heading written on the paragraph itself
+                out.append({"type": "heading", "text": str(b["heading"])[:MAX_TEXT]})
         if b["type"] == "table":
             cols = [x if isinstance(x, dict) else {"label": str(x)} for x in (b.get("columns") or [])][:MAX_COLS]
             if not cols:
