@@ -1,4 +1,5 @@
 """Exact legal specifics need a lookup in the same turn, and 'for my report' gets a file (agent_loop self-checks)."""
+import json
 from src import agent_loop as al
 from src.agent.prompt import BASE
 
@@ -121,3 +122,28 @@ def test_reading_a_page_does_not_need_closing_its_popup():
     from src.agent import tools
     desc = next(t["function"]["description"] for t in tools.TOOLS if t["function"]["name"] == "browser_step")
     assert "behind a popup" in desc and "never click those away" in desc
+
+
+def _article(controls='[214] button "Show more"', on_device=False):
+    from src.agent.policy import SessionCtx
+    return SessionCtx(id="s", tenant_id="t", trust="TRUSTED", on_device=on_device, host="taxguru.in", controls=controls,
+                      page="https://taxguru.in/company-law/form-msme-1-filing.html form msme-1: filing, due dates, penalty & payment compliance",
+                      url="https://taxguru.in/company-law/form-msme-1-filing.html")
+
+
+def test_a_click_on_an_article_that_reads_like_a_payment_page_is_turned_back_once():
+    from src.agent import tools
+    from src.agent.policy import pre_tool_use
+    ctx, args = _article(), {"action": "click", "ref": 214}
+    assert pre_tool_use(ctx, "browser_step", args, tools.TOOL_NAMES).verdict == "approve"   # the safety rule itself is unchanged
+    first = al.click_to_read(turn("Yes please", "web_search"), "browser_step", args, ctx)
+    assert "use action text" in first["error"]
+    again = turn("Yes please", "web_search") + [{"role": "tool", "tool_call_id": "x", "content": json.dumps(first)}]
+    assert al.click_to_read(again, "browser_step", args, ctx) is None          # asked again: the owner's card opens as before
+
+
+def test_outward_clicks_and_the_owners_own_browser_still_go_straight_to_the_owner():
+    msgs = turn("Yes please", "web_search")
+    assert al.click_to_read(msgs, "browser_step", {"action": "click", "ref": 9}, _article('[9] button "Pay now"')) is None
+    assert al.click_to_read(msgs, "browser_step", {"action": "click", "ref": 214}, _article(on_device=True)) is None
+    assert al.click_to_read(msgs, "browser_step", {"action": "fill", "ref": 214, "value": "x"}, _article()) is None

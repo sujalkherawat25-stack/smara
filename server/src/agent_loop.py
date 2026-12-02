@@ -23,7 +23,7 @@ from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, memory_pass, pc, reader, register_audit, sheet_tools, skills, tds_check, tools, web
 from src.agent.context import compact
 from src.bridge import pc_tasks
-from src.agent.policy import SessionCtx, approval_text, control, pre_tool_use, typed_into_form
+from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
 from src.agent.prompt import build_system, latest_owner_text
 from src.loop.llm import RateLimited
 from src.loop.owner_channel import CURRENT_REPLY_CHANNEL, send_to_owner
@@ -517,6 +517,26 @@ def moves_cash_to_liabilities(text: str) -> bool:
     return False
 
 
+_CLICK_WAITS = "A click on this page waits for the owner's tap"
+
+
+def click_to_read(messages: list[dict], name: str, args, ctx: SessionCtx) -> dict | None:
+    """A plain click in Smara's server browser that waits for the owner only because the page's address or title reads like a
+    payment or sign-in page. Law articles often do ('... Delayed Payment Interest'), and a CA asking for corrections got an
+    approval card instead of an answer. The first such click in a turn comes back with 'read it with text'; the same step
+    again opens the owner's card exactly as before, so no click ever runs without the owner's tap."""
+    if name != "browser_step" or not isinstance(args, dict) or args.get("action") != "click" or ctx.on_device or ctx.trust != "TRUSTED":
+        return None
+    if not SENSITIVE_PAGE.search(ctx.page) or sensitive_step(args, ctx) or typed_into_form(ctx):
+        return None
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)
+    if any(_CLICK_WAITS in str(m.get("content") or "") for m in messages[last + 1:] if m["role"] == "tool"):
+        return None
+    return {"error": f"{_CLICK_WAITS} (its address or title reads like a payment or sign-in page). To read it, use action text: it "
+                     "returns the whole page, even behind a popup or chat box. Only if you must act on this page, make the same step "
+                     "again and the owner gets a card to approve it."}
+
+
 _CONFIRMED = re.compile(r"\bconfirmed\b", re.I)
 _CONFIRMED_DOUBT = re.compile(r"(?:\bnot\b|n't\b|\bcould\b|\bcannot\b|\bplease\b|\bneeds?\b|\bmust\b|\bshould\b|\bto be\b|\bif\b|\bunless\b|\bbefore\b)",
                               re.I)
@@ -831,6 +851,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = turned_back
         elif d.verdict == "deny":
             result = {"error": f"blocked by policy: {d.reason}"}
+        elif d.verdict == "approve" and (turned_back := click_to_read(messages, name, args, ctx)):
+            result = turned_back
         elif d.verdict == "allow":
             result = await _execute(app, ctx, tenant, name, args)
             if new := result.pop("_new_files", None):   # sandbox outputs become openable in this session
