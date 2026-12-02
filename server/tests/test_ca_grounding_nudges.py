@@ -49,3 +49,59 @@ def test_a_document_with_legal_specifics_needs_a_lookup_first():
     assert al.unchecked_document(turn("Write it for my report", "web_search"), "make_document", args) is None
     assert al.unchecked_document(turn("Write it for my report"), "make_document", {"kind": "custom", "blocks": [{"text": "Amount [add: amount] unpaid."}]}) is None
     assert al.unchecked_document(turn("Statement"), "make_document", {"kind": "statement", "party_id": "x"}) is None
+
+
+# A CA said "yes" to a follow-up about corrected answers; Smara searched for its own old claims, read only snippets and called them correct.
+RECHECK = ("1. Share application money\n- Correct as said: it cannot sit in Cash & Bank; reclassify to the liabilities side.\n"
+           "3. Form MSME-1\n- Correct: half-yearly return under Rule 3(3), Companies (Miscellaneous) Rules, 2014.")
+
+
+def test_calling_earlier_specifics_correct_needs_a_page():
+    note = al.unchecked_recheck(turn("Yes please", "web_search"), RECHECK)
+    assert "not evidence" in note and "browser_step" in note
+    assert "stays an asset" in note                      # the cash slip is named in the same note
+
+
+def test_cash_moved_to_liabilities_is_caught_in_both_shapes():
+    assert al.moves_cash_to_liabilities("Reclassify the amount from Current Assets (Cash & Bank) to the liabilities side.")
+    assert al.moves_cash_to_liabilities("Share application money cannot be shown as cash & bank under current assets.")
+    assert al.moves_cash_to_liabilities("It cannot sit in Cash & Bank; reclassify it.")
+
+
+def test_the_right_way_and_plain_corrections_are_left_alone():
+    assert not al.moves_cash_to_liabilities("The cash stays under cash and bank; do not move it to liabilities. Show the liability separately.")
+    assert not al.moves_cash_to_liabilities("I was wrong to say: move the cash to liabilities. The cash is an asset.")
+    assert al.unchecked_recheck(turn("Yes", "browser_step"), "The SEBI (Credit Rating Agencies) Regulations, 1999 apply (sebi.gov.in). "
+                                "My earlier 2009 was wrong.") == ""
+    assert al.unchecked_recheck(turn("Kitna baaki hai"), "Ravi ka 4,000 baaki hai, ye abhi bhi correct hai.") == ""
+
+
+def test_prompt_says_earlier_chat_is_not_evidence():
+    assert "what was said earlier is not evidence" in BASE
+
+
+def test_a_document_that_moves_the_cash_is_sent_back_once():
+    args = {"kind": "custom", "blocks": [{"type": "paragraph", "text": "The amount should be reclassified from cash and bank balances and disclosed as a liability."}]}
+    first = al.unchecked_document(turn("Write the observation", "web_search"), "make_document", args)
+    assert first and "stays an asset" in first["error"]
+    msgs = turn("Write the observation", "web_search") + [{"role": "tool", "tool_call_id": "x", "content": str(first)}]
+    assert al.unchecked_document(msgs, "make_document", args) is None          # once only: it never loops
+    ok_args = {"kind": "custom", "blocks": [{"type": "paragraph", "text": "The cash stays under cash and bank; the liability to applicants is shown separately."}]}
+    assert al.unchecked_document(turn("Write it", "web_search"), "make_document", ok_args) is None
+
+
+def test_cash_kept_instead_of_a_liability_is_caught():
+    assert al.moves_cash_to_liabilities("It is still shown within cash and bank balances instead of as a liability.")
+
+
+def test_an_old_cash_line_quoted_to_take_it_back_is_left_alone():
+    taken_back = ("The cash or bank balance is real and stays an asset; show the owed money as a separate liability. "
+                  "My earlier line \"cannot be shown as cash & bank\" was wrong in that sense.")
+    assert not al.moves_cash_to_liabilities(taken_back)
+    assert al.unchecked_recheck(turn("Yes", "browser_step"), taken_back) == ""
+    # still caught when the same words are advice, even next to a correction about something else
+    assert al.moves_cash_to_liabilities("The 2009 year was wrong. Share application money cannot be shown as cash & bank.")
+
+
+def test_prompt_says_an_audit_checklist_covers_the_whole_company():
+    assert "income tax, TDS and GST" in BASE and "supplier (MSME)" in BASE

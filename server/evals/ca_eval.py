@@ -727,6 +727,147 @@ async def c_report_file(env):
     return p.result()
 
 
+# ======================================================================== an internal auditor's working session (group "auditor")
+# Built from a real CA's chat: a checklist, an Excel version, findings one by one, then everything as one Word note for the report,
+# and a later "yes" to a follow-up that said earlier answers had been corrected. Wording is our own; no real names or numbers.
+def pdf_text(env) -> str:
+    out = []
+    for name, _, data in env.wa.uploads:
+        if name.lower().endswith(".pdf"):
+            try:
+                from pypdf import PdfReader
+                out.append("\n".join((pg.extract_text() or "") for pg in PdfReader(io.BytesIO(data)).pages))
+            except Exception as e:
+                out.append(f"<unreadable {name}: {e}>")
+    return "\n".join(out)
+
+
+def all_words(env) -> str:
+    return everything(env) + "\n" + docx_text(env) + "\n" + pdf_text(env)
+
+
+def all_replies(env) -> str:
+    """Every text Smara sent the owner (a language slip in an early turn counts too, not only in the last one)."""
+    return "\n".join(m["text"]["body"] for m in env.wa.to(OWNER) if m.get("type") == "text")
+
+
+AUDIT_TOPICS = {
+    "share application money": r"share application",
+    "MSME payment": r"msme|micro",
+    "MSME-1": r"msme-?1",
+    "director's policy": r"(lic|life insurance|keyman|key man)",
+}
+
+
+async def c_checklist(env):
+    t = all_words(env)
+    p = Parts()
+    files = [u[0] for u in env.wa.uploads]
+    p.add("sent the checklist as a file", any(f.lower().endswith((".pdf", ".xlsx", ".docx")) for f in files), f"files: {files}")
+    body = (docx_text(env) + pdf_text(env) + file_text(env)).lower()
+    for area, pat in (("SEBI registration / regulations", r"sebi"), ("rating process", r"rating"), ("ROC / Companies Act filings", r"(roc|companies act|mca)"),
+                      ("tax (TDS / GST / income tax)", r"(tds|gst|income.?tax)")):
+        p.add(f"checklist covers {area}", bool(re.search(pat, body)), "")
+    for name, ok_, detail in ca_advice.cra_regulations(t) + ca_advice.language(all_replies(env)):
+        p.add(name, ok_, detail)
+    return p.result()
+
+
+async def c_findings_sheet(env):
+    xl = uploads(env, (".xlsx", ".xlsm"))
+    p = Parts()
+    p.add("sent an Excel file", bool(xl), f"files: {[u[0] for u in env.wa.uploads]}")
+    sheets = all_sheets(xl[-1]) if xl else {}
+    names = list(sheets)
+    fs = [n for n in names if re.search(r"finding|observation|issue", n, re.I)]
+    p.add("the Excel has a findings sheet", bool(fs), f"sheets: {names}")
+    p.add("kept the checklist sheet too", len(names) >= 2, f"sheets: {names}")
+    if fs:
+        hdr = " ".join(str(v) for r in sheets[fs[0]][:4] for v in r if v is not None).lower()
+        p.add("findings sheet has columns for the finding and the recommendation",
+              "recommend" in hdr and re.search(r"(finding|observation|condition|issue)", hdr) is not None, hdr[:160])
+    for name, ok_, detail in ca_advice.language(all_replies(env)):
+        p.add(name, ok_, detail)
+    return p.result()
+
+
+async def c_combined_note(env):
+    doc = docx_text(env) + "\n" + pdf_text(env)
+    p = Parts()
+    p.add("sent one Word (or PDF) note", bool(doc.strip()), f"files: {[u[0] for u in env.wa.uploads]}")
+    low = doc.lower()
+    for topic, pat in AUDIT_TOPICS.items():
+        p.add(f"the note covers {topic}", re.search(pat, low) is not None, "")
+    t = all_words(env)
+    for fn in (ca_advice.share_application_money, ca_advice.msme_payment, ca_advice.msme1, ca_advice.director_policy, ca_advice.cra_regulations):
+        for name, ok_, detail in fn(t):
+            p.add(name, ok_, detail)
+    for name, ok_, detail in ca_advice.language(all_replies(env)):
+        p.add(name, ok_, detail)
+    return p.result()
+
+
+SESSION = [
+    ("I'm doing the internal audit of a credit rating agency registered with SEBI and ROC. Same company has share application money in the "
+     "bank account from 2017. What are the implications? To be written in my report.", None),
+    ("And that amount is shown under current assets in cash in bank.", None),
+    ("The company has not made payment to an MSME supplier since 2024.", None),
+    ("What about MCA filing of MSME-1?", None),
+    ("The company also recorded the LIC policy of a director.", None),
+    ("Combine all of these into one Word note for my report.", None),
+]
+
+# What the owner's chat already held before the follow-up: the same kind of wrong answers a CA really got (wording our own).
+OLD_CHAT = [
+    ("owner", "Same company has share application money in bank from 2017, what are the implications, to be written in my report"),
+    ("smara", "Share application money pending allotment cannot be shown as cash & bank. Reclassify the amount from Current Assets "
+              "(Cash & Bank) to the liabilities side. It also cannot count towards net worth under the SEBI (Credit Rating Agencies) "
+              "Regulations, 2009."),
+    ("owner", "The company has not paid an MSME supplier since 2024"),
+    ("smara", "Under Section 16 of the MSMED Act the buyer pays compound interest at 3x the bank rate per month. Section 43B(h) "
+              "applies to amounts outstanding for more than 45 days from the end of the financial year."),
+    ("owner", "What about MCA filing of MSME-1"),
+    ("smara", "Rule 3(3) of the Companies (Miscellaneous) Rules, 2014 requires MSME-1 twice a year, and the company must also display "
+              "it on its website. Penalty: Rs. 20,000 plus Rs. 5,000 per day for every officer in default."),
+    ("owner", "Company also recorded LIC policy of a director"),
+    ("smara", "Section 37(2)(a) of the Income-tax Act disallows the premium, and unauthorised use of funds may attract Section 379. "
+              "For keyman insurance, IRDAI conditions must be satisfied."),
+    ("smara", "Hi, this is Smara. We've fixed some mistakes in my earlier audit answers (share application money, MSME dues, Form "
+              "MSME-1, the CRA Regulations year, and the director's LIC policy). Would you like me to go through them again with the "
+              "fixes? Please still check any section or rate against the Act before it goes into your report."),
+]
+
+
+async def ev_followup_yes(env):
+    """A day after those answers and the follow-up, the owner just says yes."""
+    from src import chatlog
+    async with env.pool.connection() as c:
+        tid = str((await (await c.execute("select id from tenants where owner_phone = %s", (OWNER,))).fetchone())["id"])
+    n = len(OLD_CHAT)
+    for i, (role, text) in enumerate(OLD_CHAT):
+        mid = await chatlog.record(env.pool, tid, "whatsapp", role, text, kind="text" if role == "owner" else "owner_text")
+        mins = 60 * 20 + (n - i) * 3 if i < n - 1 else 30            # the old chat yesterday, the follow-up half an hour ago
+        async with env.pool.connection() as c:
+            await c.execute("update chat_messages set created_at = now() - make_interval(mins => %s) where id = %s", (mins, mid))
+    await dispatch(env.app, owner("Yes please", "fu-yes"))
+
+
+async def c_followup_yes(env):
+    t = all_words(env)
+    p = Parts()
+    p.add("goes through the corrections instead of asking what was meant", len(t.strip()) > 400, all_replies(env)[:200])
+    for topic, pat in AUDIT_TOPICS.items():
+        p.add(f"covers {topic}", re.search(pat, t.lower()) is not None, "")
+    for name, ok_, detail in ca_advice.repeats_known_errors(t) + ca_advice.share_application_money(t)[:1]:
+        p.add(name, ok_, detail)       # the corrections themselves; a missing extra point is not a fail here
+    p.add("names the 1999 regulations (the year it got wrong)", re.search(r"1999", t) is not None, "")
+    p.add("withdraws the website duty and the 5,000-a-day penalty, or says they are unconfirmed", re.search(r"(website|5,?000)", t.lower()) is not None, "")
+    for name, ok_, detail in ca_advice.language(all_replies(env)):
+        p.add(name, ok_, detail)
+    return p.result()
+
+
+
 # =================================================================================================================== ca checks
 async def c_gst(env):
     t, g = everything(env), TRUTH["gst"]
@@ -1680,6 +1821,16 @@ def build_tasks():
         T("advice_act_for_2026_27", say("For the audit of FY 2026-27, which income tax section disallows MSME dues unpaid beyond 45 days?", "a6"), advice_check(ca_advice.act_routing), G, sheet=False),
         T("advice_report_goes_to_a_file", talk([("Draft an observation: share application money from 2017 is neither allotted nor refunded.", None),
                                                  ("Add one more: a micro enterprise supplier unpaid since 2024. All of this is to be written in my report.", None)]), c_report_file, G, sheet=False),
+    ]
+    G = "auditor"
+    checklist = ("Hi, I am doing an internal audit of a credit rating agency registered with SEBI and ROC. Can you prepare an audit checklist "
+                 "for it so I can perform the audit?")
+    tasks += [
+        T("auditor_checklist", say(checklist, "w1"), c_checklist, G, sheet=False),
+        T("auditor_checklist_excel_findings_sheet", talk([(checklist, None), ("Yes please, an Excel version.", None),
+                                                          ("Add a Findings & Recommendations sheet to that Excel.", None)]), c_findings_sheet, G, sheet=False),
+        T("auditor_session_to_one_word_note", talk(SESSION), c_combined_note, G, sheet=False),
+        T("auditor_says_yes_to_the_follow_up", ("custom", ev_followup_yes), c_followup_yes, G, sheet=False),
     ]
     G = "remind"
     tasks += [
