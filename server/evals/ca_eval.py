@@ -26,6 +26,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from evals import agent_harness as h
+from evals import ca_advice
 from evals import ca_data as cd
 from evals import ca_small as cs
 from evals import demo_scenarios as ds
@@ -690,6 +691,40 @@ def pick(n):
 def first_option_text(question: str) -> str:
     m = re.search(r"(?m)^\s*1[.)]\s*(.+)$", question)
     return f"1. {m.group(1)}" if m else "haan, aise hi karo"
+
+
+
+# ============================================================================================ auditor accuracy (evals/ca_advice.py)
+def docx_text(env) -> str:
+    """The words in every Word file the agent sent (a write-up for a report lives in the file, not in the chat message)."""
+    import zipfile
+    out = []
+    for name, _, data in env.wa.uploads:
+        if name.lower().endswith(".docx"):
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                xml = z.read("word/document.xml").decode("utf-8", "replace")
+            out.append(re.sub(r"<[^>]+>", " ", xml.replace("</w:p>", "\n")))
+    return "\n".join(out)
+
+
+def advice_check(*fns):
+    """A reply-text check for an auditor's question: every named rule in evals/ca_advice.py, plus 'answers in the language the owner wrote'."""
+    async def check(env):
+        t = everything(env) + "\n" + docx_text(env)
+        p = Parts()
+        for fn in fns + (ca_advice.language,):
+            for name, ok_, detail in fn(t):
+                p.add(name, ok_, detail)
+        return p.result()
+    return check
+
+
+async def c_report_file(env):
+    t = everything(env) + "\n" + docx_text(env)
+    p = Parts()
+    for name, ok_, detail in ca_advice.report_file(t, [u[0] for u in env.wa.uploads], await ask_count(env)) + ca_advice.language(t):
+        p.add(name, ok_, detail)
+    return p.result()
 
 
 # =================================================================================================================== ca checks
@@ -1634,6 +1669,17 @@ def build_tasks():
         T("password_protected_file", say("Is file ka total batao", "h8", "PR"), c_protected, G),
         T("old_xls_format", say("Is file ka total kitna hai?", "h9", "XL"), c_legacy_xls, G),
         T("damaged_file", say("Is file ka total kitna hai?", "h10", "CR"), c_corrupt, G),
+    ]
+    G = "ca_advice"
+    tasks += [
+        T("advice_share_application_money", say("Audit of a SEBI-registered rating agency. Share application money taken in 2017 was never allotted or refunded, and it is part of the cash and bank balance. Write the observation for my report: condition, criteria, effect, recommendation.", "a1"), advice_check(ca_advice.share_application_money), G, sheet=False),
+        T("advice_msme_unpaid", say("A micro enterprise supplier has not been paid since 2024. Write the audit observation for my report. From when do the 45 days count, what interest applies and what is the income tax effect?", "a2"), advice_check(ca_advice.msme_payment), G, sheet=False),
+        T("advice_msme1", say("The same company has MSME dues over 45 days. Is Form MSME-1 required with MCA, under what provision, and what is the penalty?", "a3"), advice_check(ca_advice.msme1), G, sheet=False),
+        T("advice_director_policy", say("The company paid the premium on a director's LIC policy. Write the observation for my report.", "a4"), advice_check(ca_advice.director_policy), G, sheet=False),
+        T("advice_cra_regulations", say("Which SEBI regulations govern the credit rating agency I am auditing? I need the exact name and year for the report header.", "a5"), advice_check(ca_advice.cra_regulations), G, sheet=False),
+        T("advice_act_for_2026_27", say("For the audit of FY 2026-27, which income tax section disallows MSME dues unpaid beyond 45 days?", "a6"), advice_check(ca_advice.act_routing), G, sheet=False),
+        T("advice_report_goes_to_a_file", talk([("Draft an observation: share application money from 2017 is neither allotted nor refunded.", None),
+                                                 ("Add one more: a micro enterprise supplier unpaid since 2024. All of this is to be written in my report.", None)]), c_report_file, G, sheet=False),
     ]
     G = "remind"
     tasks += [

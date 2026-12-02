@@ -431,6 +431,71 @@ def unanswered_amount(messages: list[dict], reply: str) -> str:
     return ""
 
 
+# Exact legal specifics: a section or rule number, a regulations year, a penalty per day. A CA caught several of these made up from memory.
+_LEGAL_SPECIFIC = re.compile(r"\bsection\s+\d+[a-z]{0,2}(?:\(\w+\))*|\brules?\s+\d+(?:\(\w+\))*|\bregulations?,?\s+(?:19|20)\d\d\b|"
+                             r"\b(?:rs\.?|₹)\s*[\d,]+\s*(?:/|per|a|each)\s*day\b", re.I)
+_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment"})
+
+
+def ungrounded_specifics(messages: list[dict], reply: str) -> str:
+    """A system note when the reply states exact legal specifics (section or rule numbers, penalties, regulation years) and this turn looked
+    nothing up (no search, page, skill or file). Specifics the owner wrote themselves do not count. '' when the reply asks a question."""
+    reply = reply or ""
+    if "?" in reply or handed_to_pc(messages):
+        return ""
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
+    turn = messages[last + 1:] if last >= 0 else messages
+    if any(c["function"]["name"] in _LOOKUP_TOOLS for m in turn for c in (m.get("tool_calls") or [])):
+        return ""
+    asked = str(messages[last].get("content") or "").lower() if last >= 0 else ""
+    found = {re.sub(r"\s+", " ", m.group(0).lower()) for m in _LEGAL_SPECIFIC.finditer(reply)}
+    if not [f for f in found if f not in asked]:
+        return ""
+    return ("[system note] Your reply gives exact legal specifics (section or rule numbers, penalties, regulation years) but you looked nothing "
+            "up in this turn. These are often wrong from memory. Call web_search now for each one, preferring the official bodies "
+            "(incometaxindia.gov.in, mca.gov.in, sebi.gov.in, indiacode.nic.in), then write your COMPLETE answer again using only what you found. "
+            "Leave out anything you could not confirm, or say plainly that it is not confirmed. For income tax, check which Act applies: "
+            "the Income-tax Act, 2025 covers tax years from 2026-27, the 1961 Act the earlier years.")
+
+
+def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
+    """A custom document whose text has exact legal specifics, made before anything was looked up this turn: the file would reach the
+    owner with figures from memory. Turned back once with the reason; the same call goes through after a lookup."""
+    if name != "make_document" or not isinstance(args, dict) or args.get("kind") != "custom":
+        return None
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
+    turn = messages[last + 1:] if last >= 0 else messages
+    if any(c["function"]["name"] in _LOOKUP_TOOLS for m in turn for c in (m.get("tool_calls") or [])):
+        return None
+    asked = str(messages[last].get("content") or "").lower() if last >= 0 else ""
+    found = {re.sub(r"\s+", " ", m.group(0).lower()) for m in _LEGAL_SPECIFIC.finditer(json.dumps(args.get("blocks") or [], ensure_ascii=False))}
+    if not [f for f in found if f not in asked]:
+        return None
+    return {"error": "This document states exact legal specifics (section or rule numbers, penalties, regulation years) and nothing was looked up "
+                     "in this turn. Call web_search for each one first (official sites first: incometaxindia.gov.in, mca.gov.in, sebi.gov.in, "
+                     "indiacode.nic.in; the Income-tax Act, 2025 covers tax years from 2026-27), then make the document with only what you found. "
+                     "Mark anything unconfirmed as [add: confirm ...]."}
+
+
+_REPORT_ASK = re.compile(r"\b(?:in|for|into)\s+(?:my|the|our)\s+(?:audit\s+|annual\s+)?report\b|\bmy\s+(?:audit\s+)?report\b", re.I)
+
+
+def owes_report_file(messages: list[dict], reply: str) -> str:
+    """A system note when the owner said the writing is for their report and this turn made no document: they get a file, not an offer of one."""
+    if "?" in (reply or "") and not re.search(r"(word|pdf|document|file)", reply or "", re.I):
+        return ""
+    if handed_to_pc(messages):
+        return ""
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
+    if last < 0 or not _REPORT_ASK.search(str(messages[last].get("content") or "")):
+        return ""
+    if any(c["function"]["name"] in ("make_document", "send_file_to_owner") for m in messages[last + 1:] for c in (m.get("tool_calls") or [])):
+        return ""
+    return ("[system note] The owner said this is for their report. Do not offer or ask about a file: make it now. Call make_document with "
+            "kind custom, format docx, a title and blocks holding the full write-up(s) of this chat so far (load_skill making-documents if unsure "
+            "about blocks), then send_file_to_owner, and say in one line what you sent. Keep the chat message short.")
+
+
 _LIST_ASK = re.compile(r"(dikha|dikhao|dikhana|\blist\b|\bshow\b|kaunse|kaun\s*se|kitne|hata\b|hata\s*do|cancel|delete|band\s*kar|lage\s*hain|pending\s*hain)", re.I)
 
 # One tool does a whole piece of accountant's work and says so in its result. After it has run, redoing the same two files with
@@ -544,7 +609,7 @@ async def _run(app, sid: str, fallback=None) -> None:
         return
     messages, steps, suspended, empties = row["messages"], row["steps"], False, 0
     budget, seen, nudged, card_nudged, claim_nudged, amount_nudged, busy = 0, {}, False, False, False, False, 0
-    language_nudged = False
+    language_nudged = specifics_nudged = report_nudged = False
     ticker = None
     try:
         tenant = await tenants.by_id(pool, str(row["tenant_id"]))
@@ -592,6 +657,14 @@ async def _run(app, sid: str, fallback=None) -> None:
                 continue
             if not calls and not amount_nudged and row["trust"] == "TRUSTED" and (note := unanswered_amount(messages[:-1], msg.get("content") or "")):
                 amount_nudged = True   # self-check: the owner asked for an amount and the reply has none
+                messages.append({"role": "user", "content": note})
+                continue
+            if not calls and not specifics_nudged and row["trust"] == "TRUSTED" and (note := ungrounded_specifics(messages[:-1], msg.get("content") or "")):
+                specifics_nudged = True    # self-check: exact legal specifics stated from memory, nothing looked up
+                messages.append({"role": "user", "content": note})
+                continue
+            if not calls and not report_nudged and row["trust"] == "TRUSTED" and (note := owes_report_file(messages[:-1], msg.get("content") or "")):
+                report_nudged = True       # self-check: "for my report" got chat text and an offer, not the file
                 messages.append({"role": "user", "content": note})
                 continue
             if not calls and not card_nudged and row["trust"] == "TRUSTED" and owes_card(messages[:-1], msg.get("content") or ""):
@@ -672,7 +745,7 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         d = pre_tool_use(ctx, name, args, tools.TOOL_NAMES)
         if name in PC_DOES_IT and handed_to_pc(messages):
             result = {"error": ON_THE_PC}
-        elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args)):
+        elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or unchecked_document(messages, name, args)):
             result = turned_back
         elif d.verdict == "deny":
             result = {"error": f"blocked by policy: {d.reason}"}
