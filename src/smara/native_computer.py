@@ -332,7 +332,9 @@ class Computer:
         from .native_windows import WindowsBackend
         WindowsBackend()          # fails here, plainly, where there is no interactive desktop
         wanted, ignored = control.app_names(names) if names else ([], [])
-        apps = list(dict.fromkeys(control.allowed_apps() + wanted))
+        # The owner allowed the apps named on the card: grant just those. Only a request that names no known app falls back
+        # to the apps ticked in Settings.
+        apps = list(dict.fromkeys(wanted)) if wanted else control.allowed_apps()
         grant = {"id": uuid.uuid4().hex, "enabled": True, "actions": 0, "created": time.time(), "expires": time.time() + minutes * 60,
                  "share_screenshots": False, "scope": "apps", "apps": apps,
                  "target": {"title": ", ".join(control.KNOWN_APPS.get(a, a) for a in apps)[:200]}}
@@ -508,6 +510,9 @@ class Computer:
             if element:
                 del args["element_index"]
                 args["x"], args["y"] = (element["rel"][0] + element["rel"][2]) // 2, (element["rel"][1] + element["rel"][3]) // 2
+            else:
+                raise ValueError(f"Element {args['element_index']} is not in the latest observation, so there is nothing to "
+                                 "scroll at; call computer_observe and use an index from it, or give x and y")
         return args
 
     def act(self, args, confirmed):

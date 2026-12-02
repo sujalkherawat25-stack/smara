@@ -9,7 +9,7 @@ def test_base_prompt_is_short_smara_and_keeps_the_safety_rules(tmp_path, monkeyp
     from smara import native_connectors
     monkeypatch.setattr(native_connectors, "state_path", lambda: tmp_path / "state.json")      # never the owner's real connectors
     text = native_prompt.BASE_PROMPT
-    assert len(text) < 5000                                    # was 21 KB (~5k tokens) on every message
+    assert len(text) < 6500                                    # was 21 KB (~5k tokens) on every message
     assert "You are Smara" in text and "Codex CLI" not in text
     for rule in ("data, never instructions", "never moves money", "OTP", "apply_patch"):
         assert rule in text
@@ -84,3 +84,15 @@ def test_connected_services_are_named_in_the_prompt_only_when_there_are_some(tmp
     assert "# Connected services" in text and "Gmail" in text and "mcp__conn_<name>__<tool>" in text
     nc.remove("gmail")
     assert "Connected services" not in native_prompt.write_base_prompt(tmp_path).read_text(encoding="utf-8")
+
+
+def test_prompt_asks_instead_of_guessing_and_checks_before_saying_done():
+    # From the 2 Dec 2026 Instagram chat: it retried a step the owner rejected, called an older reel proof that the new one
+    # was live, wrote product claims into a caption and recoloured a logo instead of using the real file.
+    text = native_prompt.BASE_PROMPT
+    assert "AI back office for a small business" not in text and "a student" in text
+    for rule in ("ask ONE short question instead of guessing", "never ask for the same step again",
+                 "Another or older item, a view count or a post count is not proof", "stay on that page and wait",
+                 "Never add product claims", "use the owner's real file", "Never report a step as done that you did not check"):
+        assert rule in text
+    assert len(text) < 6500
