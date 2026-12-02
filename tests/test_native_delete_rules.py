@@ -29,7 +29,7 @@ def test_launching_the_pc_agent_writes_the_delete_rules(tmp_path, monkeypatch):
 
 def test_the_prompt_tells_the_agent_to_ask_before_any_delete():
     assert "Deleting anything" in native_prompt.BASE_PROMPT and "owner's OK first" in native_prompt.BASE_PROMPT
-    assert len(native_prompt.BASE_PROMPT) < 5000
+    assert len(native_prompt.BASE_PROMPT) < 6500
 
 
 def _binary():

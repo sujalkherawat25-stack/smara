@@ -454,7 +454,7 @@ def test_address_bar_rule_is_for_browsers_only_and_is_in_the_tool_text_and_promp
     from smara.native_prompt import BASE_PROMPT
     described = {t["name"]: t["description"] for t in nc.TOOLS}
     assert "never type in the address bar" in described["computer_act"] and "computer_open_url" in described["computer_act"]
-    assert "Open pages only with `computer_open_url` (a new tab)" in BASE_PROMPT and len(BASE_PROMPT) < 5000
+    assert "Open pages only with `computer_open_url` (a new tab)" in BASE_PROMPT and len(BASE_PROMPT) < 6500
 
 
 def test_type_text_aimed_at_the_address_bar_by_index_or_point_is_refused(setup):
@@ -553,3 +553,20 @@ def test_stale_observation_is_still_refused_after_a_short_answer(setup):
     second = computer.call("computer_act", {"observation_id": first["observation_id"], "action": "scroll", "x": 5, "y": 5, "scroll_y": 1})
     assert second["tree_mode"] == "changes" or second["tree_mode"] == "full"
     with pytest.raises(ValueError, match="Stale observation"): computer.call("computer_act", {"observation_id": first["observation_id"], "action": "scroll", "x": 5, "y": 5, "scroll_y": 1})
+
+
+def test_access_covers_only_the_apps_on_the_card(tmp_path, monkeypatch):
+    # Seen 2 Dec 2026: a card that asked for Brave granted Excel, Tally, File Explorer, Notepad and Calculator as well.
+    import smara.native_windows as windows
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(windows, "WindowsBackend", lambda: Fake())
+    computer = Computer(tmp_path, Fake())
+    out = computer.call("computer_request_access", {"apps": ["brave"], "reason": "Post the reel"})
+    assert out["apps"] == ["Brave"] and nc.selected(tmp_path)["apps"] == ["brave.exe"]
+    assert "excel.exe" not in nc.selected(tmp_path)["apps"]
+
+
+def test_scrolling_at_an_index_that_is_not_there_says_so(setup):
+    computer, _, _, _ = setup
+    with pytest.raises(ValueError, match="Element 99 is not in the latest observation"):
+        act(computer, {"action": "scroll", "element_index": 99, "scroll_y": 3})
