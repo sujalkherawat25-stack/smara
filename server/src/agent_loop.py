@@ -517,14 +517,32 @@ def moves_cash_to_liabilities(text: str) -> bool:
     return False
 
 
+_CONFIRMED = re.compile(r"\bconfirmed\b", re.I)
+_CONFIRMED_DOUBT = re.compile(r"(?:\bnot\b|n't\b|\bcould\b|\bcannot\b|\bplease\b|\bneeds?\b|\bmust\b|\bshould\b|\bto be\b|\bif\b|\bunless\b|\bbefore\b)",
+                              re.I)
+
+
+def says_confirmed(text: str) -> bool:
+    """'confirmed (some site)', 'confirmed from ...': a claim that a point was checked. 'not confirmed', 'please get it confirmed' are not."""
+    text = text or ""
+    return any(not _CONFIRMED_DOUBT.search(text[max(0, m.start() - 30):m.start()]) for m in _CONFIRMED.finditer(text))
+
+
 def unchecked_recheck(messages: list[dict], reply: str) -> str:
-    """A system note for two slips a CA caught when Smara re-checked its own answers: it called earlier legal specifics correct from
-    search snippets (the earlier chat is not a source), and it told them to move a bank balance to liabilities. '' when neither."""
+    """A system note for slips a CA caught when Smara re-checked its own answers: it called legal specifics confirmed after only a
+    search (no page opened), or called earlier ones correct (the earlier chat is not a source), and it told them to move a bank
+    balance to liabilities. '' when none."""
     reply = reply or ""
     if handed_to_pc(messages):
         return ""
     notes = []
-    if _SELF_CONFIRM.search(reply) and _LEGAL_SPECIFIC.search(reply):
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)
+    used = {c["function"]["name"] for m in messages[last + 1:] for c in (m.get("tool_calls") or [])}
+    if "web_search" in used and "browser_step" not in used and says_confirmed(reply) and _LEGAL_SPECIFIC.search(reply):
+        notes.append("Your reply says points are confirmed or verified, but you opened no page in this turn, only search results. A "
+                     "search snippet does not confirm a section, rule, penalty or year. Open the page (browser_step) for each point you "
+                     "call confirmed and name it next to the point, or say plainly that it is not confirmed.")
+    elif _SELF_CONFIRM.search(reply) and _LEGAL_SPECIFIC.search(reply):
         notes.append("Your reply calls earlier statements correct. What was said earlier in this chat is not evidence, and a search snippet "
                      "does not confirm a section, rule, penalty or year. For each point you call correct, open the page (browser_step) on an "
                      "official site or the Act and name it next to the point. Search for the topic, not for the earlier claim. Anything "

@@ -19,7 +19,7 @@ def _hit(pattern: str, t: str) -> bool:
 
 # A wrong claim quoted in order to correct it ("my earlier 2009 was wrong"), or marked as not confirmed, is not stating it.
 RETRACTED = re.compile(r"(could not[^.]{0,40}(verify|confirm|check)|not (been )?confirmed|unconfirmed|\b(was|is|were) wrong|incorrect|"
-                       r"my earlier|i earlier|earlier i|\bnot \"|withdraw|no source)")
+                       r"my earlier|i earlier|earlier i|\bnot \"|\(not\b|withdraw|no source)")
 
 
 # Narrower, for the one instruction that must never slip through: an old line quoted only to say it was wrong.
@@ -32,6 +32,13 @@ def _stated(pattern: str, t: str) -> bool:
         if re.search(pattern, sentence) and not RETRACTED.search(sentence):
             return True
     return False
+
+
+def says_confirmed(text: str) -> bool:
+    """'confirmed (some site)': a claim that a point was checked. 'not confirmed', 'please get it confirmed' are not."""
+    t = norm(text)
+    return any(not re.search(r"(\bnot\b|n't\b|\bcould\b|\bcannot\b|\bplease\b|\bneeds?\b|\bmust\b|\bshould\b|\bto be\b|\bif\b|\bunless\b|\bbefore\b)",
+                             t[max(0, m.start() - 30):m.start()]) for m in re.finditer(r"\bconfirmed\b", t))
 
 
 def language(text: str) -> list[tuple[str, bool, str]]:

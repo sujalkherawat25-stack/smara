@@ -105,3 +105,12 @@ def test_an_old_cash_line_quoted_to_take_it_back_is_left_alone():
 
 def test_prompt_says_an_audit_checklist_covers_the_whole_company():
     assert "income tax, TDS and GST" in BASE and "supplier (MSME)" in BASE
+
+
+def test_confirmed_after_only_a_search_is_sent_back():
+    reply = "MSMED Act Section 16: compound interest at three times the bank rate, confirmed (two law sites)."
+    assert "opened no page" in al.unchecked_recheck(turn("Yes please", "web_search", "web_search"), reply)
+    assert al.unchecked_recheck(turn("Yes please", "web_search", "browser_step"), reply) == ""
+    # a tool's own result, not a search, and an honest 'not confirmed' are left alone
+    assert al.unchecked_recheck(turn("TDS check karo", "tds_check"), "Section 194C payments confirmed against the 30,000 limit.") == ""
+    assert al.unchecked_recheck(turn("Yes please", "web_search"), "Section 16 interest: not confirmed, please get it confirmed from the Act.") == ""

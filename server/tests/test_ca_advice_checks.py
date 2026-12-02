@@ -93,3 +93,10 @@ def test_director_policy_covering_both_cases_passes():
     assert "asks who owns and who benefits from the policy, or covers both cases" not in failed(ca.director_policy(both))
     one_case = "The premium on the director's policy is a perquisite in the director's hands under Section 17."
     assert "asks who owns and who benefits from the policy, or covers both cases" in failed(ca.director_policy(one_case))
+
+
+def test_says_confirmed_reads_a_claim_not_a_doubt():
+    assert ca.says_confirmed("Section 16 interest at three times the bank rate, confirmed (a law site).")
+    assert not ca.says_confirmed("I could not get this confirmed; it is not confirmed, please have it confirmed by your CA.")
+    rows = ca.repeats_known_errors("Correction: it is prescribed under Section 405 (not Rule 3(3) of the Miscellaneous Rules).")
+    assert "does not repeat MSME-1 under Rule 3(3) of the Miscellaneous Rules" not in failed(rows)
