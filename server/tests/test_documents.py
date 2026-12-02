@@ -87,6 +87,19 @@ def test_custom_blocks_are_validated_and_trimmed():
             D.clean_custom(bad)
 
 
+def test_words_written_as_content_or_body_are_kept_not_dropped():
+    out = D.clean_custom({"blocks": [{"type": "paragraph", "content": "Dear committee,", "heading": "Why this programme"},
+                                     {"type": "paragraph", "body": "I want to study here."}, {"type": "note", "text": "Draft"}]})
+    assert [b["type"] for b in out] == ["heading", "paragraph", "paragraph", "note"]
+    assert [b["text"] for b in out] == ["Why this programme", "Dear committee,", "I want to study here.", "Draft"]
+
+
+def test_a_document_with_no_words_is_refused_so_the_model_tries_again():
+    for bad in ({"type": "paragraph"}, {"type": "paragraph", "text": "  "}, {"type": "heading", "wording": "Hi"}, {"type": "note", "content": ""}):
+        with pytest.raises(ValueError, match="no words"):
+            D.clean_custom({"blocks": [{"type": "paragraph", "text": "ok"}, bad]})
+
+
 # ------------------------------------------------------------------------------------------ skills
 def test_skills_are_well_formed():
     found = skills.all_skills()
