@@ -323,9 +323,11 @@ TOOLS = [
          "path": {"type": "string", "description": "relative to the Shared folder, e.g. 'bills/oct.csv'; empty for the folder itself"},
          "text": {"type": "string", "description": "write: the full file content"},
          "overwrite": {"type": "boolean", "description": "write: replace a file that already exists"}}, ["action"]),
-    _fn("send_whatsapp_message", "Send a WhatsApp message. to='owner' messages the shop owner directly; "
-        "to=<party_id> messages a customer and needs the owner's approval first. It cannot reach a phone number, or a supplier who "
-        "is not also a saved customer: for those, write the text for the owner to send from their own WhatsApp.",
+    _fn("send_whatsapp_message", "to='owner' messages the owner directly. to=<party_id> PREPARES a message for one of the "
+        "owner's saved customers: the owner approves it on a card and then gets a WhatsApp link with the text, which THEY send from "
+        "their own number. Smara never messages a customer itself, so never say you sent, will send or delivered it to the "
+        "customer: say it is ready for the owner to send. It cannot reach a phone number, or a supplier who is not also a saved "
+        "customer: for those, write the text in chat for the owner to send from their own WhatsApp.",
         {"to": _S, "text": _S, "obligation_id": _S}, ["to", "text"]),
 ]
 TOOL_NAMES = frozenset(t["function"]["name"] for t in TOOLS)

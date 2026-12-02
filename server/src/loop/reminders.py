@@ -159,7 +159,8 @@ async def reopen_unanswered(pool, now: datetime) -> dict:
 
 
 def reminder_card(to: str, o: dict, draft: str, context: str, mode: str = "smara") -> dict:
-    body = f"Send this to {o['canonical_name']}?\n\n\"{draft}\""
+    body = (f"Reminder for {o['canonical_name']}, ready for you to send from your own WhatsApp:\n\n\"{draft}\"" if mode == "own"
+            else f"Send this to {o['canonical_name']}?\n\n\"{draft}\"")
     if context and "No relevant state" not in context:
         body += f"\n\nContext: {context}"
     oid = str(o["id"])
