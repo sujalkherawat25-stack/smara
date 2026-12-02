@@ -78,6 +78,7 @@ def test_the_right_way_and_plain_corrections_are_left_alone():
 
 def test_prompt_says_earlier_chat_is_not_evidence():
     assert "what was said earlier is not evidence" in BASE
+    assert "is withdrawn: say so, and do not offer it again from memory" in BASE
 
 
 def test_a_document_that_moves_the_cash_is_sent_back_once():
