@@ -233,7 +233,8 @@ class NativeGoalSession:
         options, env = launch_options(adapter, home=runtime_home(), workspace=workspace,
             tools_enabled=spec["tools_enabled"], search_enabled=not spec["tools_enabled"],
             workers_enabled=spec["workers_enabled"], browser_origins=spec["browser_origins"],
-            computer=bool(spec.get("use_apps")), agent_label=task_label(spec), task_id=goal["id"])
+            computer=bool(spec.get("use_apps")), agent_label=task_label(spec), task_id=goal["id"],
+            read_only=spec.get("sandbox") != "workspace-write")
         options = options + unneeded_tool_options(spec)
         # Every tool call and approval of this task goes to the owner's activity log, under the task's id.
         from .agent_audit import RuntimeAuditor
@@ -612,7 +613,8 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                 phase = "initialize_native_protocol"
                 session.rpc("initialize", {"clientInfo": {"name": "smara_goal_supervisor", "version": "1"}, "capabilities": None})
                 session.send({"method": "initialized"})
-                params = {"cwd": goal["spec"]["workspace"], "approvalPolicy": "on-request", "sandbox": goal["spec"]["sandbox"],
+                params = {"cwd": goal["spec"]["workspace"], "approvalPolicy": "on-request",
+                          # No "sandbox" here: it would replace the launch profile that keeps key folders out of reach.
                           "developerInstructions": goal_instructions(goal["spec"], CHECKPOINT_INSTRUCTIONS)}
                 if goal.get("session_id"):
                     phase = "resume_saved_session"
