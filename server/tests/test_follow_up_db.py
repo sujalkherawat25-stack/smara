@@ -156,7 +156,7 @@ async def test_someone_who_writes_while_it_is_being_written_gets_nothing(env):
     await quiet_for(env, 21)
 
     class Writes(ScriptLLM):
-        async def chat(self, messages, tools, allow_fallback=True):
+        async def chat(self, messages, tools, allow_fallback=True, **kw):
             async with env.pool.connection() as c:
                 await c.execute("UPDATE tenants SET owner_last_active_at = %s WHERE id = %s", (NOON, env.t.id))
             return say(ASK)

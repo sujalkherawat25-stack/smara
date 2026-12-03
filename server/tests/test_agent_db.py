@@ -43,7 +43,7 @@ class ScriptLLM:
     def __init__(self, *steps):
         self.steps, self.seen = list(steps), []
 
-    async def chat(self, messages, tools, allow_fallback=True):
+    async def chat(self, messages, tools, allow_fallback=True, **kw):
         self.seen.append(json.loads(json.dumps(messages)))
         step = self.steps.pop(0) if self.steps else say("done")
         if isinstance(step, Exception):

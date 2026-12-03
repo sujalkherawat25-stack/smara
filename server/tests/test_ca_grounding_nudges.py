@@ -44,11 +44,18 @@ def test_prompt_has_the_accuracy_rules():
         assert phrase in flat, phrase
 
 
-def test_a_document_with_legal_specifics_needs_a_lookup_first():
-    args = {"kind": "custom", "title": "Observation", "blocks": [{"text": "Penalty under Section 405(4) of Rs 20,000 per day."}]}
-    assert "nothing was looked up" in al.unchecked_document(turn("Write it for my report"), "make_document", args)["error"]
-    assert al.unchecked_document(turn("Write it for my report", "web_search"), "make_document", args) is None
+def test_a_document_with_legal_specifics_needs_them_read_first():
+    args = {"kind": "custom", "title": "Observation", "blocks": [{"text": "Penalty under Section 405(4) of Rs 20,000."}]}
+    first = al.unchecked_document(turn("Write it for my report"), "make_document", args)
+    assert "Section 405(4)" in first["error"] and "law_lookup" in first["error"]
+    # a search alone is snippets: still sent back
+    assert "Section 405(4)" in al.unchecked_document(turn("Write it for my report", "web_search"), "make_document", args)["error"]
+    page = turn("Write it for my report") + [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "p", "type": "function", "function": {"name": "browser_step", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "p", "content": json.dumps({"text": "405. Power ... (4) ... a penalty of twenty thousand rupees"})}]
+    assert al.unchecked_document(page, "make_document", args) is None
     assert al.unchecked_document(turn("Write it for my report"), "make_document", {"kind": "custom", "blocks": [{"text": "Amount [add: amount] unpaid."}]}) is None
+    assert al.unchecked_document(turn("Write it"), "make_document", {"kind": "custom", "blocks": [{"text": "[confirm: Section 18] applies."}]}) is None
     assert al.unchecked_document(turn("Statement"), "make_document", {"kind": "statement", "party_id": "x"}) is None
 
 
@@ -82,12 +89,15 @@ def test_prompt_says_earlier_chat_is_not_evidence():
     assert "is withdrawn: say so, and do not offer it again from memory" in BASE
 
 
-def test_a_document_that_moves_the_cash_is_sent_back_once():
+def test_a_document_that_moves_the_cash_is_sent_back_twice_then_carries_a_warning():
     args = {"kind": "custom", "blocks": [{"type": "paragraph", "text": "The amount should be reclassified from cash and bank balances and disclosed as a liability."}]}
     first = al.unchecked_document(turn("Write the observation", "web_search"), "make_document", args)
     assert first and "stays an asset" in first["error"]
     msgs = turn("Write the observation", "web_search") + [{"role": "tool", "tool_call_id": "x", "content": str(first)}]
-    assert al.unchecked_document(msgs, "make_document", args) is None          # once only: it never loops
+    assert al.unchecked_document(msgs, "make_document", args)["error"]
+    msgs += [{"role": "tool", "tool_call_id": "y", "content": str(first)}]
+    assert al.unchecked_document(msgs, "make_document", args) is None          # it never loops: the third try is made...
+    assert "stays an asset" in args["blocks"][-1]["text"]                       # ...with the right rule written into it
     ok_args = {"kind": "custom", "blocks": [{"type": "paragraph", "text": "The cash stays under cash and bank; the liability to applicants is shown separately."}]}
     assert al.unchecked_document(turn("Write it", "web_search"), "make_document", ok_args) is None
 

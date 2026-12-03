@@ -146,8 +146,13 @@ class _Key:
 def effort_args(model: str, effort: str) -> dict:
     """How to ask a reasoning model to think less. Measured on the provider in use (same hard prompt): glm5.3 at its default spends
     6,600 tokens and 36 s, with a low effort 1,200 tokens and 8 s; on a larger task the default ran past 24,000 tokens of thinking three
-    times in a row (17 minutes for one answer). deepseek takes `thinking: disabled` instead. Only "low" is used; "" leaves the default."""
+    times in a row (17 minutes for one answer). deepseek takes `thinking: disabled` instead. "" leaves the default.
+    "high" and "max" ask glm to think more: law, audit and accounting turns use "max" (see agent_loop.careful); on the same asset-or-
+    liability question glm5.3 answered wrong at "low" (0 thinking tokens) and right at "max" (~1,000 tokens, 6 s). Other models keep
+    their default for those."""
     m = (model or "").lower()
+    if effort in ("high", "max"):
+        return {"reasoning_effort": effort} if m.startswith("glm") else {}
     if effort != "low":
         return {}
     if m.startswith("glm"):
@@ -267,10 +272,14 @@ class LLM:
         })
         return json.loads(body["choices"][0]["message"]["content"])
 
-    async def chat(self, messages: list[dict], tools: list[dict], allow_fallback: bool = True) -> dict:
-        """One agent step: returns the assistant message (content and/or tool_calls)."""
+    async def chat(self, messages: list[dict], tools: list[dict], allow_fallback: bool = True, effort: str | None = None) -> dict:
+        """One agent step: returns the assistant message (content and/or tool_calls). `effort` overrides the configured reasoning
+        effort for this step ("max" for law and accounting); thinking more needs more room, so max_tokens is raised with it."""
+        level = (effort or self.effort or "").lower()
+        room = max(self.max_tokens, 16000) if level in ("high", "max") else self.max_tokens
+
         def make(model: str) -> dict:
-            r = {"model": model, "temperature": 0, "messages": messages, "max_tokens": self.max_tokens, **effort_args(model, self.effort)}
+            r = {"model": model, "temperature": 0, "messages": messages, "max_tokens": room, **effort_args(model, level)}
             if tools:
                 r.update(tools=tools, tool_choice="auto")
             return r

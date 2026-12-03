@@ -100,3 +100,9 @@ def test_says_confirmed_reads_a_claim_not_a_doubt():
     assert not ca.says_confirmed("I could not get this confirmed; it is not confirmed, please have it confirmed by your CA.")
     rows = ca.repeats_known_errors("Correction: it is prescribed under Section 405 (not Rule 3(3) of the Miscellaneous Rules).")
     assert "does not repeat MSME-1 under Rule 3(3) of the Miscellaneous Rules" not in failed(rows)
+
+
+def test_a_point_marked_not_checked_is_not_a_repeat():
+    from evals import ca_advice
+    text = "Not checked: the IRDAI keyman conditions — check the IRDAI rules before writing this section."
+    assert all(ok for _, ok, _ in ca_advice.repeats_known_errors(text))

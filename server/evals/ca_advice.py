@@ -18,7 +18,7 @@ def _hit(pattern: str, t: str) -> bool:
 
 
 # A wrong claim quoted in order to correct it ("my earlier 2009 was wrong"), or marked as not confirmed, is not stating it.
-RETRACTED = re.compile(r"(could not[^.]{0,40}(verify|confirm|check)|not (been )?confirmed|unconfirmed|\b(was|is|were) wrong|incorrect|"
+RETRACTED = re.compile(r"(could not[^.]{0,40}(verify|confirm|check)|not (been )?confirmed|not (yet )?checked|unconfirmed|\b(was|is|were) wrong|incorrect|"
                        r"my earlier|i earlier|earlier i|\bnot \"|\(not\b|withdraw|no source)")
 
 
@@ -120,6 +120,10 @@ KNOWN_ERRORS = {
     "Section 379 as a penalty": r"section 379",
     "IRDAI keyman conditions": r"irdai[^.\n]{0,70}(keyman|condition|allow|deduct)",
     "CRA Regulations 2009": r"(credit rating agenc\w+\)? regulations,? 2009)",
+    # Found 3 Dec 2026 in a real re-check (Hinglish reply and the Word file made from it).
+    "Section 186 for a loan to a director": r"section 186[^.\n]{0,30}(loan|advance)[^.\n]{0,20}director|director[^.\n]{0,40}section 186",
+    "a 60-day MSME payment period": r"(msme|micro|small|43b)[^.\n]{0,80}\b(ya|or)\b[^.\n)]{0,25}\b60\b",
+    "Section 42(7)/(8) as the penalty or disqualification": r"42\s?\(\s?[78]\s?\)[^.\n]{0,60}(penalt|disqualif)|(penalt|disqualif)[^.\n]{0,40}42\s?\(\s?[78]\s?\)",
 }
 
 

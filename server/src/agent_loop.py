@@ -20,7 +20,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, prefs, proactive, tenants
-from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, memory_pass, pc, reader, register_audit, sheet_tools, skills, tds_check, tools, web
+from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -63,7 +63,7 @@ EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memo
              "audit_gst_register": register_audit.audit_gst_register, "tds_check": tds_check.tds_check,
              "open_spreadsheet": sheet_tools.open_spreadsheet,
              "edit_spreadsheet": sheet_tools.edit_spreadsheet, "query_spreadsheet": sheet_tools.query_spreadsheet,
-             "ask_owner": extras.ask_owner}
+             "ask_owner": extras.ask_owner, "law_lookup": statutes.law_lookup}
 
 
 def _spawn(app, coro) -> None:
@@ -293,7 +293,27 @@ def heavy(messages: list[dict]) -> bool:
     used = any(c["function"]["name"] in HEAVY_TOOLS for m in messages for c in (m.get("tool_calls") or []))
     attached = any("file_ref=" in str(m.get("content", "")) for m in messages if m["role"] == "user")
     asked = any(_FILE_ASK.search(str(m.get("content", ""))) for m in messages[-6:] if m["role"] == "user")
-    return used or attached or asked
+    return used or attached or asked or careful(messages)
+
+
+# Law, audit, tax and accounting: a wrong answer here goes into someone's report. On the provider in use, glm5.3 at the "low" effort the
+# server runs with spent 0 thinking tokens on "share application money sits in the bank: asset or liability?" and answered "liability"
+# (the error a CA caught twice); at "max" it thought for ~1,000 tokens and answered right. Such turns think at max, on the main model.
+_CAREFUL_TOPIC = re.compile(r"\b(?:section|sec\.|u/s|dhara|rules?\s+\d|regulations?|companies act|income.?tax act|msmed|msme-?1|"
+                            r"audit\w*|auditor|compliance|penalt\w*|statut\w*|roc|mca|sebi|allotment|share application|balance sheet|"
+                            r"liabilit\w*|journal entr\w*|disallow\w*|perquisite|kanoon|niyam|observations?)\b", re.I)
+CAREFUL_EFFORT = "max"
+
+
+def careful(messages: list[dict]) -> bool:
+    """This conversation is about law, audit, tax or accounting: the owner's last few messages or Smara's last few answers name it,
+    or law_lookup ran. 'Combine all the observations in English' after a legal answer counts, though it names no law itself."""
+    if any(c["function"]["name"] == "law_lookup" for m in messages[-30:] for c in (m.get("tool_calls") or [])):
+        return True
+    owner = [str(m.get("content") or "") for m in messages if m["role"] == "user"
+             and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))][-4:]
+    said = [str(m.get("content") or "") for m in messages if m["role"] == "assistant" and m.get("content")][-3:]
+    return any(_CAREFUL_TOPIC.search(t) for t in owner) or any(_LEGAL_SPECIFIC.search(t) for t in said)
 
 
 _FILE_ASK = re.compile(r"\b(pdf|excel|xlsx)\b", re.I)
@@ -434,7 +454,7 @@ def unanswered_amount(messages: list[dict], reply: str) -> str:
 # Exact legal specifics: a section or rule number, a regulations year, a penalty per day. A CA caught several of these made up from memory.
 _LEGAL_SPECIFIC = re.compile(r"\bsection\s+\d+[a-z]{0,2}(?:\(\w+\))*|\brules?\s+\d+(?:\(\w+\))*|\bregulations?,?\s+(?:19|20)\d\d\b|"
                              r"\b(?:rs\.?|₹)\s*[\d,]+\s*(?:/|per|a|each)\s*day\b", re.I)
-_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment"})
+_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment", "law_lookup"})
 
 
 def ungrounded_specifics(messages: list[dict], reply: str) -> str:
@@ -458,28 +478,111 @@ def ungrounded_specifics(messages: list[dict], reply: str) -> str:
             "the Income-tax Act, 2025 covers tax years from 2026-27, the 1961 Act the earlier years.")
 
 
+def citation_check(messages: list[dict], reply: str) -> str:
+    """A system note when the reply cites sections, rules or penalties that nothing read in this conversation states (search snippets do
+    not count), repeats a known swap (185/186, 42(7)/(8)/(10), MSMED 15/45/60 days), or calls the bank balance the liability. Works
+    on the citations themselves, so a Hinglish reply is checked like an English one. '' when none, or when the reply only asks a question."""
+    reply = reply or ""
+    if handed_to_pc(messages) or (reply.rstrip().endswith("?") and not law_checks.citations(reply)):
+        return ""
+    missing = [c["shown"] for c in law_checks.ungrounded(messages, reply)]
+    wrong = law_checks.confusions(reply)
+    cash = law_checks.cash_taken_out(reply)
+    if not (missing or wrong or cash):
+        return ""
+    parts = ["[system note] Before this goes out:"]
+    if missing:
+        parts.append(f"these are not stated in any page, law_lookup result or file you read in this conversation: {', '.join(missing[:12])}. "
+                     "Search results are not the source. Call law_lookup (it holds checked text for Companies Act 42, 185, 186, 405, "
+                     "the MSMED Act, 43B(h), the deposit rules and Schedule III), and open the official page with browser_step (action "
+                     "text) for anything else. Keep only what you read; for the rest say plainly 'not checked'.")
+        if law_checks.claims_verified(reply):
+            parts.append("Your reply says points were verified or confirmed: remove that wherever you did not read the page or law_lookup.")
+    for right in wrong:
+        parts.append(f"Wrong: {right}")
+    if cash:
+        parts.append(f"Wrong: \"{cash}\". {law_checks.CASH_RIGHT}")
+    return " ".join(parts) + " Then write your COMPLETE answer again, in the same language."
+
+
+_HINGLISH = re.compile(r"\b(?:hai|hain|nahi|karo|karna|chahiye|hoga|aapko|kya|lekin|matlab|haan|ye|kar)\b", re.I)
+
+
+def unchecked_footer(messages: list[dict], reply: str) -> str:
+    """After the nudge, what still is not backed or is known wrong is said in the message itself, so the reader never takes it as checked."""
+    reply = reply or ""
+    if handed_to_pc(messages):
+        return ""
+    missing = [c["shown"] for c in law_checks.ungrounded(messages, reply)]
+    wrong = law_checks.confusions(reply)
+    cash = law_checks.cash_taken_out(reply)
+    if not (missing or wrong or cash):
+        return ""
+    hinglish = bool(_HINGLISH.search(reply))
+    lines = []
+    if missing:
+        lines.append(("⚠️ Ye is chat mein Act ke text se check nahi hue: " if hinglish else "⚠️ Not checked against the Act text in this chat: ")
+                     + ", ".join(missing[:12]) + (". Report mein daalne se pehle verify kar lijiye." if hinglish else
+                                                  ". Please verify these before using them."))
+        if law_checks.claims_verified(reply):
+            lines.append("Upar 'confirm/verified' likha hai, wo in points par laagu nahi hota." if hinglish else
+                         "Where this message says 'verified' or 'confirmed', that does not cover these points.")
+    lines += [f"⚠️ {right}" for right in wrong]
+    if cash:
+        lines.append(f"⚠️ {law_checks.CASH_RIGHT}")
+    return "\n\n" + "\n".join(lines)
+
+
+_DOC_CHECK = "This document was not made: it was checked first"
+_VERIFIED_FROM = re.compile(r"\b(?:as\s+)?(?:verified|confirmed)\s+(?:from|on|with|against|via|through)\s+[^.;\n]*", re.I)
+
+
 def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
-    """A custom document whose text has exact legal specifics, made before anything was looked up this turn: the file would reach the
-    owner with figures from memory. Turned back once with the reason; the same call goes through after a lookup."""
+    """A custom document is checked before it is made: every section, rule and penalty in it must be in something read in this
+    conversation (law_lookup, a page, a file; not search snippets), with no known swap and no bank balance called a liability.
+    Turned back twice with the list; the third try goes through with a closing note that names what is still unchecked and with
+    'verified from ...' claims taken out, so the file never says it was checked when it was not."""
     if name != "make_document" or not isinstance(args, dict) or args.get("kind") != "custom":
         return None
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
     turn = messages[last + 1:] if last >= 0 else messages
-    body = json.dumps(args.get("blocks") or [], ensure_ascii=False)
-    if moves_cash_to_liabilities(body) and not any(_CASH_STAYS in str(m.get("content") or "") for m in turn if m["role"] == "tool"):
-        return {"error": f"This document tells the reader to take the cash or bank balance out of assets. {_CASH_STAYS}: what is missing is "
-                         "the matching liability (money owed back to the applicants or depositors), shown separately next to it. Rewrite "
-                         "those lines that way and make the document again."}
-    if any(c["function"]["name"] in _LOOKUP_TOOLS for m in turn for c in (m.get("tool_calls") or [])):
+    body = law_checks.document_text(args.get("blocks"))
+    missing = [c["shown"] for c in law_checks.ungrounded(messages, body)]
+    wrong = law_checks.confusions(body)
+    cash = law_checks.cash_taken_out(body) or ("it takes the cash or bank balance out of assets" if moves_cash_to_liabilities(body) else "")
+    claims = law_checks.claims_verified(body)
+    if not (missing or wrong or cash or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step")
+                                                            for m in messages for c in (m.get("tool_calls") or [])))):
         return None
-    asked = str(messages[last].get("content") or "").lower() if last >= 0 else ""
-    found = {re.sub(r"\s+", " ", m.group(0).lower()) for m in _LEGAL_SPECIFIC.finditer(body)}
-    if not [f for f in found if f not in asked]:
-        return None
-    return {"error": "This document states exact legal specifics (section or rule numbers, penalties, regulation years) and nothing was looked up "
-                     "in this turn. Call web_search for each one first (official sites first: incometaxindia.gov.in, mca.gov.in, sebi.gov.in, "
-                     "indiacode.nic.in; the Income-tax Act, 2025 covers tax years from 2026-27), then make the document with only what you found. "
-                     "Mark anything unconfirmed as [add: confirm ...]."}
+    refused = sum(1 for m in turn if m["role"] == "tool" and _DOC_CHECK in str(m.get("content") or ""))
+    if refused < 2:
+        why = []
+        if missing:
+            why.append(f"not stated in anything you read (law_lookup, a page, a file; search results do not count): {', '.join(missing[:15])}. "
+                       "Call law_lookup or open the official page and read it; keep only what you read, and mark the rest "
+                       "'[confirm: Section ...]'")
+        why += [f"wrong: {right}" for right in wrong]
+        if cash:
+            why.append(f"wrong: \"{cash}\". {law_checks.CASH_RIGHT}")
+        if claims:
+            why.append("it says points were verified or confirmed: a document says that only for points taken from law_lookup or a page "
+                       "you read, and names the source; otherwise take it out")
+        return {"error": f"{_DOC_CHECK}. " + " | ".join(why) + ". Fix those lines and make the document again."}
+    blocks = [dict(b) if isinstance(b, dict) else b for b in (args.get("blocks") or [])]
+    if missing:
+        for b in blocks:
+            if isinstance(b, dict) and isinstance(b.get("text"), str):
+                b["text"] = _VERIFIED_FROM.sub("(not verified)", b["text"])
+    note = []
+    if missing:
+        note.append("Not checked against the Act text: " + ", ".join(missing[:20]) + ".")
+    note += wrong
+    if cash:
+        note.append(law_checks.CASH_RIGHT)
+    if note:
+        blocks.append({"type": "note", "text": "Check before use. " + " ".join(note)})
+    args["blocks"] = blocks
+    return None
 
 
 # Telling someone to take a bank balance out of assets: the cash is still there, only a matching liability is missing. Two shapes
@@ -507,6 +610,8 @@ def _sentence_around(text: str, start: int, end: int) -> str:
 
 def moves_cash_to_liabilities(text: str) -> bool:
     text = text or ""
+    if law_checks.cash_taken_out(text):
+        return True
     for m in _CASH_MOVED.finditer(text):
         before = text[max(0, m.start() - 25):m.start()]
         if re.search(r"(?:\bnot\b|n't\b|\binstead\b|\brather\b|\bnever\b|\bwrong\b|\bincorrect\b)", before, re.I):
@@ -707,7 +812,7 @@ async def _run(app, sid: str, fallback=None) -> None:
         return
     messages, steps, suspended, empties = row["messages"], row["steps"], False, 0
     budget, seen, nudged, card_nudged, claim_nudged, amount_nudged, busy = 0, {}, False, False, False, False, 0
-    language_nudged = specifics_nudged = report_nudged = recheck_nudged = False
+    language_nudged = specifics_nudged = report_nudged = recheck_nudged = citation_nudged = False
     ticker = None
     try:
         tenant = await tenants.by_id(pool, str(row["tenant_id"]))
@@ -722,7 +827,8 @@ async def _run(app, sid: str, fallback=None) -> None:
             await _take_inbox(app, row, messages)          # owner messages sent during the last step are read now
             messages = compact(messages)
             try:
-                msg = await app.state.llm.chat(messages, tools.TOOLS, allow_fallback=not heavy(messages))
+                msg = await app.state.llm.chat(messages, tools.TOOLS, allow_fallback=not heavy(messages),
+                                               effort=CAREFUL_EFFORT if careful(messages) else None)
             except (RateLimited, httpx.TransportError, httpx.HTTPStatusError) as err:
                 if isinstance(err, httpx.HTTPStatusError) and err.response.status_code < 500:
                     raise                   # a 4xx other than a rate limit is a real error (bad request, bad key), not a hiccup
@@ -761,6 +867,10 @@ async def _run(app, sid: str, fallback=None) -> None:
                 specifics_nudged = True    # self-check: exact legal specifics stated from memory, nothing looked up
                 messages.append({"role": "user", "content": note})
                 continue
+            if not calls and not citation_nudged and row["trust"] == "TRUSTED" and (note := citation_check(messages[:-1], msg.get("content") or "")):
+                citation_nudged = True     # self-check: sections not in anything read, known swaps, cash called a liability (any language)
+                messages.append({"role": "user", "content": note})
+                continue
             if not calls and not recheck_nudged and row["trust"] == "TRUSTED" and (note := unchecked_recheck(messages[:-1], msg.get("content") or "")):
                 recheck_nudged = True      # self-check: earlier specifics called correct from snippets, or cash moved to liabilities
                 messages.append({"role": "user", "content": note})
@@ -782,6 +892,9 @@ async def _run(app, sid: str, fallback=None) -> None:
                 language_nudged = True     # self-check: they chose a language and the reply is in another one
                 messages.append({"role": "user", "content": note})
                 continue
+            if not calls and row["trust"] == "TRUSTED" and (footer := unchecked_footer(messages[:-1], msg.get("content") or "")):
+                msg["content"] = (msg.get("content") or "").rstrip() + footer    # still unbacked after the nudge: say so in the message itself
+                messages[-1]["content"] = msg["content"]
             if not calls:
                 if not await _finish_unless_inbox(pool, sid, messages, steps):
                     await _save(pool, sid, messages, steps=steps)     # an owner message came in during this step: read it next
@@ -886,7 +999,12 @@ def search_advice(messages: list[dict]) -> str:
     Advice only; the search has already run and further ones are still allowed."""
     last = max((i for i, m in enumerate(messages) if m["role"] == "user"
                 and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))), default=-1)
-    n = sum(1 for m in messages[last + 1:] for c in (m.get("tool_calls") or []) if c["function"]["name"] == "web_search")
+    calls = [c["function"]["name"] for m in messages[last + 1:] for c in (m.get("tool_calls") or [])]
+    n = calls.count("web_search")
+    if n >= SEARCH_ENOUGH and careful(messages) and not {"browser_step", "law_lookup"} & set(calls):
+        return (f"{n} searches and no page opened. Stop searching: snippets are not the law. Call law_lookup for the sections it "
+                "covers, and open the best official result with browser_step (action text) and read it. Cite only what those say; "
+                "say plainly what you could not check, and never call it verified or confirmed.")
     if n >= SEARCH_PLENTY:
         return (f"{n} searches for this one request. Stop searching and answer now: what you found with its source, and plainly "
                 "what you could not confirm.")

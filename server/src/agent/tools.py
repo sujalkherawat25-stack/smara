@@ -49,12 +49,17 @@ def _fn(name: str, desc: str, props: dict, required: list[str]) -> dict:
 _S = {"type": "string"}
 TOOLS = [
     _fn("query_ledger_sql", "Run ONE read-only SELECT on the shop's ledger. " + LEDGER_SCHEMA, {"sql": _S}, ["sql"]),
-    _fn("web_search", "Search the web (DuckDuckGo, then Bing). Returns up to 8 results with title, url and a snippet, using the "
-        "owner's own PC browser when it is connected. Use it for anything outside the ledger: prices, places, suppliers, news, "
-        "how-to, a rule or a rate. Answer from the snippets and what you know, quoting what you read and never inventing details; for "
-        "tax or law say what you are sure of and tell them to confirm the exact section or rate with their CA. Open a page with "
-        "browser_step only when the owner asks you to open or fill something (each page waits for their tap).",
+    _fn("web_search", "Search the web. Returns up to 8 results with title, url and a short snippet. Use it for anything outside "
+        "the ledger: prices, places, suppliers, news, how-to, a rule or a rate. A snippet is only a pointer: open the best results "
+        "with browser_step (action navigate, then text) and answer from the page you read, naming it. Opening and reading a page needs "
+        "no tap. Never call a law, section, rate or penalty verified or confirmed from snippets.",
         {"query": _S}, ["query"]),
+    _fn("law_lookup", "Checked text of the Indian law auditors ask about most: Companies Act 2013 Sections 42 (private placement, "
+        "share application money), 185 (loans to directors), 186 (loans and investments), 405 and Form MSME-1; the deposit rules "
+        "(share application money as a deposit, DPT-3); Schedule III (where share application money is shown); the MSMED Act "
+        "(Sections 2(b), 15, 16, 22, 23); Income-tax Act 1961 Section 43B(h); the SEBI CRA Regulations 1999. Call it FIRST whenever "
+        "you are about to cite any of these, and quote section numbers, periods and amounts only from its text. For anything it "
+        "says it does not cover, open the official page with browser_step.", {"query": _S}, ["query"]),
     _fn("get_current_time", "The current date and time in India (IST), the weekday, and whether it is business hours. "
         "Call this whenever the date or time matters; never guess it.", {}, []),
     _fn("resolve_continuum_memory", "Get the evidence-backed state card (promises, disputes, history) for a party. "
