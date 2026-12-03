@@ -223,7 +223,20 @@ def _values(text: str, limits_only: bool) -> list[tuple[int, tuple, str]]:
             continue
         for value in amounts(m.group(0)):
             out.append((m.start(), ("Rs", value), m.group(0).strip()))
+    # as Acts write money: 'twenty thousand rupees', '1,00,000 rupees', 'five lakh'
+    for m in list(_WORD_AMOUNT.finditer(text)) + list(_AMOUNT_AFTER.finditer(text)):
+        if limits_only and not _LIMIT_WORDS.search(text[max(0, m.start() - 40):m.end() + 25]):
+            continue
+        if m.re is _WORD_AMOUNT:
+            value = _WORD_NUM[re.sub(r"[- ]+", " ", m.group(1).lower())] * _SCALE[m.group(2).lower()]
+        else:
+            value = int(round(float(m.group(1).replace(",", "")) * _SCALE.get((m.group(2) or "").lower(), 1)))
+        if value >= 100:
+            out.append((m.start(), ("Rs", value), m.group(0).strip()))
     return out
+
+
+_AMOUNT_AFTER = re.compile(r"\b(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|crore|thousand)?\s+rupees\b", re.I)
 
 
 def facts(text: str) -> list[dict]:
