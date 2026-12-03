@@ -6,7 +6,7 @@ import time
 
 import re
 
-from src import chatlog, clock, facts as shop_facts, prefs, proactive
+from src import chatlog, clock, facts as shop_facts, identity, prefs, proactive
 from src.agent import skills
 from src.bridge.continuum import scope_user
 
@@ -310,8 +310,9 @@ def newcomer_block(n: int, language_chosen: bool = True) -> str:
         "fit that person, using your tools and skills. For example: a student - notes or a summary from a chapter PDF, "
         "practice questions, a study plan, help with a project or CV; someone with a job - emails and reports, cleaning up a "
         "spreadsheet, research for a decision, reminders; a business owner - quotations, lists and sheets, money owed to "
-        "them, drafting messages to customers that they send themselves; someone exploring - one small, real task done end to end right now. If they ask what you can do, give a short, concrete list of five or six things in plain words, "
-        "matched to what you know about them, then ask which one they would like to try first.\n"
+        "them, drafting messages to customers that they send themselves; someone exploring - one small, real task done end to "
+        "end right now. When they ask what you can do, follow 'Who you are' above, then ask which one they would like to try "
+        "first.\n"
         "- Be open about how you work when it is relevant: you act only with their OK (no records changed and no money "
         "moved until they approve), and you do not message other people yourself: you write the message and they send it), what they share stays in their own chat, and they can ask you to "
         "forget something.\n"
@@ -608,6 +609,8 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
             reply_setting = await prefs.get(app.state.pool, tenant.id)
         except Exception:
             log.info("reply setting unavailable for %s", tenant.id)
+    if owner_run:               # after the skill list, so what Smara is does not read as the sum of its (mostly accounts) skills
+        base += identity.prompt_block()
     if owner_run and (n := await owner_message_count(app.state.pool, tenant.id)) < NEWCOMER_MESSAGES:
         base += newcomer_block(n, language_chosen=reply_setting is None or reply_setting.get("language") != "auto")
     style = ""
