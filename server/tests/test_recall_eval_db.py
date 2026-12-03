@@ -54,7 +54,7 @@ class FakeLLM:
         owner = user.split("Owner wrote:\n", 1)[1].split("\n\nAssistant replied", 1)[0]
         return {"facts": [{"about": "shop", "customer": "", "fact": owner}]}
 
-    async def chat(self, messages, tl, allow_fallback=True):
+    async def chat(self, messages, tl, allow_fallback=True, **kw):
         names = {t["function"]["name"] for t in tl}
         self.tool_sets.append(names)
         self.systems.append(messages[0]["content"])

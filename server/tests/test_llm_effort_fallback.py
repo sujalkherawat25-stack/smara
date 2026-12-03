@@ -26,7 +26,7 @@ def test_how_each_model_family_is_asked_to_think_less():
     assert effort_args("glm5.3", "low") == {"reasoning_effort": "low"}
     assert effort_args("glm5.3-flash", "low") == {"reasoning_effort": "low"}
     assert effort_args("deepseekv4.1-flash-1017", "low") == {"thinking": {"type": "disabled"}}
-    assert effort_args("some-other-model", "low") == {} and effort_args("glm5.3", "") == {} and effort_args("glm5.3", "high") == {}
+    assert effort_args("some-other-model", "low") == {} and effort_args("glm5.3", "") == {} and effort_args("glm5.3", "max") == {"reasoning_effort": "max"} and effort_args("deepseekv4.1-flash-1017", "max") == {}
 
 
 async def test_the_agent_step_carries_the_effort_only_when_configured():
@@ -79,3 +79,16 @@ async def test_without_a_spare_model_an_empty_step_is_returned_as_it_is():
         k.http = httpx.AsyncClient(base_url=BASE, transport=httpx.MockTransport(handler))
     msg = await llm.chat([{"role": "user", "content": "x"}], [])
     assert not msg.get("content") and not msg.get("tool_calls")
+
+
+async def test_a_law_or_accounting_step_thinks_at_max_with_room_to_think():
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return reply("hi")
+    llm = await make(handler, reasoning_effort="low")
+    await llm.chat([{"role": "user", "content": "x"}], [], effort="max")
+    assert bodies[0]["reasoning_effort"] == "max" and bodies[0]["max_tokens"] == 16000
+    await llm.chat([{"role": "user", "content": "x"}], [])               # an ordinary step keeps the server's setting
+    assert bodies[1]["reasoning_effort"] == "low" and bodies[1]["max_tokens"] == 8192

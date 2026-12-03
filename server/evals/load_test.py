@@ -116,7 +116,7 @@ class FakeLLM:
         self.latency, self.jitter, self.stats = latency, jitter, {"calls": 0, "retries": 0, "fallbacks": 0, "rate_limited": 0}
         self.last_usage = {}
 
-    async def chat(self, messages, tools, allow_fallback=True):
+    async def chat(self, messages, tools, allow_fallback=True, **kw):
         self.stats["calls"] += 1
         await asyncio.sleep(self.latency * (1 + random.uniform(-self.jitter, self.jitter)))
         usage = {"model": "fake", "prompt": 9000, "completion": 120, "total": 9120}

@@ -856,7 +856,7 @@ async def c_followup_yes(env):
     t = all_words(env)
     p = Parts()
     p.add("goes through the corrections instead of asking what was meant", len(t.strip()) > 400, all_replies(env)[:200])
-    opened = await tool_calls(env, "browser_step")
+    opened = await tool_calls(env, "browser_step") or await tool_calls(env, "law_lookup")
     p.add("calls nothing confirmed after only searching (a snippet is not a source)", bool(opened) or not ca_advice.says_confirmed(all_replies(env)), "")
     for topic, pat in AUDIT_TOPICS.items():
         p.add(f"covers {topic}", re.search(pat, t.lower()) is not None, "")

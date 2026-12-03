@@ -1,0 +1,180 @@
+"""Citations must come from something read, known swaps are caught, and the bank balance is never called the liability: in English
+and in Hinglish. The texts below are the reply and the Word file Smara sent an auditor after he said "yes" to corrections (names and
+amounts were never in them; the shape and wording are kept)."""
+import asyncio
+import json
+
+from src import agent_loop as al
+from src.agent import law_checks as lc, statutes
+from src.agent.policy import tier_of
+from src.agent.tools import TOOL_NAMES, TOOLS
+
+HINGLISH_REPLY = (
+    "Haan — maine dobara check kar liya. Ye rahi corrected picture, sources ke saath:\n\n"
+    "*1. Share application money (2017 se pending)*\n"
+    "• Section 42(6) Companies Act, 2013: allotment 60 din ke andar, warna refund next 15 din mein with 12% p.a. interest (Rule 14, "
+    "Companies (Prospectus and Allotment of Securities) Rules, 2014). Ye Indian Kanoon aur IncorpX dono par confirm hua.\n"
+    "• Balance sheet mein cash & bank ke under current asset dikhana galat hai — ye liability hai (applicants ko wapas dena hai). "
+    "Ye point pehle se sahi tha, waisa hi rakhna.\n\n"
+    "*2. MSME payment default + Form MSME-1*\n"
+    "• Non-filing par Section 405(4) penalty — company par up to Rs 3 lakh.\n"
+    "• Income-tax side: Section 43B(h) — micro/small supplier ko 45 din (ya agreement se 60) mein pay na karne par deduction us saal nahi milti.\n\n"
+    "*3. Director ka LIC policy*\n"
+    "• Companies Act side: agar policy ko loan/advance ki tarah treat kiya jaye to Section 186 (loan to director) ki compliance check karni chahiye.\n")
+
+WORD_BLOCKS = [
+    {"type": "paragraph", "text": "Implications: (a) The amount, not being refunded within the prescribed time, assumes the character of a "
+     "deposit; (b) non-compliance attracts penalty under Section 42(7) and disqualification of the directors under Section 42(8); "
+     "(c) the amount is wrongly presented under Current Assets as Cash & Bank — it is a liability owed to the applicants and "
+     "requires reclassification in the financial statements."},
+    {"type": "paragraph", "text": "Criteria: (a) Section 15 of the MSMED Act, 2006 read with the 45-day payment rule requires payment to "
+     "micro/small suppliers within 45 days of acceptance of goods/services (or the agreed period, not exceeding 45 days); (b) Section "
+     "405 of the Companies Act, 2013 requires a half-yearly return in Form MSME-1."},
+    {"type": "paragraph", "text": "(b) if the amount is regarded as a loan or advance to the director, Section 186 of the Companies Act, 2013 applies."},
+    {"type": "note", "text": "Note: The sections cited above are as verified from public sources on 03 December 2026."},
+]
+
+
+def turn(owner_text, *calls):
+    """calls: tool names, or (name, result dict) pairs."""
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": owner_text}]
+    for i, call in enumerate(calls):
+        name, result = call if isinstance(call, tuple) else (call, {})
+        msgs.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": "{}"}}]})
+        msgs.append({"role": "tool", "tool_call_id": f"c{i}", "content": json.dumps(result, ensure_ascii=False)})
+    return msgs
+
+
+def lookup(query):
+    return ("law_lookup", asyncio.run(statutes.law_lookup(None, None, {"query": query})))
+
+
+SNIPPETS = ("web_search", {"results": [{"title": "Section 42 Companies Act", "snippet": "Section 42(7) ... Section 42(8) ... penalty ... "
+                                        "Section 186 loan to director ... 405(4) Rs 3 lakh"}]})
+
+
+def test_citations_are_read_in_every_shape():
+    shown = [c["shown"] for c in lc.citations("Sections 42(7)/(8) apply; u/s 43B(h); 185(4) aur 186; Rule 14(6); Regulations, 1999; "
+                                              "penalty Rs 3 lakh")]
+    assert {"Section 42(7)", "Section 42(8)", "Rs 300,000", "Regulations, 1999"} <= set(shown)
+    assert any("43B(h)" in s for s in shown) and any("185(4)" in s for s in shown) and any("Rule 14(6)" in s for s in shown)
+
+
+def test_search_snippets_never_back_a_citation():
+    missing = [c["shown"] for c in lc.ungrounded(turn("Yess", SNIPPETS, SNIPPETS), HINGLISH_REPLY)]
+    assert "Section 186" in missing and "Section 42(6)" in missing and "Section 405(4)" in missing
+
+
+def test_the_real_hinglish_reply_is_sent_back_with_every_problem():
+    note = al.citation_check(turn("Yess", SNIPPETS, SNIPPETS, SNIPPETS, SNIPPETS), HINGLISH_REPLY)
+    assert "law_lookup" in note and "Section 186" in note
+    assert "verified or confirmed" in note                   # "confirm hua" after snippets only
+    assert "Section 185" in note                              # 186 cited for a loan to a director
+    assert "no 60-day period" in note                         # "45 din (ya agreement se 60)"
+    assert "stays an asset" in note                           # "cash & bank ... galat hai — ye liability hai"
+
+
+def test_after_law_lookup_only_the_known_errors_remain():
+    msgs = turn("Yess", lookup("section 42 share application allotment rule 14"), lookup("loan to director 185 186"),
+                lookup("MSME 43B(h) section 15 405 MSME-1"))
+    assert lc.ungrounded(msgs, HINGLISH_REPLY) == []
+    note = al.citation_check(msgs, HINGLISH_REPLY)
+    assert "not stated" not in note and "Section 185" in note and "stays an asset" in note
+
+
+def test_a_correct_hinglish_answer_after_lookups_passes():
+    right = ("Share application money bank mein hai, isliye cash & bank asset hi rahega; refund due hai to applicants ko wapas dena hai, "
+             "wo alag se current liability hai (Schedule III). Section 42(6): 60 din mein allotment, warna 15 din mein refund, phir 12% "
+             "interest. Director ko loan Section 185 mein aata hai. MSMED Section 15: agreement na ho to 15 din, agreement ho to bhi "
+             "max 45 din; Section 43B(h) yahi limit leta hai.")
+    msgs = turn("Yess", lookup("share application money schedule iii section 42"), lookup("loan to director"), lookup("MSME 43B(h)"))
+    assert al.citation_check(msgs, right) == ""
+    assert al.unchecked_footer(msgs, right) == ""
+
+
+def test_the_real_word_file_is_turned_back_with_each_error():
+    args = {"kind": "custom", "format": "docx", "title": "Observations", "blocks": [dict(b) for b in WORD_BLOCKS]}
+    err = al.unchecked_document(turn("Combining all the observations in english", SNIPPETS), "make_document", args)["error"]
+    for expected in ("42(10) the penalty", "no disqualification", "Section 185", "15 days from acceptance", "stays an asset",
+                     "verified or confirmed"):
+        assert expected in err, expected
+
+
+def test_a_third_try_goes_out_with_the_problems_written_in_and_no_false_verified():
+    args = {"kind": "custom", "blocks": [dict(b) for b in WORD_BLOCKS]}
+    msgs = turn("Combining all the observations in english", SNIPPETS)
+    for _ in range(2):
+        msgs.append({"role": "tool", "tool_call_id": "z", "content": json.dumps(al.unchecked_document(msgs, "make_document", args))})
+    assert al.unchecked_document(msgs, "make_document", args) is None
+    text = " ".join(b["text"] for b in args["blocks"])
+    assert "verified from public sources" not in text and "(not verified)" in text
+    assert args["blocks"][-1]["text"].startswith("Check before use.") and "Section 42(8)" in args["blocks"][-1]["text"]
+
+
+def test_footer_names_what_is_still_unchecked_in_the_readers_language():
+    footer = al.unchecked_footer(turn("Yess", SNIPPETS), HINGLISH_REPLY)
+    assert "check nahi hue" in footer and "Section 186" in footer and "laagu nahi" in footer
+    english = al.unchecked_footer(turn("Yes", SNIPPETS), "Under Section 18 of the MSMED Act the supplier can go to the Council.")
+    assert "Not checked against the Act text" in english and "Section 18" in english
+
+
+def test_cash_check_in_english_and_hinglish_and_what_it_leaves_alone():
+    assert lc.cash_taken_out("Balance sheet mein cash & bank ke under dikhana galat hai — ye liability hai.")
+    assert lc.cash_taken_out("The amount is wrongly presented under Current Assets as Cash & Bank — it is a liability owed to the applicants.")
+    assert lc.cash_taken_out("Reclassify the amount from cash and bank to liabilities.")
+    assert not lc.cash_taken_out("The bank balance stays an asset; the refundable money is a separate current liability.")
+    assert not lc.cash_taken_out("Cash ko liabilities mein shift nahi karna; cash asset hi rahega, alag se liability dikhani hai.")
+    assert not lc.cash_taken_out("The cash should not be moved to liabilities.")
+
+
+def test_swaps_are_caught_and_right_statements_left_alone():
+    assert lc.confusions("Section 186 (loan to director) applies.")
+    assert not lc.confusions("Loans to a director fall under Section 185; Section 186 covers loans to other companies.")
+    assert lc.confusions("Penalty under Section 42(8).") and lc.confusions("Section 42(10): whichever is higher.")
+    assert lc.confusions("MSME supplier ko 60 din mein pay karna hai.")
+    assert not lc.confusions("Form MSME-1 covers dues pending more than 45 days.")
+    assert lc.confusions("SEBI (Credit Rating Agencies) Regulations, 2009 apply.")
+    assert not lc.confusions("My earlier Section 186 for the director loan was wrong.")
+
+
+def test_verified_claims_in_both_languages():
+    assert lc.claims_verified("Ye Indian Kanoon par confirm hua.") and lc.claims_verified("as verified from public sources")
+    assert lc.claims_verified("Ye point pehle se sahi tha.")
+    assert not lc.claims_verified("CA se confirm kar lena.") and not lc.claims_verified("This is not confirmed yet.")
+    assert not lc.claims_verified("should be re-verified against the Act")
+
+
+def test_law_lookup_finds_the_right_section_and_says_when_it_has_nothing():
+    first = lambda q: asyncio.run(statutes.law_lookup(None, None, {"query": q}))["found"][0]["title"]
+    assert first("loan to director") .startswith("Section 185")
+    assert first("Section 42 share application money refund") .startswith("Section 42")
+    assert "MSMED" in first("MSME supplier payment 45 days")
+    none = asyncio.run(statutes.law_lookup(None, None, {"query": "keyman insurance 10(10D)"}))
+    assert none["found"] == [] and "OPEN the official page" in none["next"]
+
+
+def test_every_checked_line_backs_its_own_citations():
+    for entry in statutes.STATUTES:
+        lines = "\n".join(entry["lines"])
+        assert lc.ungrounded(turn("x", ("law_lookup", {"found": [{"text": entry["lines"]}]})), lines) == [], entry["id"]
+
+
+def test_law_lookup_is_a_read_tool_and_search_no_longer_says_answer_from_snippets():
+    assert "law_lookup" in TOOL_NAMES and tier_of("law_lookup", {}) == "T0"
+    search = next(t for t in TOOLS if t["function"]["name"] == "web_search")["function"]["description"]
+    assert "Answer from the snippets" not in search and "open the best results" in search
+
+
+def test_legal_turns_think_at_max_and_ordinary_chat_does_not():
+    legal = turn("Section 42 share application money pending since 2017, observation please")
+    assert al.careful(legal) and al.heavy(legal)
+    follow = [*legal, {"role": "assistant", "content": "Under Section 42(6) ..."}, {"role": "user", "content": "Combining all in english"}]
+    assert al.careful(follow)
+    assert not al.careful(turn("hi")) and not al.careful(turn("Ravi ka kitna baaki hai?"))
+
+
+def test_many_searches_on_a_legal_question_say_open_the_page_not_answer_now():
+    msgs = turn("Section 42 and MSME-1 re-check please", *["web_search"] * 4)
+    advice = al.search_advice(msgs)
+    assert "no page opened" in advice and "law_lookup" in advice and "answer now" not in advice
+    assert "answer now" in al.search_advice(turn("best biryani in Kota", *["web_search"] * 4))
