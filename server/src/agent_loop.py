@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
+from src.agent import context
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -32,8 +33,9 @@ from src.loop.whatsapp import text_message
 log = logging.getLogger(__name__)
 
 PROGRESS_FIRST_S = 25      # a task that runs this long gets a note, so the owner does not think it is stuck
-PROGRESS_EVERY_S = 120
-PROGRESS_MAX = 2           # one more if it goes on for a long time; five identical notes read like a fault
+PROGRESS_EVERY_S = 90      # the gap after the first note; each later gap is half as long again, up to PROGRESS_GAP_MAX_S
+PROGRESS_GAP_MAX_S = 300
+PROGRESS_MAX = 6           # 25 s, then about 2, 4, 7, 12 and 17 minutes in; each note says what is being done, never the same twice
 PROGRESS_NOTES = ("Still working on it. I'll send the answer as soon as it's ready.",
                   "Still working on it. This one is taking longer than usual.")
 # for someone who picked a language; everyone else gets the English notes above
@@ -42,11 +44,89 @@ PROGRESS_NOTES_IN = {
     "hinglish": ("Is par kaam chal raha hai. Jawab taiyar hote hi bhej dungi.",
                  "Abhi kaam chal raha hai. Isme thoda zyada samay lag raha hai."),
 }
+# What a long task is doing, for the progress notes: tool -> (doing it now, done). Tools not listed are quick or internal.
+ACTIVITY = {
+    "english": {
+        "read_attachment": ("reading your file", "read your file"),
+        "inspect_and_import_file": ("reading and importing your file", "read your file"),
+        "open_spreadsheet": ("going through the sheet", "went through the sheet"),
+        "query_spreadsheet": ("working out figures from the sheet", "worked out figures from the sheet"),
+        "edit_spreadsheet": ("updating the sheet", "updated the sheet"),
+        "run_python": ("working on the data", "worked on the data"),
+        "gst_reconcile": ("matching your books with GSTR-2B", "matched your books with GSTR-2B"),
+        "bank_reconcile": ("matching the bank statement with your books", "matched the bank statement with your books"),
+        "audit_gst_register": ("checking the GST register", "checked the GST register"),
+        "tds_check": ("checking TDS", "checked TDS"),
+        "ageing_report": ("making the ageing report", "made the ageing report"),
+        "web_search": ("searching the web", "searched the web"),
+        "law_lookup": ("looking up the law", "looked up the law"),
+        "browser_step": ("working on the website", "worked on the website"),
+        "make_document": ("making the document", "made the document"),
+        "query_ledger_sql": ("checking your ledger", "checked your ledger"),
+        "run_on_pc": ("working on your PC", "worked on your PC"),
+        "pc_files": ("looking at files on your PC", "looked at files on your PC"),
+        "search_chat_history": ("looking through our earlier chats", "looked through our earlier chats"),
+        "send_file_to_owner": ("sending you the file", "sent you a file"),
+    },
+    "hinglish": {
+        "read_attachment": ("aapki file padh rahi hoon", "file padh li"),
+        "inspect_and_import_file": ("aapki file padh kar import kar rahi hoon", "file padh li"),
+        "open_spreadsheet": ("sheet dekh rahi hoon", "sheet dekh li"),
+        "query_spreadsheet": ("sheet se hisaab nikaal rahi hoon", "sheet se hisaab nikaal liya"),
+        "edit_spreadsheet": ("sheet update kar rahi hoon", "sheet update kar di"),
+        "run_python": ("data par kaam kar rahi hoon", "data par kaam kar liya"),
+        "gst_reconcile": ("books aur GSTR-2B mila rahi hoon", "books aur GSTR-2B mila liye"),
+        "bank_reconcile": ("bank statement aur books mila rahi hoon", "bank statement aur books mila liye"),
+        "audit_gst_register": ("GST register check kar rahi hoon", "GST register check kar liya"),
+        "tds_check": ("TDS check kar rahi hoon", "TDS check kar liya"),
+        "ageing_report": ("ageing report bana rahi hoon", "ageing report bana li"),
+        "web_search": ("web par dhoondh rahi hoon", "web par dhoondh liya"),
+        "law_lookup": ("kanoon dekh rahi hoon", "kanoon dekh liya"),
+        "browser_step": ("website par kaam kar rahi hoon", "website par kaam kar liya"),
+        "make_document": ("document bana rahi hoon", "document bana liya"),
+        "query_ledger_sql": ("aapka khata dekh rahi hoon", "khata dekh liya"),
+        "run_on_pc": ("aapke PC par kaam kar rahi hoon", "PC par kaam kar liya"),
+        "pc_files": ("aapke PC ki files dekh rahi hoon", "PC ki files dekh li"),
+        "search_chat_history": ("purani baatcheet dekh rahi hoon", "purani baatcheet dekh li"),
+        "send_file_to_owner": ("aapko file bhej rahi hoon", "file bhej di"),
+    },
+    "hindi": {
+        "read_attachment": ("आपकी फ़ाइल पढ़ रही हूँ", "फ़ाइल पढ़ ली"),
+        "inspect_and_import_file": ("आपकी फ़ाइल पढ़कर दर्ज कर रही हूँ", "फ़ाइल पढ़ ली"),
+        "open_spreadsheet": ("शीट देख रही हूँ", "शीट देख ली"),
+        "query_spreadsheet": ("शीट से हिसाब निकाल रही हूँ", "शीट से हिसाब निकाल लिया"),
+        "edit_spreadsheet": ("शीट में बदलाव कर रही हूँ", "शीट में बदलाव कर दिया"),
+        "run_python": ("डेटा पर काम कर रही हूँ", "डेटा पर काम कर लिया"),
+        "gst_reconcile": ("आपकी बुक्स और GSTR-2B मिला रही हूँ", "बुक्स और GSTR-2B मिला लिए"),
+        "bank_reconcile": ("बैंक स्टेटमेंट और बुक्स मिला रही हूँ", "बैंक स्टेटमेंट और बुक्स मिला लिए"),
+        "audit_gst_register": ("GST रजिस्टर जाँच रही हूँ", "GST रजिस्टर जाँच लिया"),
+        "tds_check": ("TDS जाँच रही हूँ", "TDS जाँच लिया"),
+        "ageing_report": ("एजिंग रिपोर्ट बना रही हूँ", "एजिंग रिपोर्ट बना ली"),
+        "web_search": ("वेब पर खोज रही हूँ", "वेब पर खोज लिया"),
+        "law_lookup": ("क़ानून देख रही हूँ", "क़ानून देख लिया"),
+        "browser_step": ("वेबसाइट पर काम कर रही हूँ", "वेबसाइट पर काम कर लिया"),
+        "make_document": ("डॉक्यूमेंट बना रही हूँ", "डॉक्यूमेंट बना लिया"),
+        "query_ledger_sql": ("आपका खाता देख रही हूँ", "खाता देख लिया"),
+        "run_on_pc": ("आपके PC पर काम कर रही हूँ", "PC पर काम कर लिया"),
+        "pc_files": ("आपके PC की फ़ाइलें देख रही हूँ", "PC की फ़ाइलें देख लीं"),
+        "search_chat_history": ("पुरानी बातचीत देख रही हूँ", "पुरानी बातचीत देख ली"),
+        "send_file_to_owner": ("आपको फ़ाइल भेज रही हूँ", "फ़ाइल भेज दी"),
+    },
+}
+PROGRESS_LINE = {     # (opening, "done so far" label, "now", what it is doing between tools, closing)
+    "english": ("Still working on it.", "Done so far: {}.", "Now {}.", "working out the next step",
+                "I'll send the answer as soon as it's ready."),
+    "hinglish": ("Abhi kaam chal raha hai.", "Ho gaya: {}.", "Ab {}.", "agla step soch rahi hoon", "Jawab taiyar hote hi bhej dungi."),
+    "hindi": ("काम चल रहा है।", "हो गया: {}।", "अब {}।", "अगला कदम सोच रही हूँ", "जवाब तैयार होते ही भेज दूँगी।"),
+}
+_ACTIVITY: dict[str, dict] = {}     # session id -> {"now": tool running or None, "done": tools finished}, for the progress notes
 SEARCH_ENOUGH, SEARCH_PLENTY = 4, 7      # web searches for one request before the model is told to answer (never blocked)
 TYPING_EVERY_S = 4.5        # Telegram shows 'typing…' for about 5 seconds per call
 RATE_RETRY_S = 25         # the model is busy (rate limited): wait and try the same step again
 RATE_RETRIES = 4
 MAX_STEPS = 40          # model calls per turn (each owner message / resume gets a fresh budget)
+STEP_GRACE = 20         # a turn still making progress at the budget gets this many more steps, again and again...
+STEP_CEILING = 100      # ...up to this; a turn that is looping or failing stops at the budget with an honest status
 BROWSER_RESULT_CHARS = 20000   # one page: what changed + every numbered control + some text
 CONTINUE_WITHIN = timedelta(minutes=30)
 EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memory": tools.resolve_continuum_memory,
@@ -307,16 +387,99 @@ CAREFUL_EFFORT = "max"
 
 def careful(messages: list[dict]) -> bool:
     """This conversation is about law, audit, tax or accounting: the owner's last few messages or Smara's last few answers name it,
-    or law_lookup ran. 'Combine all the observations in English' after a legal answer counts, though it names no law itself."""
+    or law_lookup ran. 'Combine all the observations in English' after a legal answer counts, though it names no law itself.
+    Smara's answers count only for what it said itself: a section quoted from its own report tools (GST's 'section 17(5)') is the
+    tool's checked text, not legal reasoning. And a new file from the owner starts new work: an earlier legal answer does not make
+    'here is my bank book' think at max."""
     if any(c["function"]["name"] == "law_lookup" for m in messages[-30:] for c in (m.get("tool_calls") or [])):
         return True
     owner = [str(m.get("content") or "") for m in messages if m["role"] == "user"
              and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))][-4:]
+    if any(_CAREFUL_TOPIC.search(t) for t in owner):
+        return True
+    start = _turn_start(messages)
+    if start >= 0 and "file_ref=" in str(messages[start].get("content") or ""):
+        return False
+    names = {c["id"]: c["function"]["name"] for m in messages for c in (m.get("tool_calls") or []) if c.get("id")}
+    from_tools = " ".join(str(m.get("content") or "") for m in messages
+                          if m["role"] == "tool" and names.get(m.get("tool_call_id")) in law_checks.REPORT_TOOLS).lower()
     said = [str(m.get("content") or "") for m in messages if m["role"] == "assistant" and m.get("content")][-3:]
-    return any(_CAREFUL_TOPIC.search(t) for t in owner) or any(_LEGAL_SPECIFIC.search(t) for t in said)
+    return any(re.sub(r"\s+", " ", f.group(0).lower()) not in from_tools for t in said for f in _LEGAL_SPECIFIC.finditer(t))
 
 
 _FILE_ASK = re.compile(r"\b(pdf|excel|xlsx)\b", re.I)
+
+# How hard to think, step by step. Most steps are routine (pick a tool, quote its sentences) and run at the server's default ("low":
+# fast and cheap). A step thinks more when the turn shows it needs to: law and accounting always at "max" (careful); "high" once the
+# owner says an answer was wrong, or two things in this turn went wrong (a tool error, a tool that could not read a file and asked, a
+# self-check that sent the answer back); "medium" after one such problem, and for the first step of a long or many-part request,
+# where the plan is made. Each step is graded afresh, so the extra thinking is spent only where the turn has shown it is needed.
+_CORRECTION = re.compile(r"\b(wrong|incorrect|not (?:right|correct)|(?:your|a) mistake|galat|sahi nahi|theek nahi|check (?:it )?again|"
+                         r"re-?check|dobara (?:check|dekh)\w*|you missed|missed out|that'?s not|ye nahi|yeh nahi)\b", re.I)
+
+
+def _turn_start(messages: list[dict]) -> int:
+    """Index of the owner's latest request (system notes, the omitted-history marker and a message sent while Smara was working on
+    this task do not start a turn)."""
+    return max((i for i, m in enumerate(messages) if context._starts_turn(m)), default=-1)
+
+
+def trouble(messages: list[dict]) -> int:
+    """Things that went wrong in this turn: tool errors, tools that asked a question instead of answering, and self-check notes."""
+    n = 0
+    for m in messages[_turn_start(messages) + 1:]:
+        c = str(m.get("content") or "")
+        if m["role"] == "tool" and (c.startswith('{"error"') or c.startswith('{"question"')):
+            n += 1
+        elif m["role"] == "user" and c.startswith("[system note]"):
+            n += 1
+    return n
+
+
+def effort_for(messages: list[dict]) -> str | None:
+    """The reasoning effort for the next step: 'max', 'high', 'medium', or None for the server default (see above)."""
+    if careful(messages):
+        return CAREFUL_EFFORT
+    start = _turn_start(messages)
+    owner = str(messages[start].get("content") or "") if start >= 0 else ""
+    t = trouble(messages)
+    answered_before = any(m["role"] == "assistant" and m.get("content") for m in messages[:max(start, 0)])
+    if t >= 2 or (answered_before and _CORRECTION.search(owner) and len(owner) < 600):    # 'that is wrong' is about an answer
+        return "high"
+    planning = not any(m["role"] == "assistant" for m in messages[start + 1:])
+    many_parts = len(owner) >= 350 or len(re.findall(r"\?|^\s*(?:\d+[.)]|[-*•])\s", owner, re.M)) >= 3
+    if t == 1 or (planning and many_parts):
+        return "medium"
+    return None
+
+
+def still_progressing(messages: list[dict], window: int = STEP_GRACE) -> bool:
+    """At the step budget: is this turn still getting somewhere? Its recent steps are mostly new calls (not the same call again) that
+    mostly worked, and it has not been told it is looping. A long honest task gets more steps; a stuck one stops and says so."""
+    turn = messages[_turn_start(messages) + 1:]
+    calls = [(c["function"]["name"], c["function"]["arguments"]) for m in turn for c in (m.get("tool_calls") or [])][-window:]
+    results = [str(m.get("content") or "") for m in turn if m["role"] == "tool"][-window:]
+    if not calls:
+        return False
+    failed = sum(r.startswith('{"error"') for r in results)
+    repeated = len(calls) - len(set(calls))
+    looping = any(str(m.get("content") or "").startswith("[system note] You have made this exact call") for m in turn[-2 * window:])
+    return failed * 3 < max(len(results), 1) and repeated * 4 < len(calls) and not looping
+
+
+def progress_text(activity: dict | None, language: str, n: int) -> str:
+    """The n-th progress note (from 0): what is done and what is being done now, in the owner's language. With nothing to say
+    about the work yet (no tool has run), the plain notes."""
+    plain = PROGRESS_NOTES_IN.get(language, PROGRESS_NOTES)
+    lang = language if language in ACTIVITY else "english"
+    words, (opening, done_fmt, now_fmt, thinking, closing) = ACTIVITY[lang], PROGRESS_LINE[lang]
+    activity = activity or {}
+    done = list(dict.fromkeys(words[t][1] for t in activity.get("done", ()) if t in words))[-3:]
+    now = words[activity["now"]][0] if activity.get("now") in words else ""
+    if not done and not now:
+        return plain[min(n, len(plain) - 1)]
+    parts = [opening] + ([done_fmt.format(", ".join(done))] if done else []) + [now_fmt.format(now or thinking), closing]
+    return " ".join(parts)
 _SEND_ASK = re.compile(r"(bhej|send|bana|de do|dedo|chahiye|chahie|mail)", re.I)
 
 
@@ -454,7 +617,7 @@ def unanswered_amount(messages: list[dict], reply: str) -> str:
 # Exact legal specifics: a section or rule number, a regulations year, a penalty per day. A CA caught several of these made up from memory.
 _LEGAL_SPECIFIC = re.compile(r"\bsection\s+\d+[a-z]{0,2}(?:\(\w+\))*|\brules?\s+\d+(?:\(\w+\))*|\bregulations?,?\s+(?:19|20)\d\d\b|"
                              r"\b(?:rs\.?|₹)\s*[\d,]+\s*(?:/|per|a|each)\s*day\b", re.I)
-_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment", "law_lookup"})
+_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment", "law_lookup"}) | law_checks.REPORT_TOOLS
 
 
 def ungrounded_specifics(messages: list[dict], reply: str) -> str:
@@ -766,38 +929,50 @@ async def run(app, sid: str, fallback=None) -> None:
         _mark(app, sid, False)
 
 
-async def _progress_notes(app, tenant) -> tuple[str, str]:
+async def _language(app, tenant) -> str:
     pool = getattr(getattr(app, "state", None), "pool", None)
     if pool is None:
-        return PROGRESS_NOTES
+        return ""
     try:
-        language = (await prefs.get(pool, str(tenant.id)))["language"]
+        return (await prefs.get(pool, str(tenant.id)))["language"] or ""
     except Exception:
         log.warning("language setting not read for a progress note")
-        return PROGRESS_NOTES
-    return PROGRESS_NOTES_IN.get(language, PROGRESS_NOTES)
+        return ""
+
+
+async def _progress_notes(app, tenant) -> tuple[str, str]:
+    return PROGRESS_NOTES_IN.get(await _language(app, tenant), PROGRESS_NOTES)
 
 
 async def _progress(app, row, tenant) -> None:
-    """Tells the owner a long task is still going. Only for messages the owner sent, on the channel they used."""
+    """Tells the owner a long task is still going, and what it is doing: after PROGRESS_FIRST_S, then at growing gaps. A note that
+    would say the same as the last one waits for the next gap. Only for messages the owner sent, on the channel they used. On
+    Telegram the chat shows 'typing…' the whole time (free, no tokens)."""
     try:
         tg = getattr(getattr(app, "state", None), "tg", None)
-        if row["channel"] == "telegram" and tg is not None and getattr(tenant, "telegram_chat_id", None):
-            waited = 0.0                  # 'typing…' in the owner's chat while the answer is being worked out (free, no tokens)
-            while waited < PROGRESS_FIRST_S:
+        typing = row["channel"] == "telegram" and tg is not None and getattr(tenant, "telegram_chat_id", None)
+        sid = str(row.get("id") or "")
+        language = await _language(app, tenant)
+        sent, last, gap = 0, "", PROGRESS_FIRST_S
+        for _ in range(PROGRESS_MAX * 3):
+            waited = 0.0
+            while typing and waited < gap:
                 try:
                     await tg.typing(tenant.telegram_chat_id)
                 except Exception:
                     log.info("typing indicator not shown")
                 await asyncio.sleep(TYPING_EVERY_S)
                 waited += TYPING_EVERY_S
-        else:
-            await asyncio.sleep(PROGRESS_FIRST_S)
-        notes = await _progress_notes(app, tenant)
-        for i in range(PROGRESS_MAX):
-            await send_to_owner(app, tenant, text_message(tenant.owner_phone, notes[min(i, len(notes) - 1)]),
-                                kind="owner_text", reply_channel=row["channel"])
-            await asyncio.sleep(PROGRESS_EVERY_S)
+            if not typing:
+                await asyncio.sleep(gap)
+            text = progress_text(_ACTIVITY.get(sid), language, sent)
+            gap = PROGRESS_EVERY_S if sent == 0 else min(gap * 1.5, PROGRESS_GAP_MAX_S)
+            if text == last:
+                continue
+            await send_to_owner(app, tenant, text_message(tenant.owner_phone, text), kind="owner_text", reply_channel=row["channel"])
+            sent, last = sent + 1, text
+            if sent >= PROGRESS_MAX:
+                return
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -813,7 +988,8 @@ async def _run(app, sid: str, fallback=None) -> None:
     messages, steps, suspended, empties = row["messages"], row["steps"], False, 0
     budget, seen, nudged, card_nudged, claim_nudged, amount_nudged, busy = 0, {}, False, False, False, False, 0
     language_nudged = specifics_nudged = report_nudged = recheck_nudged = citation_nudged = False
-    ticker = None
+    ticker, limit = None, MAX_STEPS
+    _ACTIVITY[str(row["id"])] = {"now": None, "done": []}
     try:
         tenant = await tenants.by_id(pool, str(row["tenant_id"]))
         chatlog.CURRENT_SESSION_ID.set(sid)                # what Smara sends during this run is logged against it
@@ -823,12 +999,14 @@ async def _run(app, sid: str, fallback=None) -> None:
         if messages and messages[0]["role"] == "system":      # never carry a stale date/ledger/instructions into a new turn
             messages[0] = {"role": "system", "content": await build_system(app, tenant, row["trust"], str(row["id"]),
                                                                           query=latest_owner_text(messages))}
-        while budget < MAX_STEPS:
+        while budget < limit or (limit < STEP_CEILING and still_progressing(messages)):
+            if budget >= limit:            # a long task that is still getting somewhere: more steps, not a stop
+                limit = min(limit + STEP_GRACE, STEP_CEILING)
+                log.info("session %s still progressing at %d steps; budget now %d", sid, budget, limit)
             await _take_inbox(app, row, messages)          # owner messages sent during the last step are read now
             messages = compact(messages)
             try:
-                msg = await app.state.llm.chat(messages, tools.TOOLS, allow_fallback=not heavy(messages),
-                                               effort=CAREFUL_EFFORT if careful(messages) else None)
+                msg = await app.state.llm.chat(messages, tools.TOOLS, allow_fallback=not heavy(messages), effort=effort_for(messages))
             except (RateLimited, httpx.TransportError, httpx.HTTPStatusError) as err:
                 if isinstance(err, httpx.HTTPStatusError) and err.response.status_code < 500:
                     raise                   # a 4xx other than a rate limit is a real error (bad request, bad key), not a hiccup
@@ -942,6 +1120,7 @@ async def _run(app, sid: str, fallback=None) -> None:
     finally:
         if ticker is not None:
             ticker.cancel()
+        _ACTIVITY.pop(str(row["id"]), None)
     # The browser page is NOT closed when a turn ends: the owner's next message in this conversation ("now open her chat")
     # continues on the same page. Idle pages are closed by the browser manager after a while.
 
@@ -956,6 +1135,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         except ValueError:
             args = None
         row["messages"] = messages                    # the policy needs this turn's typing, not the saved copy
+        activity = _ACTIVITY.get(str(row["id"])) or {"done": []}
+        activity["now"] = name                        # for the progress notes: what is being done right now
         ctx = _ctx(row, cid, getattr(app.state, "browsers", None))
         d = pre_tool_use(ctx, name, args, tools.TOOL_NAMES)
         if name in PC_DOES_IT and handed_to_pc(messages):
@@ -991,6 +1172,9 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = _note_fill(args, ctx, result, getattr(app.state, "browsers", None))
         messages.append({"role": "tool", "tool_call_id": cid,
                          "content": tools.bounded(result, BROWSER_RESULT_CHARS if name == "browser_step" else 6000)})
+        activity["now"] = None
+        if not (isinstance(result, dict) and ("error" in result or "question" in result)):
+            activity["done"].append(name)
     return False
 
 

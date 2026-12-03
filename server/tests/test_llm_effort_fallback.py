@@ -92,3 +92,42 @@ async def test_a_law_or_accounting_step_thinks_at_max_with_room_to_think():
     assert bodies[0]["reasoning_effort"] == "max" and bodies[0]["max_tokens"] == 16000
     await llm.chat([{"role": "user", "content": "x"}], [])               # an ordinary step keeps the server's setting
     assert bodies[1]["reasoning_effort"] == "low" and bodies[1]["max_tokens"] == 8192
+
+
+async def test_a_medium_step_asks_glm_for_high_since_it_takes_only_low_high_max_and_others_think_little():
+    assert effort_args("glm5.3", "medium") == {"reasoning_effort": "high"}
+    assert effort_args("deepseekv4.1-flash-1017", "medium") == {"thinking": {"type": "disabled"}}
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return reply("hi")
+    llm = await make(handler, reasoning_effort="low")
+    await llm.chat([{"role": "user", "content": "x"}], [], effort="medium")
+    assert bodies[0]["reasoning_effort"] == "high" and bodies[0]["max_tokens"] == 12000
+
+
+async def test_a_refused_thinking_setting_never_fails_the_step():
+    bodies = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        bodies.append(body)
+        if "reasoning_effort" in body:          # a provider that does not take this level
+            return httpx.Response(400, json={"error": {"message": "'reasoning_effort' must be one of low, high, max."}})
+        return reply("hi")
+    llm = await make(handler, reasoning_effort="low")
+    msg = await llm.chat([{"role": "user", "content": "x"}], [], effort="max")
+    assert msg["content"] == "hi" and "reasoning_effort" in bodies[0] and "reasoning_effort" not in bodies[1]
+
+
+async def test_any_other_bad_request_still_raises():
+    def handler(req):
+        return httpx.Response(400, json={"error": {"message": "messages: invalid role"}})
+    llm = await make(handler, reasoning_effort="low")
+    try:
+        await llm.chat([{"role": "user", "content": "x"}], [], effort="max")
+    except httpx.HTTPStatusError as e:
+        assert e.response.status_code == 400
+    else:
+        raise AssertionError("a real bad request must not be hidden")

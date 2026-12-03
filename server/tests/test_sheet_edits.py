@@ -536,7 +536,7 @@ def test_a_text_column_of_amounts_is_described_as_amounts_with_the_right_sum(tmp
     path = tmp_path / "t.xlsx"
     wb.save(path)
     col = se.layout(str(path))["sheets"][0]["columns"][1]
-    assert col["amounts_written_as_text"] == 4 and col["sum_of_those_amounts"] == 3250
+    assert col["amounts_written_as_text"] == 4 and col["sum_of_data_rows"] == 3250
 
 
 async def test_a_report_that_lists_some_rows_with_columns_of_its_own_is_not_a_copy_with_rows_deleted(app, reg, tmp_path):
@@ -576,3 +576,37 @@ async def test_replacing_filled_figures_with_values_worked_out_from_them_is_conf
     new_col = await sheet_tools.edit_spreadsheet(app, fresh, {"file_ref": "local:abc:x.xlsx", "changes": [
         {"action": "add_column", "header": "Both bills", "compute": "{Aug-26 Bill Amount} + {Sep-26 Bill Amount}"}]})
     assert new_col["saved"]
+
+
+def test_a_page_broken_export_is_one_table_and_every_amount_counts_once(tmp_path):
+    """A register printed or exported page by page: a page subtotal, a blank line and the header again on every page, a page line,
+    a remark under the grand total, and amounts typed both as numbers and as text. One table, every entry counted once."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Kapoor Hardware"])
+    ws.append([])
+    head = ["Date", "Party", "Bill No.", "Taxable Amt", "IGST Amt"]
+    ws.append(head)
+    n = 0
+    for page in range(3):
+        for i in range(5):
+            n += 1
+            ws.append(["01-10-2026", f"Party {n}", f"B-{n}", f"{1000 * n:,}.00" if n % 2 else 1000 * n, 180 * n])
+        if page < 2:
+            ws.append([None, "Sub Total c/f", None, None, None])
+            ws.append([f"*** Page {page + 1} - continued ***"])
+            ws.append([])
+            ws.append(head)
+    ws.append([])
+    ws.append([None, "GRAND TOTAL", None, None, None])
+    ws.append(["note: some bills still to be entered"])
+    path = tmp_path / "pages.xlsx"
+    wb.save(path)
+    s = se.layout(str(path))["sheets"][0]
+    assert s["entries"] == 15 and "rows_below_totals" not in s
+    assert s["lines_left_out"]["header written again"]["count"] == 2 and s["lines_left_out"]["page line"]["count"] == 2
+    cols = {c["header"]: c for c in s["columns"]}
+    assert cols["Taxable Amt"]["sum_of_data_rows"] == 1000 * sum(range(1, 16))
+    q = se.query(str(path), [{"measures": [{"op": "sum", "of": "Taxable Amt", "as": "t"}, {"op": "count", "as": "n"}]}])
+    assert q["answers"][0]["result"] == {"t": 1000 * sum(range(1, 16)), "n": 15}

@@ -14,8 +14,11 @@ citations themselves (numbers do not change with the language) and on short word
 import json
 import re
 
+# Smara's own report tools: what they say (GST's 'blocked credit under section 17(5)', TDS sections from the owner's rules) is checked
+# code, so repeating it is not a citation from memory. Without this, every GST reconciliation sent the model off to verify 17(5).
+REPORT_TOOLS = frozenset({"gst_reconcile", "bank_reconcile", "audit_gst_register", "tds_check", "ageing_report"})
 # Tool results that count as having read something. web_search is left out on purpose: a snippet is not the page.
-SOURCE_TOOLS = frozenset({"browser_step", "law_lookup", "read_attachment", "load_skill"})
+SOURCE_TOOLS = frozenset({"browser_step", "law_lookup", "read_attachment", "load_skill"}) | REPORT_TOOLS
 
 _SUB = r"(?:[ \t]*\(\s*[0-9a-zA-Z]{1,5}\s*\))"     # not across a line break: "185(3)\n(b) The tax ..." is a list label, not 185(3)(b)
 _SECTION = re.compile(r"(?:\bsections?|\bsecs?\.?|\bs\.|\bu/s\.?|\bdhara)\s*(\d{1,3}[A-Za-z]{0,3})\b(" + _SUB + r"*)"

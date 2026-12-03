@@ -13,57 +13,49 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from src.agent import ca_reports
 from src.agent.ca_reports import rs
-from src.ingest.sheet_mapper import _norm, parse_amount_paise, parse_date, read_named_tables
+from src.agent import tables
 
-HEADER_SCAN = 40
-FIELDS = {
-    "voucher": ("voucher", "voucher no", "vch no", "payment no", "ref", "ref no", "invoice no", "bill no"),
-    "date": ("date", "payment date", "voucher date", "bill date"),
-    "vendor": ("vendor", "vendor name", "party", "party name", "deductee", "deductee name", "supplier", "supplier name", "name"),
-    "vendor_type": ("vendor type", "deductee type", "type", "category", "status", "deductee status"),
-    "pan": ("pan", "pan no", "pan number", "deductee pan"),
-    "section": ("section", "tds section", "sec", "nature of payment"),
-    "amount": ("gross amount", "amount", "payment", "gross", "amount paid", "payment amount", "gross payment"),
-    "deducted": ("tds deducted", "tds", "tds amount", "tax deducted", "tds deducted amount", "tds deducted rs"),
-}
-
-
-def _map(header: list) -> dict:
-    cells = [_norm(h) for h in header]
-    found: dict[str, int] = {}
-    for exact in (True, False):
-        for i, cell in enumerate(cells):
-            if not cell or i in found.values():
-                continue
-            for field, names in FIELDS.items():
-                if field not in found and ((cell in names) if exact else any(len(n) >= 5 and cell.startswith(n + " ") for n in names)):
-                    found[field] = i
-                    break
-    return found
+F = tables.Field
+SCHEMA = tables.Schema(what="payments table", key=("section", "amount"), fields=(
+    F("voucher", "id", ("voucher", "voucher number", "payment number", "reference number", "bill number", "invoice number", "document number"),
+      label="the voucher number"),
+    F("date", "date", ("date", "payment date", "date of payment", "date of payment credit", "voucher date", "bill date", "paid on", "date of credit"),
+      avoid=("due",), label="the payment date"),
+    F("vendor", "text", ("vendor", "vendor name", "party", "party name", "deductee", "deductee name", "name of deductee", "supplier", "supplier name",
+                         "name", "account", "payee"), label="the vendor"),
+    F("vendor_type", "text", ("vendor type", "deductee type", "type", "category", "status", "deductee status", "constitution", "entity type",
+                              "party type"), label="the vendor type"),
+    F("pan", "pan", ("pan", "pan number", "deductee pan", "vendor pan", "party pan"), label="the PAN"),
+    F("section", "section", ("section", "tds section", "section code", "nature of payment", "tds nature", "under section"), required=True,
+      label="the TDS section"),
+    F("amount", "money", ("gross amount", "amount", "payment", "gross", "amount paid", "payment amount", "gross payment", "amount paid credited",
+                          "amount credited", "bill amount", "paid amount", "taxable amount|0.9"), required=True,
+      avoid=("tds", "tax", "deducted", "net", "rate", "percent"), label="the gross amount"),
+    F("deducted", "money", ("tds", "tds deducted", "tds amount", "tax deducted", "deducted", "tds deducted amount"), required=True,
+      avoid=("rate", "percent", "section"), label="the TDS deducted"),
+))
 
 
-def parse_file(filename: str, data: bytes) -> dict:
-    try:
-        tables = read_named_tables(filename, data)
-    except Exception as e:
-        return {"error": f"could not open {filename}: {str(e)[:120]}"}
-    for name, rows in tables:
-        for i, row in enumerate(rows[:HEADER_SCAN]):
-            cols = _map(row)
-            if {"section", "amount", "deducted"} <= set(cols):
-                out = []
-                for n, r in enumerate(rows[i + 1:], start=i + 2):
-                    g = lambda f: r[cols[f]] if f in cols and cols[f] < len(r) else None
-                    amt = parse_amount_paise(g("amount"))
-                    sec = str(g("section") or "").strip().upper()
-                    if amt is None or not sec or re.match(r"^\s*(grand\s+)?total\b", str(g("vendor") or g("voucher") or ""), re.I):
-                        continue
-                    d = parse_date(g("date"))
-                    out.append({"row": n, "voucher": str(g("voucher") or "").strip(), "date": d.isoformat() if d else "", "vendor": str(g("vendor") or "").strip(),
-                                "vendor_type": str(g("vendor_type") or "").strip(), "pan": str(g("pan") or "").strip(), "section": sec, "amount": amt,
-                                "deducted": parse_amount_paise(g("deducted")) or 0})
-                return {"rows": out, "cols": set(cols), "sheet": name, "filename": filename}
-    return {"error": f"{filename}: could not find a header with a section, an amount and a TDS deducted column"}
+def parse_file(filename: str, data: bytes, columns: dict | None = None, pan_ok: bool = False) -> dict:
+    """{rows, cols, sheet, filename, read, notes} or the question to ask the owner. Without a PAN column every payment would be taxed at the
+    no-PAN rate, so that is asked too, unless the owner has said every vendor has a PAN (pan_ok)."""
+    t = tables.read(filename, data, SCHEMA, columns)
+    if t.blocking:
+        return {**t.ask(), "error": " ".join(t.blocking)}
+    if not t.has("pan") and not pan_ok:
+        return {**t.ask(f"I could not find a PAN column in {filename}. Without it every payment would be treated as having no PAN (the higher "
+                        "rate). Which column has the PAN, or does every vendor have a PAN?"), "error": "no PAN column"}
+    out = []
+    for x in t.rows:
+        if not x["amount"] or x["amount"] <= 0:
+            continue
+        out.append({"row": x["_row"], "voucher": x["voucher"], "date": x["date"].isoformat() if x["date"] else "", "vendor": x["vendor"],
+                    "vendor_type": x["vendor_type"], "pan": x["pan"] if t.has("pan") else "ASSUMED", "section": x["section"], "amount": x["amount"],
+                    "deducted": abs(x["deducted"] or 0)})
+    notes = list(t.notes)
+    if not t.has("pan"):
+        notes.append(f"{filename} has no PAN column; as you said, every vendor was treated as having a PAN.")
+    return {"rows": out, "cols": set(t.cols), "sheet": t.sheet, "filename": filename, "read": t.describe(), "brief": t.brief(), "notes": notes}
 
 
 def _rate(rates: dict, section: str, vendor_type: str):
@@ -114,7 +106,11 @@ def check(rows: list[dict], rates: dict, thresholds: dict, no_pan_rate: float) -
         out.append({**r, "due": due, "why": why, "diff": due - r["deducted"]})
     short = [x for x in out if x["diff"] > 100]
     excess = [x for x in out if x["diff"] < -100]
-    return {"rows": out, "short": short, "excess": excess, "no_rate": no_rate}
+    doubt = []
+    if len(out) >= 10 and len(short) / len(out) >= 0.6:
+        doubt.append(f"{len(short)} of {len(out)} payments come out short. That is far more than usual, so a column (TDS deducted, gross amount, "
+                     "section or PAN) or a rate may be wrong.")
+    return {"rows": out, "short": short, "excess": excess, "no_rate": no_rate, "doubt": doubt}
 
 
 def _row(x):
@@ -152,14 +148,21 @@ async def tds_check(app, ctx, args: dict) -> dict:
     except (TypeError, ValueError):
         return {"error": "no_pan_rate must be a number such as 20"}
     data, _, name = await actions._fetch(app, ref, ctx)
-    p = parse_file(name, data)
-    if "error" in p:
-        return {"error": p["error"], "hint": "ask the owner for the payments with section, gross amount and TDS deducted columns"}
+    cols = args.get("columns") if isinstance(args.get("columns"), dict) else None
+    p = parse_file(name, data, cols, pan_ok=bool(args.get("every_vendor_has_pan")))
+    if "question" in p:
+        return {**p, "how_to_answer": "after the owner answers, call tds_check again with columns={field: column}, or every_vendor_has_pan=true "
+                                      "if they say every vendor has a PAN"}
     res = check(p["rows"], rates, th, no_pan)
+    if res["doubt"] and not args.get("owner_confirmed"):
+        return {"question": " ".join(res["doubt"]), "read": p["read"], "rules_used_so_far": rates,
+                "next": ("Do NOT report these figures. Tell the owner in one short message how the file was read and the rates used, and ask whether "
+                         "a column or a rate is wrong. Call again with the corrected columns / rates, or with owner_confirmed=true if they say it is right.")}
     rules = {"summary": "; ".join(f"{k} {v if not isinstance(v, dict) else ', '.join(f'{a} {b}%' for a, b in v.items())}" + ("%" if not isinstance(v, dict) else "") for k, v in rates.items())
              + (f"; no TDS at or below {', '.join(f'{k} Rs {v:,.0f}' for k, v in th.items())}" if th else "; NO per-payment limit was given, so payments of every size are taxed")
              + f"; no PAN: {no_pan:g}% or the rate if higher"}
-    out = {"summary_lines": summary_lines(res, rules), "rules_used": rules["summary"], "payments_checked": len(res["rows"]),
+    out = {"summary_lines": summary_lines(res, rules) + [f"Please note: {n}" for n in p["notes"][:3]], "rules_used": rules["summary"],
+           "how_the_file_was_read": p["brief"], "payments_checked": len(res["rows"]),
            "expected_tds_rupees": sum(x["due"] for x in res["rows"]) / 100, "deducted_tds_rupees": sum(x["deducted"] for x in res["rows"]) / 100,
            "short_count": len(res["short"]), "short_rupees": sum(x["diff"] for x in res["short"]) / 100,
            "excess_count": len(res["excess"]), "excess_rupees": -sum(x["diff"] for x in res["excess"]) / 100,

@@ -18,42 +18,36 @@ from datetime import date, timedelta
 
 from src.agent import ca_reports
 from src.agent.ca_reports import rs
-from src.ingest.sheet_mapper import _norm, parse_amount_paise, parse_date, read_named_tables
+from src.agent import tables
+from src.ingest.sheet_mapper import parse_amount_paise, parse_date
 
-HEADER_SCAN = 40
 WINDOW = timedelta(days=10)
 LIST_CAP = 15
 
-COMMON = {
-    "date": ("date", "txn date", "transaction date", "voucher date", "vch date", "value date", "posting date"),
-    "ref": ("voucher cheque no", "cheque no", "chq no", "chq ref no", "cheque ref no", "instrument no", "ref no", "reference no", "voucher no", "vch no",
-            "voucher number", "cheque number", "utr", "utr no", "reference", "ref", "chq", "cheque"),
-    "desc": ("particulars", "narration", "description", "party", "party name", "details", "remarks", "transaction remarks"),
-    "balance": ("balance", "closing balance", "running balance", "balance amount"),
+F = tables.Field
+_FLOW = ("balance", "percent", "rate")
+_COMMON = (
+    F("date", "date", ("date", "transaction date", "posting date", "voucher date", "book date", "value date|0.9", "entry date|0.9"),
+      required=True, avoid=("cheque", "instrument", "due"), label="the date"),
+    F("ref", "id", ("cheque number", "reference number", "voucher number", "voucher cheque number", "instrument number", "utr", "utr number",
+                    "cheque", "reference", "transaction id|0.9", "transaction reference", "voucher|0.85", "bill number|0.8"), label="the cheque / reference number"),
+    F("desc", "text", ("particulars", "narration", "description", "details", "remarks", "transaction remarks", "transaction details", "party",
+                       "party name", "name", "account", "account name"), label="the narration"),
+    F("balance", "money", ("balance", "closing balance", "running balance", "balance amount", "available balance"), label="the balance"),
+    F("amount", "money", ("amount", "transaction amount"), avoid=_FLOW + ("debit", "credit", "withdrawal", "deposit", "receipt", "payment"),
+      label="the amount"),
+    F("drcr", "flag", ("debit credit", "credit debit", "transaction type", "type|0.8", "indicator"), label="the Dr/Cr column"),
+)
+_IN_OUT = {
+    "books": (("receipt", "received", "debit", "deposit", "money in", "amount received", "inflow"),
+              ("payment", "paid", "credit", "withdrawal", "money out", "amount paid", "outflow")),
+    "bank": (("deposit", "credit", "receipt", "money in", "amount credited", "credit amount"),
+             ("withdrawal", "debit", "payment", "money out", "amount debited", "debit amount")),
 }
-IN_OUT = {
-    "books": {"in": ("receipt", "receipts", "receipt dr", "debit", "dr", "debit amount", "deposit", "amount received"),
-              "out": ("payment", "payments", "payment cr", "credit", "cr", "credit amount", "withdrawal", "amount paid")},
-    "bank": {"in": ("deposit", "deposits", "deposit amt", "credit", "cr", "credit amount", "receipt", "amount credited"),
-             "out": ("withdrawal", "withdrawals", "withdrawal amt", "debit", "dr", "debit amount", "payment", "amount debited")},
-}
-
-
-def _map(header: list, role: str) -> dict:
-    fields = {**COMMON, **IN_OUT[role]}
-    cells = [_norm(h) for h in header]
-    found: dict[str, int] = {}
-    for exact in (True, False):
-        for i, cell in enumerate(cells):
-            if not cell or i in found.values():
-                continue
-            for field, names in fields.items():
-                if field in found:
-                    continue
-                if (cell in names) if exact else any(len(n) >= 5 and cell.startswith(n + " ") for n in names):
-                    found[field] = i
-                    break
-    return found
+SCHEMAS = {role: tables.Schema(what="cash/bank book" if role == "books" else "bank statement", key=("date",), need_any=(("in", "out", "amount"),),
+                               fields=_COMMON + (F("in", "money", ins, avoid=_FLOW, label="money in (receipts / deposits)"),
+                                                 F("out", "money", outs, avoid=_FLOW, label="money out (payments / withdrawals)")))
+           for role, (ins, outs) in _IN_OUT.items()}
 
 
 def _ref_key(v) -> str:
@@ -72,49 +66,101 @@ def _amount_after(text: str):
     return -v if (m.group(2) or "").lower() == "cr" else v
 
 
-def parse_file(filename: str, data: bytes, role: str) -> dict:
-    """{rows, opening (paise or None), closing (paise or None), sheet} or {error}. Each row: date, ref, key, desc, amount (paise, positive), dir in|out."""
-    try:
-        tables = read_named_tables(filename, data)
-    except Exception as e:
-        return {"error": f"could not open {filename}: {str(e)[:120]}"}
-    best = None
-    for name, rows in tables:
-        for i, row in enumerate(rows[:HEADER_SCAN]):
-            cols = _map(row, role)
-            if "date" in cols and ("in" in cols or "out" in cols) and ("in" in cols and "out" in cols or "balance" in cols):
-                best = (name, i, cols, rows)
-                break
-        if best:
-            break
-    if not best:
-        return {"error": f"{filename}: could not find a header row with a date column and receipt/payment (or deposit/withdrawal) columns"}
-    sheet, hi, cols, table = best
+def _direction(x: dict, mode: str, role: str):
+    """[(direction, paise)] for one row: two columns (in / out), one amount with a Dr/Cr column or suffix, or one signed amount."""
+    if mode == "inout":
+        return [(d, abs(x[d])) for d in ("in", "out") if x.get(d)]
+    v = x.get("amount")
+    if not v:
+        return []
+    ind = tables.drcr(x.get("drcr")) or x.get("amount_drcr", "")
+    if ind:
+        is_in = (ind == "dr") if role == "books" else (ind == "cr")
+    else:
+        is_in = v > 0
+    return [("in" if is_in else "out", abs(v))]
+
+
+def _follows(seq: list, sign: int = 1, reverse: bool = False):
+    """The share of balances that equal the one before plus the money in and minus the money out since (None: too few to tell)."""
+    prev, net, good, n = None, 0, 0, 0
+    for inn, out, bal in (seq[::-1] if reverse else seq):
+        net += sign * (inn - out)
+        if bal is None:
+            continue
+        if prev is not None:
+            n += 1
+            good += abs(prev + net - bal) <= 100
+        prev, net = bal, 0
+    return good / n if n >= 8 else None
+
+
+def parse_file(filename: str, data: bytes, role: str, columns: dict | None = None) -> dict:
+    """{rows, opening (paise or None), closing (paise or None), sheet, read, notes} or the question to ask the owner. Each row: date, ref, key,
+    desc, amount (paise, positive), dir in|out."""
+    t = tables.read(filename, data, SCHEMAS[role], columns)
+    if t.blocking:
+        return {**t.ask(), "error": " ".join(t.blocking)}
+    notes = list(t.notes)
+    mode = "inout" if (t.has("in") or t.has("out")) else "drcr" if t.has("drcr") else "signed"
+    if mode == "signed" and role == "books" and not any(x.get("amount_drcr") for x in t.rows):
+        return {**t.ask(f"{filename} has one amount column ({t.column('amount')}) and nothing that says which entries are receipts and which "
+                        "are payments."), "error": "no direction"}
+    if mode == "signed":
+        notes.append(f"{filename} has one amount column; negative amounts were taken as money out.")
+    rows, seq, last_balance = [], [], None
+    for x in t.rows:
+        bal = x.get("balance")
+        if bal is not None and role == "bank" and x.get("balance_drcr") == "dr":
+            bal = -abs(bal)
+        flows = _direction(x, mode, role)
+        seq.append((sum(a for d, a in flows if d == "in"), sum(a for d, a in flows if d == "out"), bal))
+        if bal is not None:
+            last_balance = bal
+        for d, amt in flows:
+            rows.append({"date": x["date"], "ref": x["ref"], "key": _ref_key(x["ref"]), "desc": x["desc"], "amount": amt, "dir": d})
+    # Self-check: a running balance must follow the money in and out. If it follows them only the other way round, the two columns
+    # were read the wrong way round: follow the balance and say so. If it follows neither, something was read wrongly: ask.
+    fwd, rev = _follows(seq), _follows(seq, 1, True)
+    straight = max((v for v in (fwd, rev) if v is not None), default=None)
+    swapped = max((v for v in (_follows(seq, -1), _follows(seq, -1, True)) if v is not None), default=None)
+    dated = [x["date"] for x in t.rows]
+    newest_first = (rev or 0) > (fwd or 0) if straight is not None else bool(dated) and dated[0] > dated[-1]
+    if newest_first:                                                     # many banks list the latest entry first: the closing balance is at the top
+        last_balance = next((b for _, _, b in seq if b is not None), None)
+    if straight is not None and straight < 0.9:
+        if swapped is not None and swapped >= 0.9:
+            for r in rows:
+                r["dir"] = "out" if r["dir"] == "in" else "in"
+            notes.append(f"In {filename} the balance column shows money in and money out the other way round from the column names, "
+                         "so I followed the balance.")
+        else:
+            return {**t.ask(f"In {filename} the running balance does not follow the amounts on most rows ({straight:.0%} do), so some rows may be "
+                            f"missing or a column read wrongly. I read: {t.describe()}"), "error": "balance does not follow"}
     opening = None
-    for r in table:
-        line = " ".join(str(c) for c in r if c not in (None, ""))
-        if re.search(r"opening\s+bal|brought\s+forward|b/f", line, re.I) and opening is None:
+    for r in t.above:
+        line = " ".join(tables.text(c) for c in r if not tables.blank(c))
+        if re.search(r"opening\s+bal|brought\s+forward|b/f", line, re.I):
             opening = _amount_after(line)
             if opening is None:
-                nums = [parse_amount_paise(c) for c in r if isinstance(c, (int, float))]
+                nums = [tables.money(c) for c in r if isinstance(c, (int, float))]
                 opening = nums[-1] if nums else None
-    out, last_balance = [], None
-    get = lambda r, f: r[cols[f]] if f in cols and cols[f] < len(r) else None
-    for r in table[hi + 1:]:
-        desc, ref = str(get(r, "desc") or "").strip(), get(r, "ref")
-        line = f"{desc} {ref or ''}"
-        if re.search(r"\btotal\b|opening\s+bal|closing\s+bal|brought\s+forward|carried\s+forward", line, re.I):
-            continue
-        d = parse_date(get(r, "date"))
-        if d is None:
-            continue
-        if "balance" in cols and parse_amount_paise(get(r, "balance")) is not None:
-            last_balance = parse_amount_paise(get(r, "balance"))
-        for direction in ("in", "out"):
-            amt = parse_amount_paise(get(r, direction)) or 0
-            if amt:
-                out.append({"date": d, "ref": str(ref or "").strip(), "key": _ref_key(ref), "desc": desc, "amount": abs(amt), "dir": direction})
-    return {"rows": out, "opening": opening, "closing": last_balance, "sheet": sheet, "filename": filename}
+            if opening is not None:
+                break
+    if opening is None:
+        first = t.rows[0]["_row"] if t.rows else 0
+        for kind, x in t.special:
+            if kind == "opening" and (x["_row"] < first or re.search(r"(?i)opening", " ".join(str(v) for v in x.values()))):
+                if t.has("in") or t.has("out"):
+                    v = (x.get("in") or 0) - (x.get("out") or 0)
+                    opening = v if v else x.get("balance")
+                else:
+                    opening = x.get("balance") if x.get("balance") is not None else x.get("amount")
+                if opening is not None:
+                    break
+    if not t.has("ref"):
+        notes.append(f"{filename} has no cheque or reference number column, so its entries can only be matched by amount and date.")
+    return {"rows": rows, "opening": opening, "closing": last_balance, "sheet": t.sheet, "filename": filename, "read": t.describe(), "brief": t.brief(), "notes": notes}
 
 
 def _transposed(a: int, b: int) -> bool:
@@ -179,7 +225,12 @@ def reconcile(books: dict, bank: dict, as_on: date | None = None) -> dict:
     adjusted = bank_bal + bank_fix if bank_bal is not None else None
     r = lambda p: round(p / 100, 2)
     row = lambda x: {"date": x["date"].isoformat(), "ref": x["ref"], "narration": x["desc"], "amount_rupees": r(x["amount"])}
+    doubt = []
+    if min(len(B), len(S)) >= 10 and len(pairs) < 0.3 * min(len(B), len(S)):
+        doubt.append(f"Only {len(pairs)} of {len(B)} book entries matched the {len(S)} bank entries: the two files may be for different accounts or "
+                     "periods, or a column may have been read wrongly.")
     return {
+        "doubt": doubt,
         "counts": {"books_entries": len(B), "bank_entries": len(S), "matched": len(pairs), "matched_without_reference": sum(1 for p in pairs if p[2] != "ref"),
                    "not_presented_or_in_transit": len(left_b), "only_in_bank": len(left_s), "amount_differs": len(mismatches), "entered_twice": len(dups)},
         "balance_per_books_rupees": r(books_bal) if books_bal is not None else None,
@@ -228,6 +279,7 @@ def summary_lines(x: dict) -> list[str]:
         L.append("Entered twice in the books: " + "; ".join(f"{d['narration']} ref {d['ref']} {rs(d['amount_rupees'])}" for d in x["entered_twice_in_books"]) + " (reverse one).")
     L.append(f"Corrected balance as per books: {rs(x['corrected_balance_per_books_rupees'])}. Adjusted balance as per bank: {rs(x['adjusted_balance_per_bank_rupees'])}. "
              + ("They agree: the statement reconciles." if x["reconciles"] else f"They differ by {rs(abs(x['difference_rupees']))}: something is still unexplained, look at the lists."))
+    L += [f"Please note: {n}" for n in x.get("notes", [])[:3]]
     return L
 
 
@@ -283,14 +335,22 @@ async def bank_reconcile(app, ctx, args: dict) -> dict:
         if as_on is None:
             return {"error": "as_on must be a date like 2026-10-31"}
     parsed = []
-    for ref, role in zip(refs, ("books", "bank")):
+    for ref, role, cols in zip(refs, ("books", "bank"), (args.get("book_columns"), args.get("bank_columns"))):
         data, _, name = await actions._fetch(app, ref, ctx)
-        p = parse_file(name, data, role)
-        if "error" in p:
-            return {"error": p["error"], "hint": "ask the owner for the cash/bank book and the bank statement as Excel or CSV"}
+        p = parse_file(name, data, role, cols if isinstance(cols, dict) else None)
+        if "question" in p:
+            return {**p, "how_to_answer": "after the owner answers, call bank_reconcile again with book_columns / bank_columns for the file concerned"}
         parsed.append(p)
     res = reconcile(parsed[0], parsed[1], as_on)
+    if res["doubt"] and not args.get("owner_confirmed"):
+        return {"question": " ".join(res["doubt"]), "read": [parsed[0]["read"], parsed[1]["read"]],
+                "next": ("Do NOT report these figures and do not compute them yourself. Tell the owner in one short message what looks wrong and how "
+                         "each file was read, and ask whether they are the right files. If they name a column, call again with book_columns / "
+                         "bank_columns; if they say the files are right, call again with owner_confirmed=true.")}
+    res.pop("doubt")
     res["files"] = {"book": parsed[0]["filename"], "bank": parsed[1]["filename"]}
+    res["how_files_were_read"] = [parsed[0]["brief"], parsed[1]["brief"]]
+    res["notes"] = parsed[0]["notes"] + parsed[1]["notes"]
     res["summary_lines"] = summary_lines(res)
     full = dict(res)
     if not full["needs"] and args.get("report", True):

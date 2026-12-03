@@ -19,30 +19,42 @@ import re
 from collections import defaultdict
 
 from src.agent.money import inr
-from src.ingest.sheet_mapper import _norm, parse_amount_paise, parse_date, read_named_tables
+from src.agent import tables
+from src.ingest.sheet_mapper import _norm, read_named_tables
 
 TOLERANCE = 100                 # paise: Rs 1 of rounding
 LIST_CAP = 15                   # rows per class in the answer; the PDF carries up to 40
 PDF_CAP = 40
-HEADER_SCAN = 40                # rows from the top of a sheet where the header may be
 
-FIELDS = {
-    "gstin": ("gstin", "gstin of supplier", "supplier gstin", "gstin uin", "gstin of the supplier", "party gstin", "gst no", "gstin no"),
-    "name": ("name", "supplier", "supplier name", "trade name", "trade legal name", "legal name", "party", "party name", "particulars",
-             "vendor", "vendor name", "name of supplier"),
-    "invoice": ("invoice", "invoice no", "invoice number", "invoice num", "bill no", "bill number", "supplier invoice no", "inv no",
-                "ref no", "document number", "voucher ref no", "supplier inv no"),
-    "date": ("invoice date", "bill date", "supplier invoice date", "document date", "date"),
-    "taxable": ("taxable", "taxable value", "taxable amount", "taxable amt", "basic amount", "assessable value"),
-    "igst": ("igst", "integrated tax", "integrated tax paid", "igst amount"),
-    "cgst": ("cgst", "central tax", "central tax paid", "cgst amount"),
-    "sgst": ("sgst", "state ut tax", "state tax", "sgst utgst", "sgst amount", "state tax paid"),
-    "cess": ("cess", "cess amount"),
-    "total": ("total", "invoice value", "gross total", "invoice amount", "total amount"),
-    "narration": ("narration", "remarks", "description", "nature of expense", "expense head", "ledger name", "item description", "purpose", "nature"),
-    "itc": ("itc availability", "itc available", "eligible for itc", "itc eligibility", "itc eligible", "itc status"),
-    "reason": ("reason", "reason for itc not available", "itc reason"),
-}
+F = tables.Field
+NO_RATE = ("percent", "rate")
+SCHEMA = tables.Schema(what="purchase register or GSTR-2B", key=("invoice",), need_any=(("taxable", "total", "igst", "cgst", "tax"),),
+                       prefer_sheet=r"^b2b$", fields=(
+    F("gstin", "gstin", ("gstin", "gst number", "gst identification number", "gst registration number", "supplier gstin", "gstin uin"),
+      label="the supplier's GSTIN"),
+    F("name", "text", ("name", "supplier", "supplier name", "party", "party name", "vendor", "vendor name", "trade name", "legal name",
+                       "trade legal name", "particulars", "account", "ledger|0.9"), label="the supplier name"),
+    F("invoice", "id", ("invoice", "invoice number", "bill", "bill number", "supplier invoice number", "supplier bill number", "document number",
+                        "reference number|0.85", "reference|0.8", "voucher reference number"), required=True, label="the invoice number"),
+    F("date", "date", ("invoice date", "bill date", "supplier invoice date", "document date", "date|0.85"),
+      avoid=("due", "entry", "voucher", "posting", "irn", "filing", "period"), label="the invoice date"),
+    F("taxable", "money", ("taxable", "taxable value", "taxable amount", "basic amount", "basic value", "assessable value", "sub total",
+                           "value of supply|0.9"), avoid=NO_RATE, label="the taxable value"),
+    F("igst", "money", ("igst", "integrated tax", "integrated"), avoid=NO_RATE, label="IGST"),
+    F("cgst", "money", ("cgst", "central tax", "central"), avoid=NO_RATE, label="CGST"),
+    F("sgst", "money", ("sgst", "utgst", "state tax", "state ut tax"), avoid=NO_RATE, label="SGST"),
+    F("cess", "money", ("cess",), avoid=NO_RATE, label="cess"),
+    F("tax", "money", ("tax amount", "gst amount", "total tax", "tax", "gst|0.8"), avoid=NO_RATE + ("taxable", "igst", "cgst", "sgst", "cess",
+                                                                                                    "integrated", "central", "state"),
+      label="the total tax"),
+    F("total", "money", ("total", "invoice value", "invoice amount", "bill amount", "bill value", "gross total", "total amount", "total value",
+                         "net amount|0.9", "grand total"), avoid=NO_RATE + ("tax", "taxable"), label="the invoice value"),
+    F("narration", "text", ("narration", "remarks", "description", "notes", "nature of expense", "expense head", "ledger name", "item description",
+                            "purpose", "nature", "item"), label="the narration"),
+    F("itc", "flag", ("itc availability", "itc available", "eligible for itc", "itc eligibility", "itc eligible", "itc status", "itc"),
+      label="ITC availability"),
+    F("reason", "text", ("reason",), label="the reason"),
+))
 
 # Section 17(5) heads an accountant would look at again. This is a reading of the NARRATION only: some uses are allowed (a vehicle
 # used to carry goods, food for a food business...), so these are listed for the CA to decide, not decided here.
@@ -69,40 +81,6 @@ def not_available(flag: str) -> bool:
     return str(flag or "").strip().lower() in ("no", "n", "not available", "ineligible", "not eligible", "na", "n/a")
 
 
-def _map(header: list) -> dict[str, int]:
-    cells = [_norm(h) for h in header]
-    found: dict[str, int] = {}
-    for exact in (True, False):                                      # exact names first, then names that start with one
-        for i, cell in enumerate(cells):
-            if not cell or i in found.values():
-                continue
-            for field, names in FIELDS.items():
-                if field in found:
-                    continue
-                if (cell in names) if exact else any(len(n) >= 6 and cell.startswith(n + " ") for n in names):
-                    found[field] = i
-                    break
-    return found
-
-
-def _find(tables: list[tuple[str, list[list]]]):
-    """(sheet name, header row index, columns) of the best table: has an invoice column and an amount column. A sheet called B2B wins."""
-    best = None
-    for name, rows in tables:
-        for i, row in enumerate(rows[:HEADER_SCAN]):
-            cols = _map(row)
-            if "invoice" in cols and ("taxable" in cols or "total" in cols or {"igst", "cgst"} & set(cols)):
-                if best is None or (_norm(name) == "b2b" and _norm(best[0]) != "b2b"):
-                    best = (name, i, cols, rows)
-                break
-    return best
-
-
-def _cell(row, cols, field):
-    i = cols.get(field)
-    return row[i] if i is not None and i < len(row) else None
-
-
 def _inv_key(s) -> str:
     s = re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
     return re.sub(r"(?<=[A-Z])0+(?=\d)|^0+(?=\d)", "", s)
@@ -117,38 +95,46 @@ def _name_key(s) -> str:
     return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
 
 
-def _paise(v) -> int:
-    return parse_amount_paise(v) or 0
+SPLIT = ("igst", "cgst", "sgst", "cess")
 
 
-def parse_file(filename: str, data: bytes) -> dict:
-    """{rows, sheet, filename} or {error}. Each row: supplier, gstin, invoice (as written), key, date, taxable, tax (all paise)."""
-    try:
-        tables = read_named_tables(filename, data)
-    except Exception as e:
-        return {"error": f"could not open {filename}: {str(e)[:120]}"}
-    found = _find(tables)
-    if not found:
-        seen = [str(c) for c in (tables[0][1][0] if tables and tables[0][1] else [])][:10]
-        return {"error": f"{filename}: could not find a header row with an invoice number column and an amount or tax column "
-                         f"(first row: {seen})"}
-    sheet, hi, cols, table = found
-    rows, skipped = [], 0
-    for r in table[hi + 1:]:
-        inv = _cell(r, cols, "invoice")
-        if inv in (None, "") or "total" in str(_cell(r, cols, "name") or inv).lower():
-            skipped += 1
-            continue
-        tax = sum(_paise(_cell(r, cols, f)) for f in ("igst", "cgst", "sgst", "cess"))
-        taxable = _paise(_cell(r, cols, "taxable"))
-        if not taxable and _paise(_cell(r, cols, "total")):
-            taxable = max(_paise(_cell(r, cols, "total")) - tax, 0)
-        d = parse_date(_cell(r, cols, "date"))
-        rows.append({"supplier": str(_cell(r, cols, "name") or "").strip(), "gstin": _gstin(_cell(r, cols, "gstin")),
-                     "invoice": str(inv).strip(), "inv": _inv_key(inv), "date": d.isoformat() if d else "",
-                     "taxable": taxable, "tax": tax, "narration": str(_cell(r, cols, "narration") or "").strip(),
-                     "itc": str(_cell(r, cols, "itc") or "").strip(), "reason": str(_cell(r, cols, "reason") or "").strip()})
-    return {"rows": rows, "sheet": sheet, "filename": filename, "skipped": skipped}
+def parse_file(filename: str, data: bytes, columns: dict | None = None) -> dict:
+    """{rows, sheet, filename, skipped, read, notes} or, when the file cannot be read with confidence, the question to ask the owner
+    ({question, error, understood_columns, columns_in_file, next}). Each row: supplier, gstin, invoice (as written), inv (its key), date,
+    taxable, tax (paise)."""
+    t = tables.read(filename, data, SCHEMA, columns)
+    if t.blocking:
+        return {**t.ask(), "error": " ".join(t.blocking)}
+    split = [f for f in SPLIT if t.has(f)]
+    derived = not split and not t.has("tax") and t.has("taxable", "total")
+    if not split and not t.has("tax") and not derived:
+        return {**t.ask(f"In {filename} I could not find the tax: no IGST, CGST or SGST column and no tax amount column."), "error": "no tax column"}
+    rows = []
+    for x in t.rows:
+        if split:
+            tax = sum(x[f] or 0 for f in split)
+        elif t.has("tax"):
+            tax = x["tax"] or 0
+        else:
+            tax = (x["total"] or 0) - (x["taxable"] or 0)
+        taxable = x["taxable"] if x["taxable"] is not None else ((x["total"] or 0) - tax if x["total"] is not None else 0)
+        rows.append({"supplier": x["name"], "gstin": _gstin(x["gstin"]), "invoice": x["invoice"], "inv": _inv_key(x["invoice"]),
+                     "date": x["date"].isoformat() if x["date"] else "", "taxable": taxable, "tax": tax, "total": x["total"],
+                     "narration": x["narration"], "itc": x["itc"], "reason": x["reason"], "row": x["_row"]})
+    notes = list(t.notes)
+    if derived:
+        notes.append(f"{filename} has no tax columns, so the tax was taken as invoice value minus taxable value.")
+    # Self-checks: a column read wrongly shows up as figures that cannot be right; ask rather than report them.
+    with_total = [r for r in rows if r["total"] is not None and not derived]
+    if len(with_total) >= 5 and tables.share(with_total, lambda r: abs(r["taxable"] + r["tax"] - r["total"]) <= max(TOLERANCE, abs(r["total"]) // 100)) < 0.5:
+        bad = next(r for r in with_total if abs(r["taxable"] + r["tax"] - r["total"]) > max(TOLERANCE, abs(r["total"]) // 100))
+        return {**t.ask(f"In {filename}, taxable value + tax does not add up to the invoice value on most rows (row {bad['row']}: "
+                        f"{bad['taxable'] / 100:,.2f} + {bad['tax'] / 100:,.2f} is not {bad['total'] / 100:,.2f}), so I may have read a column wrongly. "
+                        f"I read: {t.describe()}"), "error": "figures do not add up"}
+    if len(rows) >= 5 and tables.share(rows, lambda r: r["taxable"] > 0 and r["tax"] == 0) >= 0.9:
+        return {**t.ask(f"In {filename} the tax is zero on almost every row, which is unusual for a GST register; I may be reading the wrong tax "
+                        f"columns. I read: {t.describe()}"), "error": "tax is zero everywhere"}
+    return {"rows": rows, "sheet": t.sheet, "filename": filename, "skipped": sum(t.skipped.values()), "read": t.describe(), "brief": t.brief(), "notes": notes}
 
 
 def _looks_like_2b(filename: str, parsed: dict, data: bytes) -> bool:
@@ -230,7 +216,18 @@ def reconcile(books: list[dict], b2b: list[dict]) -> dict:
         else:
             claim += t["tax"]
             claim_n += 1
+    # Self-checks on the result: these patterns come from a column or a file read wrongly far more often than from real books.
+    doubt = []
+    common = len(matched) + len(mismatch)
+    if len(bk) >= 5 and len(tk) >= 5 and common == 0:
+        doubt.append(f"Not one invoice number in the books ({len(bk)} invoices) was found in GSTR-2B ({len(tk)}): the invoice number or GSTIN "
+                     "column may be the wrong one, or the files may be for different months.")
+    elif common >= 5 and len(mismatch) / common > 0.5:
+        b, t = mismatch[0]
+        doubt.append(f"{len(mismatch)} of the {common} invoices found in both files differ in amount (e.g. {b['invoice']}: tax {b['tax'] / 100:,.2f} "
+                     f"in the books, {t['tax'] / 100:,.2f} in GSTR-2B). A tax or taxable column may have been read wrongly.")
     return {
+        "doubt": doubt,
         "counts": {"books_invoices": len(bk), "gstr2b_invoices": len(tk), "matched": len(matched), "amount_mismatch": len(mismatch),
                    "in_books_not_in_2b": len(missing), "in_2b_not_in_books": len(extra), "possible_matches": len(possible)},
         "counts_reconcile": len(bk) == len(matched) + len(mismatch) + len(missing) and len(tk) == len(matched) + len(mismatch) + len(extra),
@@ -335,17 +332,25 @@ async def gst_reconcile(app, ctx, args: dict) -> dict:
     if not all(isinstance(r, str) and r for r in refs) or refs[0] == refs[1]:
         return {"error": "give books_file_ref (the purchase register) and gstr2b_file_ref (the GSTR-2B statement): two different files"}
     got = []
-    for ref in refs:
+    for ref, cols in zip(refs, (args.get("books_columns"), args.get("gstr2b_columns"))):
         data, _, name = await actions._fetch(app, ref, ctx)
-        got.append((name, data, parse_file(name, data)))
+        got.append((name, data, parse_file(name, data, cols if isinstance(cols, dict) else None)))
     for name, _, p in got:
-        if "error" in p:
-            return {"error": p["error"], "hint": "ask the owner for the purchase register and the GSTR-2B as Excel or CSV"}
+        if "question" in p:
+            return {**p, "how_to_answer": "after the owner answers, call gst_reconcile again with books_columns / gstr2b_columns for the file concerned"}
     a2b, b2b_ = (_looks_like_2b(n, p, d) for n, d, p in got)
     books, gstr = (got[1], got[0]) if (a2b and not b2b_) else (got[0], got[1])      # the files may have been named the wrong way round
     res = reconcile(books[2]["rows"], gstr[2]["rows"])
+    if res["doubt"] and not args.get("owner_confirmed"):
+        return {"question": " ".join(res["doubt"]), "read": [books[2]["read"], gstr[2]["read"]],
+                "next": ("Do NOT report these figures and do not compute them yourself. Tell the owner in one short message what looks wrong and "
+                         "how each file was read (the columns used), and ask whether a column is wrong or the files do not belong together. If they "
+                         "name a column, call again with books_columns / gstr2b_columns; if they say the files are right, call again with "
+                         "owner_confirmed=true.")}
     res["files"] = {"books": books[0], "gstr2b": gstr[0]}
     res["skipped_rows"] = {"books": books[2]["skipped"], "gstr2b": gstr[2]["skipped"]}
+    res["how_files_were_read"] = [books[2]["brief"], gstr[2]["brief"]]
+    res["notes"] = books[2]["notes"] + gstr[2]["notes"]
     for k in ("amount_mismatch", "in_books_not_in_2b", "in_2b_not_in_books", "possible_matches", "chase_suppliers", "itc_blocked_17_5_to_review",
               "itc_not_available_per_2b", "double_booked_in_books", "matched_invoices"):
         if len(res[k]) > LIST_CAP:
@@ -364,6 +369,7 @@ async def gst_reconcile(app, ctx, args: dict) -> dict:
                                                      "The files could not be sent; say so and offer to try again. ") +
                    "Offer to write a short message for each supplier to chase, which the owner copies and sends from their own WhatsApp. "
                    "You cannot message a supplier: do not offer to send it, to show an approval card, or to save the supplier in the ledger.")
+    res.pop("doubt", None)
     return ca_reports.compact(res, ("summary_lines", "next", "files_sent_to_owner", "files_not_sent", "counts", "counts_reconcile", "claimable_itc_rupees",
                                     "claimable_basis", "itc_at_risk_rupees"))
 
@@ -393,6 +399,7 @@ def summary_lines(full: dict) -> list[str]:
         lines.append(f"{c['possible_matches']} possible matches with a different invoice number need a person to confirm.")
     lines.append(f"ITC claimable this month: {rs(full['claimable_itc_rupees'])} on {full['claimable_invoices']} invoices (the 2B tax of invoices in both files, "
                  "leaving out the blocked and not-available ones).")
+    lines += [f"Please note: {n}" for n in full.get("notes", [])[:3]]
     return lines
 
 

@@ -85,7 +85,8 @@ def compact(res: dict, first: tuple, cap: int = 5) -> dict:
     for k, v in res.items():
         if k not in out:
             out[k] = v[:cap] if isinstance(v, list) and not k.startswith("_") else v
-    for k in sorted((k for k, v in out.items() if isinstance(v, list) and not k.startswith("_") and k not in first), key=lambda k: -len(json.dumps(out[k], default=str))):
+    for k in sorted((k for k, v in out.items() if isinstance(v, list) and len(v) > 2 and not k.startswith("_") and k not in first),
+                    key=lambda k: -len(json.dumps(out[k], default=str))):
         if len(json.dumps(out, default=str, ensure_ascii=False)) <= RESULT_LIMIT:
             break
         out[k] = out[k][:2]
