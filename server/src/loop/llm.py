@@ -149,15 +149,14 @@ def effort_args(model: str, effort: str) -> dict:
     times in a row (17 minutes for one answer). deepseek takes `thinking: disabled` instead. "" leaves the default.
     "high" and "max" ask glm to think more: law, audit and accounting turns use "max" (see agent_loop.careful); on the same asset-or-
     liability question glm5.3 answered wrong at "low" (0 thinking tokens) and right at "max" (~1,000 tokens, 6 s). Other models keep
-    their default for those. "medium" (a step after something went wrong, or the plan for a long request) is passed to glm as it is;
-    other models treat it as "low", since their default can think for minutes."""
+    their default for those. "medium" (a step after something went wrong, or the plan for a long request) is not a level glm takes:
+    the provider answers 400 "'reasoning_effort' must be one of low, high, max" (checked 3 Dec 2026), so glm gets the next level up,
+    "high"; other models treat it as "low", since their default can think for minutes."""
     m = (model or "").lower()
+    if effort == "medium":
+        effort = "high" if m.startswith("glm") else "low"
     if effort in ("high", "max"):
         return {"reasoning_effort": effort} if m.startswith("glm") else {}
-    if effort == "medium":
-        if m.startswith("glm"):
-            return {"reasoning_effort": "medium"}
-        effort = "low"
     if effort != "low":
         return {}
     if m.startswith("glm"):
@@ -317,8 +316,18 @@ class LLM:
         return msg
 
     async def _post_roomy(self, req: dict, **kw) -> dict:
-        """_post, and when the model ran out of tokens while thinking (nothing to show), once more with three times the room."""
-        body = await self._post(req, **kw)
+        """_post, and when the model ran out of tokens while thinking (nothing to show), once more with three times the room.
+        A provider that refuses the thinking setting (a level it does not take) gets the step again without it: how hard to think
+        is a preference, and must never fail the owner's request."""
+        try:
+            body = await self._post(req, **kw)
+        except httpx.HTTPStatusError as e:
+            setting = [k for k in ("reasoning_effort", "thinking") if k in req]
+            if e.response.status_code != 400 or not setting or not any(k in e.response.text for k in setting):
+                raise
+            log.warning("%s refused %s; asking again without it", req.get("model"), {k: req[k] for k in setting})
+            req = {k: v for k, v in req.items() if k not in setting}
+            body = await self._post(req, **kw)
         try:
             ch = body["choices"][0]
             cut = ch.get("finish_reason") == "length" and not ch["message"].get("tool_calls") and not (ch["message"].get("content") or "").strip()

@@ -123,3 +123,35 @@ def test_a_file_over_the_invoice_limit_is_refused_with_a_message_and_imports_not
     assert rows == [] and len(skipped) == 1 and "4 invoices" in skipped[0] and "split it" in skipped[0]
     rows, skipped, _ = sheet_mapper.map_sheet_detail("ok.csv", csv_text.splitlines(True)[0:4] and "".join(csv_text.splitlines(True)[:4]).encode())
     assert len(rows) == 3
+
+
+def test_a_book_of_entries_is_never_read_as_dues():
+    """A bank book, cash book or party ledger has money in and money out in two columns: each line already happened,
+    so none of it is a bill still owed, whatever the columns are called."""
+    d = date(2026, 10, 1)
+    for head in (["Dt.", "Particulars", "Vch / Chq No.", "Receipts (Dr)", "Payments (Cr)"],
+                 ["Date", "Party", "Ref", "Debit", "Credit", "Balance"],
+                 ["Date", "Naam", "Jama", "Naam Rashi"]):
+        rows, skipped = map_sheet("book.xlsx", xlsx([head, [d, "Ravi Traders", "1", 5000, None], [d, "Om Steel", "2", None, 300]]))
+        assert rows == [] and "book of entries" in skipped[0], head
+    rows, skipped = map_sheet("two.xlsx", xlsx([["Party", "Invoice", "Due Date", "Amount"], ["Ravi", "S1", d, 5000]],
+                                               [["Date", "Particulars", "Debit", "Credit"], [d, "Om", 100, None]]))
+    assert len(rows) == 1 and any("'S1' is a book of entries" in s for s in skipped)
+
+
+def test_a_sheet_of_vendors_is_not_customer_dues():
+    head = ["Vch No", "Pymt Date", "Name of Vendor", "PAN No.", "Gross Amt (Rs)", "TDS Deducted (Rs)"]
+    rows, _ = map_sheet("v.xlsx", xlsx([head, ["PV/1", date(2026, 10, 2), "Shree Logistics", "AAAAA0000A", 84300, 1686]]))
+    assert rows == []
+
+
+def test_the_amount_owed_is_the_bill_total_or_what_is_pending_never_the_value_before_tax():
+    d = date(2026, 10, 1)
+    rows, _ = map_sheet("s.xlsx", xlsx([["Bill No", "Bill Date", "Party", "Taxable Amt", "CGST", "SGST", "Total Amt"],
+                                         ["B1", d, "Ravi", 10000, 900, 900, 11800]]))
+    assert rows[0].amount_paise == 1180000
+    rows, _ = map_sheet("s.xlsx", xlsx([["Customer", "Invoice No", "Invoice Amount", "Pending Amount", "Due Date"],
+                                         ["Ravi", "S1", 11800, 4000, d]]))
+    assert rows[0].amount_paise == 400000 and rows[0].invoice_ref == "S1"
+    rows, _ = map_sheet("s.xlsx", xlsx([["Customer", "Inv No", "Taxable Value", "Invoice Value", "Due"], ["Ravi", "S1", 10000, 11800, d]]))
+    assert rows[0].amount_paise == 1180000 and rows[0].invoice_ref == "S1"

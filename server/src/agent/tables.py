@@ -281,6 +281,18 @@ class Schema:
     def get(self, name):
         return next(f for f in self.fields if f.name == name)
 
+    def find(self, name) -> "Field | None":
+        """The field a caller means, however it is named: 'invoice', 'invoice_number', 'Bill No' and 'invoice number' all find the
+        invoice field. None when nothing fits well enough."""
+        s = str(name or "").strip()
+        exact = next((f for f in self.fields if f.name == s or f.name == s.lower()), None)
+        if exact:
+            return exact
+        text_ = s.replace("_", " ")
+        scored = [(max(name_score(f, text_), 1.0 if words(text_) == words(f.name.replace("_", " ")) else 0.0), f) for f in self.fields]
+        score, f = max(scored, key=lambda x: x[0], default=(0.0, None))
+        return f if score >= MIN_SCORE else None
+
 
 def _phrase_score(hw: tuple, phrase: str) -> float:
     ph, _, weight = phrase.partition("|")
@@ -350,6 +362,7 @@ class Mapping:
     score: float
     complete: bool
     missing: list
+    ignored: list = field(default_factory=list)      # the caller's column choices that could not be used, as sentences
 
 
 def assign(schema: Schema, header: list, sample_rows: list, columns: dict | None = None) -> Mapping:
@@ -357,14 +370,17 @@ def assign(schema: Schema, header: list, sample_rows: list, columns: dict | None
     width = max([len(header)] + [len(r) for r in sample_rows[:SAMPLE]])
     header = list(header) + [None] * (width - len(header))
     profiles = [profile([r[j] if j < len(r) else None for r in sample_rows[:SAMPLE]]) for j in range(width)]
-    cols, scores, by_values, close = {}, {}, set(), {}
+    cols, scores, by_values, close, ignored = {}, {}, set(), {}, []
     for fname, spec in (columns or {}).items():
-        try:
-            f = schema.get(fname)
-        except StopIteration:
-            continue
+        f = schema.find(fname)
         j = _col_of(spec, header)
-        if j is not None and 0 <= j < width and j not in cols.values():
+        if f is None:
+            ignored.append(f"'{fname}' is not something I read from this file (I read: {', '.join(x.name for x in schema.fields)})")
+        elif j is None or not 0 <= j < width:
+            ignored.append(f"there is no column '{spec}' for {f.what}")
+        elif j in cols.values():
+            ignored.append(f"column '{spec}' was given for two things")
+        else:
             cols[f.name], scores[f.name] = j, 1.0
     cand = []
     for f in schema.fields:
@@ -403,7 +419,7 @@ def assign(schema: Schema, header: list, sample_rows: list, columns: dict | None
     missing = [f.name for f in schema.fields if f.required and f.name not in cols]
     missing += ["/".join(g) for g in schema.need_any if not any(x in cols for x in g)]
     total = sum(scores[f.name] * (2 if f.required else 1) for f in schema.fields if f.name in scores)
-    return Mapping(cols, scores, by_values, close, total, not missing, missing)
+    return Mapping(cols, scores, by_values, close, total, not missing, missing, ignored)
 
 
 # ---- reading --------------------------------------------------------------------------------------------------------------------
@@ -582,6 +598,8 @@ def read(filename: str, data: bytes, schema: Schema, columns: dict | None = None
     _, sname, i, header, span, m, rows = best
     t.sheet, t.header_row, t.header, t.mapping = sname, i + span, header, m
     t.above = [r for r in rows[:i] if any(not blank(c) for c in r)]
+    if m.ignored:          # the owner said which column is which and it could not be used: say so, never carry on without it
+        t.blocking.append(f"In {filename} I could not use the columns given: " + "; ".join(m.ignored) + ".")
     if not m.complete:
         need = []
         for name in m.missing:

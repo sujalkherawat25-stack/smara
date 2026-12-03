@@ -18,6 +18,9 @@ import zipfile
 from pathlib import Path
 
 TOTAL_RE = re.compile(r"^\s*(grand\s*total|sub\s*-?\s*total|net\s*total|total|totals|kul|jod|योग|कुल)\b", re.I)
+# the furniture of a printed or exported report that is not an entry: page numbers, 'continued', carried/brought-forward lines
+PAGE_RE = re.compile(r"^\W*(page\s*(no\.?\s*)?\d+|continued\b|contd\b|(balance\s*)?[cb]\s*/\s*f\b|carried\s+(forward|over)\b|"
+                     r"brought\s+forward\b|computer\s+generated|e\.?\s*&\s*o\.?\s*e\b)", re.I)
 REF_RE = re.compile(r"(?<![A-Za-z_!])\$?([A-Z]{1,3})\$?(\d{1,7})(?::\$?([A-Z]{1,3})\$?(\d{1,7}))?(?![A-Za-z_(])")
 LOSSY_PARTS = (("xl/charts/", "charts"), ("xl/drawings/", "pictures or shapes"), ("xl/pivotTables/", "pivot tables"),
                ("xl/media/", "images"), ("xl/externalLinks/", "links to other files"), ("xl/slicers/", "slicers"))
@@ -376,6 +379,32 @@ class Sheet:
                     sums += 1
         return sums >= 2
 
+    def repeats_header(self, r: int) -> bool:
+        """The header written again (a printed or exported report repeats it at the top of every page)."""
+        want = {c: norm(h) for c, h in self.headers.items() if norm(h)}
+        if len(want) < 2 or r == self.header_row:
+            return False
+        return sum(1 for c, h in want.items() if norm(self.cells.get((r, c))) == h) >= max(2, 0.6 * len(want))
+
+    def is_page_line(self, r: int) -> bool:
+        return bool(PAGE_RE.match(self._label(r))) and not self.is_total_row(r)
+
+    def is_note_line(self, r: int) -> bool:
+        """One piece of text alone on a row of a wide table: a remark ('note: some bills still to be entered'), not an entry."""
+        vals = [v for v in self.row_vals(r) if v not in (None, "")]
+        return (len(vals) == 1 and isinstance(vals[0], str) and not is_formula(vals[0])
+                and sum(1 for h in self.headers.values() if h) >= 4)
+
+    def _next_page(self, r: int, last: int) -> int | None:
+        """After a page subtotal, a page line or blank lines at r: the row where the header is written again, when only blank,
+        total, page and note lines come before it (the table goes on on the next page). None when the table ends here."""
+        for x in range(r + 1, min(last, r + 10) + 1):
+            if self.repeats_header(x):
+                return x
+            if not (self.blank(x) or self.is_total_row(x) or self.is_page_line(x) or self.is_note_line(x)):
+                return None
+        return None
+
     def _shape(self):
         best, hdr = 0, 1
         for r in range(1, min(self.max_row, 30) + 1):
@@ -385,12 +414,32 @@ class Sheet:
         self.header_row = hdr
         self.headers = {c: (str(self.cells.get((hdr, c))).strip() if self.cells.get((hdr, c)) not in (None, "") else "")
                         for c in range(1, self.max_col + 1)}
+        self.skipped = {}            # row -> why it is not an entry although it sits among them (a page break's furniture)
         start, end, totals, r, gap = hdr + 1, hdr, [], hdr + 1, 0
         last = max((rr for (rr, _), v in self.cells.items() if v not in (None, "")), default=hdr)
         while r <= last:
-            if self.is_total_row(r):
-                totals.append(r)
-                break
+            if self.repeats_header(r):
+                self.skipped[r], gap = "header written again", 0
+                r += 1
+                continue
+            if self.is_total_row(r) or self.is_page_line(r) or (self.blank(r) and gap >= 1):
+                nxt = self._next_page(r, last)
+                if nxt is not None:                      # a page break: the table goes on below the header written again
+                    for x in range(r, nxt):
+                        if not self.blank(x):
+                            if self.is_total_row(x):
+                                totals.append(x)
+                            else:
+                                self.skipped[x] = "page line" if self.is_page_line(x) else "note line"
+                    r, gap = nxt, 0
+                    continue
+                if self.is_total_row(r):
+                    totals.append(r)
+                    break
+                if self.is_page_line(r):
+                    self.skipped[r] = "page line"
+                    r += 1
+                    continue
             if self.blank(r):
                 gap += 1
                 if gap >= 2 and any(not self.blank(x) for x in range(r + 1, last + 1)):
@@ -399,19 +448,27 @@ class Sheet:
                 gap, end = 0, r
             r += 1
         self.data_start, self.data_end = start, max(end, hdr)
-        r = (totals[0] if totals else self.data_end) + 1
+        final = [t for t in totals if t > self.data_end]
+        r = (final[0] if final else self.data_end) + 1
         while r <= last and (self.is_total_row(r) or self.blank(r)):   # a second total line (Grand total) right after
-            if self.is_total_row(r):
+            if self.is_total_row(r) and r not in totals:
                 totals.append(r)
+                final.append(r)
             r += 1
-        self.total_rows = totals
-        self.below = [rr for rr in range(r, last + 1) if not self.blank(rr)] if (totals or self.data_end < last) else []
-        if not totals and self.below and self.below[0] <= self.data_end:
+        self.total_rows = sorted(totals)
+        rest = [rr for rr in range(r, last + 1) if not self.blank(rr)]
+        if rest and all(self.is_note_line(rr) or self.is_page_line(rr) for rr in rest):
+            for rr in rest:                              # only remarks under the totals: not a second table
+                self.skipped[rr] = "note line"
+            rest = []
+        self.below = rest if (final or self.data_end < last) else []
+        if not final and self.below and self.below[0] <= self.data_end:
             self.below = []
         self.last_row = last
 
     def data_rows(self) -> list[int]:
-        return [r for r in range(self.data_start, self.data_end + 1) if not self.blank(r)]
+        return [r for r in range(self.data_start, self.data_end + 1)
+                if not self.blank(r) and r not in self.skipped and r not in self.total_rows]
 
     def has_content(self, r: int, skip_cols=()) -> bool:
         """A real entry: some typed value other than formulas (a formula-only row is an empty template line)."""
@@ -475,17 +532,18 @@ class Sheet:
             parsed = [num(t) for t in texts]
             if len(texts) >= 3 and sum(x is not None for x in parsed) >= 0.8 * len(texts) and not id_like(self.headers.get(c, "")):
                 out["amounts_written_as_text"] = sum(x is not None for x in parsed)
-                out["sum_of_those_amounts"] = round(sum(x for x in parsed if x is not None), 2)
-                out["how_to_read_text_amounts"] = ("Dr is plus and Cr is minus; a bare amount is plus. Say that assumption in your answer. "
-                                                   "query_spreadsheet adds such a column up exactly.")
+                text_sum = sum(x for x in parsed if x is not None)
+                out["how_to_read_text_amounts"] = ("they are counted in sum_of_data_rows: Dr is plus and Cr is minus; a bare amount is plus. "
+                                                   "Say that assumption in your answer. query_spreadsheet adds such a column up the same way.")
         if forms:
             out["formulas"] = len(forms)
             out["formula_example"] = forms[0]
             if words := self.in_words(forms[0]):
                 out["means"] = words
         shown = [self.ev.value(r, c) for r in self.data_rows()]
-        if any(is_num(v) for v in shown) and not id_like(self.headers.get(c, "")):
-            out["sum_of_data_rows"] = round(sum(v for v in shown if is_num(v)), 2)
+        if (any(is_num(v) for v in shown) or "amounts_written_as_text" in out) and not id_like(self.headers.get(c, "")):
+            # ONE total over every entry, whether the amount was typed as a number or as text ('48,087.00', '12,500 Dr')
+            out["sum_of_data_rows"] = round(sum(v for v in shown if is_num(v)) + (text_sum if "amounts_written_as_text" in out else 0), 2)
         errs = sum(1 for v in shown if v == ERR)
         if errs:
             out["cells_showing_errors"] = errs
@@ -750,7 +808,16 @@ def layout(path: str, sheet: str | None = None, rows: str | None = None, find: s
              "data_row_count": len(dr),
              "entries": sum(1 for r in dr if sh.has_content(r))}
         if sh.total_rows:
-            s["total_rows"] = [sh.describe_row(r) for r in sh.total_rows]
+            s["total_rows"] = [sh.describe_row(r) for r in sh.total_rows[-3:]]
+            if len(sh.total_rows) > 3:
+                s["total_rows_count"] = len(sh.total_rows)
+        if sh.skipped:            # page furniture among the entries: say what was left out, so the count is never a surprise
+            why = {}
+            for r, reason in sorted(sh.skipped.items()):
+                why.setdefault(reason, []).append(r)
+            s["lines_left_out"] = {k: {"count": len(v), "rows": v[:6]} for k, v in why.items()}
+            s["lines_left_out_note"] = ("page breaks: the header written again, page and note lines and page subtotals are not entries; "
+                                        "the entries on every page are one table and are counted together")
         if sh.below:
             s["rows_below_totals"] = {"rows": f"{sh.below[0]}-{sh.below[-1]}", "count": len(sh.below),
                                       "first": [sh.describe_row(r) for r in sh.below[:3]],

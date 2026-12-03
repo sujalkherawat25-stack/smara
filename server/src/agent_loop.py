@@ -387,13 +387,24 @@ CAREFUL_EFFORT = "max"
 
 def careful(messages: list[dict]) -> bool:
     """This conversation is about law, audit, tax or accounting: the owner's last few messages or Smara's last few answers name it,
-    or law_lookup ran. 'Combine all the observations in English' after a legal answer counts, though it names no law itself."""
+    or law_lookup ran. 'Combine all the observations in English' after a legal answer counts, though it names no law itself.
+    Smara's answers count only for what it said itself: a section quoted from its own report tools (GST's 'section 17(5)') is the
+    tool's checked text, not legal reasoning. And a new file from the owner starts new work: an earlier legal answer does not make
+    'here is my bank book' think at max."""
     if any(c["function"]["name"] == "law_lookup" for m in messages[-30:] for c in (m.get("tool_calls") or [])):
         return True
     owner = [str(m.get("content") or "") for m in messages if m["role"] == "user"
              and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))][-4:]
+    if any(_CAREFUL_TOPIC.search(t) for t in owner):
+        return True
+    start = _turn_start(messages)
+    if start >= 0 and "file_ref=" in str(messages[start].get("content") or ""):
+        return False
+    names = {c["id"]: c["function"]["name"] for m in messages for c in (m.get("tool_calls") or []) if c.get("id")}
+    from_tools = " ".join(str(m.get("content") or "") for m in messages
+                          if m["role"] == "tool" and names.get(m.get("tool_call_id")) in law_checks.REPORT_TOOLS).lower()
     said = [str(m.get("content") or "") for m in messages if m["role"] == "assistant" and m.get("content")][-3:]
-    return any(_CAREFUL_TOPIC.search(t) for t in owner) or any(_LEGAL_SPECIFIC.search(t) for t in said)
+    return any(re.sub(r"\s+", " ", f.group(0).lower()) not in from_tools for t in said for f in _LEGAL_SPECIFIC.finditer(t))
 
 
 _FILE_ASK = re.compile(r"\b(pdf|excel|xlsx)\b", re.I)
@@ -606,7 +617,7 @@ def unanswered_amount(messages: list[dict], reply: str) -> str:
 # Exact legal specifics: a section or rule number, a regulations year, a penalty per day. A CA caught several of these made up from memory.
 _LEGAL_SPECIFIC = re.compile(r"\bsection\s+\d+[a-z]{0,2}(?:\(\w+\))*|\brules?\s+\d+(?:\(\w+\))*|\bregulations?,?\s+(?:19|20)\d\d\b|"
                              r"\b(?:rs\.?|₹)\s*[\d,]+\s*(?:/|per|a|each)\s*day\b", re.I)
-_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment", "law_lookup"})
+_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment", "law_lookup"}) | law_checks.REPORT_TOOLS
 
 
 def ungrounded_specifics(messages: list[dict], reply: str) -> str:

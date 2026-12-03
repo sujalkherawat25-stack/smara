@@ -30,7 +30,10 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
                "due amount", "closing balance", "amount due", "amount", "debit", "pending amt", "balance amount",
                "राशि", "बकाया", "baki", "baaki", "baki rashi", "baaki rashi", "bakaya", "bakaya rashi", "rashi", "raqam",
                "baki raqam", "o s", "os", "o s amount", "o s amt", "os amt", "net outstanding", "net balance", "balance due",
-               "amount pending", "receivable", "closing", "pending rs", "bal", "बाकी", "बाकी राशि", "बाकी रक्कम", "બાકી", "બાકી રકમ"),
+               "amount pending", "receivable", "closing", "pending rs", "bal", "बाकी", "बाकी राशि", "बाकी रक्कम", "બાકી", "બાકી રકમ",
+               # a bill's total is the dues only when nothing says what is still pending
+               "invoice value|0.8", "invoice amount|0.8", "bill value|0.8", "bill amount|0.8", "total|0.8", "total amount|0.8",
+               "total amt|0.8", "net amount|0.8", "value|0.7"),
     "due": ("due date", "due on", "due", "payment due", "देय तिथि", "due dt"),
     "bill_date": ("date", "invoice date", "bill date", "voucher date"),
     "gstin": ("gstin", "gst no", "gst number", "gstin uin"),
@@ -95,7 +98,10 @@ def read_table(filename: str, data: bytes) -> list[list]:
 def _schema() -> "tables.Schema":
     F = tables.Field
     kinds = {"party": "text", "phone": "id", "invoice": "id", "amount": "money", "due": "date", "bill_date": "date", "gstin": "gstin"}
-    avoid = {"amount": ("overdue", "days", "percent"), "bill_date": ("due",), "invoice": ("date",)}
+    # what the customer owes is the bill total, never the value before tax or the tax alone; a vendor, supplier or creditor
+    # is someone the shop pays, so a sheet of them is never a list of customer dues
+    avoid = {"amount": ("overdue", "days", "percent", "taxable", "cgst", "sgst", "igst", "tds"),
+             "party": ("vendor", "supplier", "creditor", "payee", "seller"), "bill_date": ("due",), "invoice": ("date", "value", "amount", "amt", "total")}
     return tables.Schema(what="list of dues", fields=tuple(F(k, kinds[k], v, required=k in ("party", "amount"), avoid=avoid.get(k, ()))
                                                            for k, v in SYNONYMS.items()))
 
@@ -142,6 +148,22 @@ def _find_header(table: list[list]):
 
 
 TOTAL_WORDS = ("total", "grand total", "totals", "sub total", "subtotal", "sub-total")
+
+# Money going both ways, in two columns: a bank book, cash book, party ledger or day book. Each line is a receipt or a payment
+# that already happened, not a bill still owed, so it is never read as a list of dues (a dues list has one amount per bill).
+_TWO_WAY = ((r"receipts?|received", r"payments?|paid"), (r"deposits?", r"withdrawals?"), (r"debit|dr", r"credit|cr"),
+            (r"jama", r"naam|nave|udhar"), (r"money in|inflow", r"money out|outflow"))
+
+
+def book_of_entries(header: list) -> tuple[str, str] | None:
+    """The two column names when the header has money in and money out in separate columns, else None."""
+    names = [str(h or "").strip() for h in header]
+    for a, b in _TWO_WAY:
+        one = [n for n in names if re.search(rf"(?i)\b({a})\b", _norm(n))]
+        other = [n for n in names if re.search(rf"(?i)\b({b})\b", _norm(n)) and n not in one]
+        if one and other:
+            return one[0], other[0]
+    return None
 
 
 def _map_table(table: list[list], i: int, cols: dict[str, int], known: dict[str, str], label: str, header: list | None = None) -> tuple[list[SheetRow], list[str]]:
@@ -227,6 +249,12 @@ def map_sheet_detail(filename: str, data: bytes, known_phones: dict[str, str] | 
     except Exception:
         return [], ["the file could not be opened; it may be damaged or password protected"], []
     found = [(name, t, *h) for name, t in named if (h := _find_header(t))]
+    books = [(name, pair) for name, _, _, _, header in found if (pair := book_of_entries(header))]
+    found = [f for f in found if f[0] not in {name for name, _ in books}]
+    if books and not found:
+        return [], [f"{'Sheet ' + repr(name) if len(named) > 1 else 'This file'} is a book of entries, not a list of dues: money in "
+                    f"({a!r}) and money out ({b!r}) are in separate columns, so each line is a receipt or payment that already "
+                    "happened, not a bill still owed. Nothing from it was imported." for name, (a, b) in books], []
     if not found:
         tables = [t for _, t in named]
         seen = next((r for t in tables for r in t[:15] if sum(1 for c in r if c not in (None, "")) >= 2), None)
@@ -241,7 +269,9 @@ def map_sheet_detail(filename: str, data: bytes, known_phones: dict[str, str] | 
         rows += got
         skipped += why
         sheets.append({"sheet": name, "rows": len(got)})
-    read = {name for name, *_ in found}
+    skipped += [f"sheet {name!r} is a book of entries (money in {a!r} and out {b!r}), not a list of dues, so it was not read"
+                for name, (a, b) in books]
+    read = {name for name, *_ in found} | {name for name, _ in books}
     for name, t in named:                      # a sheet with data that is not a receivables list is said out loud, never dropped quietly
         if name not in read and sum(1 for r in t if any(c not in (None, "") for c in r)) >= 3:
             skipped.append(f"sheet {name!r} has data but no party/customer and amount columns, so it was not read")

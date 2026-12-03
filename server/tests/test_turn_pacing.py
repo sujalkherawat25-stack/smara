@@ -115,3 +115,30 @@ def test_a_message_sent_while_working_belongs_to_the_same_turn():
             result({"question": "Which column is the invoice number?"}),
             owner("[sent while you were working] also check TDS after this")]
     assert al.trouble(msgs) == 1 and al.effort_for(msgs) == "medium"
+
+
+def _gst_turn():
+    call = called("gst_reconcile", books_file_ref="a", gstr2b_file_ref="b")
+    tid = call["tool_calls"][0]["id"]
+    return [owner("match these two"), call,
+            {"role": "tool", "tool_call_id": tid, "content": json.dumps({"claimable_basis": "leaving out blocked credit under section 17(5)"})},
+            {"role": "assistant", "content": "ITC at risk Rs 3,06,450. 5 invoices look like blocked credit under section 17(5)."}]
+
+
+def test_a_section_quoted_from_a_report_tool_does_not_keep_thinking_at_max():
+    msgs = [SYSTEM, *_gst_turn(), owner("which supplier should I chase first?")]
+    assert not al.careful(msgs) and al.effort_for(msgs) is None
+    own = [SYSTEM, owner("hi"), {"role": "assistant", "content": "Under section 185(2) the loan needs a special resolution."}, owner("ok, and?")]
+    assert al.careful(own)                                   # Smara's own legal answer still does
+
+
+def test_a_new_file_after_a_legal_answer_starts_fresh():
+    legal = [SYSTEM, owner("hi"), {"role": "assistant", "content": "Under section 185(2) the loan needs a special resolution."}]
+    assert not al.careful(legal + [owner("bank book [file_ref=local:abc:bank.xlsx]")])
+    assert al.careful(legal + [owner("combine all the points in English")])
+
+
+def test_what_a_report_tool_said_is_a_source_for_the_citation_check():
+    msgs = [SYSTEM, *_gst_turn()[:3]]
+    assert al.citation_check(msgs, "5 invoices look like blocked credit under section 17(5).") == ""
+    assert al.ungrounded_specifics(msgs, "5 invoices look like blocked credit under section 17(5).") == ""

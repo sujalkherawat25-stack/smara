@@ -310,3 +310,15 @@ def test_a_column_with_no_name_is_listed_with_its_values_so_the_owner_can_point_
     assert "invoice number" in asked["question"]
     assert any(c.startswith(f"B: (no name) (e.g. {first}") for c in asked["columns_in_file"])
     assert len(gst.parse_file("b.xlsx", xlsx([header] + rows), {"invoice": "B"})["rows"]) == 18
+
+
+def test_a_field_named_in_other_words_is_understood_and_a_wrong_one_is_a_question():
+    header = ["Date", "", "Party", "GSTIN", "Taxable", "CGST", "SGST", "IGST", "Total"]
+    data = xlsx([header] + [[r["date"], r["invoice"], r["name"], r["gstin"], r["taxable"], r["cgst"], r["sgst"], r["igst"], r["total"]]
+                            for r in invoices()])
+    for key in ("invoice", "invoice_number", "Invoice No", "bill number"):
+        assert len(gst.parse_file("b.xlsx", data, {key: "B"})["rows"]) == 18, key
+    wrong = gst.parse_file("b.xlsx", data, {"colour": "B"})
+    assert "'colour' is not something I read" in wrong["question"] and "invoice" in wrong["question"]
+    missing = gst.parse_file("b.xlsx", data, {"invoice": "Bill Number"})
+    assert "no column 'Bill Number'" in missing["question"]
