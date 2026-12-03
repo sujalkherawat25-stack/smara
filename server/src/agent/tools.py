@@ -77,7 +77,9 @@ TOOLS = [
         "Give either at_ist ('YYYY-MM-DD HH:MM', Indian time) or in_minutes; up to 400 days ahead. Times in quiet hours (9 PM to 8 AM) "
         "move to the next morning: tell the owner. For a reminder that comes back by itself (every month on the 11th) give the NEXT "
         "date as at_ist and repeat = daily, weekly, monthly or yearly (until_ist 'YYYY-MM-DD' optional); one call per reminder, "
-        "never many one-off copies. Copy any names exactly as the owner wrote them. When it fires you get the instruction and can use "
+        "never many one-off copies. Copy any names exactly as the owner wrote them. For a reminder to the owner, 'instruction' is only the thing "
+        "itself, in their language and as they should read it ('call mom', 'mummy ko call karna'): they see these words, so "
+        "never write 'remind the owner to' or call them 'the owner' in it. When it fires you get the instruction and can use "
         "all tools; outward actions still need approval.",
         {"instruction": _S, "at_ist": _S, "in_minutes": {"type": "integer"}, "repeat": _S, "until_ist": _S}, ["instruction"]),
     _fn("list_followups", "List the reminders and follow-ups that are scheduled for the owner (what they asked you to remind THEM about, and "

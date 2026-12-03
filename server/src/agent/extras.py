@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timedelta
 
 from src import clock
-from src.agent import actions
+from src.agent import actions, reminder_text
 from src.agent.policy import REACTIONS, SessionCtx
 from src.box.gstin import check_gstin_status
 from src.loop.owner_channel import pick_channel, send_document_to_owner, window_open
@@ -135,15 +135,16 @@ async def _already_scheduled(conn, tenant_id: str, at, instruction: str) -> str 
               AND run_at BETWEEN %s AND %s""", (tenant_id, at - timedelta(minutes=1), at + timedelta(minutes=1)))).fetchall()
     new = _words(instruction)
     for r in rows:
-        old = _words((r["payload"] or {}).get("instruction", "")) | _words((r["payload"] or {}).get("owner_said", ""))
+        note = _words(reminder_text.for_reader((r["payload"] or {}).get("instruction", "")))
+        old = note | _words((r["payload"] or {}).get("owner_said", ""))
         shared = new & old
-        if len(shared) >= 3 and len(shared) / min(len(new), len(old)) >= 0.5:
+        if (new and new == note) or (len(shared) >= 3 and len(shared) / min(len(new), len(old)) >= 0.5):
             return str(r["id"])
     return None
 
 
 async def schedule_followup(app, ctx: SessionCtx, args: dict) -> dict:
-    instruction = str(args.get("instruction") or "").strip()
+    instruction = reminder_text.for_reader(args.get("instruction"))
     if not instruction or len(instruction) > 1000:
         return {"error": "instruction must be 1-1000 characters"}
     now = clock.now()
@@ -218,7 +219,7 @@ async def list_followups(app, ctx: SessionCtx, args: dict) -> dict:
             """SELECT id, run_at, kind, payload FROM agent_tasks
                 WHERE tenant_id = %s AND status = 'PENDING' ORDER BY run_at LIMIT 30""", (ctx.tenant_id,))).fetchall()
     return {"pending": [{"task_id": str(r["id"]), "run_at_ist": r["run_at"].astimezone(clock.IST).strftime("%Y-%m-%d %H:%M"),
-                         "kind": r["kind"], "what": (r["payload"].get("instruction") or r["payload"].get("text") or "")[:200],
+                         "kind": r["kind"], "what": reminder_text.for_reader(r["payload"].get("instruction") or r["payload"].get("text"))[:200],
                          **({"repeats": r["payload"]["recur"]["every"]} if r["payload"].get("recur") else {}),
                          "owner_said": r["payload"].get("owner_said", "")}
                         for r in rows]}

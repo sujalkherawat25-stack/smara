@@ -52,7 +52,7 @@ async def test_cancelling_a_reminder_shows_it_and_waits_for_approve(env, monkeyp
                                   lambda m: say("Reminder hata diya." if json.loads(m[-1]["content"]).get("cancelled") else "Nahi hataya."))
     await dispatch(env.app, owner("d1", "GSTR wala reminder hata do"))
     card = env.app.state.wa.sent[-1]["interactive"]["body"]["text"]
-    assert "Delete this reminder?" in card and "Remind the owner to file GSTR-1" in card and "04 Nov 2026" in card
+    assert "Delete this reminder?" in card and "\"file GSTR-1\"" in card and "Remind the owner" not in card and "04 Nov 2026" in card
     assert (await one(env.pool, "select status from agent_tasks where id = %s", task["task_id"]))["status"] == "PENDING"   # not yet
     sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
     await dispatch(env.app, owner("d2", button=f"ag_ok:{sid}"))

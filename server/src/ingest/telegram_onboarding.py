@@ -9,15 +9,14 @@ the admins can invite them with one tap (admin_tg.py).
 """
 import logging
 
-from src import tenants
+from src import identity, tenants
 from src.ingest import onboarding
 from src.ingest.onboarding import _code_from, _valid_invite, display_name, welcome_done
 from src.loop.wa_format import to_telegram_html
 from src.ops_alert import ops_alert
 
 log = logging.getLogger(__name__)
-NOT_INVITED = ("Hi! I'm Smara, an AI assistant for anyone who works, studies or runs something: writing, research, files, "
-               "plans, reminders and more.\n\nAccess is by invite for now. You're on the waitlist, and I'll message you here "
+NOT_INVITED = (f"Hi! {identity.ABOUT}\n\nAccess is by invite for now. You're on the waitlist, and I'll message you here "
                "the moment you're in.\n\nIf you have an invite code, send 'JOIN CODE' here.")
 STILL_WAITING = "You're still on the waitlist. I'll message you here as soon as you have access. If you have an invite code, send 'JOIN CODE'."
 BAD_INVITE = "That invite code no longer works. Please ask for a new one."

@@ -11,7 +11,7 @@ import logging
 import re
 import secrets
 
-from src import tenants
+from src import identity, tenants
 from src.config import normalize_phone
 from src.loop.whatsapp import text_message
 
@@ -20,8 +20,7 @@ ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 JOIN = re.compile(r"^\s*(?:join|code|invite|start)?\s*[:\-]?\s*([A-Za-z]{2,5}-?[A-Za-z0-9]{4,6})\s*$", re.I)
 JOIN_WORD = re.compile(r"^\s*(?:join|code|invite)\b[\s:\-]*([A-Za-z0-9][A-Za-z0-9\- ]{3,15}?)\s*$", re.I)   # spaces allowed: "join sma zjl9ur"
 
-INVITE_ONLY = ("Hi! I'm Smara, an AI assistant for anyone who works, studies or runs something: writing, research, files, "
-               "plans, reminders and more.\n\nAccess is by invite for now, and you're on the waitlist. I'll message you here "
+INVITE_ONLY = (f"Hi! {identity.ABOUT}\n\nAccess is by invite for now, and you're on the waitlist. I'll message you here "
                "when you're in. WhatsApp doesn't always let me message first, so if you haven't heard from me in a few days, "
                "just send 'hi' again.\n\nIf you have an invite code, send 'JOIN CODE'.")
 WAITLISTED = "You're on the waitlist. I'll message you here when you have access; if you haven't heard in a few days, send 'hi' again."
@@ -128,18 +127,12 @@ def welcome_done(name: str | None = None) -> str:
     first = (name or "").split(" ")[0] if name and name != "Friend" else ""
     hi = f"Hi {first}! " if first else "Hi! "
     return (
-        f"{hi}I'm Smara, an AI agent. I don't just chat: I do the work for you, with real tools.\n\n"
+        f"{hi}{identity.WHAT_I_AM}\n\n"
         "First, which language should I use with you? Reply *English*, *Hindi* or *Hinglish* (or name any other "
         "language).\n\n"
         "Then tell me a little about yourself: what do you do (studies, a job, a business, something of your own), and what "
         "takes up most of your time these days? I'll learn how you work and show you where I can help.\n\n"
-        "Some of what I can do:\n"
-        "• Write, fix and translate: emails, CVs, letters, posts\n"
-        "• Read what you send: PDFs, photos, spreadsheets, voice notes\n"
-        "• Make files: Excel sheets, PDFs, Word documents, charts\n"
-        "• Look things up on the web and compare options\n"
-        "• Plan, remember and remind you\n"
-        "• Learn your routines and do them faster next time\n\n"
+        f"What I can do:\n{identity.CAN_DO}\n\n"
         "I only act with your OK: nothing goes to anyone until you approve it. I never move money and never need your "
         "passwords.")
 

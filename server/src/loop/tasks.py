@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta
 
 from src import clock, limits, tenants
+from src.agent import reminder_text
 from src.agent.policy import SessionCtx
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import text_message
@@ -63,13 +64,15 @@ async def _chain(app, t: dict, now: datetime) -> None:
         return
     async with app.state.pool.connection() as conn:
         await conn.execute("INSERT INTO agent_tasks (tenant_id, run_at, kind, payload, created_by_session) VALUES (%s, %s, 'followup', %s, %s)",
-                           (t["tenant_id"], nxt, json.dumps(t["payload"]), t["created_by_session"]))
+                           (t["tenant_id"], nxt, json.dumps(reminder_text.clean_payload(t["payload"])), t["created_by_session"]))
 
 
 def _asked_for(payload: dict) -> str:
     """What the owner asked for, in their own words where they were kept (a retry set by an earlier run kept ours instead)."""
     said = str(payload.get("owner_said") or "")
-    return (said if said and not said.startswith("A follow-up you scheduled") else str(payload.get("instruction") or ""))[:500]
+    if said and not said.startswith("A follow-up you scheduled"):
+        return said[:500]
+    return reminder_text.for_reader(payload.get("instruction"))[:500]
 
 
 async def _tell(app, tenant, text: str) -> None:
@@ -102,7 +105,7 @@ async def _run_one(app, t: dict) -> None:
     tenant = await tenants.by_id(app.state.pool, str(t["tenant_id"]))
     if tenant is None:
         return
-    payload = t["payload"]
+    payload = reminder_text.clean_payload(t["payload"])
     if t["kind"] == "followup" and await _out_of_allowance(app, tenant):      # the reminder still arrives, without the model
         await _tell(app, tenant, f"Your reminder:\n“{_asked_for(payload)}”\n\n(Today's AI allowance is used up, so this is "
                                  "only what you asked for; I haven't checked or done anything else.)")
@@ -112,7 +115,9 @@ async def _run_one(app, t: dict) -> None:
                 if payload.get("owner_said") else "")
         content = (f"A follow-up you scheduled has come due. What you asked yourself to do:\n{payload['instruction']}\n{said}"
                    f"It is now {clock.describe()}. If the owner should know the outcome, message them with "
-                   f"send_whatsapp_message(to='owner'). If it cannot be done right now (e.g. their PC is off), tell the owner "
+                   f"send_whatsapp_message(to='owner'). If it is a reminder of something they have to do, send just that, "
+                   f"said to them in their language ('call mom' becomes 'Reminder: call mom'); never write 'remind the owner' "
+                   f"or call them 'the owner' in a message. If it cannot be done right now (e.g. their PC is off), tell the owner "
                    f"ONCE and at most retry once later; do not message them again about the same failure.")
         sid = await start_session(app, tenant=tenant, trust="SYSTEM", trigger="scheduled_followup", content=content,
                                   background=False)

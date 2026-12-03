@@ -11,7 +11,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 
 from src import clock
-from src.agent import bookkeeping, gst
+from src.agent import bookkeeping, gst, reminder_text
 from src.agent.policy import BUTTONS, SECRET_FIELD, SessionCtx, target_words
 from src.agent.tools import party_in_tenant
 from src.bridge.coordinator import submit_debtor_claim
@@ -218,7 +218,7 @@ async def validate_gated(app, ctx: SessionCtx, name: str, args: dict) -> str | N
         if not row:
             return "no pending reminder with that task_id: call list_followups and use a task_id from it"
         p = row["payload"] or {}
-        args["_what"] = {"text": str(p.get("instruction") or p.get("text") or p.get("owner_said") or "")[:400],
+        args["_what"] = {"text": reminder_text.for_reader(p.get("instruction") or p.get("text") or p.get("owner_said"))[:400],
                          "when": row["run_at"].astimezone(clock.IST).strftime("%d %b %Y, %I:%M %p"),
                          "repeats": (p.get("recur") or {}).get("every", "")}
     elif name == "delete_skill":

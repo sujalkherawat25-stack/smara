@@ -5,7 +5,7 @@ import logging
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
-from src import chatlog, prefs
+from src import chatlog, identity, prefs
 from src.bridge.coordinator import decide_adjustment
 from src.ingest.box_commands import decide_browser_task, handle_text
 from src.ingest.importer import import_rows
@@ -29,17 +29,13 @@ from src.loop.whatsapp import text_message
 from src.tenants import Tenant
 
 log = logging.getLogger(__name__)
-HELP = ("Just talk to me, in English, Hindi or Hinglish, by text or voice note. Some things people ask me:\n"
-        "• 'Draft a reply to this email', 'fix my CV', 'translate this into Hindi'\n"
-        "• Send any file (PDF, photo, Excel, Word) and say what you need from it\n"
-        "• 'Make an Excel sheet to track my expenses', 'plan my week', 'compare these two phones'\n"
-        "• 'Remind me on Friday at 5 to call Ravi'\n"
-        "• For studies: 'make 10 practice questions from this chapter', 'explain this topic simply'\n"
-        "• For a business: 'Ravi ka kitna baaki hai?', 'Gupta ne 5000 cash diya', reminder messages for you to send, GST\n\n"
+HELP = (f"{identity.ABOUT}\n\n"
+        "Just talk to me, in English, Hindi or Hinglish, by text or voice note, or send a file and say what you need from it.\n\n"
         "When something works well, I can save it as a skill so it is faster next time. I only act with your OK: nothing "
         "is sent to anyone or changed until you approve it.\n\n"
         "Commands:\n• 'digest': today's summary ('digest off' stops the Monday summary and alerts)\n• 'follow-up off': no follow-up from me after we chat\n• 'style': language and length of my answers\n• 'skills': your saved skills\n"
-        "• 'files': files you sent me\n• 'export': how to get a list out of Tally or Busy\n• 'sample': a sample file\n"
+        "• 'files': files you sent me\n• 'export', 'sample': if you keep accounts, how to get a list out of Tally or Busy, "
+        "and a sample file\n"
         "• 'telegram': connect Telegram (from WhatsApp)")
 PC_LATER = ("Apne PC ka browser jodna Smara Desktop ke saath aayega, jo abhi jaldi aa raha hai. Tab tak main Smara ke apne cloud "
             "browser se websites dekhta hoon: bas bataiye kya dhoondhna ya check karna hai.")
