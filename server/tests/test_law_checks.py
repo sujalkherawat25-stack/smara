@@ -283,3 +283,24 @@ def test_lettered_sections_are_read_bare_but_units_times_and_forms_are_not():
 def test_a_section_not_read_at_all_is_named_as_before():
     unread = [c["shown"] for c in lc.ungrounded(turn("rate?"), "Under Section 194Q the rate is 0.1% above Rs 50 lakh.")]
     assert unread == ["Section 194Q"]
+
+
+def test_a_file_total_beside_a_section_is_not_a_limit():
+    """Seen on a real reply: 'across' read as 'cross' turned the file's own total into an unchecked TDS limit, shown with a stray comma."""
+    reply = ("I can see your file: 320 payment vouchers, gross total Rs 6,08,94,500 and TDS deducted Rs 42,59,794, across sections "
+             "194C, 194H, 194I and 194J. Paid Rs 5,00,000 to Sharma Traders Private Limited under 194C.")
+    assert [f for f in lc.facts(reply) if f["value"][0] == "Rs"] == []
+    limit = lc.facts("Under 194C no TDS if a payment crosses Rs 30,000, or Rs 1,00,000 in a year.")
+    assert {f["shown"] for f in limit} >= {"Rs 30,000", "Rs 1,00,000"}
+
+
+def test_the_period_of_the_owners_own_data_is_not_a_date_the_law_sets():
+    """Seen on a real reply: the sheet's own 'Apr-Oct 2026' beside 194C was flagged as an unchecked fact."""
+    sheet = ("open_spreadsheet", {"sheets": [{"columns": [{"header": "Pymt Date", "text_examples": ["01.04.2026"]}, {"header": "Section", "text_examples": ["194C", "194H", "194I", "194J"]}],
+                                             "first_rows": [{"B Pymt Date": "2026-10-02 00:00:00", "F Section": "194C"}]}]})
+    reply = "320 vendor payments (Apr-Oct 2026), TDS deducted Rs 42,59,794, across sections 194C, 194H, 194I and 194J."
+    assert lc.ungrounded(turn("[The owner attached a file]", sheet), reply) == []
+    # a date the law sets is still caught, even with a sheet of 2026 payments open
+    memory = "Under 194H the rate went down to 2% from 1 Oct 2024."
+    caught = lc.ungrounded(turn("rate?", sheet), memory)
+    assert len(caught) == 1 and "1 Oct 2024" in caught[0]["shown"] and "2%" in caught[0]["shown"]
