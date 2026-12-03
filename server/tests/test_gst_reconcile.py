@@ -217,7 +217,7 @@ def test_the_tool_sends_the_pdf_and_the_excel_itself_and_hands_over_the_sentence
         return data, "", name
     sent = []
 
-    async def send(app, ctx, args):
+    async def send(app, ctx, args, **kw):
         sent.append((args["file_ref"], args["caption"]))
         return {"sent": True, "via": "telegram"}
 

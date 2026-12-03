@@ -135,8 +135,8 @@ async def ageing_report(app, ctx, args: dict) -> dict:
                [[i["party"], i["invoice"], i["date"], i["due"], i["days"], i["bucket"], i["rupees"]] for i in full["invoice_wise"]])]
     if args.get("report", True):
         out = await ca_reports.deliver(app, ctx, title="Ageing report", subtitle=f"{name} as on {full['as_on']}", blocks=blocks, xl_name="Ageing_report.xlsx", sheets=sheets,
-                                       caption="Ageing report", send=bool(args.get("send", True)))
-        res.update({"files_made": out["files"], "files_sent_to_owner": out["sent"], "files_not_sent": out["not_sent"], "_new_files": out["_new_files"], "file_refs": out["file_refs"]})
+                                       caption="Ageing report", send=bool(args.get("send", True)), resend=bool(args.get("resend")))
+        res.update(ca_reports.sent_fields(out))
     res["next"] = ("Tell the owner the result in their language using summary_lines (the figures are final: quote them, never recompute them or redo this with code). "
                    + ("The PDF and the full Excel have already been sent. " if res.get("files_sent_to_owner") else "")
                    + f"Say which way the days were counted ({'invoice date' if basis == 'invoice_date' else 'due date'}) and the as-on date used.")

@@ -160,8 +160,8 @@ async def audit_gst_register(app, ctx, args: dict) -> dict:
             blocks.append({"type": "table", "caption": "Problem entries", "columns": [{"label": c} for c in ("Problem", "Invoice", "Date", "Customer", "Detail")], "rows": rows})
         blocks.append({"type": "note", "text": "Prepared for the owner and the CA to review; nothing in the register was changed."})
         out = await ca_reports.deliver(app, ctx, title="GST register audit", subtitle=name, blocks=blocks, xl_name="Register_audit.xlsx", sheets=excel_sheets(a),
-                                       caption="GST register audit: the problem entries only", send=bool(args.get("send", True)))
-        res.update({"files_made": out["files"], "files_sent_to_owner": out["sent"], "files_not_sent": out["not_sent"], "_new_files": out["_new_files"], "file_refs": out["file_refs"]})
+                                       caption="GST register audit: the problem entries only", send=bool(args.get("send", True)), resend=bool(args.get("resend")))
+        res.update(ca_reports.sent_fields(out))
     res["next"] = ("Tell the owner the result in their language using summary_lines (the lists are final: quote them, never recheck them with code). "
                    + ("The PDF and an Excel with the problem entries only have already been sent. " if res.get("files_sent_to_owner") else "")
                    + "Say what each check means in one line and that nothing in their file was changed.")

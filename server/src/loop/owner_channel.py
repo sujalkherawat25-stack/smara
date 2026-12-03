@@ -206,13 +206,13 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
 
 
 async def send_document_to_owner(app, tenant, data: bytes, filename: str, mime: str, caption: str,
-                                 reply_channel: str | None = None) -> str:
+                                 reply_channel: str | None = None, ref: str | None = None) -> str:
     """Send a file to the owner: Telegram if linked, else WhatsApp (needs the 24h window).
     Returns 'telegram', 'wa_link', 'whatsapp' or 'window_closed'. A sent file is noted in the conversation log."""
     how = await _deliver_document(app, tenant, data, filename, mime, caption, reply_channel)
     if how != "window_closed" and getattr(app.state, "pool", None) is not None:
         await chatlog.record(app.state.pool, tenant.id, how, "smara", f"[sent file: {filename}] {caption}".strip(),
-                             kind="owner_document", session_id=chatlog.CURRENT_SESSION_ID.get())
+                             kind="owner_document", session_id=chatlog.CURRENT_SESSION_ID.get(), ref=ref)
     return how
 
 

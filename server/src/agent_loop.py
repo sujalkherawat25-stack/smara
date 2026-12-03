@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
-from src.agent import context
+from src.agent import answers, context
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -564,6 +564,17 @@ def claims(pattern: re.Pattern, reply: str) -> bool:
     return False
 
 
+# The owner asks for a file in this message: then only a send in this turn backs "sent" (an earlier send is another file).
+_FILE_REQUEST = re.compile(r"\b(?:bhej|send|share|resend|forward|mail|de\s?do|dijiye|bana|make|prepare|generate|file|pdf|excel|xlsx|"
+                           r"sheet|report|statement|attach)\w*", re.I)
+
+
+def _made_file(turn: list[dict]) -> bool:
+    """A tool in this turn made a new file (a document, a run_python output, a report's PDF or Excel)."""
+    return any(m["role"] == "tool" and re.search(r'"(?:file_ref|output_file_refs|files_made)": *(?:"sandbox:|\[")', m.get("content") or "")
+               for m in turn)
+
+
 def unbacked_claim(messages: list[dict], reply: str) -> str:
     """A system note when the reply says something was done that this turn never did: a reminder 'set' with no schedule_followup, a file
     'sent' with no successful send. '' when the claim is backed (or the reply is a question). The owner would otherwise wait for a
@@ -586,7 +597,13 @@ def unbacked_claim(messages: list[dict], reply: str) -> str:
         return ("[system note] You said you are asking their PC, but run_on_pc did not succeed in this turn, so the PC has been asked "
                 "nothing. If the job needs the PC, call run_on_pc now with the whole task (for a file, say they want it sent to this "
                 "chat). If you cannot, tell them plainly that nothing has been asked of the PC.")
-    sent = any(m["role"] == "tool" and ('"sent": true' in (m.get("content") or "") or '"files_sent_to_owner": ["' in (m.get("content") or "")) for m in turn)
+    sent = any(m["role"] == "tool" and ('"sent": true' in (m.get("content") or "") or '"files_sent_to_owner": ["' in (m.get("content") or "")
+                                         or '"already_sent":' in (m.get("content") or "")) for m in turn)
+    if not sent and not _made_file(turn) and last >= 0 and not _FILE_REQUEST.search(str(messages[last].get("content") or "")):
+        # Nothing new was made this turn, so a file it speaks of is one sent earlier in this chat ("the PDF is with you"). Seen in a
+        # trial: that true sentence was taken as a false claim, and the model re-sent both files and apologised that they "had not gone out".
+        sent = any(m["role"] == "tool" and ('"sent": true' in (m.get("content") or "") or '"files_sent_to_owner": ["' in (m.get("content") or ""))
+                   for m in messages[:last])
     if not sent and handed_to_pc(messages):
         if not claims(_CLAIM_FILE, _JOB_SENT.sub(" . ", reply)):
             return ""
@@ -1146,7 +1163,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         d = pre_tool_use(ctx, name, args, tools.TOOL_NAMES)
         if name in PC_DOES_IT and handed_to_pc(messages):
             result = {"error": ON_THE_PC}
-        elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or unchecked_document(messages, name, args)):
+        elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or unchecked_document(messages, name, args)
+                                       or answers.unanswered(messages, name, args)):
             result = turned_back
         elif d.verdict == "deny":
             result = {"error": f"blocked by policy: {d.reason}"}

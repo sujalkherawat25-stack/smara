@@ -315,7 +315,7 @@ async def react_to_owner(app, ctx: SessionCtx, args: dict) -> dict:
     return {"reacted": True, "note": "the reaction is on their message; still write your normal reply"}
 
 
-async def send_file_to_owner(app, ctx: SessionCtx, args: dict) -> dict:
+async def send_file_to_owner(app, ctx: SessionCtx, args: dict, report_ref: str | None = None) -> dict:
     from src import tenants
     ref = str(args["file_ref"])
     _, job_id, name = (ref.split(":", 2) + ["", ""])[:3]
@@ -334,10 +334,15 @@ async def send_file_to_owner(app, ctx: SessionCtx, args: dict) -> dict:
                                         "first: ask_owner what exactly should go (the rule you would use and how many rows it removes, "
                                         "with 2-3 examples), and send it only after they answer. If they only said something vague "
                                         "like 'bad rows', ask what makes a row bad."}
+    from src.agent import ca_reports
+    if not args.get("resend") and (earlier := await ca_reports.sent_before(app, ctx, ref)):
+        when = earlier[0]["created_at"].astimezone(clock.IST).strftime("%I:%M %p").lstrip("0")
+        return {"sent": False, "already_sent": f"{name} was already sent to the owner at {when} today, so it was not sent again. Say it "
+                                               "is the file sent then. Only if the owner asks to have it again, call again with resend=true."}
     tenant = await tenants.by_id(app.state.pool, ctx.tenant_id)
     mime = SENDABLE.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
     caption = re.sub(r"\s+", " ", str(args.get("caption") or ""))[:900]
-    via = await send_document_to_owner(app, tenant, data, name, mime, caption)
+    via = await send_document_to_owner(app, tenant, data, name, mime, caption, ref=f"{report_ref} {ref}" if report_ref else ref)
     if via == "window_closed":
         return {"sent": False, "error": "the owner's 24-hour WhatsApp window is closed, so a file cannot be sent now; "
                                         "tell them in your reply or try again after they message"}

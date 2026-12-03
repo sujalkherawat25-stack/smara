@@ -21,7 +21,7 @@ def test_the_gst_result_offers_text_the_owner_sends(monkeypatch):
         name, data = files[ref]
         return data, "", name
 
-    async def send(app, ctx, args):
+    async def send(app, ctx, args, **kw):
         return {"sent": True}
 
     async def make(app, ctx, args):

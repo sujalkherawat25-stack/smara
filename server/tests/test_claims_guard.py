@@ -57,3 +57,20 @@ def test_a_file_claimed_without_a_successful_send_is_caught():
 def test_only_this_turns_actions_count():
     msgs = turn("pehle ka", ("send_file_to_owner", '{"sent": true}')) + [{"role": "assistant", "content": "done"}, {"role": "user", "content": "ek aur file bhej do"}]
     assert unbacked_claim(msgs, "File bhej di hai.") != ""                        # the earlier send does not back today's claim
+
+
+def test_a_file_sent_earlier_backs_a_reply_about_it_when_nothing_new_was_asked_or_made():
+    """Seen in a trial: the reconciliation was sent, the owner asked about its figures, and 'the PDF and Excel are with you' was
+    taken as a false claim; the model re-sent both files and apologised that they had not gone out."""
+    earlier = turn("GSTR-2B", ("gst_reconcile", '{"files_made": ["r.pdf", "r.xlsx"], "files_sent_to_owner": ["r.pdf", "r.xlsx"]}'))
+    msgs = earlier + [{"role": "assistant", "content": "Done."},
+                      {"role": "user", "content": "Which invoices are missing from 2B and how much ITC is at risk?"}]
+    assert unbacked_claim(msgs, "ITC at risk is Rs 3,06,450; the PDF and Excel I sent have every invoice.") == ""
+    made = msgs + [{"role": "assistant", "content": "", "tool_calls": [{"id": "n", "type": "function", "function": {"name": "run_python", "arguments": "{}"}}]},
+                   {"role": "tool", "tool_call_id": "n", "content": '{"exit_code": 0, "output_file_refs": ["sandbox:j:missing.xlsx"]}'}]
+    assert unbacked_claim(made, "I have sent you the Excel of missing invoices.") != ""      # a new file made and not sent: still caught
+
+
+def test_a_report_already_sent_backs_the_claim():
+    already = turn("31 oct ka brs bana do", ("bank_reconcile", '{"files_sent_to_owner": [], "already_sent": "These exact files were already sent at 10:01 PM"}'))
+    assert unbacked_claim(already, "PDF aur Excel wahi hain jo 10:01 PM pe bheje the.") == ""

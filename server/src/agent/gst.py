@@ -361,9 +361,8 @@ async def gst_reconcile(app, ctx, args: dict) -> dict:
     if args.get("report", True):
         out = await ca_reports.deliver(app, ctx, title="GSTR-2B reconciliation", subtitle=f"{books[0]} against {gstr[0]}", blocks=report_blocks(full),
                                        xl_name="GSTR2B_reconciliation.xlsx", sheets=excel_sheets(full), caption="GSTR-2B reconciliation",
-                                       send=bool(args.get("send", True)))
-        res.update({"files_made": out["files"], "files_sent_to_owner": out["sent"], "files_not_sent": out["not_sent"], "_new_files": out["_new_files"],
-                    "file_refs": out["file_refs"]})
+                                       send=bool(args.get("send", True)), resend=bool(args.get("resend")))
+        res.update(ca_reports.sent_fields(out))
     res["next"] = ("Tell the owner the answer in their language using summary_lines (the figures are final: quote them, never recompute them, "
                    "never redo this with code). " + ("The PDF and the full Excel have already been sent to them. " if res.get("files_sent_to_owner") else
                                                      "The files could not be sent; say so and offer to try again. ") +

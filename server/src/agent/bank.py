@@ -355,8 +355,8 @@ async def bank_reconcile(app, ctx, args: dict) -> dict:
     full = dict(res)
     if not full["needs"] and args.get("report", True):
         out = await ca_reports.deliver(app, ctx, title="Bank reconciliation statement", subtitle=f"{parsed[0]['filename']} against {parsed[1]['filename']}", blocks=blocks(full),
-                                       xl_name="Bank_reconciliation.xlsx", sheets=excel_sheets(full), caption="Bank reconciliation statement", send=bool(args.get("send", True)))
-        res.update({"files_made": out["files"], "files_sent_to_owner": out["sent"], "files_not_sent": out["not_sent"], "_new_files": out["_new_files"], "file_refs": out["file_refs"]})
+                                       xl_name="Bank_reconciliation.xlsx", sheets=excel_sheets(full), caption="Bank reconciliation statement", send=bool(args.get("send", True)), resend=bool(args.get("resend")))
+        res.update(ca_reports.sent_fields(out))
     res["next"] = ("Tell the owner the result in their language using summary_lines (the figures are final: quote them, never recompute them or redo this with code). "
                    + ("The statement (PDF) and the full Excel have already been sent. " if res.get("files_sent_to_owner") else "")
                    + ("Ask the owner for what 'needs' says, then call this again. " if full["needs"] else "")
