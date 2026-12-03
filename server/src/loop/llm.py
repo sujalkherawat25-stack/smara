@@ -149,10 +149,15 @@ def effort_args(model: str, effort: str) -> dict:
     times in a row (17 minutes for one answer). deepseek takes `thinking: disabled` instead. "" leaves the default.
     "high" and "max" ask glm to think more: law, audit and accounting turns use "max" (see agent_loop.careful); on the same asset-or-
     liability question glm5.3 answered wrong at "low" (0 thinking tokens) and right at "max" (~1,000 tokens, 6 s). Other models keep
-    their default for those."""
+    their default for those. "medium" (a step after something went wrong, or the plan for a long request) is passed to glm as it is;
+    other models treat it as "low", since their default can think for minutes."""
     m = (model or "").lower()
     if effort in ("high", "max"):
         return {"reasoning_effort": effort} if m.startswith("glm") else {}
+    if effort == "medium":
+        if m.startswith("glm"):
+            return {"reasoning_effort": "medium"}
+        effort = "low"
     if effort != "low":
         return {}
     if m.startswith("glm"):
@@ -276,7 +281,8 @@ class LLM:
         """One agent step: returns the assistant message (content and/or tool_calls). `effort` overrides the configured reasoning
         effort for this step ("max" for law and accounting); thinking more needs more room, so max_tokens is raised with it."""
         level = (effort or self.effort or "").lower()
-        room = max(self.max_tokens, 16000) if level in ("high", "max") else self.max_tokens
+        room = max(self.max_tokens, 16000) if level in ("high", "max") else max(self.max_tokens, 12000) if level == "medium" \
+            else self.max_tokens
 
         def make(model: str) -> dict:
             r = {"model": model, "temperature": 0, "messages": messages, "max_tokens": room, **effort_args(model, level)}

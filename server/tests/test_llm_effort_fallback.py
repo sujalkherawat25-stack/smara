@@ -92,3 +92,16 @@ async def test_a_law_or_accounting_step_thinks_at_max_with_room_to_think():
     assert bodies[0]["reasoning_effort"] == "max" and bodies[0]["max_tokens"] == 16000
     await llm.chat([{"role": "user", "content": "x"}], [])               # an ordinary step keeps the server's setting
     assert bodies[1]["reasoning_effort"] == "low" and bodies[1]["max_tokens"] == 8192
+
+
+async def test_a_medium_step_asks_glm_for_medium_and_others_think_little():
+    assert effort_args("glm5.3", "medium") == {"reasoning_effort": "medium"}
+    assert effort_args("deepseekv4.1-flash-1017", "medium") == {"thinking": {"type": "disabled"}}
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return reply("hi")
+    llm = await make(handler, reasoning_effort="low")
+    await llm.chat([{"role": "user", "content": "x"}], [], effort="medium")
+    assert bodies[0]["reasoning_effort"] == "medium" and bodies[0]["max_tokens"] == 12000

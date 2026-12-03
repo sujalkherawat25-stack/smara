@@ -14,9 +14,8 @@ from collections import Counter
 
 from src.agent import ca_reports
 from src.box.gstin import check_gstin_status
-from src.ingest.sheet_mapper import _norm, parse_amount_paise, parse_date, read_named_tables
+from src.agent import tables
 
-HEADER_SCAN = 40
 LIST_CAP = 6
 STATES = {"jammu and kashmir": "01", "himachal pradesh": "02", "punjab": "03", "chandigarh": "04", "uttarakhand": "05", "haryana": "06", "delhi": "07",
           "rajasthan": "08", "uttar pradesh": "09", "bihar": "10", "sikkim": "11", "arunachal pradesh": "12", "nagaland": "13", "manipur": "14",
@@ -25,34 +24,26 @@ STATES = {"jammu and kashmir": "01", "himachal pradesh": "02", "punjab": "03", "
           "lakshadweep": "31", "kerala": "32", "tamil nadu": "33", "puducherry": "34", "andaman and nicobar islands": "35", "telangana": "36",
           "andhra pradesh": "37", "ladakh": "38"}
 SLABS = (0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28, 40)
-FIELDS = {
-    "invoice": ("invoice no", "invoice number", "invoice", "inv no", "bill no", "document number", "voucher no"),
-    "date": ("invoice date", "date", "bill date", "document date"),
-    "party": ("customer name", "party name", "customer", "party", "buyer", "name of customer", "receiver name"),
-    "gstin": ("customer gstin", "gstin", "gstin of customer", "party gstin", "gstin uin", "gstin/uin", "buyer gstin", "recipient gstin"),
-    "type": ("type", "supply type", "invoice type", "b2b b2c", "category"),
-    "place": ("place of supply", "pos", "state", "place", "state of supply"),
-    "taxable": ("taxable value", "taxable", "taxable amount", "basic value"),
-    "cgst": ("cgst", "central tax", "cgst amount"),
-    "sgst": ("sgst", "state tax", "sgst amount", "sgst utgst"),
-    "igst": ("igst", "integrated tax", "igst amount"),
-    "total": ("invoice value", "total", "invoice amount", "total amount", "gross total"),
-    "rate": ("gst rate", "gst rate %", "rate", "tax rate", "rate %", "gst %"),
-}
-
-
-def _map(header: list) -> dict:
-    cells = [_norm(h) for h in header]
-    found: dict[str, int] = {}
-    for exact in (True, False):
-        for i, cell in enumerate(cells):
-            if not cell or i in found.values():
-                continue
-            for field, names in FIELDS.items():
-                if field not in found and ((cell in names) if exact else any(len(n) >= 5 and cell.startswith(n + " ") for n in names)):
-                    found[field] = i
-                    break
-    return found
+F = tables.Field
+NO_RATE = ("percent", "rate")
+SCHEMA = tables.Schema(what="GST register", key=("invoice",), need_any=(("cgst", "sgst", "igst"),), fields=(
+    F("invoice", "id", ("invoice", "invoice number", "bill", "bill number", "document number", "voucher number"), required=True, label="the invoice number"),
+    F("date", "date", ("invoice date", "date", "bill date", "document date", "voucher date|0.9"), avoid=("due",), label="the invoice date"),
+    F("party", "text", ("customer name", "customer", "party", "party name", "buyer", "name of customer", "receiver name", "particulars", "name",
+                        "account", "supplier name|0.9", "supplier|0.9"), label="the customer"),
+    F("gstin", "gstin", ("gstin", "customer gstin", "gst number", "party gstin", "gst identification number", "buyer gstin", "recipient gstin",
+                         "gstin uin"), label="the customer GSTIN"),
+    F("type", "flag", ("type", "supply type", "invoice type", "b2b b2c", "category", "gst treatment"), label="the B2B/B2C type"),
+    F("place", "text", ("place of supply", "pos", "state", "place", "state of supply", "destination"), label="the place of supply"),
+    F("taxable", "money", ("taxable", "taxable value", "taxable amount", "basic amount", "basic value", "assessable value", "sub total"),
+      required=True, avoid=NO_RATE, label="the taxable value"),
+    F("cgst", "money", ("cgst", "central tax", "central"), avoid=NO_RATE, label="CGST"),
+    F("sgst", "money", ("sgst", "utgst", "state tax", "state ut tax"), avoid=NO_RATE, label="SGST"),
+    F("igst", "money", ("igst", "integrated tax", "integrated"), avoid=NO_RATE, label="IGST"),
+    F("total", "money", ("invoice value", "total", "invoice amount", "total amount", "gross total", "bill amount", "bill value", "net amount|0.9"),
+      avoid=NO_RATE + ("tax", "taxable"), label="the invoice value"),
+    F("rate", "rate", ("gst rate", "rate", "tax rate", "gst percent", "tax percent", "percent", "rate percent"), label="the GST rate"),
+))
 
 
 def _state_code(v) -> str:
@@ -65,30 +56,19 @@ def _state_code(v) -> str:
     return STATES.get(s, "")
 
 
-def parse_file(filename: str, data: bytes) -> dict:
-    try:
-        tables = read_named_tables(filename, data)
-    except Exception as e:
-        return {"error": f"could not open {filename}: {str(e)[:120]}"}
-    for name, rows in tables:
-        for i, row in enumerate(rows[:HEADER_SCAN]):
-            cols = _map(row)
-            if "invoice" in cols and "taxable" in cols and ({"cgst", "sgst", "igst"} & set(cols)):
-                out = []
-                for n, r in enumerate(rows[i + 1:], start=i + 2):
-                    g = lambda f: r[cols[f]] if f in cols and cols[f] < len(r) else None
-                    inv = str(g("invoice") or "").strip()
-                    if not inv or re.match(r"^\s*(grand\s+)?total\b", inv, re.I):
-                        continue
-                    money = lambda f: parse_amount_paise(g(f)) or 0
-                    d = parse_date(g("date"))
-                    out.append({"row": n, "invoice": inv, "date": d.isoformat() if d else str(g("date") or ""), "party": str(g("party") or "").strip(),
-                                "gstin": re.sub(r"\s", "", str(g("gstin") or "")).upper(), "type": str(g("type") or "").strip().upper(),
-                                "place": _state_code(g("place")), "place_text": str(g("place") or "").strip(), "taxable": money("taxable"),
-                                "cgst": money("cgst"), "sgst": money("sgst"), "igst": money("igst"), "total": money("total") if "total" in cols else None,
-                                "rate": (float(str(g("rate")).replace("%", "")) if "rate" in cols and re.fullmatch(r"\s*-?\d+(\.\d+)?\s*%?\s*", str(g("rate") or "")) else None)})
-                return {"rows": out, "cols": set(cols), "sheet": name, "filename": filename}
-    return {"error": f"{filename}: could not find a register header (invoice number, taxable value and CGST/SGST/IGST columns)"}
+def parse_file(filename: str, data: bytes, columns: dict | None = None) -> dict:
+    t = tables.read(filename, data, SCHEMA, columns)
+    if t.blocking:
+        return {**t.ask(), "error": " ".join(t.blocking)}
+    out = []
+    for x in t.rows:
+        if re.match(r"^\s*(grand\s+)?total\b", x["invoice"], re.I):
+            continue
+        out.append({"row": x["_row"], "invoice": x["invoice"], "date": x["date"].isoformat() if x["date"] else "", "party": x["party"],
+                    "gstin": x["gstin"], "type": x["type"].upper(), "place": _state_code(x["place"]), "place_text": x["place"],
+                    "taxable": x["taxable"] or 0, "cgst": x["cgst"] or 0, "sgst": x["sgst"] or 0, "igst": x["igst"] or 0,
+                    "total": (x["total"] or 0) if t.has("total") else None, "rate": x["rate"] if t.has("rate") else None})
+    return {"rows": out, "cols": set(t.cols), "sheet": t.sheet, "filename": filename, "read": t.describe(), "brief": t.brief(), "notes": list(t.notes)}
 
 
 def audit(rows: list[dict], cols: set, own_state: str = "") -> dict:
@@ -101,7 +81,7 @@ def audit(rows: list[dict], cols: set, own_state: str = "") -> dict:
     rp = lambda p: round(p / 100, 2)
     for r in rows:
         tax = r["cgst"] + r["sgst"] + r["igst"]
-        key = (r["invoice"], r["date"], r["party"], r["taxable"], r["cgst"], r["sgst"], r["igst"], r["total"])
+        key = (re.sub(r"\s", "", r["invoice"].upper()), r["date"], tables.key(r["party"]), r["taxable"], r["cgst"], r["sgst"], r["igst"], r["total"])
         if key in seen:
             found["entered_twice"].append((r, "the same line again"))
             continue
@@ -126,7 +106,10 @@ def audit(rows: list[dict], cols: set, own_state: str = "") -> dict:
                     found["rate_mismatch"].append((r, f"tax {rp(tax)} on {rp(r['taxable'])} is {round(abs(tax) / abs(r['taxable']) * 100, 2)}%, the row says {r['rate']}%"))
             elif tax and min(abs(abs(tax) / abs(r["taxable"]) * 100 - s) for s in SLABS) > 0.2:
                 found["rate_mismatch"].append((r, f"tax is {round(abs(tax) / abs(r['taxable']) * 100, 2)}% of the taxable value, not a standard GST rate"))
-    return {"own_state_code": own, "rows_checked": len(rows), "found": found, "counts": {k: len(v) for k, v in found.items()}}
+    counts = {k: len(v) for k, v in found.items()}
+    doubt = [f"{TITLES[k]}: {n} of {len(rows)} rows. A check failing on most rows usually means a column was read wrongly, not that most invoices are wrong."
+             for k, n in counts.items() if len(rows) >= 10 and n / len(rows) > 0.5]
+    return {"own_state_code": own, "rows_checked": len(rows), "found": found, "counts": counts, "doubt": doubt}
 
 
 TITLES = {"wrong_head": "Wrong tax head (IGST vs CGST+SGST)", "total_mismatch": "Invoice value does not match taxable + tax", "entered_twice": "Entered twice",
@@ -159,11 +142,16 @@ async def audit_gst_register(app, ctx, args: dict) -> dict:
     if not isinstance(ref, str) or not ref:
         return {"error": "give file_ref: the sales (or purchase) register as Excel or CSV"}
     data, _, name = await actions._fetch(app, ref, ctx)
-    p = parse_file(name, data)
-    if "error" in p:
-        return {"error": p["error"], "hint": "ask the owner for the register as Excel or CSV with invoice number, taxable value and CGST/SGST/IGST columns"}
+    p = parse_file(name, data, args.get("columns") if isinstance(args.get("columns"), dict) else None)
+    if "question" in p:
+        return {**p, "how_to_answer": "after the owner answers, call audit_gst_register again with columns={field: column}"}
     a = audit(p["rows"], p["cols"], str(args.get("own_state") or ""))
-    res = {"summary_lines": summary_lines(a), "counts": a["counts"], "rows_checked": a["rows_checked"], "own_state_code": a["own_state_code"], "file": name,
+    if a["doubt"] and not args.get("owner_confirmed"):
+        return {"question": " ".join(a["doubt"]), "read": p["read"],
+                "next": ("Do NOT report these figures. Tell the owner in one short message how the file was read (the columns used) and ask whether a "
+                         "column is wrong. Call again with columns={...}, or with owner_confirmed=true if they say the file is right.")}
+    res = {"summary_lines": summary_lines(a) + [f"Please note: {n}" for n in p["notes"][:3]], "counts": a["counts"], "rows_checked": a["rows_checked"],
+           "own_state_code": a["own_state_code"], "file": name, "how_the_file_was_read": p["brief"],
            **{k: [{"invoice": r["invoice"], "detail": d} for r, d in v] for k, v in a["found"].items()}}
     if args.get("report", True):
         blocks = [{"type": "stats", "items": [{"label": TITLES[k][:22], "value": str(n), "tone": "bad" if n else "good"} for k, n in a["counts"].items()]}]

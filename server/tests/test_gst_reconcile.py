@@ -81,9 +81,10 @@ def test_a_gstin_in_both_files_beats_a_different_spelling_of_the_name():
     assert run(books, b2b)["counts"]["matched"] == 1
 
 
-def test_a_file_without_an_invoice_column_is_a_clear_error():
+def test_a_file_without_an_invoice_column_is_a_question_listing_the_columns():
     p = gst.parse_file("x.xlsx", xlsx([["Name", "Phone"], ["a", "1"]]))
-    assert "could not find a header row" in p["error"]
+    assert "invoice number" in p["error"] and "invoice number" in p["question"]
+    assert p["columns_in_file"] == ["A: Name (e.g. a)", "B: Phone (e.g. 1)"] and "columns=" in p["next"]
 
 
 class Docs:

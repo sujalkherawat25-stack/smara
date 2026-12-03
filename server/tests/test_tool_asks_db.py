@@ -1,0 +1,56 @@
+"""The agent loop end to end with a scripted model: a report tool that is not sure asks, the owner answers, the tool runs again with
+the answer; each step is graded for how hard to think; a long task that keeps making progress gets more steps. Reuses the doubles
+from test_agent_db."""
+from test_agent_db import OWNER, ScriptLLM, attached_ref, call, env, one, owner, owner_file_bytes, say  # noqa: F401
+
+from src.agent_loop import MAX_STEPS
+from src.ingest.dispatch import dispatch
+from src.ingest.payload import InboundMessage
+
+HEADER = "Date,,Party,GSTIN,Place of Supply,Taxable,Rate,IGST,CGST,SGST,Total"       # column B holds the invoice numbers, unnamed
+SALES = "\n".join([HEADER] + [f"0{1 + i % 9}/10/2026,S-{100 + i},Party {i},08ABCDE{i:04d}F1Z5,Rajasthan,{1000 * i},18,0,"
+                              f"{90 * i:.2f},{90 * i:.2f},{1180 * i:.2f}" for i in range(1, 13)]).encode()
+
+
+class GradedLLM(ScriptLLM):
+    """Also records the effort each step was asked to think at."""
+
+    def __init__(self, *steps):
+        super().__init__(*steps)
+        self.efforts = []
+
+    async def chat(self, messages, tools, allow_fallback=True, **kw):
+        self.efforts.append(kw.get("effort"))
+        return await super().chat(messages, tools, allow_fallback, **kw)
+
+
+async def test_a_tool_that_is_not_sure_asks_and_runs_again_with_the_owners_answer(env, monkeypatch):
+    owner_file_bytes(monkeypatch, SALES, "text/csv")
+    question = "Column B has no name (e.g. S-101). Is that the invoice number?"
+    llm = env.app.state.llm = GradedLLM(
+        lambda m: call("audit_gst_register", file_ref=attached_ref(m), report=False),
+        say(question),
+        lambda m: call("audit_gst_register", file_ref=attached_ref(m), report=False, columns={"invoice": "B"}),
+        say("I checked all 12 invoices; nothing is wrong."))
+    await dispatch(env.app, InboundMessage(wamid="a1", sender=OWNER, kind="document", media_id="M1", filename="sales.csv",
+                                           caption="check my sales register"))
+    asked = llm.last_tool_result(1)
+    assert "invoice number" in asked["question"] and "columns=" in asked["next"]
+    assert any(c.startswith("B: (no name) (e.g. S-101") for c in asked["columns_in_file"])
+    assert env.app.state.wa.sent[-1]["text"]["body"] == question
+    assert llm.efforts[:2] == [None, "medium"]            # the step after the tool asked thinks harder
+
+    await dispatch(env.app, owner("a2", "haan, B mein invoice number hai"))
+    done = llm.last_tool_result(3)
+    assert "question" not in done and done["rows_checked"] == 12
+    assert "I checked all 12 invoices" in env.app.state.wa.sent[-1]["text"]["body"]
+    assert llm.efforts[2] is None                          # a new turn starts back at the default
+
+
+async def test_a_long_task_that_keeps_making_progress_is_not_cut_off_at_the_budget(env):
+    steps = [call("query_ledger_sql", sql=f"select {i}") for i in range(MAX_STEPS + 5)]
+    env.app.state.llm = ScriptLLM(*steps, say("All the checks are done."))
+    await dispatch(env.app, owner("b1", "check every month one by one"))
+    s = await one(env.pool, "select status, steps from agent_sessions")
+    assert s == {"status": "DONE", "steps": MAX_STEPS + 6}
+    assert env.app.state.wa.sent[-1]["text"]["body"] == "All the checks are done."

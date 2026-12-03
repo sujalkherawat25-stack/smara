@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from src.agent import tables
+
 DEFAULT_CREDIT_DAYS = 30
 MAX_INVOICES = 50_000   # one import is one transaction; past this the file is refused and the owner asked to split it
 
@@ -90,16 +92,20 @@ def read_table(filename: str, data: bytes) -> list[list]:
     return read_tables(filename, data)[0]
 
 
+def _schema() -> "tables.Schema":
+    F = tables.Field
+    kinds = {"party": "text", "phone": "id", "invoice": "id", "amount": "money", "due": "date", "bill_date": "date", "gstin": "gstin"}
+    avoid = {"amount": ("overdue", "days", "percent"), "bill_date": ("due",), "invoice": ("date",)}
+    return tables.Schema(what="list of dues", fields=tuple(F(k, kinds[k], v, required=k in ("party", "amount"), avoid=avoid.get(k, ()))
+                                                           for k, v in SYNONYMS.items()))
+
+
+RECEIVABLES = _schema()
+
+
 def map_headers(header: list) -> dict[str, int]:
-    """First-match wins, scanning synonyms in priority order (exact only)."""
-    cols = [_norm(h) for h in header]
-    found: dict[str, int] = {}
-    for field, names in SYNONYMS.items():
-        for name in names:
-            if name in cols:
-                found[field] = cols.index(name)
-                break
-    return found
+    """Columns for the receivables fields by meaning (case, punctuation, abbreviations and word order do not matter)."""
+    return tables.assign(RECEIVABLES, header, []).cols
 
 
 def parse_amount_paise(v) -> int | None:
@@ -113,21 +119,9 @@ def parse_amount_paise(v) -> int | None:
     return paise if paise > 0 else None
 
 
-_FORMATS = ("%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d", "%d-%b-%Y", "%d-%b-%y", "%d/%m/%y", "%d.%m.%Y", "%d %b %Y")
-
-
 def parse_date(v) -> date | None:
-    if isinstance(v, datetime):
-        return v.date()
-    if isinstance(v, date):
-        return v
-    s = str(v or "").strip()
-    for fmt in _FORMATS:  # Indian sheets are day-first
-        try:
-            return datetime.strptime(s, fmt).date()
-        except ValueError:
-            continue
-    return None
+    """Day-first dates as Indian sheets write them: 07-10-2026, 7/10/26, 07.10.2026, 7-Oct-2026, 07 Oct 26, 2026-10-07 and date cells."""
+    return tables.when(v)
 
 
 def parse_phone(v) -> str:
@@ -138,25 +132,30 @@ def parse_phone(v) -> str:
 
 
 def _find_header(table: list[list]):
-    for i, header in enumerate(table[:15]):
-        cols = map_headers(header)
-        if "party" in cols and "amount" in cols:
-            return i, cols
-    return None
+    """(last header row index, columns, header) of the best receivables header in the top rows (a two-row header counts), or None."""
+    best = None
+    for i, header, span in tables._candidates(table):
+        m = tables.assign(RECEIVABLES, header, [r for r in table[i + span:i + span + 160] if any(c not in (None, "") for c in r)])
+        if "party" in m.cols and "amount" in m.cols and (best is None or m.score > best[0]):
+            best = (m.score, i + span - 1, m.cols, header)
+    return best[1:] if best else None
 
 
 TOTAL_WORDS = ("total", "grand total", "totals", "sub total", "subtotal", "sub-total")
 
 
-def _map_table(table: list[list], i: int, cols: dict[str, int], known: dict[str, str], label: str) -> tuple[list[SheetRow], list[str]]:
+def _map_table(table: list[list], i: int, cols: dict[str, int], known: dict[str, str], label: str, header: list | None = None) -> tuple[list[SheetRow], list[str]]:
     """The rows under the header at table[i]. `label` ("" for a single-table file) says which sheet a skipped row is on."""
     rows: list[SheetRow] = []
     skipped: list[str] = []
     where = f"sheet {label!r} " if label else ""
     for n, r in enumerate(table[i + 1:], start=i + 2):
         get = lambda f: r[cols[f]] if f in cols and cols[f] < len(r) else None
-        party = str(get("party") or "").strip()
-        if party.lower() in TOTAL_WORDS:           # the sheet's own total line is not a customer
+        party = tables.text(get("party"))
+        if party.lower() in TOTAL_WORDS or (header and tables._is_header_again(r, header, cols)):   # the sheet's own total line, a repeated header
+            continue
+        line = " ".join(tables.text(c) for c in r if c not in (None, ""))
+        if not get("invoice") and tables._TOTAL.search(party) or re.search(r"(?i)^\W*page\s*\d|continued|computer\s+generated", line):
             continue
         raw_amount = get("amount")
         if party and re.search(r"(?i)[0-9)\s]cr\.?\s*$", str(raw_amount or "")):       # '9,999 Cr' on a debtors list: the customer is in credit
@@ -196,7 +195,7 @@ def _one_ledger_row_per_invoice(rows: list[SheetRow]) -> tuple[list[SheetRow], l
             same.append(r)
             out.append(r)
             continue
-        if any((x.party.lower(), x.amount_paise, x.due_date) == (r.party.lower(), r.amount_paise, r.due_date) for x in same):
+        if any((tables.key(x.party), x.amount_paise, x.due_date) == (tables.key(r.party), r.amount_paise, r.due_date) for x in same):
             repeated += 1
             continue
         k = len(same) + 1
@@ -237,8 +236,8 @@ def map_sheet_detail(filename: str, data: bytes, known_phones: dict[str, str] | 
     rows: list[SheetRow] = []
     skipped: list[str] = []
     sheets: list[dict] = []
-    for name, table, i, cols in found:
-        got, why = _map_table(table, i, cols, known, name if len(found) > 1 else "")
+    for name, table, i, cols, header in found:
+        got, why = _map_table(table, i, cols, known, name if len(found) > 1 else "", header)
         rows += got
         skipped += why
         sheets.append({"sheet": name, "rows": len(got)})

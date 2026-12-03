@@ -11,56 +11,43 @@ from datetime import date
 from src import clock
 from src.agent import ca_reports
 from src.agent.ca_reports import rs
-from src.ingest.sheet_mapper import _norm, parse_amount_paise, parse_date, read_named_tables
+from src.agent import tables
+from src.ingest.sheet_mapper import parse_date
 
-HEADER_SCAN = 40
-FIELDS = {
-    "party": ("party", "party name", "customer", "customer name", "name", "ledger", "particulars", "supplier", "supplier name", "vendor", "account"),
-    "invoice": ("invoice", "invoice no", "invoice number", "bill no", "bill number", "ref no", "voucher no", "document no", "bill", "ref"),
-    "date": ("invoice date", "bill date", "date", "document date", "voucher date", "posting date"),
-    "due": ("due date", "due on", "due", "payment due date"),
-    "amount": ("outstanding amount", "outstanding", "pending amount", "pending", "balance", "balance due", "amount outstanding", "amount due", "balance amount",
-               "open amount", "amount", "bill amount"),
-}
+F = tables.Field
+SCHEMA = tables.Schema(what="list of open invoices", key=("party", "amount"), need_any=(("date", "due"),), fields=(
+    F("party", "text", ("party", "party name", "customer", "customer name", "name", "ledger", "ledger name", "particulars", "supplier", "supplier name",
+                        "vendor", "account", "account name", "debtor", "creditor", "buyer"), required=True, label="the party name"),
+    F("invoice", "id", ("invoice", "invoice number", "bill", "bill number", "reference number", "voucher number", "document number", "reference"),
+      label="the invoice number"),
+    F("date", "date", ("invoice date", "bill date", "date", "document date", "voucher date", "posting date"), avoid=("due",), label="the invoice date"),
+    F("due", "date", ("due date", "due on", "due", "payment due date", "due by"), label="the due date"),
+    F("amount", "money", ("outstanding", "outstanding amount", "pending", "pending amount", "balance", "balance due", "amount due", "balance amount",
+                          "open amount", "amount outstanding", "closing balance", "amount|0.9", "bill amount|0.8"),
+      required=True, avoid=("overdue", "days", "percent", "rate"), label="the outstanding amount"),
+))
 BUCKETS = {"invoice_date": ["0-30", "31-60", "61-90", "90+"], "due_date": ["Not yet due", "1-30", "31-60", "61-90", "90+"]}
 
 
-def _map(header: list) -> dict:
-    cells = [_norm(h) for h in header]
-    found: dict[str, int] = {}
-    for exact in (True, False):
-        for i, cell in enumerate(cells):
-            if not cell or i in found.values():
-                continue
-            for field, names in FIELDS.items():
-                if field in found:
-                    continue
-                if (cell in names) if exact else any(len(n) >= 5 and cell.startswith(n + " ") for n in names):
-                    found[field] = i
-                    break
-    return found
-
-
-def parse_file(filename: str, data: bytes) -> dict:
-    try:
-        tables = read_named_tables(filename, data)
-    except Exception as e:
-        return {"error": f"could not open {filename}: {str(e)[:120]}"}
-    for name, rows in tables:
-        for i, row in enumerate(rows[:HEADER_SCAN]):
-            cols = _map(row)
-            if "party" in cols and "amount" in cols and ("date" in cols or "due" in cols):
-                out, skipped = [], 0
-                for r in rows[i + 1:]:
-                    g = lambda f: r[cols[f]] if f in cols and cols[f] < len(r) else None
-                    party = str(g("party") or "").strip()
-                    amt = parse_amount_paise(g("amount"))
-                    if not party or amt is None or re.search(r"^\s*(grand\s+)?total\b", party, re.I):
-                        skipped += 1
-                        continue
-                    out.append({"party": party, "invoice": str(g("invoice") or "").strip(), "date": parse_date(g("date")), "due": parse_date(g("due")), "amount": amt})
-                return {"rows": out, "sheet": name, "filename": filename, "skipped": skipped, "has_date": "date" in cols, "has_due": "due" in cols}
-    return {"error": f"{filename}: could not find a header row with a party, an amount and an invoice date or due date"}
+def parse_file(filename: str, data: bytes, columns: dict | None = None) -> dict:
+    t = tables.read(filename, data, SCHEMA, columns)
+    if t.blocking:
+        return {**t.ask(), "error": " ".join(t.blocking)}
+    # '9,999 Cr' among Dr amounts (or the other way round) is an advance or a credit balance: it counts against the party.
+    marks = [x["amount_drcr"] for x in t.rows if x.get("amount_drcr")]
+    minority = ""
+    if marks and len(set(marks)) == 2:
+        minority = min(set(marks), key=marks.count)
+    out = []
+    for x in t.rows:
+        amt = x["amount"]
+        if not amt:
+            continue
+        if minority and x.get("amount_drcr") == minority:
+            amt = -abs(amt)
+        out.append({"party": x["party"], "invoice": x["invoice"], "date": x["date"], "due": x["due"], "amount": amt})
+    return {"rows": out, "sheet": t.sheet, "filename": filename, "skipped": sum(t.skipped.values()), "has_date": t.has("date"), "has_due": t.has("due"),
+            "read": t.describe(), "brief": t.brief(), "notes": list(t.notes)}
 
 
 def age(rows: list[dict], as_on: date, basis: str) -> dict:
@@ -102,6 +89,7 @@ def summary_lines(x: dict) -> list[str]:
         L.append(f"Credit notes / advances of {rs(x['credit_notes_and_advances_rupees'])} are inside these buckets (shown as negatives).")
     if x["invoices_without_a_date"]:
         L.append(f"{x['invoices_without_a_date']} rows had no usable date and are NOT in the buckets.")
+    L += [f"Please note: {n}" for n in x.get("notes", [])[:3]]
     return L
 
 
@@ -114,16 +102,22 @@ async def ageing_report(app, ctx, args: dict) -> dict:
     if as_on is None:
         return {"error": "as_on must be a date like 2026-10-31"}
     data, _, name = await actions._fetch(app, ref, ctx)
-    p = parse_file(name, data)
-    if "error" in p:
-        return {"error": p["error"], "hint": "ask the owner for a list of open invoices as Excel or CSV"}
+    p = parse_file(name, data, args.get("columns") if isinstance(args.get("columns"), dict) else None)
+    if "question" in p:
+        return {**p, "how_to_answer": "after the owner answers, call ageing_report again with columns={field: column}"}
     basis = "due_date" if str(args.get("basis") or "").lower().startswith("due") else "invoice_date"
     if basis == "invoice_date" and not p["has_date"]:
         basis = "due_date"
     if basis == "due_date" and not p["has_due"]:
         return {"error": "this list has no due date column; ask the owner whether to age it from the invoice date instead"}
     full = age(p["rows"], as_on, basis)
+    if full["invoices_without_a_date"] > 0.25 * max(len(p["rows"]), 1) and not args.get("owner_confirmed"):
+        return {"question": f"{full['invoices_without_a_date']} of {len(p['rows'])} rows have no readable {'invoice' if basis == 'invoice_date' else 'due'} date, "
+                            "so they cannot be put in a bucket.", "read": p["read"],
+                "next": ("Do NOT report. Ask the owner whether another column has the dates (call again with columns={'date': ...} or {'due': ...}), "
+                         "whether to age by the other date (basis), or to go ahead without those rows (owner_confirmed=true).")}
     full["file"] = name
+    full["notes"] = p["notes"]
     res = {k: v for k, v in full.items() if k not in ("invoice_wise",)}
     res["party_wise"] = full["party_wise"][:15]
     if len(full["party_wise"]) > 15:
