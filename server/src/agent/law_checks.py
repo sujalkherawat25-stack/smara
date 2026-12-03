@@ -8,6 +8,9 @@ citations themselves (numbers do not change with the language) and on short word
 - citations(text): every section / rule / regulations-year / penalty amount the text states.
 - grounded(c, sources): whether a page, law_lookup result, file or skill read in this conversation states that citation.
   Search results (snippets) are never a source.
+- facts(text): what the text states ABOUT a section (its rate, date, money limit or period), each tied to the section it goes with.
+  A section number can be right while the rate beside it comes from memory ('194H 5% from 1 Oct 2024'), so ungrounded() checks
+  each fact on its own: something read must state that value near that section. A question that offers a figure states it too.
 - confusions(text): known swaps, each with the right rule (from statutes.py).
 - cash_taken_out(text): a sentence that calls the bank balance wrong / a liability without saying the cash stays an asset.
 """
@@ -18,12 +21,20 @@ import re
 # code, so repeating it is not a citation from memory. Without this, every GST reconciliation sent the model off to verify 17(5).
 REPORT_TOOLS = frozenset({"gst_reconcile", "bank_reconcile", "audit_gst_register", "tds_check", "ageing_report"})
 # Tool results that count as having read something. web_search is left out on purpose: a snippet is not the page.
-SOURCE_TOOLS = frozenset({"browser_step", "law_lookup", "read_attachment", "load_skill"}) | REPORT_TOOLS
+# The owner's files count however they were read (a sheet tool is reading the file just as read_attachment is).
+SOURCE_TOOLS = frozenset({"browser_step", "law_lookup", "read_attachment", "load_skill", "open_spreadsheet", "query_spreadsheet",
+                          "inspect_and_import_file"}) | REPORT_TOOLS
 
 _SUB = r"(?:[ \t]*\(\s*[0-9a-zA-Z]{1,5}\s*\))"     # not across a line break: "185(3)\n(b) The tax ..." is a list label, not 185(3)(b)
 _SECTION = re.compile(r"(?:\bsections?|\bsecs?\.?|\bs\.|\bu/s\.?|\bdhara)\s*(\d{1,3}[A-Za-z]{0,3})\b(" + _SUB + r"*)"
                       r"((?:\s*(?:/|,|\band\b|\baur\b|&|\bor\b|\bya\b)\s*(?:\d{1,3}[A-Za-z]{0,3})?" + _SUB + r"+)*)", re.I)
 _BARE = re.compile(r"(?<![\w(/.,])(\d{2,3}[A-Za-z]?)(" + _SUB + r"+)")          # "42(6)", "43B(h)" written without "Section"
+# A section written bare with its letter: 194H, 80C, 43B, 206AA (capitals, as sections are written). Not units, times or form names.
+_LETTERED = re.compile(r"(?<![\w/.-])(\d{2,3})([A-Z]{1,3})(?![\w(-])")
+_NOT_SECTION_SUFFIX = {"AM", "PM", "K", "L", "CR", "GB", "MB", "KB", "TB", "KG", "KM", "CM", "MM", "ML", "HP", "V", "W", "KW", "HZ",
+                       "MAH", "AH", "X", "TH", "ST", "ND", "RD", "FPS", "MP", "PX", "DPI", "BHK", "SQ", "FT"}
+_NOT_SECTION_BEFORE = re.compile(r"(?:form|gstr|itr|table|schedule|annexure|model|no\.?|ref\.?|invoice|bill|vch|chq|cheque|rs\.?|₹|#)\s*-?\s*$",
+                                 re.I)
 _RULE = re.compile(r"\brules?\s+(\d{1,3}[A-Za-z]?)(?![\d,])(" + _SUB + r"*)", re.I)       # not "Rules 2014" / "Rules, 2014"
 # Notification numbers ("S.O. 368(E)", "G.S.R. 123(E)") look like "368(E)" but are not sections.
 _NOTIFICATION = re.compile(r"(?:\bs\.?\s?o\.?|\bg\.?\s?s\.?\s?r\.?|notification(?:\s+no\.?)?)\s*$", re.I)
@@ -60,6 +71,9 @@ def citations(text: str) -> list[dict]:
         if _NOTIFICATION.search(text[max(0, m.start() - 20):m.start()]):
             continue
         add("section", m.group(1), _subs(m.group(2)), m.group(0), m.start())
+    for m in _LETTERED.finditer(text):
+        if m.group(2) not in _NOT_SECTION_SUFFIX and not _NOT_SECTION_BEFORE.search(text[max(0, m.start() - 14):m.start()]):
+            add("section", m.group(0), (), m.group(0), m.start())
     for m in _RULE.finditer(text):
         add("rule", m.group(1), _subs(m.group(2)), m.group(0), m.start())
     for m in _REGS.finditer(text):
@@ -88,6 +102,8 @@ def amounts(text: str) -> set[int]:
 
 def _has_section(src: str, num: str) -> bool:
     n = re.escape(num)
+    if re.search(r"[a-z]", num) and re.search(r"(?<![\w/-])" + n + r"(?!\w)", src, re.I):     # '194H' in a TDS table or a tool's line
+        return True
     return bool(re.search(r"(?:section|sec\.?|s\.|u/s)\s*" + n + r"\b|(?:^|[\s\"'])" + n + r"\.\s|\b" + n + r"\s*\(", src, re.I))
 
 
@@ -142,7 +158,119 @@ def ungrounded(messages: list[dict], text: str) -> list[dict]:
     text = _EXCUSED.sub(" ", text or "")
     text = "\n".join(s for s in re.split(r"(?<!\brs)(?<!\bno)\.\s+|\n+|;\s*", text, flags=re.I) if not _SAID_UNCHECKED.search(s))
     sources = sources_read(messages)
-    return [c for c in citations(text) if not grounded(c, sources)]
+    out = {_key(c): c for c in citations(text) if not grounded(c, sources)}
+    unread: dict[tuple, list[str]] = {}
+    for f in facts(text):
+        if not fact_grounded(f, sources) and f["shown"] not in unread.setdefault(_key(f["ref"]), []):
+            unread[_key(f["ref"])].append(f["shown"])
+    for key, values in unread.items():
+        if values and key not in out:      # a section not read at all is named as it is: reading it covers what it says
+            ref = next(f["ref"] for f in facts(text) if _key(f["ref"]) == key)
+            out[key] = {**ref, "kind": "fact", "shown": f"{ref['shown']}: {', '.join(values[:4])}"}
+    return list(out.values())
+
+
+def _key(c: dict) -> tuple:
+    return (c["kind"], c["num"], c["subs"])
+
+
+# What a text states about a section: a rate, a date, a period, or a money limit. Report figures beside a section ('194C short
+# Rs 57,437') are the tool's arithmetic, not law, so a rupee amount counts only with words that make it a limit.
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+_DMY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?(?:\s+day\s+of)?[\s\-/.,]*" + _MON + r"[\s,\-/.]*((?:19|20)\d\d)\b", re.I)
+_MDY = re.compile(r"\b" + _MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+((?:19|20)\d\d)\b", re.I)
+_NUM_DATE = re.compile(r"(?<![\d/.-])(\d{1,2})[-./](\d{1,2})[-./]((?:19|20)\d\d)\b")
+_MON_YEAR = re.compile(r"\b" + _MON + r"[\s,\-']*((?:19|20)\d\d)\b", re.I)
+_PCT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|per\s*cent\b|percent\b|pratishat\b)", re.I)
+_PCT_WORDS = {"half": 0.5, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+              "ten": 10, "twelve": 12, "fifteen": 15, "eighteen": 18, "twenty": 20, "twenty-eight": 28, "thirty": 30}
+_PCT_WORD = re.compile(r"\b(half|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|eighteen|twenty[- ]eight|twenty|thirty)"
+                       r"\s+per\s*cent\b", re.I)
+_PERIOD = re.compile(r"\b(\d{1,3})(?:\s*-\s*|\s*)(days?|din|months?|mahine|years?|saal)\b", re.I)
+_PERIOD_UNIT = {"day": "days", "days": "days", "din": "days", "month": "months", "months": "months", "mahine": "months",
+                "year": "years", "years": "years", "saal": "years"}
+_LIMIT_WORDS = re.compile(r"limit|threshold|up\s*to|upto|exceed|above|below|more than|less than|or less|or more|not more|\btak\b|"
+                          r"se (?:zyada|jyada|kam|upar|neeche)|exempt|penalt|\bfine\b|maximum|minimum|at least|beyond|cross", re.I)
+_NEAR = 400          # how close, in a source, a value must be to the section it is about
+
+
+def _values(text: str, limits_only: bool) -> list[tuple[int, tuple, str]]:
+    """(position, value, as written) for each rate, date, period and money figure. limits_only keeps a rupee amount only when
+    words beside it make it a limit or penalty (the reply side); a source gives every amount."""
+    out, dates = [], []
+    for m in _DMY.finditer(text):
+        out.append((m.start(), ("date", int(m.group(3)), _MONTHS[m.group(2).lower()[:3]], int(m.group(1))), m.group(0).strip(" ,.")))
+        dates.append(m.span())
+    for m in _MDY.finditer(text):
+        out.append((m.start(), ("date", int(m.group(3)), _MONTHS[m.group(1).lower()[:3]], int(m.group(2))), m.group(0).strip(" ,.")))
+        dates.append(m.span())
+    for m in _NUM_DATE.finditer(text):
+        if 1 <= int(m.group(2)) <= 12:
+            out.append((m.start(), ("date", int(m.group(3)), int(m.group(2)), int(m.group(1))), m.group(0)))
+            dates.append(m.span())
+    for m in _MON_YEAR.finditer(text):
+        if not any(a <= m.start() < b for a, b in dates):
+            out.append((m.start(), ("month", int(m.group(2)), _MONTHS[m.group(1).lower()[:3]]), m.group(0).strip(" ,.")))
+    for m in _PCT.finditer(text):
+        out.append((m.start(), ("%", float(m.group(1))), m.group(0).strip()))
+    for m in _PCT_WORD.finditer(text):
+        out.append((m.start(), ("%", float(_PCT_WORDS[m.group(1).lower().replace(" ", "-")])), m.group(0)))
+    for m in _PERIOD.finditer(text):
+        out.append((m.start(), (_PERIOD_UNIT[m.group(2).lower()], int(m.group(1))), m.group(0)))
+    for m in _AMOUNT.finditer(text):
+        if limits_only and not _LIMIT_WORDS.search(text[max(0, m.start() - 40):m.end() + 25]):
+            continue
+        for value in amounts(m.group(0)):
+            out.append((m.start(), ("Rs", value), m.group(0).strip()))
+    return out
+
+
+def facts(text: str) -> list[dict]:
+    """Each value stated about a section or rule, in the same clause, tied to the nearest section before it (or the first after)."""
+    out = []
+    for clause in _sentences(text):
+        refs = [c for c in citations(clause) if c["kind"] in ("section", "rule")]
+        if not refs:
+            continue
+        for at, value, shown in _values(clause, limits_only=True):
+            before = [c for c in refs if c["at"] <= at]
+            ref = max(before, key=lambda c: c["at"]) if before else min(refs, key=lambda c: c["at"])
+            out.append({"ref": ref, "value": value, "shown": shown})
+    return out
+
+
+def _mentions(src: str, c: dict) -> list[int]:
+    """Where a source names the section or rule, so the values next to it can be read."""
+    n = re.escape(c["num"])
+    subs = "".join(r"\s*\(\s*" + re.escape(x) + r"\s*\)" for x in c["subs"])
+    if c["kind"] == "rule":
+        pats = [r"\brules?\s+" + n + subs]
+    else:
+        pats = [r"(?:section|sec\.?|s\.|u/s|dhara)\s*" + n + subs, r"(?:^|[\s\"'])" + n + r"\.\s"]
+        if c["subs"]:
+            pats.append(r"(?<![\w/.,-])" + n + subs)
+        if re.search(r"[a-z]", c["num"]):
+            pats.append(r"(?<![\w/-])" + n + r"(?!\w)")
+    found = sorted({m.start() for p in pats for m in re.finditer(p, src, re.I)})
+    if not found and c["subs"] and _has_section(src, c["num"]):         # 'Section 16' above, '(4) A registered person...' below
+        found = [m.start() for m in re.finditer(r"\(\s*" + re.escape(c["subs"][-1]) + r"\s*\)", src)]
+    return found
+
+
+def _same(value: tuple, seen: set) -> bool:
+    if value in seen:
+        return True
+    return value[0] == "month" and any(v[0] == "date" and v[1:3] == value[1:3] for v in seen)
+
+
+def fact_grounded(f: dict, sources: list[str]) -> bool:
+    for src in sources:
+        for at in _mentions(src, f["ref"]):
+            near = src[max(0, at - _NEAR):at + _NEAR]
+            if _same(f["value"], {v for _, v, _ in _values(near, limits_only=False)}):
+                return True
+    return False
 
 
 # A claim that a point was checked, in English or Hinglish.
@@ -174,7 +302,7 @@ def document_text(blocks) -> str:
 
 
 def _sentences(text: str) -> list[str]:
-    return [s for s in re.split(r"(?<!\brs)(?<!\bno)\.\s+|\n+|;\s*|•", text or "", flags=re.I) if s.strip()]
+    return [s for s in re.split(r"(?<!\brs)(?<!\bno)(?<!\bsec)(?<!u/s)\.\s+|\n+|;\s*|•", text or "", flags=re.I) if s.strip()]
 
 
 _NO_DISQUALIFICATION = re.compile(r"(?:\bno\b|\bnot\b|\bnothing\b|\bnahi\b|\bwithout\b|\bnever\b)[^.;]{0,40}disqualif", re.I)

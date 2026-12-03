@@ -212,3 +212,74 @@ def test_a_point_the_reply_takes_back_is_not_listed_again_in_the_footer():
             "Section 379 is about foreign companies, so that point is withdrawn.")
     footer = al.unchecked_footer(turn("Yess", lookup("MSME-1 405")), text)
     assert "3(3)" not in footer and "379" not in footer
+
+
+# What a reply says ABOUT a section is checked on its own. Seen live: a TDS sheet arrived alone and Smara asked for rates, offering
+# "194H: 2%? (it went up to 5% from 1 Oct 2024)" and "194I: 2%? (10% for plant & machinery?)", both wrong and from memory. The
+# section numbers were in the owner's file, so nothing caught it.
+TDS_SHEET = ("open_spreadsheet", {"file": "payments.xlsx", "sheets": [{"sheet": "TDS working", "columns": [
+    {"col": "F", "header": "TDS Sec", "text_examples": ["194C", "194H", "194I", "194J"]},
+    {"col": "G", "header": "Gross Amt (Rs)"}, {"col": "H", "header": "TDS Deducted (Rs)"}]}]})
+RATES_QUESTION = ("Got your TDS file: 320 payments. Sections used: 194C, 194H, 194I, 194J.\n\n"
+                  "Before I check it, tell me the rates to apply:\n"
+                  "• 194C: Individual/HUF 1%, Company 2%?\n"
+                  "• 194H: 2%? (it went up to 5% from 1 Oct 2024; which one do you use?)\n"
+                  "• 194I: 2%? (10% for plant & machinery?)\n"
+                  "• Any threshold, e.g. nothing on payments up to Rs 30,000 (194C)?\n"
+                  "Reply with your rates and I'll run the check.")
+
+
+def test_rates_offered_in_a_question_are_facts_that_need_a_source():
+    unread = {c["shown"].split(":")[0]: c for c in lc.ungrounded(turn("[The owner attached a file]", TDS_SHEET), RATES_QUESTION)}
+    assert set(unread) == {"194C", "194H", "194I"}          # the sections themselves are in the file; their figures are not
+    assert all(c["kind"] == "fact" for c in unread.values())
+    assert "5%" in unread["194H"]["shown"] and "1 Oct 2024" in unread["194H"]["shown"] and "Rs 30,000" in unread["194C"]["shown"]
+    note = al.citation_check(turn("[The owner attached a file]", TDS_SHEET), RATES_QUESTION)
+    assert "194H: " in note and "counts on its own" in note and "Which rate do you use" in note
+
+
+def test_the_same_question_without_figures_passes():
+    ask = "Got your TDS file. Sections used: 194C, 194H, 194I, 194J. Which rate do you use for each, and is there a threshold?"
+    assert lc.ungrounded(turn("[The owner attached a file]", TDS_SHEET), ask) == []
+    assert al.citation_check(turn("[The owner attached a file]", TDS_SHEET), ask) == ""
+
+
+def test_a_page_that_states_the_rate_and_date_backs_them_and_only_them():
+    page = ("browser_step", {"text": "Section 194H: Commission or brokerage. Rate: 2 per cent with effect from the 1st day of October, "
+                                     "2024 (earlier five per cent). Section 194I(a) plant and machinery: two per cent."})
+    ok = "194H is 2% from 1 Oct 2024 (it was 5% before). For plant and machinery 194I(a) is 2%."
+    assert lc.ungrounded(turn("194H rate?", page), ok) == []
+    wrong = "194H is 2% from 1 Apr 2025, and 194I(a) for plant and machinery is 10%."
+    shown = {c["shown"] for c in lc.ungrounded(turn("194H rate?", page), wrong)}
+    assert shown == {"194H: 1 Apr 2025", "194I(a): 10%"}
+
+
+def test_the_owners_own_rules_back_a_reply_that_repeats_them():
+    owner = ("Check TDS: 194C individual 1%, company 2%, no TDS on a single payment of rupees 30,000 or less; 194J 10%, 194I 10%, "
+             "194H 2%; no PAN 20%.")
+    reply = ("Rules I applied, as you gave them: 194C Individual 1% / Company 2%, nothing on a single payment of Rs 30,000 or less; "
+             "194H 2%; 194I 10%; 194J 10%.")
+    assert lc.ungrounded(turn(owner, TDS_SHEET), reply) == []
+
+
+def test_report_figures_beside_a_section_are_arithmetic_not_law():
+    result = ("tds_check", {"summary_lines": ["Short deducted: 30 payments. Examples: PV/0118 194C short Rs 57,437.00 (20% (no PAN))."]})
+    reply = "30 payments are short. The biggest: PV/0118 under 194C, short Rs 57,437 (20%, no PAN). In all 194C is short Rs 1,23,456."
+    assert lc.ungrounded(turn("check tds", TDS_SHEET, result), reply) == []
+
+
+def test_a_figure_marked_unchecked_is_not_sent_back():
+    reply = "194H: 2% (not checked; please confirm with your CA). Which rate do you use?"
+    assert lc.ungrounded(turn("[The owner attached a file]", TDS_SHEET), reply) == []
+
+
+def test_lettered_sections_are_read_bare_but_units_times_and_forms_are_not():
+    shown = {c["shown"] for c in lc.citations("Sections used: 194C, 194H; 80C limit; 206AA; call at 10AM; a 220V pump; 64GB; "
+                                              "Form 26AS; GSTR-3B; B2B; bill no 12AB")}
+    assert {"194C", "194H", "80C", "206AA"} <= shown
+    assert not shown & {"10AM", "220V", "64GB", "26AS", "3B", "2B", "12AB"}
+
+
+def test_a_section_not_read_at_all_is_named_as_before():
+    unread = [c["shown"] for c in lc.ungrounded(turn("rate?"), "Under Section 194Q the rate is 0.1% above Rs 50 lakh.")]
+    assert unread == ["Section 194Q"]
