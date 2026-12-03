@@ -21,7 +21,9 @@ _SUB = r"(?:\s*\(\s*[0-9a-zA-Z]{1,5}\s*\))"
 _SECTION = re.compile(r"(?:\bsections?|\bsecs?\.?|\bs\.|\bu/s\.?|\bdhara)\s*(\d{1,3}[A-Za-z]{0,3})\b(" + _SUB + r"*)"
                       r"((?:\s*(?:/|,|\band\b|\baur\b|&|\bor\b|\bya\b)\s*(?:\d{1,3}[A-Za-z]{0,3})?" + _SUB + r"+)*)", re.I)
 _BARE = re.compile(r"(?<![\w(/.,])(\d{2,3}[A-Za-z]?)(" + _SUB + r"+)")          # "42(6)", "43B(h)" written without "Section"
-_RULE = re.compile(r"\brules?\s+(\d{1,3}[A-Za-z]?)(" + _SUB + r"*)", re.I)
+_RULE = re.compile(r"\brules?\s+(\d{1,3}[A-Za-z]?)(?![\d,])(" + _SUB + r"*)", re.I)       # not "Rules 2014" / "Rules, 2014"
+# Notification numbers ("S.O. 368(E)", "G.S.R. 123(E)") look like "368(E)" but are not sections.
+_NOTIFICATION = re.compile(r"(?:\bs\.?\s?o\.?|\bg\.?\s?s\.?\s?r\.?|notification(?:\s+no\.?)?)\s*$", re.I)
 _REGS = re.compile(r"\bregulations?,?\s+((?:19|20)\d\d)\b", re.I)
 _PENALTY_WORDS = re.compile(r"penalt|\bfine\b|jurmana|punish|imprison", re.I)
 _AMOUNT = re.compile(r"(?:\brs\.?|₹|\binr\b|rupees)\s*([\d,]+(?:\.\d+)?)\s*(lakh|lac|crore|cr\b|k\b|thousand)?", re.I)
@@ -52,6 +54,8 @@ def citations(text: str) -> list[dict]:
         for part in re.finditer(r"(?:/|,|\band\b|\baur\b|&|\bor\b|\bya\b)\s*(\d{1,3}[A-Za-z]{0,3})?(" + _SUB + r"+)", m.group(3) or "", re.I):
             add("section", part.group(1) or num, _subs(part.group(2)), f"Section {part.group(1) or num}{part.group(2).strip()}", m.start())
     for m in _BARE.finditer(text):
+        if _NOTIFICATION.search(text[max(0, m.start() - 20):m.start()]):
+            continue
         add("section", m.group(1), _subs(m.group(2)), m.group(0), m.start())
     for m in _RULE.finditer(text):
         add("rule", m.group(1), _subs(m.group(2)), m.group(0), m.start())
@@ -122,11 +126,17 @@ def sources_read(messages: list[dict]) -> list[str]:
 
 
 _EXCUSED = re.compile(r"\[[^\]]*\b(?:confirm|verify|check|add)\b[^\]]*\]", re.I)
+# A sentence that itself says the point is unchecked or withdrawn ("section 37(3) ... so they are removed; I have not checked them").
+_SAID_UNCHECKED = re.compile(r"\b(?:removed|dropped|taken out|withdrawn?|unverified|unchecked)\b|"
+                             r"\bnot\s+(?:been\s+|yet\s+)?(?:read|checked|verified|confirmed)\b|\b(?:have|has)\s+not\s+(?:read|checked|verified)\b|"
+                             r"\b(?:could|can)\s*(?:not|n't)\s+(?:check|verify|confirm|read)\b|\b(?:check|verify|confirm)\s+nahi\b", re.I)
 
 
 def ungrounded(messages: list[dict], text: str) -> list[dict]:
-    """Citations in the text that nothing read in this conversation states. Ones the writer already marked '[confirm: ...]' are left out."""
+    """Citations in the text that nothing read in this conversation states. Ones the writer already marked '[confirm: ...]', or
+    named in a sentence that itself says they were not checked or were removed, are left out."""
     text = _EXCUSED.sub(" ", text or "")
+    text = "\n".join(s for s in re.split(r"(?<!\brs)(?<!\bno)\.\s+|\n+|;\s*", text, flags=re.I) if not _SAID_UNCHECKED.search(s))
     sources = sources_read(messages)
     return [c for c in citations(text) if not grounded(c, sources)]
 
@@ -204,6 +214,8 @@ def confusions(text: str) -> list[str]:
         for test, right in CONFUSIONS:
             if test(sentence) and right not in found:
                 found.append(right)
+    if re.search(r"\b15\s*(?:days?|din|-day)", text or "", re.I):      # both limits stated, just not in the same sentence
+        found = [f for f in found if not f.startswith("MSMED Act Section 15: with no written agreement")]
     return found
 
 

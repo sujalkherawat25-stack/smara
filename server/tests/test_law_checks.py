@@ -178,3 +178,17 @@ def test_many_searches_on_a_legal_question_say_open_the_page_not_answer_now():
     advice = al.search_advice(msgs)
     assert "no page opened" in advice and "law_lookup" in advice and "answer now" not in advice
     assert "answer now" in al.search_advice(turn("best biryani in Kota", *["web_search"] * 4))
+
+
+def test_false_alarms_seen_on_the_real_model_stay_quiet():
+    """Shapes from the branch's real-model run: each was flagged though nothing was wrong."""
+    msgs = turn("x", lookup("deposit rules 2(1)(c)(vii) DPT-3"), lookup("MSME 43B(h) section 15"))
+    assert not [c for c in lc.citations("Rule 2(1)(c)(vii), Deposits Rules 2014 covers it.") if c["num"] == "201"]
+    assert lc.citations("the Order, 2019 (S.O. 368(E), 22 Jan 2019)") == []
+    assert lc.ungrounded(msgs, "Two points were not read in any source — the 2025 clause and section 37(3) — so they are removed; "
+                               "I have not checked them.") == []
+    both = ("With no written agreement the limit is 15 days from acceptance. With one, payment is due by the agreed date, which can "
+            "never exceed 45 days from acceptance (MSMED Act sections 15 and 2(b)).")
+    assert lc.confusions(both) == []
+    assert lc.confusions("MSMED Act section 15 requires payment within 45 days of acceptance.")      # still caught alone
+    assert [c["shown"] for c in lc.ungrounded(msgs, "Section 37(3) also applies.")] == ["Section 37(3)"]
