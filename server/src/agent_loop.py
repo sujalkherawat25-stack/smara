@@ -648,7 +648,8 @@ def citation_check(messages: list[dict], reply: str) -> str:
     reply = reply or ""
     if handed_to_pc(messages) or (reply.rstrip().endswith("?") and not law_checks.citations(reply)):
         return ""
-    missing = [c["shown"] for c in law_checks.ungrounded(messages, reply)]
+    unread = law_checks.ungrounded(messages, reply)
+    missing = [c["shown"] for c in unread]
     wrong = law_checks.confusions(reply)
     cash = law_checks.cash_taken_out(reply)
     if not (missing or wrong or cash):
@@ -659,6 +660,10 @@ def citation_check(messages: list[dict], reply: str) -> str:
                      "Search results are not the source. Call law_lookup (it holds checked text for Companies Act 42, 185, 186, 405, "
                      "the MSMED Act, 43B(h), the deposit rules and Schedule III), and open the official page with browser_step (action "
                      "text) for anything else. Keep only what you read; for the rest say plainly 'not checked'.")
+        if any(c["kind"] == "fact" for c in unread):
+            parts.append("A rate, date, limit or period beside a section counts on its own, even when the section is right, and even "
+                         "inside a question ('194H: 2%?'): offering a figure to the owner states it. Check it, or ask without it "
+                         "(for example 'Which rate do you use for 194H?').")
         if law_checks.claims_verified(reply):
             parts.append("Your reply says points were verified or confirmed: remove that wherever you did not read the page or law_lookup.")
     for right in wrong:
