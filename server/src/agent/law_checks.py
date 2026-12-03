@@ -173,6 +173,14 @@ def _sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<!\brs)(?<!\bno)\.\s+|\n+|;\s*|•", text or "", flags=re.I) if s.strip()]
 
 
+_NO_DISQUALIFICATION = re.compile(r"(?:\bno\b|\bnot\b|\bnothing\b|\bnahi\b|\bwithout\b|\bnever\b)[^.;]{0,40}disqualif", re.I)
+
+
+def _disqualifies(sentence: str) -> bool:
+    """Says something leads to disqualification, not that it does not ('Section 42 has no director disqualification')."""
+    return bool(re.search(r"disqualif", sentence, re.I)) and not _NO_DISQUALIFICATION.search(sentence)
+
+
 # Known swaps a CA caught, each a pattern on one sentence and what is right (statutes.py has the text).
 CONFUSIONS = [
     (lambda s: re.search(r"\b186\b", s) and re.search(r"director", s, re.I) and re.search(r"loan|advance|udhar|karz", s, re.I)
@@ -186,10 +194,11 @@ CONFUSIONS = [
      and not re.search(r"\b15\s*(?:days?|din|-day)", s, re.I) and not re.search(r"msme-?\s*1|405|form", s, re.I),
      "MSMED Act Section 15: with no written agreement the limit is 15 days from acceptance; 45 days is only the maximum an "
      "agreement can set. State both."),
-    (lambda s: re.search(r"42\s*\(\s*[78]\s*\)|\(\s*[78]\s*\)[^.]{0,20}\b42\b", s) and re.search(r"penalt|disqualif|jurmana", s, re.I),
+    (lambda s: re.search(r"42\s*\(\s*[78]\s*\)|\(\s*[78]\s*\)[^.]{0,20}\b42\b", s)
+     and (_disqualifies(s) or (re.search(r"penalt|jurmana", s, re.I) and not re.search(r"42\s*\(\s*(?:9|10)\s*\)", s))),
      "Section 42 of the Companies Act, 2013: 42(7) bans advertising the offer, 42(8) is the return of allotment, 42(9) the penalty for "
      "filing it late, and 42(10) the penalty for contravening the section. Section 42 has no disqualification of directors."),
-    (lambda s: re.search(r"\b42\b", s) and re.search(r"disqualif", s, re.I),
+    (lambda s: re.search(r"\b42\b", s) and _disqualifies(s),
      "Section 42 of the Companies Act, 2013 says nothing about disqualifying directors. Do not cite it for that."),
     (lambda s: re.search(r"42\s*\(\s*10\s*\)", s) and re.search(r"whichever is higher", s, re.I),
      "Section 42(10) since 7 August 2018: up to the amount raised or Rs 2 crore, whichever is LOWER."),

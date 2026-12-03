@@ -197,3 +197,11 @@ def test_false_alarms_seen_on_the_real_model_stay_quiet():
 def test_a_list_label_on_the_next_line_is_not_a_sub_section():
     text = lc.document_text([{"type": "paragraph", "text": "subject to the exceptions in Section 185(3). (b) The tax treatment depends on the owner."}])
     assert [c["shown"] for c in lc.citations(text)] == ["Section 185(3)"]
+
+
+def test_the_right_section_42_wording_is_not_flagged():
+    assert lc.confusions("2. Section 42: the penalty is under 42(10). 42(8) is the return of allotment, and Section 42 has no "
+                         "director disqualification.") == []
+    assert lc.confusions("The penalty is 42(10), not 42(8), which is the return of allotment.") == []
+    assert len(lc.confusions("Non-compliance attracts penalty under Section 42(7) and disqualification of the directors under "
+                             "Section 42(8).")) == 2
