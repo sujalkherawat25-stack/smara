@@ -114,7 +114,7 @@ async def test_what_can_you_do_before_and_after_joining(env):
 
     # asked in their own words, long after joining: the instructions the model gets carry the very same description
     for n in range(NEWCOMER_MESSAGES + 1):
-        await sql(env, "insert into chat_messages (tenant_id, role, channel, text) values (%s, 'owner', 'whatsapp', %s)",
+        await sql(env, "insert into chat_messages (tenant_id, role, channel, content) values (%s, 'owner', 'whatsapp', %s)",
                   env.t.id, f"message {n}")
     system = await build_system(env.app, env.t, "TRUSTED", query="what can you do")
     assert identity.prompt_block() in system and "This person is new to you" not in system
