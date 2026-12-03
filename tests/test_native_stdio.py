@@ -16,7 +16,7 @@ from smara.native_goals import GoalStore
 TEXT = "टीम की रिपोर्ट — ₹43,900 📒"
 MODES = {"--native-team": "smara.native_team", "--native-docs": "smara.native_docs", "--native-tools": "smara.native_tools",
          "--native-computer": "smara.native_computer", "--native-browser": "smara.native_browser",
-         "--native-teach": "smara.native_teach"}
+         "--native-teach": "smara.native_teach", "--native-video": "smara.native_video"}
 
 
 @pytest.mark.parametrize("mode", MODES)

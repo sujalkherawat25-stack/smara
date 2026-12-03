@@ -96,11 +96,19 @@ def _read(path: Path) -> dict | None:
     return value if isinstance(value, dict) and value.get("name") and isinstance(value.get("steps"), list) else None
 
 
+def built_in(agent_id: str) -> list[dict]:
+    """Skills that come with a built-in employee. A skill the owner saves with the same name takes its place."""
+    if agent_id == "kavya":
+        from .video_skills import SKILLS
+        return [{**skill, "version": 1, "built_in": True, "uses": 0} for skill in SKILLS]
+    return []
+
+
 def all_for(agent_id: str) -> list[dict]:
     folder = _folder(agent_id)
-    if not folder.is_dir():
-        return []
-    skills = [s for s in (_read(p) for p in sorted(folder.glob("*.json"))) if s]
+    skills = [s for s in (_read(p) for p in sorted(folder.glob("*.json"))) if s] if folder.is_dir() else []
+    own = {slug(s["name"]) for s in skills}
+    skills += [s for s in built_in(agent_id) if slug(s["name"]) not in own]
     return sorted(skills, key=lambda s: s["name"].lower())
 
 
@@ -143,6 +151,8 @@ def save(agent_id: str, request: dict) -> dict:
 
 
 def record_use(agent_id: str, skill: dict) -> None:
+    if skill.get("built_in"):
+        return              # a built-in skill stays in the app, so a new version of Smara can improve it
     skill = dict(skill)
     skill["uses"] = int(skill.get("uses") or 0) + 1
     skill["last_used"] = time.time()
@@ -154,6 +164,9 @@ def record_use(agent_id: str, skill: dict) -> None:
 
 def forget(agent_id: str, name: str) -> str:
     skill = find(agent_id, name)
+    if skill.get("built_in"):
+        raise ValueError(f"\"{skill['name']}\" comes built in and cannot be forgotten. To change how it is done, save a skill with the "
+                         "same name; forgetting that one brings the built-in steps back.")
     (_folder(agent_id) / f"{slug(skill['name'])}.json").unlink(missing_ok=True)
     return skill["name"]
 
@@ -204,4 +217,4 @@ def manage(request: dict) -> dict:
     if request.get("action") == "forget_skill":
         forget(agent_id, str(request.get("name") or ""))
     return {"skills": [{**summary(s), "steps_text": s["steps"], "checks": s.get("checks", []), "output": s.get("output", ""),
-                        "never": s.get("never", []), "updated": s.get("updated")} for s in all_for(agent_id)]}
+                        "never": s.get("never", []), "updated": s.get("updated"), "built_in": bool(s.get("built_in"))} for s in all_for(agent_id)]}

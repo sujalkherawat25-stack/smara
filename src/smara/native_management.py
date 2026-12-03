@@ -452,6 +452,9 @@ def main(argv=None):
     if args[:1] == ["--native-docs"]:
         from .native_docs import main as docs_main
         return docs_main(args[1:])
+    if args[:1] == ["--native-video"]:
+        from .native_video import main as video_main
+        return video_main(args[1:])
     if args[:1] == ["--native-team"]:
         from .native_team import main as team_main
         return team_main(args[1:])

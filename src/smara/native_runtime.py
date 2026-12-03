@@ -294,6 +294,24 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         settings["mcp_servers.smara_docs.env.PYTHONPATH"] = str((source_root() / "src").resolve())
     for entry in docs_tools:
         settings[f'mcp_servers.smara_docs.tools.{entry["name"]}.approval_mode'] = docs_approval(entry["name"])
+    # Video tools (voice lines, preview frames, MP4 reels), built into Smara: they use the PC's own Edge or Chrome, so nothing is
+    # installed. New files go only into the project folder; a voice line sends its text to Sarvam, so that tool asks first.
+    from .native_video import TOOLS as video_tools, approval_mode as video_approval
+    settings.update({"mcp_servers.smara_video.enabled": True, "mcp_servers.smara_video.command": sys.executable,
+        "mcp_servers.smara_video.args": (["--native-video"] if getattr(sys, "frozen", False) else ["-m", "smara.native_video"]) + ["--workspace", str(workspace.resolve())],
+        "mcp_servers.smara_video.env.SMARA_DESKTOP_STATE": str(state_path().resolve()),
+        "mcp_servers.smara_video.env.SMARA_MODEL_SEES_PICTURES": "1" if sees else "0",
+        "mcp_servers.smara_video.env.PYTHONIOENCODING": "utf-8", "mcp_servers.smara_video.env.PYTHONUTF8": "1",
+        "mcp_servers.smara_video.required": False, "mcp_servers.smara_video.startup_timeout_sec": 30,
+        # A 60-second reel takes a few minutes to make on an ordinary PC; three minutes of video stays well inside this.
+        "mcp_servers.smara_video.tool_timeout_sec": 1500,
+        "mcp_servers.smara_video.default_tools_approval_mode": "approve"})
+    if os.getenv("SMARA_DESKTOP_CREDENTIALS"):
+        settings["mcp_servers.smara_video.env.SMARA_DESKTOP_CREDENTIALS"] = str(Path(os.environ["SMARA_DESKTOP_CREDENTIALS"]).resolve())
+    if not getattr(sys, "frozen", False):
+        settings["mcp_servers.smara_video.env.PYTHONPATH"] = str((source_root() / "src").resolve())
+    for entry in video_tools:
+        settings[f'mcp_servers.smara_video.tools.{entry["name"]}.approval_mode'] = video_approval(entry["name"])
     if interactive or computer:
         # Chats always get the app tools; a background task only when the owner ticked "may use my apps" for it.
         # Either way every call still needs a live grant, the allowed-apps list and the one-at-a-time input lock.
