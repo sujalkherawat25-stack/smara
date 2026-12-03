@@ -86,7 +86,7 @@ def test_the_tool_makes_the_files_sends_them_and_refuses_files_that_are_not_in_t
         return d, "", n
     sent = []
 
-    async def send(app, ctx, args):
+    async def send(app, ctx, args, **kw):
         sent.append(args["file_ref"])
         return {"sent": True}
 

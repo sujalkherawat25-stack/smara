@@ -50,6 +50,7 @@ _S = {"type": "string"}
 # The report tools read any layout themselves (header row, column names in any software's words, two-row headers, totals and page
 # lines). When they are not sure, they reply with a question instead of figures; these are the answers the model passes back.
 _COLS = {"type": "object", "description": "only after the owner answered a question from this tool: {field: 'header text' or column letter}"}
+_RESEND = {"type": "boolean", "description": "only when the owner asks to have files sent again that this tool already sent them"}
 _CONFIRMED = {"type": "boolean", "description": "only after the owner said the file is right despite the doubt this tool raised"}
 _ASKS = (" If it returns 'question' instead of figures, it could not be sure how to read a file, or the figures it read do not add up: do NOT "
          "work around it with your own code. Ask the owner that question in one short message (list the column names it gives if a column is the "
@@ -107,8 +108,9 @@ TOOLS = [
         "link. It only builds text; sending it to a customer is a separate send_whatsapp_message call.",
         {"obligation_id": _S}, ["obligation_id"]),
     _fn("send_file_to_owner", "Send the owner a file you created in the sandbox (PDF statement, Excel report, CSV). "
-        "file_ref must be one of the output_file_refs from run_python.",
-        {"file_ref": _S, "caption": _S}, ["file_ref"]),
+        "file_ref must be one of the output_file_refs from run_python. A file already sent today is not sent twice: pass resend=true "
+        "only when the owner asks to have it again.",
+        {"file_ref": _S, "caption": _S, "resend": {"type": "boolean"}}, ["file_ref"]),
     _fn("open_spreadsheet", "Read an Excel/CSV file's structure: header row, each column (letter, filled rows, formula, which "
         "columns' formulas use it, sum_of_data_rows), the entry rows, total rows and any block below the totals (those are "
         "not entries). find='name' returns the rows mentioning it; rows='100-130' shows those rows.",
@@ -217,7 +219,7 @@ TOOLS = [
         "blocked credit (section 17(5)) to review, the ITC the 2B itself marks not available, and claimable_itc_rupees, and makes the "
         "PDF and a full Excel. Use it for EVERY question about these two files, including a follow-up: it takes seconds, so call it "
         "again instead of working the figures out yourself. Check counts_reconcile is true." + _ASKS,
-        {"books_file_ref": _S, "gstr2b_file_ref": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"},
+        {"books_file_ref": _S, "gstr2b_file_ref": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"}, "resend": _RESEND,
          "books_columns": _COLS, "gstr2b_columns": _COLS, "owner_confirmed": _CONFIRMED}, ["books_file_ref", "gstr2b_file_ref"]),
     _fn("bank_reconcile", "Bank reconciliation statement (BRS) in ONE call: the owner's cash/bank book against the bank statement, both Excel or "
         "CSV. It matches on cheque/UTR/voucher number and amount and returns the balance per books and per bank, the payments not yet presented, the "
@@ -225,14 +227,14 @@ TOOLS = [
         "entry made twice, the corrected balances and whether they agree. It makes the PDF statement and an Excel and sends both to the owner. Use it for "
         "EVERY bank reconciliation or BRS request, and call it again for a follow-up: never match the two files with your own code. as_on (YYYY-MM-DD) is "
         "optional. If it says 'needs', ask the owner for that (an opening balance) and call again." + _ASKS,
-        {"book_file_ref": _S, "bank_file_ref": _S, "as_on": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"},
+        {"book_file_ref": _S, "bank_file_ref": _S, "as_on": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"}, "resend": _RESEND,
          "book_columns": _COLS, "bank_columns": _COLS, "owner_confirmed": _CONFIRMED}, ["book_file_ref", "bank_file_ref"]),
     _fn("audit_gst_register", "Audit a GST sales (or purchase) register in ONE call, Excel or CSV: invoices charged the wrong tax head (IGST inside the "
         "shop's state or CGST/SGST outside it), invoice value that is not taxable + tax, the same line entered twice, a B2B invoice with no GSTIN or an "
         "invalid one, and tax that does not match the GST rate. Credit notes are not errors. It lists every problem invoice, makes the PDF and an Excel "
         "with the problem entries ONLY and sends both to the owner. Use it for EVERY request to check, audit or find mistakes in a sales or purchase "
         "register; never recheck it with your own code. own_state is optional (it is worked out from the rows)." + _ASKS,
-        {"file_ref": _S, "own_state": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"},
+        {"file_ref": _S, "own_state": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"}, "resend": _RESEND,
          "columns": _COLS, "owner_confirmed": _CONFIRMED}, ["file_ref"]),
     _fn("tds_check", "Check TDS on a table of payments in ONE call (Excel or CSV with section, gross amount and TDS deducted columns, and "
         "usually vendor, PAN, vendor type): what should have been deducted, what was, which payments are short and which are over-deducted. YOU "
@@ -242,14 +244,14 @@ TOOLS = [
         "Use it for EVERY TDS check; never do this arithmetic yourself. A file with no PAN column is a question: if the owner says every "
         "vendor has a PAN, call again with every_vendor_has_pan=true." + _ASKS,
         {"file_ref": _S, "rates": {"type": "object"}, "thresholds": {"type": "object"}, "no_pan_rate": {"type": "number"}, "report": {"type": "boolean"},
-         "send": {"type": "boolean"}, "columns": _COLS, "owner_confirmed": _CONFIRMED,
+         "send": {"type": "boolean"}, "resend": _RESEND, "columns": _COLS, "owner_confirmed": _CONFIRMED,
          "every_vendor_has_pan": {"type": "boolean", "description": "only when the owner said so after this tool asked"}}, ["file_ref", "rates"]),
     _fn("ageing_report", "Receivables or payables ageing in ONE call from a list of open invoices (party, invoice date and/or due date, outstanding amount), "
         "Excel or CSV. Buckets 0-30, 31-60, 61-90, 90+ days from the invoice date (basis 'invoice_date', the default) or days past the due date (basis "
         "'due_date'), as on as_on (YYYY-MM-DD, default today). Returns the bucket totals, party-wise table and the biggest parties in the oldest bucket, "
         "and sends the PDF and a full Excel (party-wise and invoice-wise) to the owner. Use it for EVERY ageing / outstanding-by-age request instead of "
         "writing code; say which way the days were counted." + _ASKS,
-        {"file_ref": _S, "as_on": _S, "basis": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"},
+        {"file_ref": _S, "as_on": _S, "basis": _S, "report": {"type": "boolean"}, "send": {"type": "boolean"}, "resend": _RESEND,
          "columns": _COLS, "owner_confirmed": _CONFIRMED}, ["file_ref"]),
     _fn("record_sale","Write a NEW sale on credit (udhaar) into the ledger, when the OWNER says they sold or gave goods and the "
         "customer will pay later ('Sharma ko 12000 ka maal diya, 15 din mein dega'). Give the customer's name as the owner said it, "

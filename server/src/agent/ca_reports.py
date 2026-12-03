@@ -3,7 +3,12 @@ send both to the owner, and hand the model a few plain sentences to quote. A mod
 sometimes recomputes it in its own code and gets it wrong (seen: a correct reconciliation ignored, then redone with 17 invoices
 missing instead of 14), so the figures arrive already worded and the files arrive already sent.
 """
+import hashlib
 import json
+import logging
+import re
+
+from src import clock
 
 # Runs in the sandbox: one sheet per entry of {"sheets": [[title, header, rows]]}; a name that begins with = + - @ is kept as text.
 XL_CODE = """
@@ -41,10 +46,54 @@ async def excel_file(app, name: str, sheets: list):
     return None
 
 
-async def deliver(app, ctx, *, title: str, subtitle: str, blocks: list, xl_name: str, sheets: list, caption: str, send: bool = True) -> dict:
+SAME_REPORT_WITHIN_H = 24      # the same report asked for again within this many hours points to the files already sent
+
+
+def fingerprint(title: str, subtitle: str, blocks: list, sheets: list) -> str:
+    """What the report says (its title, every figure and row), not when it was made: the same inputs give the same fingerprint."""
+    body = json.dumps([title, subtitle, blocks, sheets], sort_keys=True, default=str, ensure_ascii=False)
+    return "report:" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
+
+
+async def sent_before(app, ctx, ref: str) -> list[dict]:
+    """The owner_document lines of this exact report ('report:...') or this exact file ('sandbox:job:name') sent to this owner in the
+    last SAME_REPORT_WITHIN_H hours. A sent line's ref is the report's fingerprint and the file, or the file alone."""
+    if getattr(getattr(app, 'state', None), 'pool', None) is None:
+        return []
+    try:
+        async with app.state.pool.connection() as conn:
+            return await (await conn.execute(
+                """SELECT created_at, content FROM chat_messages WHERE tenant_id = %s AND kind = 'owner_document'
+                   AND (ref = %s OR ref LIKE %s OR ref LIKE %s)
+                   AND created_at > now() - make_interval(hours => %s) ORDER BY created_at""",
+                (ctx.tenant_id, ref, ref + " %", "% " + ref, SAME_REPORT_WITHIN_H))).fetchall()
+    except Exception:
+        logging.getLogger(__name__).warning('could not look up earlier report sends', exc_info=True)
+        return []
+
+
+def sent_fields(out: dict) -> dict:
+    """The fields every report tool passes on to the model about its files."""
+    return {"files_made": out["files"], "files_sent_to_owner": out["sent"], "files_not_sent": out["not_sent"],
+            "_new_files": out["_new_files"], "file_refs": out["file_refs"],
+            **({"already_sent": out["already_sent"]} if out.get("already_sent") else {})}
+
+
+async def deliver(app, ctx, *, title: str, subtitle: str, blocks: list, xl_name: str, sheets: list, caption: str, send: bool = True,
+                  resend: bool = False) -> dict:
     """Make the PDF and the Excel and (unless send is False) send both to the owner. Returns what was made and what was sent:
-    {"files": [...names], "sent": [...names], "not_sent": {name: reason}, "file_refs": {...}, "_new_files": [...]}."""
+    {"files": [...names], "sent": [...names], "not_sent": {name: reason}, "file_refs": {...}, "_new_files": [...]}.
+    The same report (same figures) already sent in the last day is not made or sent again: "already_sent" says when, so the
+    reply can point to it. Seen live: 'make the BRS as on 31 Oct' right after the BRS sent the owner the same two files twice."""
     from src.agent import documents, extras
+    ref = fingerprint(title, subtitle, blocks, sheets)
+    if send and not resend and (earlier := await sent_before(app, ctx, ref)):
+        when = earlier[0]["created_at"].astimezone(clock.IST).strftime("%I:%M %p").lstrip("0")
+        names = [re.sub(r"^\[sent file: ([^\]]+)\].*$", r"\1", str(e["content"]), flags=re.S) for e in earlier]
+        return {"files": [], "file_refs": {}, "_new_files": [], "sent": names, "not_sent": {},
+                "already_sent": (f"These exact files (the same figures) were already sent to the owner at {when} today, so they were not "
+                                 "sent again. Say they are the files sent at that time and answer from the figures; do not say you sent "
+                                 "them now. Only if the owner asks to have them again, call again with resend=true.")}
     made: dict[str, str] = {}
     doc = await documents.make_document(app, ctx, {"kind": "custom", "title": title, "subtitle": subtitle, "blocks": blocks})
     if "file_ref" in doc:
@@ -58,8 +107,10 @@ async def deliver(app, ctx, *, title: str, subtitle: str, blocks: list, xl_name:
     if not xl:
         out["not_sent"][xl_name] = "the Excel could not be made"
     if send:
-        for name, ref in made.items():
-            r = await extras.send_file_to_owner(app, ctx, {"file_ref": ref, "caption": caption if name == xl_name else f"{caption} (PDF)"})
+        for name, file_ref in made.items():
+            r = await extras.send_file_to_owner(app, ctx, {"file_ref": file_ref, "caption": caption if name == xl_name else f"{caption} (PDF)",
+                                                           "resend": resend},
+                                                report_ref=ref)
             (out["sent"].append(name) if r.get("sent") else out["not_sent"].__setitem__(name, r.get("error", "not sent")))
     return out
 

@@ -46,7 +46,7 @@ def test_the_tool_sends_a_problems_only_excel_and_its_result_arrives_whole(monke
         return d, "", n
     sent, sheets_seen = [], []
 
-    async def send(app, ctx, args):
+    async def send(app, ctx, args, **kw):
         sent.append(args["file_ref"])
         return {"sent": True}
 

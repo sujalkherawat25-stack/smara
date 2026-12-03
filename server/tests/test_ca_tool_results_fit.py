@@ -26,7 +26,7 @@ def world(monkeypatch):
         n, d = files[ref]
         return d, "", n
 
-    async def send(app, ctx, args):
+    async def send(app, ctx, args, **kw):
         return {"sent": True}
 
     async def make(app, ctx, args):

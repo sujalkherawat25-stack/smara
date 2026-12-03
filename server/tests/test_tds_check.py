@@ -88,7 +88,7 @@ def test_the_tool_asks_for_the_rates_instead_of_guessing_and_its_result_arrives_
         return d, "", n
     sent = []
 
-    async def send(app, ctx, args):
+    async def send(app, ctx, args, **kw):
         sent.append(args["file_ref"])
         return {"sent": True}
 

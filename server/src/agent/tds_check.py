@@ -180,8 +180,8 @@ async def tds_check(app, ctx, args: dict) -> dict:
                   {"type": "note", "text": "Rules applied: " + rules["summary"] + ". Prepared for the owner and the CA to review; nothing in the file was changed."}]
         if res["short"]:
             blocks.insert(1, {"type": "table", "caption": "Short deducted", "columns": money(cols), "rows": tab(sorted(res["short"], key=lambda x: -x["diff"]))[:40]})
-        d = await ca_reports.deliver(app, ctx, title="TDS check", subtitle=name, blocks=blocks, xl_name="TDS_check.xlsx", sheets=sheets, caption="TDS check", send=bool(args.get("send", True)))
-        out.update({"files_made": d["files"], "files_sent_to_owner": d["sent"], "files_not_sent": d["not_sent"], "_new_files": d["_new_files"], "file_refs": d["file_refs"]})
+        d = await ca_reports.deliver(app, ctx, title="TDS check", subtitle=name, blocks=blocks, xl_name="TDS_check.xlsx", sheets=sheets, caption="TDS check", send=bool(args.get("send", True)), resend=bool(args.get("resend")))
+        out.update(ca_reports.sent_fields(d))
     out["next"] = ("Tell the owner the result in their language using summary_lines (the figures are final: quote them, never recompute them or redo this with code). "
                    + ("The PDF and the full Excel (short, excess and every payment) have already been sent. " if out.get("files_sent_to_owner") else "")
                    + "FIRST compare rules_used with what the owner said: every rate, any limit below which a payment has no TDS ('30,000 ya kam pe TDS nahi'), the no-PAN rate. "
