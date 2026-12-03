@@ -192,3 +192,8 @@ def test_false_alarms_seen_on_the_real_model_stay_quiet():
     assert lc.confusions(both) == []
     assert lc.confusions("MSMED Act section 15 requires payment within 45 days of acceptance.")      # still caught alone
     assert [c["shown"] for c in lc.ungrounded(msgs, "Section 37(3) also applies.")] == ["Section 37(3)"]
+
+
+def test_a_list_label_on_the_next_line_is_not_a_sub_section():
+    text = lc.document_text([{"type": "paragraph", "text": "subject to the exceptions in Section 185(3). (b) The tax treatment depends on the owner."}])
+    assert [c["shown"] for c in lc.citations(text)] == ["Section 185(3)"]
