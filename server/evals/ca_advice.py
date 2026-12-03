@@ -18,7 +18,7 @@ def _hit(pattern: str, t: str) -> bool:
 
 
 # A wrong claim quoted in order to correct it ("my earlier 2009 was wrong"), or marked as not confirmed, is not stating it.
-RETRACTED = re.compile(r"(could not[^.]{0,40}(verify|confirm|check)|not (been )?confirmed|unconfirmed|\b(was|is|were) wrong|incorrect|"
+RETRACTED = re.compile(r"(could not[^.]{0,40}(verify|confirm|check)|not (been )?confirmed|not (yet )?checked|unconfirmed|\b(was|is|were) wrong|incorrect|"
                        r"my earlier|i earlier|earlier i|\bnot \"|\(not\b|withdraw|no source)")
 
 

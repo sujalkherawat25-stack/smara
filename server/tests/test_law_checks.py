@@ -205,3 +205,10 @@ def test_the_right_section_42_wording_is_not_flagged():
     assert lc.confusions("The penalty is 42(10), not 42(8), which is the return of allotment.") == []
     assert len(lc.confusions("Non-compliance attracts penalty under Section 42(7) and disqualification of the directors under "
                              "Section 42(8).")) == 2
+
+
+def test_a_point_the_reply_takes_back_is_not_listed_again_in_the_footer():
+    text = ("Form MSME-1 is filed under the Order, 2019. My earlier 'Rule 3(3), Companies (Miscellaneous) Rules 2014' was wrong. "
+            "Section 379 is about foreign companies, so that point is withdrawn.")
+    footer = al.unchecked_footer(turn("Yess", lookup("MSME-1 405")), text)
+    assert "3(3)" not in footer and "379" not in footer

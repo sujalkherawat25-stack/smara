@@ -127,7 +127,8 @@ def sources_read(messages: list[dict]) -> list[str]:
 
 _EXCUSED = re.compile(r"\[[^\]]*\b(?:confirm|verify|check|add)\b[^\]]*\]", re.I)
 # A sentence that itself says the point is unchecked or withdrawn ("section 37(3) ... so they are removed; I have not checked them").
-_SAID_UNCHECKED = re.compile(r"\b(?:removed|dropped|taken out|withdrawn?|unverified|unchecked)\b|"
+_SAID_UNCHECKED = re.compile(r"\b(?:removed|dropped|taken out|withdrawn?|unverified|unchecked)\b|\b(?:was|were|is) (?:wrong|incorrect)\b|"
+                             r"\bgalat tha\b|"
                              r"\bnot\s+(?:been\s+|yet\s+)?(?:read|checked|verified|confirmed)\b|\b(?:have|has)\s+not\s+(?:read|checked|verified)\b|"
                              r"\b(?:could|can)\s*(?:not|n't)\s+(?:check|verify|confirm|read)\b|\b(?:check|verify|confirm)\s+nahi\b", re.I)
 
