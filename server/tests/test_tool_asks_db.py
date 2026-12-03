@@ -88,6 +88,13 @@ async def test_the_same_report_is_not_sent_twice_unless_the_owner_asks(env, monk
     from src.box.sandbox import Sandbox
     env.app.state.sandbox = Sandbox(str(tmp_path), "local")
     owner_file_bytes(monkeypatch, SALES_NAMED, "text/csv")
+
+    async def pdf(app, ctx, args):          # CI has no PDF renderer; a small real file in the same sandbox stands in for the report
+        out = await app.state.sandbox.run("open('out/Register_audit.pdf', 'wb').write(b'%PDF-1.4 test')\nRESULT = {}", {}, timeout_s=60)
+        ref = f"sandbox:{out['job_id']}:Register_audit.pdf"
+        return {"file_ref": ref, "filename": "Register_audit.pdf", "_new_files": [ref]}
+    from src.agent import documents
+    monkeypatch.setattr(documents, "make_document", pdf)
     audit = lambda m: call("audit_gst_register", file_ref=attached_ref(m), report=True, send=True)  # noqa: E731
     llm = env.app.state.llm = ScriptLLM(
         audit, say("Done, the PDF and Excel are with you."),
