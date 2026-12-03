@@ -49,7 +49,7 @@ async def test_a_stranger_hears_they_are_on_the_waitlist_once_in_full_and_then_b
     app = make_app(pool, admin_telegram_ids=(ADMIN,))
     await tgmod.handle_update(app, msg("hi", OTHER, first_name="Meera", username="meera_k"))
     first = texts(app, OTHER)[-1]
-    assert "on the waitlist" in first and "AI assistant" in first
+    assert "on the waitlist" in first and "AI agent" in first
     note = texts(app, ADMIN)[-1]
     assert "Meera" in note and "@meera_k" in note and str(OTHER) in note
     await tgmod.handle_update(app, msg("hello again", OTHER))

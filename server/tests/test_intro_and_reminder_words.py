@@ -106,7 +106,7 @@ def asks(wamid, text, sender=STRANGER):
 async def test_what_can_you_do_before_and_after_joining(env):
     env.app.state.llm = ScriptLLM()
     await dispatch(env.app, asks("w1", "what can you do"))
-    before = bodies(env)[-1]
+    before = bodies(env, STRANGER)[0]
     assert identity.ABOUT in before and "waitlist" in before and env.app.state.llm.seen == []
 
     await dispatch(env.app, owner("w2", "help"))
