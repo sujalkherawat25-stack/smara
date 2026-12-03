@@ -4,11 +4,13 @@ from test_agent_db."""
 from test_agent_db import OWNER, ScriptLLM, attached_ref, call, env, one, owner, owner_file_bytes, say  # noqa: F401
 
 from src.agent_loop import MAX_STEPS
+from src.box.gstin import checksum_char
 from src.ingest.dispatch import dispatch
 from src.ingest.payload import InboundMessage
 
 HEADER = "Date,,Party,GSTIN,Place of Supply,Taxable,Rate,IGST,CGST,SGST,Total"       # column B holds the invoice numbers, unnamed
-SALES = "\n".join([HEADER] + [f"0{1 + i % 9}/10/2026,S-{100 + i},Party {i},08ABCDE{i:04d}F1Z5,Rajasthan,{1000 * i},18,0,"
+GSTIN = [f"08ABCDE{i:04d}F1Z" + checksum_char(f"08ABCDE{i:04d}F1Z") for i in range(13)]       # made up, with a valid check digit
+SALES = "\n".join([HEADER] + [f"0{1 + i % 9}/10/2026,S-{100 + i},Party {i},{GSTIN[i]},Rajasthan,{1000 * i},18,0,"
                               f"{90 * i:.2f},{90 * i:.2f},{1180 * i:.2f}" for i in range(1, 13)]).encode()
 
 
