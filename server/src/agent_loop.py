@@ -595,7 +595,7 @@ def citation_check(messages: list[dict], reply: str) -> str:
                          "(for example 'Which rate do you use for 194H?').")
         if law_checks.claims_verified(reply):
             parts.append("Your reply says points were verified or confirmed: remove that wherever you did not read the page or law_lookup.")
-    return " ".join(parts) + " Then write your COMPLETE answer again, in the same language."
+    return " ".join(parts + [claim_check.REWRITE])
 
 
 _HINGLISH = re.compile(r"\b(?:hai|hain|nahi|karo|karna|chahiye|hoga|aapko|kya|lekin|matlab|haan|ye|kar)\b", re.I)
@@ -686,7 +686,7 @@ async def contradicted_document(app, messages: list[dict], name: str, args) -> d
     if not found:
         return None
     return {"error": f"{_DOC_DIFFERS}. " + claim_check.note(found).removeprefix("[system note] Before this goes out: ")
-            .replace("Then write your COMPLETE answer again, in the same language.", "Fix those lines and make the document again.")}
+            .replace(claim_check.REWRITE, "Fix those lines and make the document again.")}
 
 
 _CLICK_WAITS = "A click on this page waits for the owner's tap"
@@ -740,7 +740,7 @@ def unchecked_recheck(messages: list[dict], reply: str) -> str:
                      "you cannot back that way, say plainly is not confirmed, or that it was wrong.")
     if not notes:
         return ""
-    return "[system note] " + " ".join(notes) + " Then write your COMPLETE answer again."
+    return "[system note] " + " ".join(notes + [claim_check.REWRITE])
 
 
 _REPORT_ASK = re.compile(r"\b(?:in|for|into)\s+(?:my|the|our)\s+(?:audit\s+|annual\s+)?report\b|\bmy\s+(?:audit\s+)?report\b", re.I)

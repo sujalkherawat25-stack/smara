@@ -244,6 +244,12 @@ async def check(llm, messages: list[dict], reply: str) -> dict:
     return found
 
 
+# Every note that sends a draft back ends with this. The person never saw the draft: in the trial of 5 Dec 2026 a rewrite opened with
+# "Correction to one figure in my last message" about a draft that was never sent.
+REWRITE = ("Then write your COMPLETE answer again, in the same language. The person has not seen this draft, so do not present the "
+           "new answer as a correction of it.")
+
+
 def _items(found: list[dict]) -> str:
     return "; ".join(f"\"{i['text']}\"" + (f" ({i['why']})" if i["why"] else "") for i in found)
 
@@ -264,7 +270,7 @@ def note(found: dict) -> str:
     if found.get("contradicted"):
         parts.append(f"these differ from what the source says: {_items(found['contradicted'])}. Correct them from the source (a page, "
                      "file or law text in this chat; for Smara's checked law set, law_lookup shows the text).")
-    return " ".join(parts) + " Then write your COMPLETE answer again, in the same language."
+    return " ".join(parts + [REWRITE])
 
 
 _HINGLISH = re.compile(r"\b(?:hai|hain|nahi|karo|karna|chahiye|hoga|aapko|kya|lekin|matlab|haan|ye|kar)\b", re.I)

@@ -120,6 +120,7 @@ def test_findings_become_one_note_and_nothing_found_is_no_note():
     assert found == {"unbacked": [{"text": "I've set a reminder", "why": "no schedule_followup"}]}
     note = cc.note(found)
     assert note.startswith("[system note]") and "I've set a reminder" in note and "same language" in note
+    assert note.endswith(cc.REWRITE) and "not seen this draft" in note   # the rewrite is not a 'correction' of a draft never sent
     assert cc.note({}) == "" and asyncio.run(cc.check(_LLM({"unbacked": []}), turn("x"), "Done.")) == {}
 
 
