@@ -35,7 +35,7 @@ SYSTEM = """You sort a message sent to Smara, an AI assistant in a WhatsApp or T
 
 Return JSON {"law": true or false, "parts": true or false, "books": true or false}.
 
-law: a right answer depends on what a law, tax rule, accounting standard, audit rule or regulator says: what a section says, tax rates and limits, due dates, penalties, how an item is shown in accounts, an auditor's observations, compliance. A follow-up counts with what it follows ("yes", "combine them in English" after a legal answer is law). False for: running a report on the person's own file with rules they gave (a GST 2B match, a TDS check, a bank reconciliation), totals, prices, dues, reminders, writing, studies, health, shopping, general chat, and "section" that is not law ("section 3 of my CV").
+law: a right answer depends on what a law, tax rule, accounting standard, audit rule or regulator says: what a section says, tax rates and limits, due dates, penalties, how an item is shown in accounts, an auditor's observations, compliance. A follow-up counts with what it follows ("yes", "combine them in English" after a legal answer is law). False for: running Smara's own check or report on the person's file (a GST register audit, a GST 2B match, a TDS check with rates they gave, a bank reconciliation) and answers about the file itself (which column holds what, which file to use), totals, prices, dues, reminders, writing, studies, health, shopping, general chat, and "section" that is not law ("section 3 of my CV").
 
 parts: the message asks for several separate things, or a long task that needs a plan first. False for one question or one simple task.
 
