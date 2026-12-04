@@ -234,6 +234,51 @@ async def test_options_become_telegram_buttons_and_never_reach_whatsapp(monkeypa
     assert "_options" not in owner_channel._clean(payload)
 
 
+class FakeWA:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, payload, number_id=None):
+        self.sent.append(payload)
+        return None
+
+
+async def test_options_become_whatsapp_buttons_or_a_list_and_a_tap_arrives_as_typed():
+    from src.config import Settings
+    from src.ingest.payload import parse_messages
+    from src.loop.whatsapp import text_message
+    wa = FakeWA()
+    app = SimpleNamespace(state=SimpleNamespace(pool=None, settings=Settings(), tg=None, wa=wa))
+    tenant = SimpleNamespace(id="t", owner_phone="919999999999", telegram_chat_id=None, owner_last_channel="whatsapp",
+                             owner_last_inbound_at=None)
+    short = {**text_message("919999999999", "Raat 11 baje quiet hours hain. Kab?\n\n1. Subah 8 baje\n2. Aaj 8:55 pm"),
+             "_options": ["1. Subah 8 baje", "2. Aaj 8:55 pm"]}
+    assert await owner_channel._deliver(app, tenant, short, kind="owner_text", reply_channel="whatsapp") == "whatsapp"
+    card = wa.sent[-1]
+    assert card["type"] == "interactive" and card["interactive"]["type"] == "button" and "text" not in card
+    assert [b["reply"] for b in card["interactive"]["action"]["buttons"]] == [{"id": "ans:1", "title": "1. Subah 8 baje"},
+                                                                              {"id": "ans:2", "title": "2. Aaj 8:55 pm"}]
+    assert "2. Aaj 8:55 pm" in card["interactive"]["body"]["text"] and "_options" not in card
+    long = ["1. Send the reminder to all 14 parties tomorrow at 10 am", "2. Only the 5 that are overdue", "3. Show me the list",
+            "4. Do not send"]
+    await owner_channel._deliver(app, tenant, {**text_message("919999999999", "Which?"), "_options": long}, kind="owner_text",
+                                 reply_channel="whatsapp")
+    rows = wa.sent[-1]["interactive"]["action"]["sections"][0]["rows"]
+    assert wa.sent[-1]["interactive"]["type"] == "list" and [r["id"] for r in rows] == ["ans:1", "ans:2", "ans:3", "ans:4"]
+    assert all(len(r["title"]) <= 24 and len(r.get("description", "")) <= 72 for r in rows)
+    assert rows[0]["description"].startswith("1. Send the reminder to all 14 parties") and rows[2] == {"id": "ans:3", "title": "3. Show me the list"}
+
+    def tap(reply, kind="list_reply"):
+        return {"entry": [{"changes": [{"value": {"messages": [{"id": "w1", "from": "919999999999", "type": "interactive",
+                                                               "interactive": {"type": kind, kind: reply}}]}}]}]}
+    got = parse_messages(tap(rows[0]))[0]
+    assert (got.kind, got.text, got.button_id) == ("text", rows[0]["description"], None)
+    got = parse_messages(tap({"id": "ans:2", "title": "2. Aaj 8:55 pm"}, "button_reply"))[0]
+    assert (got.kind, got.text, got.button_id) == ("text", "2. Aaj 8:55 pm", None)
+    other = parse_messages(tap({"id": "approve:abc", "title": "Approve"}, "button_reply"))[0]       # Smara's own cards are unchanged
+    assert (other.kind, other.button_id) == ("interactive", "approve:abc")
+
+
 def test_book_rules_only_reach_people_who_keep_books_or_ask_about_money():
     from src.agent.prompt import BASE, BOOKS, keeps_books
     none = "No ledger is set up for this user"
