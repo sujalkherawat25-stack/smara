@@ -124,6 +124,13 @@ def test_ledger_and_report_tools_come_only_when_the_turn_may_need_them():
     assert al.tools_for(used) is tools.TOOLS
 
 
+def test_with_a_look_the_book_words_no_longer_decide_the_books_rules():
+    flight = "My flight is tomorrow. Remind me at 4:30 am to leave for the airport."
+    assert prompt.keeps_books("No ledger yet.", "TRUSTED", flight)       # the word list alone: 'remind' is a book word
+    assert not prompt.keeps_books("No ledger yet.", "TRUSTED", None)     # build_system with a look passes no query to it
+    assert prompt.keeps_books("Ledger: 10 invoices", "TRUSTED", None)    # an owner who keeps books here always gets the rules
+
+
 async def test_books_is_assumed_when_the_look_does_not_say():
     assert (await triage.look(Quick({"law": False}), "s9", [SYSTEM, owner("hi")]))["books"] is True
     assert (await triage.look(Quick({"law": False, "books": False}), "s10", [SYSTEM, owner("hi")]))["books"] is False

@@ -562,10 +562,11 @@ async def _has_pc(app, tenant_id: str) -> bool:
 
 
 async def build_system(app, tenant, trust: str, session_id: str | None = None, query: str | None = None,
-                       law: bool | None = None, books: bool = False) -> str:
+                       law: bool | None = None, books: bool | None = None) -> str:
     """The run's instructions. `query` (the owner's latest message) switches on the memory lookup for that message. `law` is the
     triage's finding that the message turns on law, tax or accounting rules (None: the law words in the message decide); `books`
-    that it is about the person's own money records (the books rules join, as they do for a ledger or book words)."""
+    that it is about the person's own money records (None: the book words in the message decide). The books rules join for that,
+    and always for an owner who keeps a ledger here and for customer and scheduled sessions."""
     from src.config import pc_allowed
     pc_hint = ("Browsing: Smara's cloud browser is used FIRST for every web search and page; it works whether or not the "
                "owner's PC is on. Never say browsing needs their PC, and never stop because the PC is off. A page that needs "
@@ -585,7 +586,7 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
                     "once that Smara Desktop on their own PC would let them do that part themselves.")
     ledger = await ledger_line(app.state.pool, tenant.id, await proactive.enabled(app, tenant.id, app.state.settings))
     base = BASE.format(shop=tenant.name, now=clock.describe(), ledger=ledger, pc_hint=pc_hint)
-    if books or keeps_books(ledger, trust, query):
+    if books or keeps_books(ledger, trust, query if books is None else None):
         base += BOOKS
     if trust != "UNTRUSTED" and (law if law is not None else law_checks.about_law_text(query or "")):
         base += LAW

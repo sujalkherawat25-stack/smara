@@ -911,7 +911,7 @@ async def _run(app, sid: str, fallback=None) -> None:
             messages[0] = {"role": "system", "content": await build_system(app, tenant, row["trust"], str(row["id"]),
                                                                           query=latest_owner_text(messages),
                                                                           law=look["law"] if look is not None else None,
-                                                                          books=look is not None and look["books"])}
+                                                                          books=look["books"] if look is not None else None)}
         while budget < limit or (limit < STEP_CEILING and still_progressing(messages)):
             if budget >= limit:            # a long task that is still getting somewhere: more steps, not a stop
                 limit = min(limit + STEP_GRACE, STEP_CEILING)
