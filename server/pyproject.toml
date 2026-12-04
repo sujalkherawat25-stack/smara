@@ -18,6 +18,9 @@ dependencies = [
   "pypdf>=5,<7",
   "playwright>=1.55,<2",
   "cryptography>=43,<47",
+  # FastAPI 0.165 sends request telemetry through opentelemetry-api; 1.46 changed _logs.get_logger and every request then fails
+  # with a TypeError (CI, 4 Dec 2026). The live image runs 0.165.1 with 1.45.3.
+  "opentelemetry-api<1.46",
 ]
 
 [project.optional-dependencies]
