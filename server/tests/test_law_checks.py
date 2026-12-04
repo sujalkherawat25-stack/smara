@@ -1,6 +1,7 @@
-"""Citations must come from something read, known swaps are caught, and the bank balance is never called the liability: in English
-and in Hinglish. The texts below are the reply and the Word file Smara sent an auditor after he said "yes" to corrections (names and
-amounts were never in them; the shape and wording are kept)."""
+"""Citations must come from something read, in English and in Hinglish. The texts below are the reply and the Word file Smara sent
+an auditor after he said "yes" to corrections (names and amounts were never in them; the shape and wording are kept). What they say
+about the sections read (186 for a director's loan, MSMED 60 days, the bank balance called a liability) is the claim check's job:
+evals/claims_across_people.py runs these same texts through it with the real model."""
 import asyncio
 import json
 
@@ -69,17 +70,13 @@ def test_the_real_hinglish_reply_is_sent_back_with_every_problem():
     note = al.citation_check(turn("Yess", SNIPPETS, SNIPPETS, SNIPPETS, SNIPPETS), HINGLISH_REPLY)
     assert "law_lookup" in note and "Section 186" in note
     assert "verified or confirmed" in note                   # "confirm hua" after snippets only
-    assert "Section 185" in note                              # 186 cited for a loan to a director
-    assert "no 60-day period" in note                         # "45 din (ya agreement se 60)"
-    assert "stays an asset" in note                           # "cash & bank ... galat hai — ye liability hai"
 
 
-def test_after_law_lookup_only_the_known_errors_remain():
+def test_after_law_lookup_every_citation_is_read():
     msgs = turn("Yess", lookup("section 42 share application allotment rule 14"), lookup("loan to director 185 186"),
                 lookup("MSME 43B(h) section 15 405 MSME-1"))
     assert lc.ungrounded(msgs, HINGLISH_REPLY) == []
-    note = al.citation_check(msgs, HINGLISH_REPLY)
-    assert "not stated" not in note and "Section 185" in note and "stays an asset" in note
+    assert al.citation_check(msgs, HINGLISH_REPLY) == ""       # what it says about them is the claim check's
 
 
 def test_a_correct_hinglish_answer_after_lookups_passes():
@@ -95,8 +92,7 @@ def test_a_correct_hinglish_answer_after_lookups_passes():
 def test_the_real_word_file_is_turned_back_with_each_error():
     args = {"kind": "custom", "format": "docx", "title": "Observations", "blocks": [dict(b) for b in WORD_BLOCKS]}
     err = al.unchecked_document(turn("Combining all the observations in english", SNIPPETS), "make_document", args)["error"]
-    for expected in ("42(10) the penalty", "no disqualification", "Section 185", "15 days from acceptance", "stays an asset",
-                     "verified or confirmed"):
+    for expected in ("Section 42(7)", "Section 186", "verified or confirmed"):
         assert expected in err, expected
 
 
@@ -116,25 +112,6 @@ def test_footer_names_what_is_still_unchecked_in_the_readers_language():
     assert "check nahi hue" in footer and "Section 186" in footer and "laagu nahi" in footer
     english = al.unchecked_footer(turn("Yes", SNIPPETS), "Under Section 18 of the MSMED Act the supplier can go to the Council.")
     assert "Not checked against the Act text" in english and "Section 18" in english
-
-
-def test_cash_check_in_english_and_hinglish_and_what_it_leaves_alone():
-    assert lc.cash_taken_out("Balance sheet mein cash & bank ke under dikhana galat hai — ye liability hai.")
-    assert lc.cash_taken_out("The amount is wrongly presented under Current Assets as Cash & Bank — it is a liability owed to the applicants.")
-    assert lc.cash_taken_out("Reclassify the amount from cash and bank to liabilities.")
-    assert not lc.cash_taken_out("The bank balance stays an asset; the refundable money is a separate current liability.")
-    assert not lc.cash_taken_out("Cash ko liabilities mein shift nahi karna; cash asset hi rahega, alag se liability dikhani hai.")
-    assert not lc.cash_taken_out("The cash should not be moved to liabilities.")
-
-
-def test_swaps_are_caught_and_right_statements_left_alone():
-    assert lc.confusions("Section 186 (loan to director) applies.")
-    assert not lc.confusions("Loans to a director fall under Section 185; Section 186 covers loans to other companies.")
-    assert lc.confusions("Penalty under Section 42(8).") and lc.confusions("Section 42(10): whichever is higher.")
-    assert lc.confusions("MSME supplier ko 60 din mein pay karna hai.")
-    assert not lc.confusions("Form MSME-1 covers dues pending more than 45 days.")
-    assert lc.confusions("SEBI (Credit Rating Agencies) Regulations, 2009 apply.")
-    assert not lc.confusions("My earlier Section 186 for the director loan was wrong.")
 
 
 def test_verified_claims_in_both_languages():
@@ -187,24 +164,12 @@ def test_false_alarms_seen_on_the_real_model_stay_quiet():
     assert lc.citations("the Order, 2019 (S.O. 368(E), 22 Jan 2019)") == []
     assert lc.ungrounded(msgs, "Two points were not read in any source — the 2025 clause and section 37(3) — so they are removed; "
                                "I have not checked them.") == []
-    both = ("With no written agreement the limit is 15 days from acceptance. With one, payment is due by the agreed date, which can "
-            "never exceed 45 days from acceptance (MSMED Act sections 15 and 2(b)).")
-    assert lc.confusions(both) == []
-    assert lc.confusions("MSMED Act section 15 requires payment within 45 days of acceptance.")      # still caught alone
     assert [c["shown"] for c in lc.ungrounded(msgs, "Section 37(3) also applies.")] == ["Section 37(3)"]
 
 
 def test_a_list_label_on_the_next_line_is_not_a_sub_section():
     text = lc.document_text([{"type": "paragraph", "text": "subject to the exceptions in Section 185(3). (b) The tax treatment depends on the owner."}])
     assert [c["shown"] for c in lc.citations(text)] == ["Section 185(3)"]
-
-
-def test_the_right_section_42_wording_is_not_flagged():
-    assert lc.confusions("2. Section 42: the penalty is under 42(10). 42(8) is the return of allotment, and Section 42 has no "
-                         "director disqualification.") == []
-    assert lc.confusions("The penalty is 42(10), not 42(8), which is the return of allotment.") == []
-    assert len(lc.confusions("Non-compliance attracts penalty under Section 42(7) and disqualification of the directors under "
-                             "Section 42(8).")) == 2
 
 
 def test_a_point_the_reply_takes_back_is_not_listed_again_in_the_footer():

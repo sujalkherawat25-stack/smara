@@ -1,9 +1,9 @@
 """Checks on legal citations and accounting statements in what Smara is about to send, in any language it writes.
 
-A CA found Smara (a) citing sections it had only seen in search snippets and calling them "confirmed", (b) swapping neighbouring
-sections and periods (185/186, the sub-sections of 42, MSMED 15/45 days), and (c) telling him to take a bank balance out of
-assets. The older checks matched English phrasings; the reply that repeated these was in Hinglish. These checks work on the
-citations themselves (numbers do not change with the language) and on short word lists that cover English and Hinglish.
+A CA found Smara citing sections it had only seen in search snippets and calling them "confirmed". These checks work on the
+citations themselves (numbers do not change with the language). Whether what a reply says about a section matches the text read
+(the swaps that CA caught: 185/186, the sub-sections of 42, MSMED 15/45 days, a bank balance called a liability) is checked by
+the claim check (claim_check.py), which reads the reply against the law text for any section, not a list of known swaps.
 
 - citations(text): every section / rule / regulations-year / penalty amount the text states.
 - grounded(c, sources): whether a page, law_lookup result, file or skill read in this conversation states that citation.
@@ -11,8 +11,6 @@ citations themselves (numbers do not change with the language) and on short word
 - facts(text): what the text states ABOUT a section (its rate, date, money limit or period), each tied to the section it goes with.
   A section number can be right while the rate beside it comes from memory ('194H 5% from 1 Oct 2024'), so ungrounded() checks
   each fact on its own: something read must state that value near that section. A question that offers a figure states it too.
-- confusions(text): known swaps, each with the right rule (from statutes.py).
-- cash_taken_out(text): a sentence that calls the bank balance wrong / a liability without saying the cash stays an asset.
 """
 import json
 import re
@@ -397,87 +395,3 @@ def document_text(blocks) -> str:
 
 def _sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<!\brs)(?<!\bno)(?<!\bsec)(?<!u/s)\.\s+|\n+|;\s*|•", text or "", flags=re.I) if s.strip()]
-
-
-_NO_DISQUALIFICATION = re.compile(r"(?:\bno\b|\bnot\b|\bnothing\b|\bnahi\b|\bwithout\b|\bnever\b)[^.;]{0,40}disqualif", re.I)
-
-
-def _disqualifies(sentence: str) -> bool:
-    """Says something leads to disqualification, not that it does not ('Section 42 has no director disqualification')."""
-    return bool(re.search(r"disqualif", sentence, re.I)) and not _NO_DISQUALIFICATION.search(sentence)
-
-
-# Known swaps a CA caught, each a pattern on one sentence and what is right (statutes.py has the text).
-CONFUSIONS = [
-    (lambda s: re.search(r"\b186\b", s) and re.search(r"director", s, re.I) and re.search(r"loan|advance|udhar|karz", s, re.I)
-     and not re.search(r"\b185\b", s),
-     "Loans and advances to a director are Section 185 of the Companies Act, 2013. Section 186 is loans and investments by a "
-     "company to other persons and bodies corporate."),
-    (lambda s: re.search(r"msme|msmed|micro|small enterprise|43\s*b|supplier", s, re.I) and re.search(r"\b60\s*(?:days?|din)|\b(?:ya|or)\b[^.)\n]{0,25}\b60\b", s, re.I),
-     "MSMED Act Section 15 (and so Section 43B(h)) has no 60-day period: 15 days from acceptance with no written agreement, and at "
-     "most 45 days with one."),
-    (lambda s: re.search(r"section\s*15\b|msmed|43\s*b\s*\(\s*h|payment rule", s, re.I) and re.search(r"\b45\s*(?:days?|din)", s, re.I)
-     and not re.search(r"\b15\s*(?:days?|din|-day)", s, re.I) and not re.search(r"msme-?\s*1|405|form", s, re.I),
-     "MSMED Act Section 15: with no written agreement the limit is 15 days from acceptance; 45 days is only the maximum an "
-     "agreement can set. State both."),
-    (lambda s: re.search(r"42\s*\(\s*[78]\s*\)|\(\s*[78]\s*\)[^.]{0,20}\b42\b", s)
-     and (_disqualifies(s) or (re.search(r"penalt|jurmana", s, re.I) and not re.search(r"42\s*\(\s*(?:9|10)\s*\)", s))),
-     "Section 42 of the Companies Act, 2013: 42(7) bans advertising the offer, 42(8) is the return of allotment, 42(9) the penalty for "
-     "filing it late, and 42(10) the penalty for contravening the section. Section 42 has no disqualification of directors."),
-    (lambda s: re.search(r"\b42\b", s) and _disqualifies(s),
-     "Section 42 of the Companies Act, 2013 says nothing about disqualifying directors. Do not cite it for that."),
-    (lambda s: re.search(r"42\s*\(\s*10\s*\)", s) and re.search(r"whichever is higher", s, re.I),
-     "Section 42(10) since 7 August 2018: up to the amount raised or Rs 2 crore, whichever is LOWER."),
-    (lambda s: re.search(r"credit rating", s, re.I) and re.search(r"regulations?,?\s*2009", s, re.I),
-     "The SEBI (Credit Rating Agencies) Regulations are of 1999, not 2009."),
-    (lambda s: re.search(r"(?:3x|3 times|three times|thrice|teen guna)[^.\n]{0,25}(?:per month|har mahine)", s, re.I),
-     "MSMED Act Section 16: compound interest with monthly rests at three times the RBI bank rate (not three times per month)."),
-    (lambda s: re.search(r"45\s*(?:days?|din)[^.\n]{0,50}(?:end of|close of|from the end)[^.\n]{0,25}year", s, re.I),
-     "The MSMED periods run from acceptance of the goods or services, not from the year end."),
-    (lambda s: re.search(r"37\s*\(\s*2\s*\)\s*\(\s*a\s*\)", s),
-     "There is no Section 37(2)(a) to cite here; for business expenditure the section is 37(1) of the Income-tax Act, 1961."),
-    (lambda s: re.search(r"rule\s*3\s*\(\s*3\s*\)", s, re.I) and re.search(r"msme", s, re.I),
-     "Form MSME-1 is filed under the 2019 Order made under Section 405, not Rule 3(3) of any Rules."),
-]
-
-
-def confusions(text: str) -> list[str]:
-    if not about_law_text(text):
-        return []                        # 'revise three times per month' in a study plan is not MSMED interest
-    found = []
-    for sentence in _sentences(text):
-        if re.search(r"\b(?:was|were) (?:wrong|incorrect)\b|\bwithdraw|\bgalat tha\b|\bnot\s+\w+\s+(?:as i|as we) (?:said|wrote)", sentence, re.I):
-            continue                     # quoting an old line to take it back
-        for test, right in CONFUSIONS:
-            if test(sentence) and right not in found:
-                found.append(right)
-    if re.search(r"\b15\s*(?:days?|din|-day)", text or "", re.I):      # both limits stated, just not in the same sentence
-        found = [f for f in found if not f.startswith("MSMED Act Section 15: with no written agreement")]
-    return found
-
-
-# The cash itself is never the problem: the missing entry is the liability beside it.
-_CASH = re.compile(r"\b(?:cash|bank)\b", re.I)
-_LIAB = re.compile(r"liabilit|dena hai|lautana|wapas dena", re.I)
-_BAD = re.compile(r"wrong|galat|incorrect|misclassif|mis-classif|not correct|sahi nahi|cannot|can't|should not|must not|"
-                  r"reclassif|re-classif|\bmove|\bshift|transfer|instead of|not (?:an |be )?asset|asset nahi", re.I)
-_ASSET_STAYS = re.compile(r"(?:stays?|remains?|is still|continues to be|is rightly|is correctly)\s+(?:shown\s+)?(?:as\s+)?(?:an?\s+)?asset|"
-                          r"asset\s+(?:hi\s+)?(?:rahega|rahegi|rahta|rahti|hai,|bana rahega)|asset hi\b|"
-                          r"(?:matching|corresponding|separate|alag(?:\s+se)?|another|second)\s+liabilit|liability\s+(?:bhi|also|alongside)|"
-                          r"(?:should not|must not|never|do not|don't|nahi)\s+(?:be\s+)?(?:move|shift|transfer|reclassif|take|remove|hata)|"
-                          r"(?:move|shift|transfer|reclassif\w*|hata\w*)\s+(?:mat|nahi|na)\b", re.I)
-_TAKES_BACK = re.compile(r"\b(?:was|were) (?:wrong|incorrect)\b|\bwithdraw|\bgalat tha\b|\bmy earlier\b|\bmaine pehle\b", re.I)
-
-
-def cash_taken_out(text: str) -> str:
-    """The first sentence that treats the bank balance itself as wrong or as the liability; '' when none."""
-    for sentence in _sentences(text):
-        if (_CASH.search(sentence) and _LIAB.search(sentence) and _BAD.search(sentence)
-                and not _ASSET_STAYS.search(sentence) and not _TAKES_BACK.search(sentence)):
-            return sentence.strip()[:200]
-    return ""
-
-
-CASH_RIGHT = ("The money is in the bank, so the bank balance stays an asset under cash and bank balances. What is missing or "
-              "misclassified is the other side: money due for refund to the applicants is a current liability (Schedule III: "
-              "'application money ... due for refund'), shown separately, not equity. Never say the cash is wrong or is the liability.")
