@@ -1,0 +1,95 @@
+"""The reply checks run on every reply, for everyone who uses Smara, not only for accountants. Real usage (30 days to 4 Dec 2026):
+insurance agents, a job seeker, students, a doctor, a marketer, one CA. Each case below is a reply such a person could get.
+
+Quiet cases: nothing is wrong, so no check may fire (a wrong legal warning under a cake recipe costs trust with everyone).
+Caught cases: something is wrong, so a check must fire.
+Known gaps are marked xfail(strict=True): they fail today and are listed so that the fix shows up as a pass (then drop the mark).
+"""
+import json
+
+import pytest
+
+from src import agent_loop as al
+
+
+def turn(owner: str, calls=(), system: str = "You are Smara.") -> list[dict]:
+    """One owner message, then the tools this turn called and what they returned."""
+    m = [{"role": "system", "content": system}, {"role": "user", "content": owner}]
+    for i, (name, result) in enumerate(calls):
+        m.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "type": "function",
+                                                                       "function": {"name": name, "arguments": "{}"}}]})
+        m.append({"role": "tool", "tool_call_id": f"c{i}", "content": result})
+    return m
+
+
+CHECKS = {"claim": al.unbacked_claim, "amount": al.unanswered_amount, "specifics": al.ungrounded_specifics,
+          "citation": al.citation_check, "recheck": al.unchecked_recheck, "report_file": al.owes_report_file}
+
+
+def fired(messages: list[dict], reply: str) -> list[str]:
+    out = [name for name, check in CHECKS.items() if check(messages, reply)]
+    return out + (["footer"] if al.unchecked_footer(messages, reply) else [])
+
+
+QUIET = {
+    "student study plan": (turn("Make me a 6-week NIMCET study plan"),
+                           "Here's your plan:\n- Weeks 1-2: algebra and probability. Revise each chapter three times per month.\n"
+                           "- Weeks 3-4: computer awareness.\n- Weeks 5-6: a full mock every Sunday."),
+    "resume review": (turn("review my resume", [("read_attachment", json.dumps({"text": "Projects: chat app. Experience: intern."}))]),
+                      "Section 3 of your resume (Projects) is too long: cut it to three bullets."),
+    "essay feedback": (turn("is my essay ok?"), "Section 2 of your essay repeats the introduction; Rule 1 of good essays: one idea per paragraph."),
+    "cake recipe": (turn("how do I bake a sponge cake"), "Bake at 180C for 25 minutes, then cool it for 10 minutes."),
+    "air conditioner": (turn("what temperature for the AC at night"), "Keep it at 26C at night; 24C makes most rooms too cold."),
+    "boarding pass": (turn("my flight details?"), "Your flight boards at Gate 22B, seat 14A, at 6:40 AM."),
+    "train": (turn("train to delhi tonight"), "Train 12951 Rajdhani leaves Mumbai Central at 16:35."),
+    "exam pattern read from the page": (turn("NIMCET pattern?", [("web_search", "{}"), ("browser_step", json.dumps(
+        {"text": "NIMCET 2026 pattern: Section 3 Computer Awareness has 10 questions."}))]), "Section 3 (Computer Awareness) has 10 questions."),
+    "doctor's reminder that was set": (turn("remind me at 9 tomorrow to call the lab", [("schedule_followup", json.dumps(
+        {"scheduled": True, "at": "2026-12-05 09:00"}))]), "Done, I've set a reminder for 9 am tomorrow to call the lab."),
+    "cover letter": (turn("write me a cover letter for a data analyst job"), "Here's a draft:\n\nDear Hiring Manager,\nI'm applying for the "
+                                                                              "Data Analyst role..."),
+    "phone specs": (turn("iphone 16 specs"), "The iPhone 16 has 8GB RAM and 128GB storage, and a 48MP camera."),
+    "insurance plan read from the page": (turn("explain LIC plan 736", [("browser_step", json.dumps(
+        {"text": "LIC Jeevan Labh (Plan 736): limited premium, policy terms 16, 21, 25 years."}))]),
+        "Jeevan Labh (Plan 736) is a limited-premium plan with 16, 21 or 25-year terms."),
+    "tds rules the owner gave": (turn("Check TDS: 194C 1% individual, 2% company; 194H 2%", [("tds_check", json.dumps(
+        {"summary_lines": ["Checked 320 payments with the rules you gave: 194C Company 2%, Individual 1%; 194H 2%."]}))]),
+        "Checked all 320 payments with your rules: 194C 1% / 2%, 194H 2%. 30 are short by Rs 2,45,009."),
+}
+
+
+@pytest.mark.parametrize("name", list(QUIET))
+def test_no_check_fires_on_a_fine_reply(name):
+    messages, reply = QUIET[name]
+    assert fired(messages, reply) == [], name
+
+
+CAUGHT = {
+    "a section and penalty from memory": (turn("can a company lend to its director?"),
+                                          "Under Section 185 a company cannot lend to its director; the penalty is Rs 5 lakh."),
+    "a TDS rate from memory": (turn("tds rate on commission?"), "TDS on commission under 194H is 5% from 1 Oct 2024."),
+    "a reminder claimed in Hinglish, none set": (turn("kal 9 baje yaad dila dena"), "Ho gaya, kal subah 9 baje ka reminder laga diya hai."),
+    "a file claimed, none sent": (turn("send me the excel"), "I've sent you the Excel with all rows."),
+}
+
+
+@pytest.mark.parametrize("name", list(CAUGHT))
+def test_a_check_fires_on_a_wrong_reply(name):
+    messages, reply = CAUGHT[name]
+    assert fired(messages, reply), name
+
+
+GAPS = {
+    # The reminder words are a list of phrases; "I've set a reminder" is not one of them.
+    "a reminder claimed in English, none set": (turn("remind me at 9 tomorrow"), "Done, I've set a reminder for 9 am tomorrow."),
+    # Nothing checks figures outside law: five insurance agents ask for premiums.
+    "an insurance premium made up": (turn("Jeevan Labh 736 premium for age 30, 10 lakh cover, 16 years?"),
+                                     "For age 30, Rs 10 lakh cover and a 16-year term, the yearly premium is about Rs 61,284."),
+}
+
+
+@pytest.mark.xfail(strict=True, reason="known gap: the reply checks are phrase lists and law-only; see the claim checker work")
+@pytest.mark.parametrize("name", list(GAPS))
+def test_known_gaps_that_a_general_claim_checker_must_close(name):
+    messages, reply = GAPS[name]
+    assert fired(messages, reply), name
