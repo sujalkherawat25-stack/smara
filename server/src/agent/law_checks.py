@@ -40,7 +40,7 @@ _RULE = re.compile(r"\brules?\s+(\d{1,3}[A-Za-z]?)(?![\d,])(" + _SUB + r"*)", re
 _NOTIFICATION = re.compile(r"(?:\bs\.?\s?o\.?|\bg\.?\s?s\.?\s?r\.?|notification(?:\s+no\.?)?)\s*$", re.I)
 _REGS = re.compile(r"\bregulations?,?\s+((?:19|20)\d\d)\b", re.I)
 _PENALTY_WORDS = re.compile(r"penalt|\bfine\b|jurmana|punish|imprison", re.I)
-_AMOUNT = re.compile(r"(?:\brs\.?|₹|\binr\b|rupees)\s*([\d,]+(?:\.\d+)?)\s*(lakh|lac|crore|cr\b|k\b|thousand)?", re.I)
+_AMOUNT = re.compile(r"(?:\brs\.?|₹|\binr\b|rupees)\s*(\d(?:[\d,]*\d)?(?:\.\d+)?)\s*(lakh|lac|crore|cr\b|k\b|thousand)?", re.I)
 _SCALE = {"lakh": 100_000, "lac": 100_000, "crore": 10_000_000, "cr": 10_000_000, "k": 1000, "thousand": 1000}
 _WORD_NUM = {"one": 1, "two": 2, "three": 3, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "twenty five": 25, "fifty": 50,
              "hundred": 100}
@@ -144,6 +144,28 @@ def sources_read(messages: list[dict]) -> list[str]:
     return out
 
 
+DATA_TOOLS = frozenset({"read_attachment", "open_spreadsheet", "query_spreadsheet", "inspect_and_import_file"}) | REPORT_TOOLS
+
+
+def owner_dates(messages: list[dict]) -> set:
+    """Every date and month in the owner's own data: their files, Smara's reports on them, and their own messages. A reply that says
+    'payments Apr-Oct 2026 under 194C' describes that data; it is not a date the law sets. Seen on a real reply: the file's own
+    'Oct 2026' was flagged as an unchecked fact about 194C. Rates and money limits are not covered here: they still have to be read
+    beside the section, so a rate from memory is still caught."""
+    names = {c["id"]: c["function"]["name"] for m in messages for c in (m.get("tool_calls") or []) if c.get("id")}
+    seen = set()
+    for m in messages:
+        content = str(m.get("content") or "")
+        if (m["role"] == "tool" and names.get(m.get("tool_call_id")) in DATA_TOOLS and '"error"' not in content[:40]) or (
+                m["role"] == "user" and not content.startswith(("[system note]", "[Earlier conversation omitted"))):
+            seen |= {v for _, v, _ in _values(content, limits_only=False) if v[0] in ("date", "month")}
+            seen |= {("date", int(y), int(mo), int(d)) for y, mo, d in _ISO_DATE.findall(content) if 1 <= int(mo) <= 12}
+    return seen
+
+
+_ISO_DATE = re.compile(r"(?<![\d.-])((?:19|20)\d\d)-(\d{1,2})-(\d{1,2})(?![\d])")      # how a sheet's real date cells come out
+
+
 _EXCUSED = re.compile(r"\[[^\]]*\b(?:confirm|verify|check|add)\b[^\]]*\]", re.I)
 # A sentence that itself says the point is unchecked or withdrawn ("section 37(3) ... so they are removed; I have not checked them").
 _SAID_UNCHECKED = re.compile(r"\b(?:removed|dropped|taken out|withdrawn?|unverified|unchecked)\b|\b(?:was|were|is) (?:wrong|incorrect)\b|"
@@ -159,8 +181,11 @@ def ungrounded(messages: list[dict], text: str) -> list[dict]:
     text = "\n".join(s for s in re.split(r"(?<!\brs)(?<!\bno)\.\s+|\n+|;\s*", text, flags=re.I) if not _SAID_UNCHECKED.search(s))
     sources = sources_read(messages)
     out = {_key(c): c for c in citations(text) if not grounded(c, sources)}
+    dated = owner_dates(messages)
     unread: dict[tuple, list[str]] = {}
     for f in facts(text):
+        if f["value"][0] in ("date", "month") and _same(f["value"], dated):
+            continue                       # the period of the owner's own data ('Apr-Oct 2026'), not a date the law sets
         if not fact_grounded(f, sources) and f["shown"] not in unread.setdefault(_key(f["ref"]), []):
             unread[_key(f["ref"])].append(f["shown"])
     for key, values in unread.items():
@@ -190,8 +215,11 @@ _PCT_WORD = re.compile(r"\b(half|one|two|three|four|five|six|seven|eight|nine|te
 _PERIOD = re.compile(r"\b(\d{1,3})(?:\s*-\s*|\s*)(days?|din|months?|mahine|years?|saal)\b", re.I)
 _PERIOD_UNIT = {"day": "days", "days": "days", "din": "days", "month": "months", "months": "months", "mahine": "months",
                 "year": "years", "years": "years", "saal": "years"}
-_LIMIT_WORDS = re.compile(r"limit|threshold|up\s*to|upto|exceed|above|below|more than|less than|or less|or more|not more|\btak\b|"
-                          r"se (?:zyada|jyada|kam|upar|neeche)|exempt|penalt|\bfine\b|maximum|minimum|at least|beyond|cross", re.I)
+# Whole words only: seen on a real reply, 'TDS deducted Rs 42,59,794, across sections 194C...' read 'across' as 'cross' and called a
+# total read from the owner's own file an unchecked TDS limit; 'Sharma Traders Private Limited' would have read as 'limit' the same way.
+_LIMIT_WORDS = re.compile(r"\blimits?\b|\blimited to\b|\bthreshold|\bup\s*to\b|\bupto\b|\bexceed|\babove\b|\bbelow\b|\bmore than\b|"
+                          r"\bless than\b|\bor less\b|\bor more\b|\bnot more\b|\btak\b|\bse (?:zyada|jyada|kam|upar|neeche)\b|\bexempt|"
+                          r"\bpenalt|\bfine\b|\bmaximum\b|\bminimum\b|\bat least\b|\bbeyond\b|\bcross(?:es|ing|ed)?\b", re.I)
 _NEAR = 400          # how close, in a source, a value must be to the section it is about
 
 

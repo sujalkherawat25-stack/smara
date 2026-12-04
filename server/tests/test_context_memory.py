@@ -245,7 +245,7 @@ async def test_the_same_shop_memory_arriving_three_ways_is_shown_once_with_the_l
     env.app.state.continuum = Memory(general=card((2, old), (5, new), (3, both)),
                                      about=card((5, new), (3, both), (6, "Diwali stock arrives in October.")))
     system = await system_for(env, query="reminder kab bhej sakte hain")
-    assert system.count("No reminders before Wednesday.") == 1 and "Friday" not in system
+    assert system.count("No reminders before Wednesday.") == 1 and "before Friday" not in system   # the prompt itself names today, which may be a Friday
     assert system.count(both) == 1 and system.count("Diwali stock") == 1
     notes = system.split("Notes from memory about this person and their work")[1]
     assert notes.index("accountant is Mehta") < notes.index("Diwali stock")       # one list, oldest first
