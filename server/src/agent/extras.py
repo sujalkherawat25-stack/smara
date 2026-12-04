@@ -335,14 +335,21 @@ async def send_file_to_owner(app, ctx: SessionCtx, args: dict, report_ref: str |
                                         "with 2-3 examples), and send it only after they answer. If they only said something vague "
                                         "like 'bad rows', ask what makes a row bad."}
     from src.agent import ca_reports
-    if not args.get("resend") and (earlier := await ca_reports.sent_before(app, ctx, ref)):
+    # One check for every file, however it was made: this exact file, the same content made again (another run of the same code,
+    # a report remade with send=false), or this part of a report already sent.
+    report_ref = report_ref or ca_reports.report_of(ref)
+    content = ca_reports.content_key(data, name)
+    part = f"{report_ref}#{ext.lstrip('.')}" if report_ref else None
+    if not args.get("resend") and (earlier := await ca_reports.sent_before(app, ctx, ref, content, part)):
         when = earlier[0]["created_at"].astimezone(clock.IST).strftime("%I:%M %p").lstrip("0")
-        return {"sent": False, "already_sent": f"{name} was already sent to the owner at {when} today, so it was not sent again. Say it "
-                                               "is the file sent then. Only if the owner asks to have it again, call again with resend=true."}
+        was = ca_reports.sent_name(earlier[0])
+        return {"sent": False, "already_sent": f"{name} has the same content as {was}, already sent to the owner at {when} today, so it "
+                                               "was not sent again. Say it is the file sent then. Only if the owner asks to have it again, "
+                                               "call again with resend=true."}
     tenant = await tenants.by_id(app.state.pool, ctx.tenant_id)
     mime = SENDABLE.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
     caption = re.sub(r"\s+", " ", str(args.get("caption") or ""))[:900]
-    via = await send_document_to_owner(app, tenant, data, name, mime, caption, ref=f"{report_ref} {ref}" if report_ref else ref)
+    via = await send_document_to_owner(app, tenant, data, name, mime, caption, ref=" ".join(k for k in (report_ref, part, ref, content) if k))
     if via == "window_closed":
         return {"sent": False, "error": "the owner's 24-hour WhatsApp window is closed, so a file cannot be sent now; "
                                         "tell them in your reply or try again after they message"}

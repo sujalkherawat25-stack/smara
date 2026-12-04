@@ -11,8 +11,10 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 
+from src import identity
+
 WEB = Path(__file__).resolve().parent.parent / "website"
-EMAIL = "hello@syntarus.com"
+EMAIL = identity.EMAIL
 FILES = {"site.css": "text/css; charset=utf-8", "site.js": "text/javascript; charset=utf-8",
          "mark.svg": "image/svg+xml", "icon.png": "image/png"}
 VERSION = hashlib.sha256(b"".join((WEB / name).read_bytes() for name in FILES)).hexdigest()[:10]

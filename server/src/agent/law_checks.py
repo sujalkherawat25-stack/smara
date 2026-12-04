@@ -125,12 +125,28 @@ def grounded(c: dict, sources: list[str]) -> bool:
     return False
 
 
+_EARLIER_OWNER_LINE = re.compile(r"^\[[^\]\n]{3,40}\] Owner: (.+)$", re.M)       # chatlog.recent(): '[03 Dec 18:34 WhatsApp] Owner: ...'
+_OWNER_WORDS = re.compile(r"owner's words: \"([^\"\n]{3,2000})\"")              # facts.lines() and the memory notes quote them so
+
+
+def owner_words_remembered(system_text: str) -> list[str]:
+    """The owner's own words that the instructions carry from earlier days: their lines in the earlier chat and the exact words
+    quoted on a rule or note they gave. Rules the owner set ('194C 1%, 194J 10%') are theirs to set, so applying them is not a
+    citation from memory. Smara's own earlier replies ('You: ...') never count: an old mistake must not vouch for itself.
+    Seen live: TDS rates the owner typed the day before got 'Not checked against the Act text' when applied the next day."""
+    text = system_text or ""
+    return _EARLIER_OWNER_LINE.findall(text) + _OWNER_WORDS.findall(text)
+
+
 def sources_read(messages: list[dict]) -> list[str]:
-    """What this conversation actually read: page text, law_lookup, files, skills, and the owner's own words. Not search results."""
+    """What this conversation actually read: page text, law_lookup, files, skills, and the owner's own words (in this conversation
+    or remembered from an earlier one). Not search results."""
     names = {c["id"]: c["function"]["name"] for m in messages for c in (m.get("tool_calls") or []) if c.get("id")}
     out = []
     for m in messages:
-        if m["role"] == "tool" and names.get(m.get("tool_call_id")) in SOURCE_TOOLS:
+        if m["role"] == "system":
+            out.extend(owner_words_remembered(str(m.get("content") or "")))
+        elif m["role"] == "tool" and names.get(m.get("tool_call_id")) in SOURCE_TOOLS:
             content = str(m.get("content") or "")
             if '"error"' in content[:40]:
                 continue
@@ -156,7 +172,9 @@ def owner_dates(messages: list[dict]) -> set:
     seen = set()
     for m in messages:
         content = str(m.get("content") or "")
-        if (m["role"] == "tool" and names.get(m.get("tool_call_id")) in DATA_TOOLS and '"error"' not in content[:40]) or (
+        if m["role"] == "system":
+            content = "\n".join(owner_words_remembered(content))
+        if m["role"] == "system" or (m["role"] == "tool" and names.get(m.get("tool_call_id")) in DATA_TOOLS and '"error"' not in content[:40]) or (
                 m["role"] == "user" and not content.startswith(("[system note]", "[Earlier conversation omitted"))):
             seen |= {v for _, v, _ in _values(content, limits_only=False) if v[0] in ("date", "month")}
             seen |= {("date", int(y), int(mo), int(d)) for y, mo, d in _ISO_DATE.findall(content) if 1 <= int(mo) <= 12}
