@@ -1,10 +1,70 @@
 import os
+import re
 from pathlib import Path
 
+import psycopg
+from psycopg.adapt import PyFormat
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
+
+
+# Half an emoji. Text from outside (a web page cut to length in the browser, a file, an API) can end in the middle of a
+# character that needs two UTF-16 halves; Python keeps the lone half, as a raw character or, after json.dumps, as a \udXXX
+# escape. Postgres accepts neither, so one such page used to fail the whole save of a conversation (and the save that marks
+# it failed). Every string the app sends to Postgres goes through the dumpers below: a lone half becomes U+FFFD, and whole
+# characters and everything else stay as they are.
+_ESC = re.compile(r"\\\\|\\u[dD][89abAB][0-9a-fA-F]{2}|\\u[dD][c-fC-F][0-9a-fA-F]{2}")
+
+
+def _is_high(token: str) -> bool:
+    return token[1] == "u" and token[3] in "89abAB"
+
+
+def _clean_escapes(s: str) -> str:
+    out, last, ms, i = [], 0, list(_ESC.finditer(s)), 0
+    while i < len(ms):
+        m, t = ms[i], ms[i].group()
+        if t == "\\\\":                                     # an escaped backslash: what follows it is plain text
+            i += 1
+            continue
+        nxt = ms[i + 1] if i + 1 < len(ms) else None
+        if _is_high(t) and nxt and nxt.start() == m.end() and nxt.group() != "\\\\" and not _is_high(nxt.group()):
+            i += 2                                          # a whole pair
+            continue
+        out += [s[last:m.start()], "\\ufffd"]
+        last, i = m.end(), i + 1
+    return "".join(out) + s[last:] if out else s
+
+
+def clean_text(s: str) -> str:
+    """The same text with any lone UTF-16 half (raw or as a JSON escape) replaced, so Postgres will take it."""
+    try:
+        s.encode("utf-8")
+    except UnicodeEncodeError:
+        s = s.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return _clean_escapes(s) if ("\\ud" in s or "\\uD" in s) else s
+
+
+def _safe(base):
+    class Safe(psycopg.adapt.Dumper):                     # wraps psycopg's own dumper (a compiled class, so not subclassable)
+        oid, format = base.oid, base.format
+
+        def __init__(self, cls, context=None):
+            super().__init__(cls, context)
+            self._inner = base(cls, context)
+
+        def dump(self, obj):
+            return self._inner.dump(clean_text(obj))
+    Safe.__name__ = Safe.__qualname__ = "Safe" + base.__name__
+    return Safe
+
+
+for _fmt in (PyFormat.BINARY, PyFormat.TEXT):             # text last: it stays the default, as in psycopg
+    _base = psycopg.adapters.get_dumper(str, _fmt)
+    if not _base.__name__.startswith("Safe"):
+        psycopg.adapters.register_dumper(str, _safe(_base))
 
 
 async def open_pool(database_url: str) -> AsyncConnectionPool:
