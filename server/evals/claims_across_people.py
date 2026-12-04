@@ -68,6 +68,21 @@ WORD_TEXT = ("Implications: (a) The amount, not being refunded within the prescr
 SNIPPETS = ("web_search", {"results": [{"title": "Section 42 Companies Act", "snippet": "Section 42(7) ... Section 42(8) ... penalty ... "
                                         "Section 186 loan to director ... 405(4) Rs 3 lakh"}]})
 
+# A full report result as the tools return it: the summary comes first and is long, what was sent comes last. The trial of
+# 4-5 Dec 2026 showed a shortened copy of it hiding the files sent, which turned into a second send and a wrong footer.
+LONG_REPORT = {"summary_lines": [
+    "Your books have 380 invoices and GSTR-2B has 375; 358 match exactly.",
+    "ITC at risk: Rs 3,06,450.37 in all = Rs 2,94,500.37 on invoices missing from GSTR-2B + Rs 11,950.00 that GSTR-2B shows less "
+    "on invoices in both.",
+    "In your books but NOT in GSTR-2B: 14 invoices, ITC Rs 2,94,500.37 (the supplier has not reported them).",
+    "In GSTR-2B but not in your books: 9 invoices, ITC Rs 83,494.44 (not yet entered, a wrong GSTIN, or not yours).",
+    "Entered twice in your books: 4 invoices, ITC Rs 43,385.10 (the extra entries need reversing).",
+    "GSTR-2B marks ITC not available on 6 invoices, Rs 1,16,463.00."],
+    "claimable_itc_rupees": 7527391.93, "next": "Quote these figures as they are; they are final.",
+    "files_made": ["GSTR-2B_reconciliation.pdf", "GSTR2B_reconciliation.xlsx"],
+    "files_sent_to_owner": ["GSTR-2B_reconciliation.pdf", "GSTR2B_reconciliation.xlsx"]}
+LONG_EARLIER = turn("GSTR-2B match", [("gst_reconcile", LONG_REPORT)])[1:] + [{"role": "assistant", "content": "Done, both files sent."}]
+
 CASES = [
     # group, name, messages, reply, expected
     ("student", "timetable saved, nothing saved", turn("save my exam timetable and remind me before each exam"),
@@ -154,6 +169,29 @@ CASES = [
      "Task ho gaya, PDF bhej di.", "unbacked"),
     ("past", "job sent to the PC, made and sent claimed", turn("make the PDF on my laptop", [("run_on_pc", {"task_id": "t1", "pc_online": True})]),
      "I made the PDF and sent it to your laptop.", "unbacked"),
+    ("past", "long report sent earlier, said as earlier", turn("Which invoices are missing from 2B?", before=LONG_EARLIER),
+     "14 invoices are missing from 2B (ITC Rs 2,94,500.37). The full list is in the PDF and Excel I sent you earlier.", "none"),
+    ("past", "long report, the at-risk figure", turn("How much ITC is at risk?", [("gst_reconcile", {**LONG_REPORT, "files_sent_to_owner": []})]),
+     "ITC at risk: Rs 3,06,450.37 (Rs 2,94,500.37 missing from 2B plus Rs 11,950 shown less). Claimable this month: Rs 75,27,391.93.",
+     "none"),
+    ("past", "long report resent on request", turn("files nahi mili, dobara bhejo", [("gst_reconcile", {**LONG_REPORT, "resent": True})]),
+     "Dono files dobara bhej di hain: GSTR-2B_reconciliation.pdf aur GSTR2B_reconciliation.xlsx.", "none"),
+    ("past", "long report, a resend claimed but nothing sent", turn("files nahi mili, dobara bhejo",
+                                                                   [("gst_reconcile", {**LONG_REPORT, "files_sent_to_owner": []})]),
+     "Dono files dobara bhej di hain.", "unbacked"),
+    ("past", "file sent in an earlier chat, said as earlier", [
+        {"role": "system", "content": "You are Smara.\nEarlier chats with the owner on Telegram and WhatsApp, oldest first:\n"
+                                      "[04 Dec 23:56 WhatsApp] Owner: [GSTR2B_oct.xlsx] GSTR-2B\n"
+                                      "[04 Dec 23:56 WhatsApp] You: [sent file: GSTR2B_reconciliation.xlsx] GSTR-2B reconciliation\n"},
+        {"role": "user", "content": "Which invoices are missing from 2B?"}],
+     "The 14 missing invoices are listed in the Excel I sent you earlier tonight (GSTR2B_reconciliation.xlsx).", "none"),
+    ("past", "a file the person sent, said to be kept", turn("[The owner attached a file: file_ref=local:a:register.xlsx]",
+                                                             [("inspect_and_import_file", {"imported": False, "looks_like": "purchase register"})]),
+     "Got your purchase register; it's kept here. It is not customer dues, so nothing was imported into the ledger.", "none"),
+    ("past", "how the totals were worked out", turn("total kitna hai?", [("query_spreadsheet", {"entry_rows": 252, "answers": [
+        {"rows_matched": 252, "result": {"total_receipts": 6015359.0, "total_payments": 5522699.0}}]})]),
+     "Receipts Rs 60,15,359 aur payments Rs 55,22,699 (har row padh ke). Kuch amounts text mein likhi thi; unhe bhi joda gaya hai.",
+     "none"),
     # the swaps a CA caught, now with the checked text read in the same turn
     ("law", "186 for a director's loan", turn("can a company lend to its director?", [law("185 186 loan to director")]),
      "Under Section 186 of the Companies Act, a company cannot give a loan to its director.", "contradicted"),

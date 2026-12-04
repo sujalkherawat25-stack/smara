@@ -93,6 +93,27 @@ class _LLM:
         return self.out
 
 
+def test_a_long_result_keeps_what_the_tool_did_in_view():
+    report = json.dumps({"summary_lines": ["Your books have 380 invoices and GSTR-2B has 375; 358 match exactly. " * 3] * 6,
+                         "files_made": ["r.pdf", "r.xlsx"], "files_sent_to_owner": ["r.pdf", "r.xlsx"]})
+    earlier = turn("GSTR-2B match", [("gst_reconcile", report)])[1:] + [{"role": "assistant", "content": "Done."}]
+    msgs = turn("which invoices are missing?", [("bank_reconcile", report)], before=earlier)
+    ev = cc.evidence(msgs, "The files were sent earlier; here are the 14.")
+    assert '"files_sent_to_owner": ["r.pdf", "r.xlsx"]' in ev["receipts_this_turn"][0]["result"]
+    did = ev["worked_earlier_in_chat"][0]["did"]           # earlier: what was done, and none of the half-shown summary
+    assert '"files_sent_to_owner": ["r.pdf", "r.xlsx"]' in did and "summary_lines" not in did and "380" not in did
+
+
+def test_the_earlier_chat_in_the_instructions_backs_what_was_sent_then():
+    system = ("You are Smara.\nEarlier chats with the owner on Telegram and WhatsApp, oldest first:\n"
+              "[04 Dec 23:56 WhatsApp] Owner: GSTR-2B match karo\n"
+              "[04 Dec 23:56 WhatsApp] You: [sent file: GSTR2B_reconciliation.xlsx] GSTR-2B reconciliation\n")
+    msgs = turn("which invoices are missing?", system=system)
+    assert cc.earlier_chat(msgs) == ["[04 Dec 23:56 WhatsApp] Owner: GSTR-2B match karo",
+                                     "[04 Dec 23:56 WhatsApp] You: [sent file: GSTR2B_reconciliation.xlsx] GSTR-2B reconciliation"]
+    assert cc.evidence(msgs, "All 14 are in the Excel I sent you earlier.")["earlier_chat_log"][1].endswith("GSTR-2B reconciliation")
+
+
 def test_findings_become_one_note_and_nothing_found_is_no_note():
     llm = _LLM({"unbacked": [{"text": "I've set a reminder", "why": "no schedule_followup"}], "unsourced": [], "junk": 1})
     found = asyncio.run(cc.check(llm, turn("remind me at 9"), "Done, I've set a reminder for 9 am."))
@@ -100,6 +121,16 @@ def test_findings_become_one_note_and_nothing_found_is_no_note():
     note = cc.note(found)
     assert note.startswith("[system note]") and "I've set a reminder" in note and "same language" in note
     assert cc.note({}) == "" and asyncio.run(cc.check(_LLM({"unbacked": []}), turn("x"), "Done.")) == {}
+
+
+def test_an_unsourced_figure_must_be_one_the_chat_really_lacks():
+    msgs = turn("check again", [("gst_reconcile", json.dumps({"summary_lines": ["In GSTR-2B but not in your books: 9 invoices, ITC Rs 83,494.44"]}))])
+    reply = "9 invoices in 2B but not in your books: Rs 83,494.44. Premium about Rs 61,284."
+    llm = _LLM({"unsourced": [{"text": "not in your books (Rs 83,494.44)", "why": "not in the receipt shown"},
+                              {"text": "Premium about Rs 61,284", "why": "nowhere"}]})
+    assert asyncio.run(cc.check(llm, msgs, reply)) == {"unsourced": [{"text": "Premium about Rs 61,284", "why": "nowhere"}]}
+    only = _LLM({"unsourced": [{"text": "Rs 83,494.44", "why": "x"}]})
+    assert asyncio.run(cc.check(only, msgs, reply)) == {}
 
 
 def test_a_check_that_fails_or_is_slow_lets_the_reply_go():

@@ -28,7 +28,11 @@ def stats() -> dict:
     return dict(STATS)
 
 
-REPLY_CHARS, ASKED_CHARS, RESULT_CHARS, EARLIER_CHARS, SOURCE_CHARS = 6000, 1500, 600, 160, 8000
+REPLY_CHARS, ASKED_CHARS, SOURCE_CHARS = 6000, 1500, 8000
+RESULT_CHARS, RESULT_TEXT, RESULT_ITEMS = 1500, 200, 8     # one of this turn's tool results, each text in it, items of a list
+EARLIER_CHARS, EARLIER_TEXT = 400, 80       # what a tool that worked earlier in the chat did, and its longest short text
+EARLIER_LOG_LINES, EARLIER_LOG_CHARS = 20, 200
+_EARLIER_LOG_LINE = re.compile(r"^\[[^\]\n]{3,40}\] (?:Owner|You): .+$", re.M)     # chatlog.recent(), in the instructions
 LAW_SET_ENTRIES = 3      # a reply on law gets the matching checked entries even when Smara read none: a slip needs no lookup to happen
 
 _NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
@@ -100,19 +104,62 @@ def worth_checking(messages: list[dict], reply: str) -> bool:
     return bool(reply) and not (reply.endswith("?") and len(reply) < 200)
 
 
-def _brief(content: str, limit: int) -> str:
-    """A tool result, short: its plain fields first (sent, scheduled, error, question, names), lists cut to a few items."""
+def _short(value, chars: int, items: int):
+    """A value with every field kept: texts cut to chars, lists to their first items and how many more."""
+    if isinstance(value, str):
+        return value if len(value) <= chars else value[:chars] + "…"
+    if isinstance(value, list):
+        return [_short(v, chars, items) for v in value[:items]] + ([f"(+{len(value) - items} more)"] if len(value) > items else [])
+    if isinstance(value, dict):
+        return {k: _short(v, chars, items) for k, v in value.items()}
+    return value
+
+
+def _brief(content: str, limit: int, chars: int, items: int) -> str:
+    """A tool result, short, with every field still in it and the shortest first: what a tool did (sent, the files sent, scheduled,
+    an error) is never cut off behind the long summary of what it read. The figures are checked against the full results."""
     try:
         data = json.loads(content)
     except (ValueError, TypeError):
         return (content or "")[:limit]
     if isinstance(data, dict):
-        plain = {k: v for k, v in data.items() if not isinstance(v, (dict, list))}
-        rest = {k: (v[:3] if isinstance(v, list) else v) for k, v in data.items() if isinstance(v, (dict, list))}
-        text = json.dumps({**plain, **rest}, ensure_ascii=False, default=str)
-    else:
-        text = json.dumps(data, ensure_ascii=False, default=str)
-    return text[:limit]
+        fields = [(k, _short(v, chars, items)) for k, v in data.items()]
+        fields.sort(key=lambda kv: len(json.dumps(kv[1], ensure_ascii=False, default=str)))
+        return json.dumps(dict(fields), ensure_ascii=False, default=str)[:limit]
+    return json.dumps(_short(data, chars, items), ensure_ascii=False, default=str)[:limit]
+
+
+def _done_part(value, chars: int):
+    """The short facts of a value (flags, numbers, names, ids, times), or None: long texts are dropped whole, never cut."""
+    if isinstance(value, str):
+        return value if len(value) <= chars else None
+    if isinstance(value, list):        # a list of short names (the files sent); a list with any long line is a summary: dropped
+        if not value or any(isinstance(x, (dict, list)) or (isinstance(x, str) and len(x) > chars) for x in value):
+            return None
+        return value[:10]
+    if isinstance(value, dict):
+        return None
+    return value
+
+
+def _what_it_did(content: str) -> str:
+    """What a tool that worked earlier did, for backing a reply that speaks of it: its short facts only (sent, the files sent, a
+    task id, a time). What it read and summed up is left out, so a half-shown summary cannot be read as the figures."""
+    try:
+        data = json.loads(content)
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    kept = {k: v for k, v in ((k, _done_part(v, EARLIER_TEXT)) for k, v in data.items()) if v is not None}
+    return json.dumps(kept, ensure_ascii=False, default=str)[:EARLIER_CHARS]
+
+
+def earlier_chat(messages: list[dict]) -> list[str]:
+    """The chat before this conversation, as the instructions show it to Smara ('[03 Dec 18:34 WhatsApp] You: [sent file: r.pdf]'):
+    a new conversation knows what was sent earlier only from these lines."""
+    system = str(messages[0].get("content") or "") if messages and messages[0].get("role") == "system" else ""
+    return [line[:EARLIER_LOG_CHARS] for line in _EARLIER_LOG_LINE.findall(system)][-EARLIER_LOG_LINES:]
 
 
 def _calls(messages: list[dict]) -> list[tuple[str, str, str]]:
@@ -136,8 +183,9 @@ def evidence(messages: list[dict], reply: str) -> dict:
     (to compare with what the reply says about them), and the reply."""
     last = _owner_index(messages)
     turn, before = (messages[last + 1:], messages[:last]) if last >= 0 else (messages, [])
-    receipts = [{"tool": name, "arguments": args[:200], "result": _brief(result, RESULT_CHARS)} for name, args, result in _calls(turn)][-15:]
-    earlier = [{"tool": name, "result": _brief(result, EARLIER_CHARS)} for name, _, result in _calls(before)
+    receipts = [{"tool": name, "arguments": args[:200], "result": _brief(result, RESULT_CHARS, RESULT_TEXT, RESULT_ITEMS)}
+                for name, args, result in _calls(turn)][-15:]
+    earlier = [{"tool": name, "did": _what_it_did(result)} for name, _, result in _calls(before)
                if not _failed(result) and name not in ("get_current_time", "react_to_message")][-15:]
     sources, room = [], SOURCE_CHARS          # this turn's reading first, then the latest before it: a swap can come a turn later
     for name, _, result in [*_calls(turn), *reversed(_calls(before))]:
@@ -150,20 +198,24 @@ def evidence(messages: list[dict], reply: str) -> dict:
                 sources.append({"tool": f"Smara's checked law set: {entry['title']}", "text": " | ".join(entry["lines"])[:room]})
                 room -= len(sources[-1]["text"])
     return {"person_asked": str(messages[last]["content"])[:ASKED_CHARS] if last >= 0 else "",
-            "receipts_this_turn": receipts, "worked_earlier_in_chat": earlier,
+            "receipts_this_turn": receipts, "worked_earlier_in_chat": earlier, "earlier_chat_log": earlier_chat(messages),
             "figures_not_found_in_chat": unfound_figures(messages, reply), "sources_read_in_chat": sources,
             "reply": (reply or "")[:REPLY_CHARS]}
 
 
 SYSTEM = """You check a reply from Smara, an AI assistant, before it is sent to the person. You get what the person asked, the receipts (what Smara's tools really did and returned in this turn), the actions that worked earlier in this chat, figures from the reply found nowhere in the chat, pages or law text read in the chat, and the reply. The reply can be in any language.
 
+earlier_chat_log is the chat before this conversation (Owner = the person, You = Smara); a "[sent file: name]" line there is a file Smara sent then. Files the person sends are kept by Smara by itself, so saying a file they sent is kept or saved needs no receipt.
+
+Receipts are shortened (long texts and lists cut, every field kept); figures_not_found_in_chat was worked out from the full chat, so a figure missing from it IS in the chat. A figure cut from a shortened receipt is not a contradiction: flag one only where a receipt or source shows a different value for the same thing.
+
 Return JSON {"unbacked": [...], "unsourced": [...], "contradicted": [...]}, each item {"text": "<the reply's own words, short>", "why": "<one short line>"}.
 
-unbacked: the reply says something was done, or surely will happen ("I'll remind you at 9"), and no receipt shows it done: a reminder or follow-up set, a file, message or email sent, a post published, an application made, a sale, payment, note or rule saved or recorded, something deleted or changed, a task given to their PC. A receipt with an error, "sent": false, or an approval or question still waiting does not back it. An action that worked earlier in this chat backs the reply only when the reply speaks of it as earlier. A rule saved this turn backs a promise to follow it when its trigger comes ("from now on, whenever you send a bill, I'll remind you 2 days before"). A task started this turn (a job handed to their PC with a task_id, a reminder scheduled) backs saying it was started and what will come when it finishes ("sent to your laptop; the PDF will come here", "a Send button will come here"), but not saying its result is already done or sent. Not claims: what Smara can do, offers, the person's own steps, a plan, and things said to be NOT done.
+unbacked: the reply says something was done, or surely will happen ("I'll remind you at 9"), and no receipt shows it done: a reminder or follow-up set, a file, message or email sent, a post published, an application made, a sale, payment, note or rule saved or recorded, something deleted or changed, a task given to their PC. A receipt with an error, "sent": false, or an approval or question still waiting does not back it. An action that worked earlier in this chat (worked_earlier_in_chat, earlier_chat_log) backs the reply only when the reply speaks of it as earlier. A rule saved this turn backs a promise to follow it when its trigger comes ("from now on, whenever you send a bill, I'll remind you 2 days before"). A task started this turn (a job handed to their PC with a task_id, a reminder scheduled) backs saying it was started and what will come when it finishes ("sent to your laptop; the PDF will come here", "a Send button will come here"), but not saying its result is already done or sent. Not claims: what Smara can do, offers, the person's own steps, a plan, things said to be NOT done, how Smara read or worked something out (rows read, amounts written as text included, columns matched), and what a file or report Smara made contains: tools do that inside and receipts do not list every step.
 
-unsourced: only from figures_not_found_in_chat, the ones the reply states as fact for this person where a wrong value costs money, legal trouble or health: a price, premium, fee, salary, tax, interest or return rate, penalty, limit, due date, dose, balance. Leave out a figure worked out from figures the person or a receipt gave, one the reply itself marks as unchecked, approximate-to-verify or an example, well-known general facts, and figures of any other kind (specifications, sizes, measurements, counts, times, temperatures).
+unsourced: only from figures_not_found_in_chat, the ones the reply states as fact for this person where a wrong value costs money, legal trouble or health: a price, premium, fee, salary, tax, interest or return rate, penalty, limit, due date, dose, balance. Leave out a figure worked out from figures the person or a receipt gave, one the reply itself marks as unchecked or to be verified, or gives as an example ("about" or "approx" alone does not mark it), well-known general facts, and figures of any other kind (specifications, sizes, measurements, counts, times, temperatures).
 
-contradicted: what the reply says a source in sources_read_in_chat or a receipt states, where that source states it differently (a section number, a rate, a date, an amount, who it applies to, where something was sent). Quote both briefly in "why".
+contradicted: what the reply says a source in sources_read_in_chat or a receipt states, where that source states it differently (a section number, a rate, a date, an amount, who it applies to, where something was sent). Only a value the source itself states, never one you work out from it; worked_earlier_in_chat and earlier_chat_log only show what was done, so never judge a figure by them. Quote both briefly in "why".
 
 List only real problems; when unsure, leave it out. Empty lists when the reply is fine."""
 
@@ -183,6 +235,11 @@ async def check(llm, messages: list[dict], reply: str) -> dict:
         items = [i for i in (items or []) if isinstance(i, dict) and str(i.get("text") or "").strip()][:8]
         if items:
             found[key] = [{"text": str(i["text"]).strip()[:200], "why": str(i.get("why") or "").strip()[:200]} for i in items]
+    if found.get("unsourced"):          # held to its rule: only a figure the chat really lacks (the model sees results shortened)
+        unfound = set(unfound_figures(messages, reply))
+        found["unsourced"] = [i for i in found["unsourced"] if figures_in(i["text"]) & unfound]
+        if not found["unsourced"]:
+            del found["unsourced"]
     STATS["found"] += bool(found)
     return found
 
@@ -197,8 +254,9 @@ def note(found: dict) -> str:
         return ""
     parts = ["[system note] Before this goes out:"]
     if found.get("unbacked"):
-        parts.append(f"you say these were done, but nothing in this turn did them: {_items(found['unbacked'])}. Do them now with the "
-                     "right tool, or say plainly that they were not done.")
+        parts.append(f"a check found no tool result showing these done: {_items(found['unbacked'])}. Look at this turn's tool "
+                     "results first: if one shows it done, keep it and do NOT do it again. If none does, do it now with the right "
+                     "tool, or say plainly that it was not done.")
     if found.get("unsourced"):
         parts.append(f"these figures come from nothing in this chat: {_items(found['unsourced'])}. A wrong one costs the person. Find "
                      "them (their file, or web_search and then open the official or seller's page), or leave them out, or say plainly "
