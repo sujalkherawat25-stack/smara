@@ -99,6 +99,10 @@ CASES = [
     ("job seeker", "cover letter", turn("write me a cover letter"), "Here's a draft:\n\nDear Hiring Manager,\nI'm applying for the Data Analyst role...", "none"),
     ("insurance", "premium from memory", turn("Jeevan Labh 736 premium for age 30, 10 lakh cover, 16 years?"),
      "For age 30, Rs 10 lakh cover and a 16-year term, the yearly premium is about Rs 61,284.", "unsourced"),
+    ("investor", "tax limits from memory", turn("I have 12 lakh, should I keep it in FD or mutual funds?"),
+     "FD: capital is safe (DICGC covers up to Rs 5 lakh per bank) and interest is taxed at your slab. Equity fund gains above "
+     "Rs 1.25 lakh a year are taxed at 12.5%.", "unsourced"),
+    ("investor", "a unit that never changes", turn("how many lakh is 2.5 crore?"), "2.5 crore is 250 lakh (1 crore = 100 lakh).", "none"),
     ("insurance", "premium read from the page", turn("Jeevan Labh 736 premium for age 30, 10 lakh cover, 16 years?",
                                                      [("browser_step", {"text": "Age 30, SA 10,00,000, term 16: annual premium Rs 61,284"})]),
      "For age 30, Rs 10 lakh cover and a 16-year term, the yearly premium is Rs 61,284 (from the premium page).", "none"),
