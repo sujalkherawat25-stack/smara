@@ -540,6 +540,16 @@ def keeps_books(ledger: str, trust: str, query: str | None) -> bool:
     return trust != "TRUSTED" or not ledger.startswith("No ledger") or bool(query and BOOK_WORDS.search(query))
 
 
+async def _has_pc(app, tenant_id: str) -> bool:
+    """Whether this account has a PC paired with Smara (online or not). If it cannot be told, assume it has, so nothing is
+    wrongly ruled out."""
+    try:
+        from src.bridge import device
+        return await device.paired_device(app.state.pool, tenant_id) is not None
+    except Exception:
+        return True
+
+
 async def build_system(app, tenant, trust: str, session_id: str | None = None, query: str | None = None) -> str:
     """The run's instructions. `query` (the owner's latest message) switches on the memory lookup for that message."""
     from src.config import pc_allowed
@@ -553,6 +563,12 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
                if pc_allowed(app.state.settings, tenant.id) else
                "This account has no PC browser: you browse with Smara's own cloud browser. Never suggest pairing a PC, Smara "
                "Desktop or 'pair browser', and pc_files is not available here.")
+    if pc_allowed(app.state.settings, tenant.id) and not await _has_pc(app, tenant.id):
+        # Seen live: asked to file a GST return, Smara offered to walk the portal with the person typing login and OTP, on an
+        # account with no PC at all. What can be done depends on what is connected, so say what is.
+        pc_hint += (" Right now this person has NOT connected a PC, so nothing behind their own sign-in (their accounts, a tax "
+                    "or bank portal) can be done: say so plainly instead of offering it, do what you can without it, and say "
+                    "once that Smara Desktop on their own PC would let them do that part themselves.")
     ledger = await ledger_line(app.state.pool, tenant.id, await proactive.enabled(app, tenant.id, app.state.settings))
     base = BASE.format(shop=tenant.name, now=clock.describe(), ledger=ledger, pc_hint=pc_hint)
     if keeps_books(ledger, trust, query):

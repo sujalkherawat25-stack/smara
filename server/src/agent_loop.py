@@ -395,8 +395,8 @@ def careful(messages: list[dict]) -> bool:
         return True
     owner = [str(m.get("content") or "") for m in messages if m["role"] == "user"
              and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))][-4:]
-    if any(_CAREFUL_TOPIC.search(t) for t in owner):
-        return True
+    if any(_CAREFUL_TOPIC.search(t) for t in owner) and law_checks.about_law_text(" ".join(owner)):
+        return True                       # ('section 3 of my resume' names a section but is not law)
     start = _turn_start(messages)
     if start >= 0 and "file_ref=" in str(messages[start].get("content") or ""):
         return False
@@ -647,6 +647,8 @@ def ungrounded_specifics(messages: list[dict], reply: str) -> str:
     turn = messages[last + 1:] if last >= 0 else messages
     if any(c["function"]["name"] in _LOOKUP_TOOLS for m in turn for c in (m.get("tool_calls") or [])):
         return ""
+    if not law_checks.about_law(messages, reply):
+        return ""                         # 'Section 3 of your resume' is not a legal specific
     asked = str(messages[last].get("content") or "").lower() if last >= 0 else ""
     found = {re.sub(r"\s+", " ", m.group(0).lower()) for m in _LEGAL_SPECIFIC.finditer(reply)}
     if not [f for f in found if f not in asked]:
@@ -843,7 +845,7 @@ def unchecked_recheck(messages: list[dict], reply: str) -> str:
     search (no page opened), or called earlier ones correct (the earlier chat is not a source), and it told them to move a bank
     balance to liabilities. '' when none."""
     reply = reply or ""
-    if handed_to_pc(messages):
+    if handed_to_pc(messages) or not law_checks.about_law(messages, reply):
         return ""
     notes = []
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)

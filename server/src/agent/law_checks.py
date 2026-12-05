@@ -125,12 +125,60 @@ def grounded(c: dict, sources: list[str]) -> bool:
     return False
 
 
+# What makes a conversation about law, tax or accounts. The checks below read numbers like '180C', 'Gate 22B' or 'Section 3' as
+# citations, so outside these topics they only misfire: seen in tests, a cake recipe ('bake at 180C'), a boarding pass ('Gate 22B,
+# seat 14A'), a resume ('Section 3 of your resume') and a study plan ('revise three times per month') all got a legal warning.
+_DOMAIN = re.compile(r"\b(?:laws?|legal|statut\w*|tax\w*|gst\w*|tds|tcs|itc|income.?tax|msmed?\w*|sebi|rbi|roc|mca|cbdt|cbic|penalt\w*|"
+                     r"complian\w*|audit\w*|deduct\w*|exempt\w*|assessee|assessment year|tribunal|courts?|constitution|ordinance|"
+                     r"circular|kanoo?n|jurmana|liabilit\w*|balance sheet|journal entr\w*|allotment|share application|disallow\w*|"
+                     r"perquisite|depreciation|directors?|companies)\b", re.I)
+_NAMED_LAW = re.compile(r"\bAct\b|\b(?:Rules|Regulations),?\s+(?:19|20)\d\d\b")
+# Citations written the way only laws are: 'u/s', a section or rule with a sub-section ('42(10)', 'Rule 3(3)'), a section number
+# with its letter after the word ('Section 194Q'). 'Section 3 of your resume' and 'Gate 22B' are not written so.
+_LEGAL_FORM = re.compile(r"\bu/s\b|\b(?:sections?|secs?\.?)\s*\d{1,3}[a-z]{0,3}\s*\(\s*\w{1,4}\s*\)|\b(?:sections?|secs?\.?)\s*\d{1,3}[A-Z]{1,3}\b|"
+                         r"\brules?\s+\d{1,3}[a-z]?\s*\(\s*\w{1,4}\s*\)", re.I)
+# A bare lettered section with a clause ('194I(a)', '43B(h)'), or beside a rate, percent or limit ('194H rate?', '194H is 2%',
+# '80C limit'). A temperature, a gate or a seat ('180C for 25 minutes', 'Gate 22B') has none of these.
+_RATE_WORD = r"(?:%|\bper ?cent|\b[Rr]ates?\b|\b[Ll]imits?\b|\b[Tt]hreshold)"
+_LETTERED_LAW = re.compile(r"\b\d{2,3}[A-Z]{1,3}\s*\(\s*[a-z0-9]{1,3}\s*\)|\b\d{2,3}[A-Z]{1,3}\b(?=[^.\n]{0,30}" + _RATE_WORD + r")|"
+                           + _RATE_WORD + r"[^.\n]{0,30}\b\d{2,3}[A-Z]{1,3}\b")
+
+
+def about_law_text(text: str) -> bool:
+    text = text or ""
+    return bool(_DOMAIN.search(text) or _NAMED_LAW.search(text) or _LEGAL_FORM.search(text) or _LETTERED_LAW.search(text))
+
+
+def about_law(messages: list[dict], text: str) -> bool:
+    """The reply, or the owner's last few messages, is about law, tax or accounts (names a law, a tax, a regulator or an accounting
+    term). Only then are numbers in it read as legal citations."""
+    owner = [str(m.get("content") or "") for m in messages if m["role"] == "user"
+             and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))][-4:]
+    return about_law_text(text) or about_law_text(" ".join(owner))
+
+
+_EARLIER_OWNER_LINE = re.compile(r"^\[[^\]\n]{3,40}\] Owner: (.+)$", re.M)       # chatlog.recent(): '[03 Dec 18:34 WhatsApp] Owner: ...'
+_OWNER_WORDS = re.compile(r"owner's words: \"([^\"\n]{3,2000})\"")              # facts.lines() and the memory notes quote them so
+
+
+def owner_words_remembered(system_text: str) -> list[str]:
+    """The owner's own words that the instructions carry from earlier days: their lines in the earlier chat and the exact words
+    quoted on a rule or note they gave. Rules the owner set ('194C 1%, 194J 10%') are theirs to set, so applying them is not a
+    citation from memory. Smara's own earlier replies ('You: ...') never count: an old mistake must not vouch for itself.
+    Seen live: TDS rates the owner typed the day before got 'Not checked against the Act text' when applied the next day."""
+    text = system_text or ""
+    return _EARLIER_OWNER_LINE.findall(text) + _OWNER_WORDS.findall(text)
+
+
 def sources_read(messages: list[dict]) -> list[str]:
-    """What this conversation actually read: page text, law_lookup, files, skills, and the owner's own words. Not search results."""
+    """What this conversation actually read: page text, law_lookup, files, skills, and the owner's own words (in this conversation
+    or remembered from an earlier one). Not search results."""
     names = {c["id"]: c["function"]["name"] for m in messages for c in (m.get("tool_calls") or []) if c.get("id")}
     out = []
     for m in messages:
-        if m["role"] == "tool" and names.get(m.get("tool_call_id")) in SOURCE_TOOLS:
+        if m["role"] == "system":
+            out.extend(owner_words_remembered(str(m.get("content") or "")))
+        elif m["role"] == "tool" and names.get(m.get("tool_call_id")) in SOURCE_TOOLS:
             content = str(m.get("content") or "")
             if '"error"' in content[:40]:
                 continue
@@ -156,7 +204,9 @@ def owner_dates(messages: list[dict]) -> set:
     seen = set()
     for m in messages:
         content = str(m.get("content") or "")
-        if (m["role"] == "tool" and names.get(m.get("tool_call_id")) in DATA_TOOLS and '"error"' not in content[:40]) or (
+        if m["role"] == "system":
+            content = "\n".join(owner_words_remembered(content))
+        if m["role"] == "system" or (m["role"] == "tool" and names.get(m.get("tool_call_id")) in DATA_TOOLS and '"error"' not in content[:40]) or (
                 m["role"] == "user" and not content.startswith(("[system note]", "[Earlier conversation omitted"))):
             seen |= {v for _, v, _ in _values(content, limits_only=False) if v[0] in ("date", "month")}
             seen |= {("date", int(y), int(mo), int(d)) for y, mo, d in _ISO_DATE.findall(content) if 1 <= int(mo) <= 12}
@@ -176,7 +226,10 @@ _SAID_UNCHECKED = re.compile(r"\b(?:removed|dropped|taken out|withdrawn?|unverif
 
 def ungrounded(messages: list[dict], text: str) -> list[dict]:
     """Citations in the text that nothing read in this conversation states. Ones the writer already marked '[confirm: ...]', or
-    named in a sentence that itself says they were not checked or were removed, are left out."""
+    named in a sentence that itself says they were not checked or were removed, are left out. Nothing, when the conversation is
+    not about law, tax or accounts."""
+    if not about_law(messages, text or ""):
+        return []
     text = _EXCUSED.sub(" ", text or "")
     text = "\n".join(s for s in re.split(r"(?<!\brs)(?<!\bno)\.\s+|\n+|;\s*", text, flags=re.I) if not _SAID_UNCHECKED.search(s))
     sources = sources_read(messages)
@@ -389,6 +442,8 @@ CONFUSIONS = [
 
 
 def confusions(text: str) -> list[str]:
+    if not about_law_text(text):
+        return []                        # 'revise three times per month' in a study plan is not MSMED interest
     found = []
     for sentence in _sentences(text):
         if re.search(r"\b(?:was|were) (?:wrong|incorrect)\b|\bwithdraw|\bgalat tha\b|\bnot\s+\w+\s+(?:as i|as we) (?:said|wrote)", sentence, re.I):
