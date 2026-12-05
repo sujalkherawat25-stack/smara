@@ -144,15 +144,28 @@ async def test_a_job_sent_to_the_pc_is_not_also_done_here(env):
 
 
 async def test_doing_it_here_after_the_hand_off_is_turned_back(env):
+    """Doing the job here is blocked once it is on the PC, and 'I have sent you the PDF' goes back for a rewrite: the claim check reads
+    the hand-off receipt as backing 'started', not 'sent' (claim_check.SYSTEM). The check's model is faked here; its real-model cases
+    are in evals/claims_across_people.py."""
+    import json
     from test_agent_db import ScriptLLM, call, say as llm_say
+    from src.agent import claim_check
+
+    class Checked(ScriptLLM):
+        async def json(self, system, user, **kw):
+            if system != claim_check.SYSTEM or "sent you the PDF" not in json.loads(user)["reply"]:
+                return {}
+            return {"unbacked": [{"text": "I have sent you the PDF file", "why": "the job is on their PC; nothing was sent"}]}
+
     await pc(env)
-    llm = env.app.state.llm = ScriptLLM(call("run_on_pc", task="make the dues PDF on the laptop"),
-                                        call("run_python", code="print(1)"),
-                                        llm_say("I have sent you the PDF file."), llm_say("Your laptop is still working on it."))
+    llm = env.app.state.llm = Checked(call("run_on_pc", task="make the dues PDF on the laptop"),
+                                      call("run_python", code="print(1)"),
+                                      llm_say("I have sent you the PDF file."), llm_say("Your laptop is still working on it."))
     await dispatch(env.app, say(PC_ASK))
     seen = [m["content"] for m in llm.seen[-1] if m["role"] in ("tool", "user")]
     assert any("on the owner's PC now" in c for c in seen)
-    assert any("nothing was sent from here" in c for c in seen) and not any("send_file_to_owner" in c for c in seen)
+    assert any(c.startswith("[system note]") and "I have sent you the PDF file" in c for c in seen)
+    assert not any("send_file_to_owner" in c for c in seen)
     assert texts(env)[-1] == "Your laptop is still working on it."
 
 
