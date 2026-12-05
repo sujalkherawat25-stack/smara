@@ -92,7 +92,7 @@ async def test_a_whole_form_in_one_step_and_a_short_context_each_step():
     assert acted(app) == ["navigate", "fill", "fill", "click"]   # stopped at the new page
     assert "7,399" in out["found"] and out["model_calls"] == 3 and out["pages_read"][-1] == "https://fly.example/results"
     for messages, offered in llm.seen:
-        assert offered == ["search", "act"] and len(json.dumps(messages)) < 14_000                # never the whole chat or page
+        assert offered == ["search", "act"] and len(json.dumps(messages)) < 16_000                # never the whole chat or page (PAGE_CHARS + escaping)
     assert "Steps so far" in llm.seen[2][0][1]["content"] and "fill [5] = 'Ahmedabad'" in llm.seen[2][0][1]["content"]
 
 
