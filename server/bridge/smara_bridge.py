@@ -362,7 +362,7 @@ async def goto(page, url: str) -> None:
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=30000)
     except Exception:
-        await page.goto(url, wait_until="commit", timeout=45000)
+        await page.goto(url, wait_until="commit", timeout=25000)      # the whole step stays inside the server's step limit
         try:
             await page.wait_for_load_state("domcontentloaded", timeout=20000)
         except Exception:

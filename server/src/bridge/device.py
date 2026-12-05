@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 PAIR_TTL = timedelta(hours=1)
 ONLINE_WITHIN = timedelta(seconds=45)       # the bridge long-polls every ~25 s, so a live one is seen well inside this
-JOB_TIMEOUT_S = 60
+JOB_TIMEOUT_S = 100           # a slow page takes up to ~90 s in the engine (two tries + settling); 60 s called a working PC "stalled"
 CLAIM_WAIT_S = 15            # a PC that has not even picked a step up by now is busy or starting up (Brave cold start, waking from sleep)
 STALL_COOLDOWN_S = 90        # after that, other steps fail at once instead of each waiting a full minute (seen 17 Nov: 3 minutes of silence)
 POLL_S = 25
