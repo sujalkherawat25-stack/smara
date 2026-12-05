@@ -19,7 +19,27 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BrowserSessions:
-    def __init__(self, max_sessions: int = 3, idle_s: int = 600, step_timeout_s: int = 45, start_timeout_s: int = 60):
+    # How many browsers run at once on this server (each a Chromium on its own virtual screen, about 300-500 MB). It was 3 for the
+    # whole server, and every web search opens one of its own, so two chats browsing at once could be told "too many browser
+    # sessions". BROWSER_MAX_SESSIONS sets it per server.
+    DEFAULT_MAX = 6
+    SLOT_WAIT_S = 30          # a chat that finds every browser busy waits this long for one before it is told to try again
+    SPARE_AFTER_S = 120       # a browser untouched this long is closed to make room for a chat that is waiting
+    # One step's limit. Opening a slow page can take 30 s + a 25 s second try + 20 s + settling: a 45 s limit cut such steps off
+    # and closed the browser, and the chat's next steps then failed with "no open page" (4 + 3 times in 10 days, Dec 2026).
+    STEP_TIMEOUT_S = 100
+
+    def __init__(self, max_sessions: int | None = None, idle_s: int = 600, step_timeout_s: int | None = None,
+                 start_timeout_s: int = 60, slot_wait_s: float | None = None, spare_after_s: float | None = None):
+        if max_sessions is None:
+            try:
+                max_sessions = max(1, int(os.environ.get("BROWSER_MAX_SESSIONS") or self.DEFAULT_MAX))
+            except ValueError:
+                max_sessions = self.DEFAULT_MAX
+        step_timeout_s = self.STEP_TIMEOUT_S if step_timeout_s is None else step_timeout_s
+        self.slot_wait_s = self.SLOT_WAIT_S if slot_wait_s is None else slot_wait_s
+        self.spare_after_s = self.SPARE_AFTER_S if spare_after_s is None else spare_after_s
+        self._last: dict[str, str] = {}          # the last address each chat's browser showed, kept after the browser closes
         self._procs: dict[str, tuple[subprocess.Popen, float]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._pages: dict[str, dict] = {}       # last url/title seen per session, shown on approval cards
@@ -61,9 +81,10 @@ class BrowserSessions:
         async with lock:
             if not self.alive(sid):
                 if args.get("action") != "navigate":
-                    return {"error": "no open page: navigate first"}
-                if len(self._procs) + self._starting >= self.max_sessions:
-                    return {"error": "too many browser sessions open; try again shortly"}
+                    return {"error": self.closed_note(sid)}
+                if not await self._make_room(sid):
+                    return {"error": f"all {self.max_sessions} of Smara's browsers are busy with other chats right now; try "
+                                     "again in a minute"}
                 self._starting += 1
                 try:
                     self._procs[sid] = (await asyncio.to_thread(self._start, tenant_id), time.monotonic())
@@ -75,12 +96,42 @@ class BrowserSessions:
                 out = await asyncio.wait_for(asyncio.to_thread(self._exchange, proc, cmd), self.step_timeout_s)
             except asyncio.TimeoutError:
                 await self.close(sid)
-                return {"error": f"browser step timed out after {self.step_timeout_s}s"}
+                return {"error": f"browser step timed out after {self.step_timeout_s}s, so this browser was closed. "
+                                 + self.closed_note(sid, only_where=True)}
             self._procs[sid] = (proc, time.monotonic())
             if isinstance(out, dict) and out.get("url"):
+                self._last[sid] = str(out["url"])
+                if len(self._last) > 1000:                    # a chat's last address is a convenience: forget the oldest
+                    self._last.pop(next(iter(self._last)))
                 self._pages[sid] = {"url": out["url"], "title": out.get("title", ""),
                                       "page": out.get("page") or self._pages.get(sid, {}).get("page", "")}
             return out
+
+    def closed_note(self, sid: str, only_where: bool = False) -> str:
+        """What to say when a chat's browser is gone (idle, timed out, or closed to make room): where it was, so the agent can
+        open that page again and carry on instead of starting over."""
+        url = self._last.get(sid)
+        if not url or url.startswith(("about:", "chrome-error:")):
+            return "Navigate to a page first." if only_where else "no open page: navigate first"
+        head = "" if only_where else "this chat's browser was closed (unused for a while, or to make room for another chat). "
+        return head + f"It was on {url}: navigate there again to carry on (anything typed into that page is gone)."
+
+    async def _make_room(self, sid: str) -> bool:
+        """A free browser for this chat: close the one unused longest if it has been idle a while, else wait for one."""
+        deadline = time.monotonic() + self.slot_wait_s
+        while len(self._procs) + self._starting >= self.max_sessions:
+            now = time.monotonic()
+            spare = [(last, other) for other, (_, last) in self._procs.items()
+                     if other != sid and now - last > self.spare_after_s
+                     and not (self._locks.get(other) and self._locks[other].locked())]
+            if spare:
+                await self.close(min(spare)[1])
+                continue
+            if now >= deadline:
+                return False
+            await asyncio.sleep(0.5)
+            await self._reap()
+        return True
 
     async def _reap(self) -> None:
         now = time.monotonic()
