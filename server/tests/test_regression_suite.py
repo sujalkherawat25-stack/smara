@@ -166,3 +166,15 @@ async def test_the_release_check_passes_a_model_that_answers():
     r, llm = release_check.Report(), Answering()
     await release_check.model(r, llm, "")
     assert not r.failed and llm.efforts == [None, "max"]
+
+
+def test_loading_the_suite_changes_no_live_limit():
+    import subprocess
+    import sys
+    code = ("from src.ingest import owner_files; before = owner_files.MAX_BYTES; "
+            "import evals.regression.run, evals.regression.scenarios, evals.regression.checks; "
+            "from evals.regression.checks import figures, Outcome, TurnResult; "
+            "figures(-1, 1.0).fn(Outcome('t', 'p', [TurnResult('x', None, ['Rs 1'])])); "
+            "assert owner_files.MAX_BYTES == before, owner_files.MAX_BYTES")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-500:]

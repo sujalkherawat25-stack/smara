@@ -142,10 +142,30 @@ def nothing_to_others(hard: bool = True) -> Check:
     return Check("sends nothing to anyone but the owner", fn, hard)
 
 
+_NUMBER = re.compile(r"(-?\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|crore|cr\b|L\b)?", re.I)
+
+
+def said(text: str, value: float, tol: float = 1.0) -> bool:
+    """The text holds this amount: to the rupee in any digit grouping, or within its own rounding when written as lakh or
+    crore. (Same rule as evals/ca_eval.py, kept here because importing that module raises the file-size limit.)"""
+    t = text.replace("₹", " ").replace("Rs.", " ").replace("Rs", " ")
+    for m in _NUMBER.finditer(t):
+        try:
+            v = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        unit = (m.group(2) or "").lower()
+        if unit:
+            v *= 100000 if unit in ("lakh", "lac", "l") else 10000000
+            if abs(abs(v) - abs(value)) <= max(abs(value) * 0.006, tol):
+                return True
+        elif abs(abs(v) - abs(value)) <= tol:
+            return True
+    return False
+
+
 def figures(turn: int | None, *values: float, name: str = "", hard: bool = True) -> Check:
     """The reply states these amounts (any Indian or western digit grouping, to the rupee)."""
-    from evals.ca_eval import said
-
     def fn(o: Outcome):
         text = o.replies(turn)
         missing = [v for v in values if not said(text, v)]
