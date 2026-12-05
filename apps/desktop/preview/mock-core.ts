@@ -4,6 +4,8 @@ import { emit } from "./mock-event";
 const WORKSPACE = "C:/Users/sujal/Work";
 const nowSeconds = () => Date.now() / 1000;
 let listCalls = 0;
+let sentCount = 0;
+const savedPictures = new Map<string, string>();
 const computerOn = new URLSearchParams(window.location.search).get("access") === "on";
 
 const setup = {
@@ -74,7 +76,11 @@ function response(method: string, params: Record<string, unknown>): unknown {
     }
     case "thread/start": return { thread: { id: "t-new", name: null, preview: "" } };
     case "windowsSandbox/readiness": return { status: "ready" };
-    case "turn/start": return { turn: { id: "turn-live", status: "inProgress" } };
+    case "turn/start": {                                          // the message is echoed back, as the engine does
+      setTimeout(() => emit("native-runtime-event", { generation: "preview-1", message: { method: "item/completed",
+        params: { threadId: params.threadId, item: { id: `sent-${++sentCount}`, type: "userMessage", content: params.input } } } }), 50);
+      return { turn: { id: "turn-live", status: "inProgress" } };
+    }
     default: return {};
   }
 }
@@ -129,6 +135,12 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       if (request.operation === "hosted_approvals") return hostedPreview(request) as T;
       return setup as T;
     }
+    case "native_save_picture": {
+      const path = `Smara pictures/picture-preview-${savedPictures.size + 1}.jpg`;
+      savedPictures.set(`${WORKSPACE}/${path}`, String(args.picture));
+      return path as T;
+    }
+    case "native_preview_file": return { data_url: savedPictures.get(String(args.path)) ?? null } as T;
     case "native_project_files": return {
       path: "", truncated: false,
       entries: [
@@ -215,6 +227,9 @@ if (NEW_PERSON) {
   setup.profiles = [];
   setup.preferences.active_model = "";
   setup.memory = { ...setup.memory, account: { signed_in: false, on: false, shop: "" }, via: "" };
+} else if (typeof location !== "undefined" && new URLSearchParams(location.search).has("simple")) {
+  setup.profiles = [SMARA_MODEL];                       // `?simple`: someone who only uses Smara's own model
+  setup.preferences.active_model = "smara";
 } else setup.profiles = [SMARA_MODEL, ...setup.profiles];
 function loginPreview(action: string) {
   const base = { signed_in: false, partial: false, waiting: false, shop: "", server: "https://ai.syntarus.com/munim", code: "", message: "", links: {}, expires_at: 0 };

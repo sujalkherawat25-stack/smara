@@ -1,5 +1,7 @@
 /** Presentation only; native Rust owns execution and permissions. */
-export type ViewItem = { id: string; kind: string; text: string; status?: string; command?: string; cwd?: string; exitCode?: number; durationMs?: number };
+/** A picture sent with a message: a file on this PC, or the picture itself as a data URL. */
+export type SentPicture = { path?: string; url?: string };
+export type ViewItem = { id: string; kind: string; text: string; status?: string; command?: string; cwd?: string; exitCode?: number; durationMs?: number; pictures?: SentPicture[] };
 export type NativeTurn = { id: string; status: string; items: Record<string, unknown>[] };
 export type WorkerView = { id: string; status: string; cwd?: string; activity?: string; lastActivityAt?: number; observedItems?: number };
 /** Unknown child state is not proof of completion or permission to unlock writes. */
@@ -123,11 +125,20 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
     return { id: String(item.id), kind, text: detail ? `${title}\n\n${detail}` : title, status: typeof item.status === "string" ? item.status : undefined,
       durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined };
   }
+  const pictures: SentPicture[] = [];
   const value = kind === "userMessage" && Array.isArray(content)
-    ? content.map(part => part.type === "text" ? part.text ?? "" : `[${part.type ?? "attachment"}]`).join("\n")
+    ? content.flatMap(part => {
+      if (part.type === "text") return [part.text ?? ""];
+      const picture = part.type === "localImage" && typeof part.path === "string" ? { path: part.path }
+        : part.type === "image" && typeof part.url === "string" && part.url.startsWith("data:image/") ? { url: part.url } : null;
+      if (!picture) return [`[${part.type ?? "attachment"}]`];
+      pictures.push(picture);
+      return [];
+    }).join("\n")
     : item.text ?? item.aggregatedOutput ?? item.command ?? content ?? item;
   return { id: String(item.id), kind: kind === "agentMessage" ? "assistant" : kind === "userMessage" ? "user" : kind,
-    text: typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined };
+    text: typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,
+    ...(pictures.length ? { pictures } : {}) };
 }
 export function mergeItem(items: ViewItem[], next: ViewItem, append = false, started = false): ViewItem[] {
   const index = items.findIndex(item => item.id === next.id);

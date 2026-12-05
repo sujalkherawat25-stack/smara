@@ -31,6 +31,8 @@ const NAV: { id: Tab; label: string }[] = [
 ];
 type SettingsProps = {
   initialTab?: "models" | "memory" | "tools" | "browser" | "archived";
+  /** The Terminal and the model picker: shown, or kept out of the way (see viewMode.ts). */
+  advanced?: boolean; onAdvancedChange?: (shown: boolean) => void;
   /** Archived chats of the open project (Settings > Archived chats). */
   archived?: ArchivedActions;
   setup: NativeSetup; locked: boolean; version: string; runtimeBuilt: boolean;
@@ -41,7 +43,7 @@ type SettingsProps = {
   /** Runs one settings operation. The parent stops the chat runtime first only when the change needs it. */
   call?: (operation: string, args: Record<string, unknown>) => Promise<NativeSetup>;
 };
-export default function NativeSettings({ setup, locked, onUpdate, onClose, onPendingChange, version, runtimeBuilt, toolsEnabled, workersEnabled, browserOrigins, onToolsChange, onWorkersChange, onOriginsChange, initialTab = "models", call, archived }: SettingsProps) {
+export default function NativeSettings({ setup, locked, onUpdate, onClose, onPendingChange, version, runtimeBuilt, toolsEnabled, workersEnabled, browserOrigins, onToolsChange, onWorkersChange, onOriginsChange, initialTab = "models", call, archived, advanced = false, onAdvancedChange }: SettingsProps) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [model, setModel] = useState(emptyModel);
   const [editing, setEditing] = useState(false);
@@ -90,6 +92,7 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
       <button className="settings-back" disabled={pending || integrationPending} onClick={onClose}>Back to chat</button>
       <h2 className="settings-title">Settings</h2>
       <nav aria-label="Settings sections">{NAV.map(item => <button disabled={pending || integrationPending} key={item.id} className={tab === item.id ? "selected" : ""} onClick={() => choose(item.id)}><span>{item.label}</span>{item.id === "memory" && <small>{memoryOn ? "On" : "Not connected"}</small>}</button>)}</nav>
+      {onAdvancedChange && <label className="settings-advanced-toggle"><input type="checkbox" checked={advanced} onChange={event => onAdvancedChange(event.target.checked)} /><span>Advanced controls<small>Show the Terminal and the model picker</small></span></label>}
       <small className="settings-version">Version {version}</small>
     </aside>
     <div className="settings-body">
@@ -104,7 +107,7 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
             : <div className="set-row"><div><strong>Smara (included)</strong><small>Sign in to Smara and it is ready, with no key to find.</small></div></div>}
         </div>
         <details className="set-group set-advanced" open={editing || undefined}><summary>Advanced <small>use your own API key (BYOK)</small></summary>
-          <div className="set-row"><div><small>For people who already pay for a model. Only models that read at least 1,000,000 tokens are accepted (for example Gemini 2.5 Pro, GPT-4.1 or a 1M-context Claude), because Smara’s chats, files and tool results are long. Pick the model next to the message box. Smara never swaps your model by itself.</small></div></div>
+          <div className="set-row"><div><small>For people who already pay for a model. Only models that read at least 1,000,000 tokens are accepted (for example Gemini 2.5 Pro, GPT-4.1 or a 1M-context Claude), because Smara’s chats, files and tool results are long. Pick the model next to the message box (it shows when Advanced controls is on). Smara never swaps your model by itself.</small></div></div>
           {ownModels.map(profile => <div className="set-row" key={profile.id}><div><strong>{profile.label}{profile.id === setup.preferences.active_model && <span className="set-badge">Active</span>}</strong><small>{profile.model} · {profile.provider}{longContext(profile.context_window) ? "" : " · under 1M tokens, kept as it is; a new or edited own model needs 1M+"}</small></div><button disabled={disabled} onClick={() => edit(profile)}>Edit</button></div>)}
           <div className="set-row"><button disabled={disabled} onClick={() => { setModel(emptyModel); setEditing(true); }}>Add your own model</button></div>
           {editing && <form className="settings-form" onSubmit={event => { event.preventDefault(); if (!longContext(model.context_window)) { setError(BYOK_RULE); return; } const known = setup.profiles.map(p => p.id); const id = model.id || profileId(model.label, known); void save("save_model", { profile: modelPayload({ ...model, id }) }).then(() => setEditing(false)); }}>
