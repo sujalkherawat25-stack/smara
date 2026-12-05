@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
-from src.agent import answers, claim_check, context, prompt, triage
+from src.agent import answers, claim_check, context, estimate, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -135,7 +135,7 @@ EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memo
              "inspect_and_import_file": actions.inspect_and_import_file, "read_attachment": reader.read_attachment, "make_document": documents.make_document, "load_skill": skills.load_skill, "save_skill": skills.save_skill, "delete_skill": skills.delete_skill,"run_python": actions.run_python,
              "get_current_time": extras.get_current_time, "schedule_followup": extras.schedule_followup,
              "list_followups": extras.list_followups, "list_my_files": extras.list_my_files, "cancel_followup": extras.cancel_followup,
-             "calculate": calc.calculate, "check_gstin": extras.check_gstin, "build_payment_request": extras.build_payment_request,
+             "calculate": calc.calculate, "estimate_costs": estimate.estimate_costs, "check_gstin": extras.check_gstin, "build_payment_request": extras.build_payment_request,
              "send_file_to_owner": extras.send_file_to_owner, "react_to_message": extras.react_to_owner, "web_search": web.web_search,
              "pc_files": pc.pc_files, "set_customer_phone": bookkeeping.set_customer_phone,
              "find_customer": bookkeeping.find_customer, "set_reply_style": prefs.set_reply_style, "set_proactive_messages": proactive.set_proactive_messages, "run_on_pc": pc_tasks.run_on_pc,
@@ -1066,8 +1066,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         d = pre_tool_use(ctx, name, args, tools.TOOL_NAMES)
         if name in PC_DOES_IT and handed_to_pc(messages):
             result = {"error": ON_THE_PC}
-        elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or unchecked_document(messages, name, args)
-                                       or answers.unanswered(messages, name, args)):
+        elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or estimate.split_by_hand(messages, name, args)
+                                       or unchecked_document(messages, name, args) or answers.unanswered(messages, name, args)):
             result = turned_back
         elif d.verdict == "allow" and (turned_back := await contradicted_document(app, messages, name, args)):
             result = turned_back
