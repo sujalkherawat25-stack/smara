@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
-from src.agent import answers, context
+from src.agent import answers, claim_check, context
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -518,26 +518,6 @@ def owes_file(messages: list[dict]) -> bool:
                    for m in messages[last:])        # gst_reconcile / bank_reconcile / ageing_report send their own files
 
 
-_CLAIM_REMINDER = re.compile(r"(yaad\s*dila\s*(dunga|dungi|doonga|doongi|ungi|unga)|reminder\s*(set|laga\s*(diya|di)|ho\s*gaya)|set\s*kar\s*(diya|di)|"
-                             r"schedule\s*kar\s*(diya|di)|i['’]ll remind|i will remind|reminder is set|याद\s*दिला\s*(दूंगी|दूंगा))", re.I)
-_CLAIM_FILE = re.compile(r"((file|excel|pdf|report|statement|sheet|document|attachment|brs)\W+(\w+\W+){0,4}(bhej\s*(diya|di\b|di\s*hai)|bheji\b|sent\b|attached\b)|"
-                         r"(bhej\s*(diya|di\b|di\s*hai)|sent|attached)\W+(\w+\W+){0,3}(file|excel|pdf|report|statement|sheet|document))", re.I)
-
-
-# "I'm asking your PC to copy it now": only run_on_pc asks the PC to do anything. Present tense only: speaking of a task sent
-# earlier ("I asked your laptop an hour ago") is not a claim about this turn.
-_CLAIM_PC = re.compile(r"\b(?:i['’]?m|i am)\s+(?:now\s+)?(?:asking|telling)\s+(?:your|the)\s+(?:pc|laptop|computer)\b"
-                       r"|\b(?:pc|laptop|computer)\s+(?:ko|se)\s+(?:abhi\s+)?(?:bol|keh|maang|mangwa|puch|pooch)\w*\s+(?:raha|rahi)\s+(?:hoon|hun|hu)\b", re.I)
-
-
-# "Task bhej diya hai" / "sent to your laptop" is about the job, not a file. A file word before the verb keeps it a file claim.
-_JOB_SENT = re.compile(r"\b(?:task|kaam|job|request)\b(?:(?!\b(?:pdf|file|excel|report|statement|sheet|document|attachment|brs)\b)[^.!?\n]){0,40}?"
-                       r"\b(?:bhej\s*(?:diya|di)(?:\s*hai)?|sent)\b"
-                       r"|\b(?:laptop|pc)\s+(?:pe|par|ko)\s+bhej\s*(?:diya|di)(?:\s*hai)?\b"
-                       r"|\bsent\s+(?:(?:the|your|this|that)\s+)?(?:task|job|request)\b"
-                       r"|\bsent\s+to\s+(?:(?:your|the)\s+)?(?:laptop|pc)\b", re.I)
-
-
 _ASKS_AMOUNT = re.compile(r"(kitna|kitne|kitni|how much|total kya|kya total|amount kya|kya amount|dena hai|dena padega|payable)", re.I)
 _MONEYISH = re.compile(r"(?:rs\.?|₹|inr|rupees?|rupaye)\s*[\d,]+|\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{3,}", re.I)
 
@@ -545,74 +525,6 @@ _MONEYISH = re.compile(r"(?:rs\.?|₹|inr|rupees?|rupaye)\s*[\d,]+|\d{1,3}(?:,\d
 def gives_a_figure(reply: str) -> bool:
     """An amount-like number in the reply (Rs 50, 8,803, 12000); a year or a day and month does not count."""
     return bool(_MONEYISH.search(re.sub(r"\b(?:19|20)\d\d\b", " ", reply or "")))
-
-
-_STANDING_WORDS = re.compile(r"(yaad\s*rakh|aage\s*se|jab\s*bhi|jab\s*kabhi|har\s*baar|hamesha|always|whenever|every\s*time|from now on|\brule\b)", re.I)
-
-
-_NEGATION = re.compile(r"\b(?:no|not|none|never|nothing|nahi|nahin|nhi)\b|n['’]t\b|नहीं|नही\b", re.I)
-
-
-def claims(pattern: re.Pattern, reply: str) -> bool:
-    """True when the reply says it was done. A match with a 'no' or 'not' right around it, in the same sentence, says it was
-    not ('koi reminder set nahi hai', 'no file was sent') and must not be corrected as a false claim."""
-    for m in pattern.finditer(reply):
-        before = re.split(r"[.!?\n।]", reply[:m.start()])[-1][-20:]
-        after = re.split(r"[.!?\n।,]", reply[m.end():])[0][:14]
-        if not _NEGATION.search(f"{before} {m.group(0)} {after}"):
-            return True
-    return False
-
-
-# The owner asks for a file in this message: then only a send in this turn backs "sent" (an earlier send is another file).
-_FILE_REQUEST = re.compile(r"\b(?:bhej|send|share|resend|forward|mail|de\s?do|dijiye|bana|make|prepare|generate|file|pdf|excel|xlsx|"
-                           r"sheet|report|statement|attach)\w*", re.I)
-
-
-def _made_file(turn: list[dict]) -> bool:
-    """A tool in this turn made a new file (a document, a run_python output, a report's PDF or Excel)."""
-    return any(m["role"] == "tool" and re.search(r'"(?:file_ref|output_file_refs|files_made)": *(?:"sandbox:|\[")', m.get("content") or "")
-               for m in turn)
-
-
-def unbacked_claim(messages: list[dict], reply: str) -> str:
-    """A system note when the reply says something was done that this turn never did: a reminder 'set' with no schedule_followup, a file
-    'sent' with no successful send. '' when the claim is backed (or the reply is a question). The owner would otherwise wait for a
-    reminder that never comes or a file that never arrived."""
-    reply = reply or ""
-    if "?" in reply or re.search(r"(?m)^\s*1[.)]\s", reply):
-        return ""
-    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
-    turn = messages[last + 1:] if last >= 0 else messages
-    calls = [c["function"]["name"] for m in turn for c in (m.get("tool_calls") or [])]
-    taught = "write_continuum_evidence" in calls and bool(_STANDING_WORDS.search(str(messages[last].get("content") or ""))) if last >= 0 else False
-    listing = {"list_followups", "cancel_followup"} & set(calls) and last >= 0 and _LIST_ASK.search(str(messages[last].get("content") or ""))
-    if claims(_CLAIM_REMINDER, reply) and "schedule_followup" not in calls and not taught and not listing:
-        # (a standing rule saved to memory is not a reminder set now, and nor is reporting the ones already there)
-        return ("[system note] You said a reminder is set, but you did not call schedule_followup in this turn, so nothing is scheduled and the owner "
-                "would never be reminded. Call schedule_followup now with the exact date and time. Then write your COMPLETE answer to the owner again: "
-                "everything they asked in this message (the figures, dates and totals) first, and the time the reminder will come in one line at the end. "
-                "If you could not set it, say so plainly instead.")
-    if claims(_CLAIM_PC, reply) and not handed_to_pc(messages):
-        return ("[system note] You said you are asking their PC, but run_on_pc did not succeed in this turn, so the PC has been asked "
-                "nothing. If the job needs the PC, call run_on_pc now with the whole task (for a file, say they want it sent to this "
-                "chat). If you cannot, tell them plainly that nothing has been asked of the PC.")
-    sent = any(m["role"] == "tool" and ('"sent": true' in (m.get("content") or "") or '"files_sent_to_owner": ["' in (m.get("content") or "")
-                                         or '"already_sent":' in (m.get("content") or "")) for m in turn)
-    if not sent and not _made_file(turn) and last >= 0 and not _FILE_REQUEST.search(str(messages[last].get("content") or "")):
-        # Nothing new was made this turn, so a file it speaks of is one sent earlier in this chat ("the PDF is with you"). Seen in a
-        # trial: that true sentence was taken as a false claim, and the model re-sent both files and apologised that they "had not gone out".
-        sent = any(m["role"] == "tool" and ('"sent": true' in (m.get("content") or "") or '"files_sent_to_owner": ["' in (m.get("content") or ""))
-                   for m in messages[:last])
-    if not sent and handed_to_pc(messages):
-        if not claims(_CLAIM_FILE, _JOB_SENT.sub(" . ", reply)):
-            return ""
-        return ("[system note] You said a file was sent, but nothing was sent from here: the job is on the owner's PC and is not "
-                "finished. Tell them that, and that the result will come in this chat. Do not make or send a file yourself.")
-    if claims(_CLAIM_FILE, reply) and not sent:
-        return ("[system note] You said you sent a file, but no send succeeded in this turn, so the owner has nothing. Send it now with "
-                "send_file_to_owner, or tell them plainly that it could not be sent.")
-    return ""
 
 
 def unanswered_amount(messages: list[dict], reply: str) -> str:
@@ -662,16 +574,14 @@ def ungrounded_specifics(messages: list[dict], reply: str) -> str:
 
 def citation_check(messages: list[dict], reply: str) -> str:
     """A system note when the reply cites sections, rules or penalties that nothing read in this conversation states (search snippets do
-    not count), repeats a known swap (185/186, 42(7)/(8)/(10), MSMED 15/45/60 days), or calls the bank balance the liability. Works
-    on the citations themselves, so a Hinglish reply is checked like an English one. '' when none, or when the reply only asks a question."""
+    not count). Works on the citations themselves, so a Hinglish reply is checked like an English one. '' when none, or when the reply
+    only asks a question. Whether what it says about a section matches the text read is the claim check's (claim_check.py)."""
     reply = reply or ""
     if handed_to_pc(messages) or (reply.rstrip().endswith("?") and not law_checks.citations(reply)):
         return ""
     unread = law_checks.ungrounded(messages, reply)
     missing = [c["shown"] for c in unread]
-    wrong = law_checks.confusions(reply)
-    cash = law_checks.cash_taken_out(reply)
-    if not (missing or wrong or cash):
+    if not missing:
         return ""
     parts = ["[system note] Before this goes out:"]
     if missing:
@@ -685,25 +595,19 @@ def citation_check(messages: list[dict], reply: str) -> str:
                          "(for example 'Which rate do you use for 194H?').")
         if law_checks.claims_verified(reply):
             parts.append("Your reply says points were verified or confirmed: remove that wherever you did not read the page or law_lookup.")
-    for right in wrong:
-        parts.append(f"Wrong: {right}")
-    if cash:
-        parts.append(f"Wrong: \"{cash}\". {law_checks.CASH_RIGHT}")
-    return " ".join(parts) + " Then write your COMPLETE answer again, in the same language."
+    return " ".join(parts + [claim_check.REWRITE])
 
 
 _HINGLISH = re.compile(r"\b(?:hai|hain|nahi|karo|karna|chahiye|hoga|aapko|kya|lekin|matlab|haan|ye|kar)\b", re.I)
 
 
 def unchecked_footer(messages: list[dict], reply: str) -> str:
-    """After the nudge, what still is not backed or is known wrong is said in the message itself, so the reader never takes it as checked."""
+    """After the nudge, what still is not backed is said in the message itself, so the reader never takes it as checked."""
     reply = reply or ""
     if handed_to_pc(messages):
         return ""
     missing = [c["shown"] for c in law_checks.ungrounded(messages, reply)]
-    wrong = law_checks.confusions(reply)
-    cash = law_checks.cash_taken_out(reply)
-    if not (missing or wrong or cash):
+    if not missing:
         return ""
     hinglish = bool(_HINGLISH.search(reply))
     lines = []
@@ -714,9 +618,6 @@ def unchecked_footer(messages: list[dict], reply: str) -> str:
         if law_checks.claims_verified(reply):
             lines.append("Upar 'confirm/verified' likha hai, wo in points par laagu nahi hota." if hinglish else
                          "Where this message says 'verified' or 'confirmed', that does not cover these points.")
-    lines += [f"⚠️ {right}" for right in wrong]
-    if cash:
-        lines.append(f"⚠️ {law_checks.CASH_RIGHT}")
     return "\n\n" + "\n".join(lines)
 
 
@@ -726,7 +627,7 @@ _VERIFIED_FROM = re.compile(r"\b(?:as\s+)?(?:verified|confirmed)\s+(?:from|on|wi
 
 def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
     """A custom document is checked before it is made: every section, rule and penalty in it must be in something read in this
-    conversation (law_lookup, a page, a file; not search snippets), with no known swap and no bank balance called a liability.
+    conversation (law_lookup, a page, a file; not search snippets). What it says about them is checked by contradicted_document.
     Turned back twice with the list; the third try goes through with a closing note that names what is still unchecked and with
     'verified from ...' claims taken out, so the file never says it was checked when it was not."""
     if name != "make_document" or not isinstance(args, dict) or args.get("kind") != "custom":
@@ -735,10 +636,8 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
     turn = messages[last + 1:] if last >= 0 else messages
     body = law_checks.document_text(args.get("blocks"))
     missing = [c["shown"] for c in law_checks.ungrounded(messages, body)]
-    wrong = law_checks.confusions(body)
-    cash = law_checks.cash_taken_out(body) or ("it takes the cash or bank balance out of assets" if moves_cash_to_liabilities(body) else "")
     claims = law_checks.claims_verified(body)
-    if not (missing or wrong or cash or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step")
+    if not (missing or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step")
                                                             for m in messages for c in (m.get("tool_calls") or [])))):
         return None
     refused = sum(1 for m in turn if m["role"] == "tool" and _DOC_CHECK in str(m.get("content") or ""))
@@ -748,9 +647,6 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
             why.append(f"not stated in anything you read (law_lookup, a page, a file; search results do not count): {', '.join(missing[:15])}. "
                        "Call law_lookup or open the official page and read it; keep only what you read, and mark the rest "
                        "'[confirm: Section ...]'")
-        why += [f"wrong: {right}" for right in wrong]
-        if cash:
-            why.append(f"wrong: \"{cash}\". {law_checks.CASH_RIGHT}")
         if claims:
             why.append("it says points were verified or confirmed: a document says that only for points taken from law_lookup or a page "
                        "you read, and names the source; otherwise take it out")
@@ -763,50 +659,34 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
     note = []
     if missing:
         note.append("Not checked against the Act text: " + ", ".join(missing[:20]) + ".")
-    note += wrong
-    if cash:
-        note.append(law_checks.CASH_RIGHT)
     if note:
         blocks.append({"type": "note", "text": "Check before use. " + " ".join(note)})
     args["blocks"] = blocks
     return None
 
 
-# Telling someone to take a bank balance out of assets: the cash is still there, only a matching liability is missing. Two shapes
-# ("reclassify the cash to liabilities", "it cannot be shown as cash and bank"), each skipped when a negation sits just before it.
-_CASH_MOVED = re.compile(r"(?:move|shift|transfer|reclassif)\w*[^.\n]{0,70}\b(?:cash|bank)\b[^.\n]{0,70}liabilit|"
-                         r"(?:cannot|can't|can not|should not|must not|not to)\s+(?:be\s+)?(?:sit|shown|show|kept|stay|remain|appear|"
-                         r"treated|classified|included)\w*\s+(?:in|as|under|within)\s+(?:the\s+)?(?:current assets?\s*(?:as|under|in)?\s*)?"
-                         r"(?:\(|\")?(?:cash|bank)\b|"
-                         r"\b(?:cash|bank)\b[^.\n]{0,40}\binstead of (?:being )?(?:shown |treated |recognised |recognized )?as an? liabilit", re.I)
-_CASH_STAYS = "The cash itself is real and stays an asset"
 # Calling an earlier statement right ("correct as said", "Correct: ...", "still holds").
 _SELF_CONFIRM = re.compile(r"\bcorrect as (?:i |we )?(?:said|stated|wrote|written|mentioned)|\b(?:was|is|remains|still) (?:correct|right|valid)\b|"
                            r"\bstill (?:holds|stands|applies)\b|\bcorrect\s*[:—–-]", re.I)
 
 
-# A sentence that quotes an old line in order to take it back ('My earlier "cannot be shown as cash" was wrong').
-_RETRACTS = re.compile(r"\b(?:was|is|were) (?:wrong|incorrect|not right|not correct)\b|\bwithdraw|\bdrop (?:it|this|that|both)\b", re.I)
+_DOC_DIFFERS = "This document was not made: what it says differs from what was read"
 
 
-def _sentence_around(text: str, start: int, end: int) -> str:
-    a = max(text.rfind(". ", 0, start), text.rfind("\n", 0, start), text.rfind(";", 0, start)) + 1
-    ends = [i for i in (text.find(". ", end), text.find("\n", end), text.find(";", end)) if i != -1]
-    return text[a:min(ends) if ends else len(text)]
-
-
-def moves_cash_to_liabilities(text: str) -> bool:
-    text = text or ""
-    if law_checks.cash_taken_out(text):
-        return True
-    for m in _CASH_MOVED.finditer(text):
-        before = text[max(0, m.start() - 25):m.start()]
-        if re.search(r"(?:\bnot\b|n't\b|\binstead\b|\brather\b|\bnever\b|\bwrong\b|\bincorrect\b)", before, re.I):
-            continue
-        if _RETRACTS.search(_sentence_around(text, m.start(), m.end())):
-            continue
-        return True
-    return False
+async def contradicted_document(app, messages: list[dict], name: str, args) -> dict | None:
+    """A custom document gets the claim check a reply gets: what it says about a law text, page or file read in this chat must match
+    it, and money, rate and date figures must come from somewhere. Turned back once with the list; the next try goes through."""
+    if name != "make_document" or not isinstance(args, dict) or args.get("kind") != "custom":
+        return None
+    last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)
+    if any(_DOC_DIFFERS in str(m.get("content") or "") for m in messages[last + 1:] if m["role"] == "tool"):
+        return None
+    found = await claim_check.check(app.state.llm, messages, law_checks.document_text(args.get("blocks")))
+    found = {k: v for k, v in found.items() if k in ("contradicted", "unsourced")}
+    if not found:
+        return None
+    return {"error": f"{_DOC_DIFFERS}. " + claim_check.note(found).removeprefix("[system note] Before this goes out: ")
+            .replace(claim_check.REWRITE, "Fix those lines and make the document again.")}
 
 
 _CLICK_WAITS = "A click on this page waits for the owner's tap"
@@ -841,9 +721,8 @@ def says_confirmed(text: str) -> bool:
 
 
 def unchecked_recheck(messages: list[dict], reply: str) -> str:
-    """A system note for slips a CA caught when Smara re-checked its own answers: it called legal specifics confirmed after only a
-    search (no page opened), or called earlier ones correct (the earlier chat is not a source), and it told them to move a bank
-    balance to liabilities. '' when none."""
+    """A system note when Smara re-checks its own legal answers and calls specifics confirmed after only a search (no page opened),
+    or calls earlier ones correct (the earlier chat is not a source). '' when none."""
     reply = reply or ""
     if handed_to_pc(messages) or not law_checks.about_law(messages, reply):
         return ""
@@ -859,12 +738,9 @@ def unchecked_recheck(messages: list[dict], reply: str) -> str:
                      "does not confirm a section, rule, penalty or year. For each point you call correct, open the page (browser_step) on an "
                      "official site or the Act and name it next to the point. Search for the topic, not for the earlier claim. Anything "
                      "you cannot back that way, say plainly is not confirmed, or that it was wrong.")
-    if moves_cash_to_liabilities(reply):
-        notes.append(f"Your reply tells them to take the cash or bank balance out of assets. {_CASH_STAYS}; what is "
-                     "missing is the matching liability (money owed back), shown separately. Say it that way.")
     if not notes:
         return ""
-    return "[system note] " + " ".join(notes) + " Then write your COMPLETE answer again."
+    return "[system note] " + " ".join(notes + [claim_check.REWRITE])
 
 
 _REPORT_ASK = re.compile(r"\b(?:in|for|into)\s+(?:my|the|our)\s+(?:audit\s+|annual\s+)?report\b|\bmy\s+(?:audit\s+)?report\b", re.I)
@@ -1010,8 +886,9 @@ async def _run(app, sid: str, fallback=None) -> None:
     if row is None:
         return
     messages, steps, suspended, empties = row["messages"], row["steps"], False, 0
-    budget, seen, nudged, card_nudged, claim_nudged, amount_nudged, busy = 0, {}, False, False, False, False, 0
+    budget, seen, nudged, card_nudged, amount_nudged, busy = 0, {}, False, False, False, 0
     language_nudged = specifics_nudged = report_nudged = recheck_nudged = citation_nudged = False
+    claims_checked, claims_found, claims_flagged = False, {}, []   # the model's look at what a reply claims (claim_check)
     ticker, limit = None, MAX_STEPS
     _ACTIVITY[str(row["id"])] = {"now": None, "done": []}
     try:
@@ -1057,10 +934,6 @@ async def _run(app, sid: str, fallback=None) -> None:
                                  "turn. Create it with run_python (the file type they asked for) and send it with send_file_to_owner, "
                                  "then confirm. Do this even if you sent a similar file earlier."})
                 continue
-            if not calls and not claim_nudged and row["trust"] == "TRUSTED" and (note := unbacked_claim(messages[:-1], msg.get("content") or "")):
-                claim_nudged = True    # self-check: it says a reminder is set or a file sent that this turn never made
-                messages.append({"role": "user", "content": note})
-                continue
             if not calls and not amount_nudged and row["trust"] == "TRUSTED" and (note := unanswered_amount(messages[:-1], msg.get("content") or "")):
                 amount_nudged = True   # self-check: the owner asked for an amount and the reply has none
                 messages.append({"role": "user", "content": note})
@@ -1089,6 +962,13 @@ async def _run(app, sid: str, fallback=None) -> None:
                                  "If it cannot be sent (no phone number, unknown customer, or a supplier who is not a customer), say that "
                                  "plainly instead; for a supplier, give the owner the text to send from their own WhatsApp."})
                 continue
+            if not calls and not claims_checked and row["trust"] == "TRUSTED" and claim_check.worth_checking(messages[:-1], msg.get("content") or ""):
+                claims_checked = True      # self-check, any subject and language: done-claims against the receipts, figures from nowhere
+                claims_found = await claim_check.check(app.state.llm, messages[:-1], msg.get("content") or "")
+                if claims_found:
+                    claims_flagged = claim_check.flagged_figures(messages[:-1], msg.get("content") or "", claims_found)
+                    messages.append({"role": "user", "content": claim_check.note(claims_found)})
+                    continue
             if not calls and not language_nudged and row["trust"] == "TRUSTED" and \
                     (note := prefs.wrong_language((await prefs.get(pool, str(row["tenant_id"])))["language"], msg.get("content") or "")):
                 language_nudged = True     # self-check: they chose a language and the reply is in another one
@@ -1097,6 +977,14 @@ async def _run(app, sid: str, fallback=None) -> None:
             if not calls and row["trust"] == "TRUSTED" and (footer := unchecked_footer(messages[:-1], msg.get("content") or "")):
                 msg["content"] = (msg.get("content") or "").rstrip() + footer    # still unbacked after the nudge: say so in the message itself
                 messages[-1]["content"] = msg["content"]
+            if not calls and claims_found:          # after the claim note: what is still not done or not sourced is said in the message
+                undone = []
+                if claims_found.get("unbacked") and claim_check.worth_checking(messages[:-1], msg.get("content") or ""):
+                    undone = (await claim_check.check(app.state.llm, messages[:-1], msg.get("content") or "")).get("unbacked", [])
+                if footer := claim_check.footer(messages[:-1], msg.get("content") or "", claims_flagged, undone):
+                    msg["content"] = (msg.get("content") or "").rstrip() + footer
+                    messages[-1]["content"] = msg["content"]
+                claims_found = {}
             if not calls:
                 if not await _finish_unless_inbox(pool, sid, messages, steps):
                     await _save(pool, sid, messages, steps=steps)     # an owner message came in during this step: read it next
@@ -1167,6 +1055,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = {"error": ON_THE_PC}
         elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or unchecked_document(messages, name, args)
                                        or answers.unanswered(messages, name, args)):
+            result = turned_back
+        elif d.verdict == "allow" and (turned_back := await contradicted_document(app, messages, name, args)):
             result = turned_back
         elif d.verdict == "deny":
             result = {"error": f"blocked by policy: {d.reason}"}

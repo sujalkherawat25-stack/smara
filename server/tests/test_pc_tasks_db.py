@@ -144,15 +144,28 @@ async def test_a_job_sent_to_the_pc_is_not_also_done_here(env):
 
 
 async def test_doing_it_here_after_the_hand_off_is_turned_back(env):
+    """Doing the job here is blocked once it is on the PC, and 'I have sent you the PDF' goes back for a rewrite: the claim check reads
+    the hand-off receipt as backing 'started', not 'sent' (claim_check.SYSTEM). The check's model is faked here; its real-model cases
+    are in evals/claims_across_people.py."""
+    import json
     from test_agent_db import ScriptLLM, call, say as llm_say
+    from src.agent import claim_check
+
+    class Checked(ScriptLLM):
+        async def json(self, system, user, **kw):
+            if system != claim_check.SYSTEM or "sent you the PDF" not in json.loads(user)["reply"]:
+                return {}
+            return {"unbacked": [{"text": "I have sent you the PDF file", "why": "the job is on their PC; nothing was sent"}]}
+
     await pc(env)
-    llm = env.app.state.llm = ScriptLLM(call("run_on_pc", task="make the dues PDF on the laptop"),
-                                        call("run_python", code="print(1)"),
-                                        llm_say("I have sent you the PDF file."), llm_say("Your laptop is still working on it."))
+    llm = env.app.state.llm = Checked(call("run_on_pc", task="make the dues PDF on the laptop"),
+                                      call("run_python", code="print(1)"),
+                                      llm_say("I have sent you the PDF file."), llm_say("Your laptop is still working on it."))
     await dispatch(env.app, say(PC_ASK))
     seen = [m["content"] for m in llm.seen[-1] if m["role"] in ("tool", "user")]
     assert any("on the owner's PC now" in c for c in seen)
-    assert any("nothing was sent from here" in c for c in seen) and not any("send_file_to_owner" in c for c in seen)
+    assert any(c.startswith("[system note]") and "I have sent you the PDF file" in c for c in seen)
+    assert not any("send_file_to_owner" in c for c in seen)
     assert texts(env)[-1] == "Your laptop is still working on it."
 
 
@@ -167,24 +180,3 @@ def test_the_block_ends_with_the_owners_next_message_and_needs_a_real_hand_off()
     assert not handed_to_pc([asked, made, refused]) and owes_file([asked, made, refused])      # no PC: still done here
     again = {"role": "user", "content": "send me a PDF of the same here too"}
     assert not handed_to_pc([asked, made, queued, again]) and owes_file([asked, made, queued, again])
-
-
-def test_saying_the_job_was_sent_is_not_a_claim_that_a_file_was_sent():
-    from src.agent_loop import unbacked_claim
-    turn = [{"role": "user", "content": PC_ASK},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "run_on_pc", "arguments": "{}"}}]},
-            {"role": "tool", "tool_call_id": "c1", "content": '{"task_id": "t1", "pc_online": true}'}]
-    fine = ("Laptop on hai — task bhej diya hai. PDF ban jaye to naam, total aur saved path yahin bhej dungi. Kisi ko send "
-            "nahi hoga, sirf aapke folder mein save hoga.",          # the real reply that was wrongly held back
-            "Task laptop pe bhej diya hai. PDF ka path yahin aayega.",
-            "Laptop pe bhej diya. PDF wahin save hogi.",
-            "I've sent the task. The PDF will be saved on your laptop.",
-            "Sent to your laptop. PDF will follow in this chat.",
-            "Your job has been sent. File details will come here.")
-    for reply in fine:
-        assert unbacked_claim(turn, reply) == "", reply
-    false_claims = ("PDF bhej diya hai.", "I have sent you the PDF file.", "Task ho gaya, PDF bhej di.",
-                    "Task bhej diya hai. PDF bhi aapko bhej di.", "I made the PDF and sent it to your laptop.",
-                    "Sent the task. I have also sent you the Excel file.")
-    for reply in false_claims:
-        assert "nothing was sent from here" in unbacked_claim(turn, reply), reply

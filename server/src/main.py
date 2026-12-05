@@ -5,7 +5,7 @@ import hmac
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
-from src.agent import memory_pass, prompt
+from src.agent import claim_check, memory_pass, prompt
 from src.bridge.continuum import ContinuumClient
 from src.bridge.outbox import stats as outbox_stats
 from src.config import load_settings
@@ -136,6 +136,7 @@ async def healthz(response: Response):
             "llm": getattr(getattr(st, "llm", None), "stats", None),
             "vault": _vault_ready(),
             "memory": {**prompt.memory_stats(), "pass": memory_pass.stats()},
+            "claim_check": claim_check.stats(),
             "wa_link": await _wa_link_summary(),
             "channels": await _channels_summary(st)}
 

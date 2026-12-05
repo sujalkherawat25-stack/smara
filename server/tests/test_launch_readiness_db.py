@@ -9,7 +9,6 @@ from test_agent_db import OWNER, ScriptLLM, call, env, one, say  # noqa: F401
 from test_agent_db import owner as typed
 
 from src import clock, limits, ops_alert, prefs, tenants
-from src.agent_loop import unbacked_claim
 from src.config import Settings
 from src.ingest import admin_wa, legal, onboarding
 from src.ingest.dispatch import dispatch
@@ -363,24 +362,6 @@ async def test_many_searches_for_one_request_get_a_push_to_answer_and_are_never_
     assert all("advice" not in r for r in results[:3])
     assert "answer now with its source" in results[3] and "Stop searching" in results[6] and "Stop searching" in results[7]
     assert bodies(env)[-1] == "here is what I found"
-
-
-def test_saying_something_was_not_done_is_not_a_false_claim():
-    def turn(asked, *tools):
-        made = [{"role": "assistant", "content": "", "tool_calls": [{"id": t, "function": {"name": t, "arguments": "{}"}}]}
-                for t in tools]
-        return [{"role": "user", "content": asked}, *made]
-
-    fine = ("Abhi koi reminder set nahi hai.", "No reminder is set right now.", "You don't have any reminder set.",
-            "File abhi nahi bheji hai, pehle data chahiye.", "I have not sent the file yet.")
-    for reply in fine:
-        assert unbacked_claim(turn("kya haal hai"), reply) == "", reply
-    # what real use showed: an empty list asked for, answered correctly, must not push the model to schedule something
-    assert unbacked_claim(turn("mere saare reminders dikhao", "list_followups"), "Abhi koi reminder set nahi hai.") == ""
-    assert unbacked_claim(turn("what reminders do I have, show them", "list_followups"), "One reminder set for Friday.") == ""
-    for reply in ("Reminder set ho gaya.", "Reminder set kar diya, ab aapko yaad rakhne ki zaroorat nahi.",
-                  "Done, I'll remind you on Friday.", "I sent the file just now.", "No problem. Reminder set kar diya."):
-        assert unbacked_claim(turn("kal yaad dilana", "list_followups"), reply), reply
 
 
 def test_an_english_message_is_told_apart_from_hinglish():

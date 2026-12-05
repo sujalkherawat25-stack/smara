@@ -166,10 +166,29 @@ def _language_of(chosen: str, text: str) -> str:
     return "english" if prefs.plain_english(text) else "hinglish"
 
 
+# A check-in is written with no tools, so anything it says was done was not. These two catch the usual wordings; the agent's
+# replies get the model's claim check instead (src/agent/claim_check.py), which knows what the tools did.
+_CLAIM_REMINDER = re.compile(r"(yaad\s*dila\s*(dunga|dungi|doonga|doongi|ungi|unga)|reminder\s*(set|laga\s*(diya|di)|ho\s*gaya)|set\s*kar\s*(diya|di)|"
+                             r"schedule\s*kar\s*(diya|di)|i['’]ll remind|i will remind|reminder is set|याद\s*दिला\s*(दूंगी|दूंगा))", re.I)
+_CLAIM_FILE = re.compile(r"((file|excel|pdf|report|statement|sheet|document|attachment|brs)\W+(\w+\W+){0,4}(bhej\s*(diya|di\b|di\s*hai)|bheji\b|sent\b|attached\b)|"
+                         r"(bhej\s*(diya|di\b|di\s*hai)|sent|attached)\W+(\w+\W+){0,3}(file|excel|pdf|report|statement|sheet|document))", re.I)
+_NEGATION = re.compile(r"\b(?:no|not|none|never|nothing|nahi|nahin|nhi)\b|n['’]t\b|नहीं|नही\b", re.I)
+
+
+def _claims(pattern: re.Pattern, reply: str) -> bool:
+    """True when the reply says it was done. A match with a 'no' or 'not' right around it, in the same sentence, says it was
+    not ('koi reminder set nahi hai', 'no file was sent') and must not be corrected as a false claim."""
+    for m in pattern.finditer(reply):
+        before = re.split(r"[.!?\n।]", reply[:m.start()])[-1][-20:]
+        after = re.split(r"[.!?\n।,]", reply[m.end():])[0][:14]
+        if not _NEGATION.search(f"{before} {m.group(0)} {after}"):
+            return True
+    return False
+
+
 def usable(text: str) -> str:
     """The model's answer when it is fit to send, else "" (it said SKIP, ran long, added a link, or claims to have done
     something: nothing was done)."""
-    from src.agent_loop import _CLAIM_FILE, _CLAIM_REMINDER, claims
     text = (text or "").strip().strip('"“”').strip()
     if not text or len(text) > MAX_CHARS or re.search(r"\bSKIP\b", text) or text.startswith("["):
         return ""
@@ -178,7 +197,7 @@ def usable(text: str) -> str:
     if _I_DID.search(text):
         return ""
     own = _THEIRS.sub(" . ", text)          # "the file you sent" is about them, not a claim of ours
-    if claims(_CLAIM_FILE, own) or claims(_CLAIM_REMINDER, own):
+    if _claims(_CLAIM_FILE, own) or _claims(_CLAIM_REMINDER, own):
         return ""
     return text
 

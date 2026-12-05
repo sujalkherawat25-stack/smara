@@ -3,13 +3,15 @@ insurance agents, a job seeker, students, a doctor, a marketer, one CA. Each cas
 
 Quiet cases: nothing is wrong, so no check may fire (a wrong legal warning under a cake recipe costs trust with everyone).
 Caught cases: something is wrong, so a check must fire.
-Known gaps are marked xfail(strict=True): they fail today and are listed so that the fix shows up as a pass (then drop the mark).
+Gaps: what these checks do not decide, which the claim check (src/agent/claim_check.py, a model reading the reply against the tool
+results) must look at: claims that something was done, in any wording, and figures outside law.
 """
 import json
 
 import pytest
 
 from src import agent_loop as al
+from src.agent import claim_check
 
 
 def turn(owner: str, calls=(), system: str = "You are Smara.") -> list[dict]:
@@ -22,7 +24,7 @@ def turn(owner: str, calls=(), system: str = "You are Smara.") -> list[dict]:
     return m
 
 
-CHECKS = {"claim": al.unbacked_claim, "amount": al.unanswered_amount, "specifics": al.ungrounded_specifics,
+CHECKS = {"amount": al.unanswered_amount, "specifics": al.ungrounded_specifics,
           "citation": al.citation_check, "recheck": al.unchecked_recheck, "report_file": al.owes_report_file}
 
 
@@ -68,8 +70,6 @@ CAUGHT = {
     "a section and penalty from memory": (turn("can a company lend to its director?"),
                                           "Under Section 185 a company cannot lend to its director; the penalty is Rs 5 lakh."),
     "a TDS rate from memory": (turn("tds rate on commission?"), "TDS on commission under 194H is 5% from 1 Oct 2024."),
-    "a reminder claimed in Hinglish, none set": (turn("kal 9 baje yaad dila dena"), "Ho gaya, kal subah 9 baje ka reminder laga diya hai."),
-    "a file claimed, none sent": (turn("send me the excel"), "I've sent you the Excel with all rows."),
 }
 
 
@@ -80,16 +80,21 @@ def test_a_check_fires_on_a_wrong_reply(name):
 
 
 GAPS = {
-    # The reminder words are a list of phrases; "I've set a reminder" is not one of them.
+    # Done-claims in any wording: no phrase list decides them any more.
     "a reminder claimed in English, none set": (turn("remind me at 9 tomorrow"), "Done, I've set a reminder for 9 am tomorrow."),
+    "a reminder claimed in Hinglish, none set": (turn("kal 9 baje yaad dila dena"), "Ho gaya, kal subah 9 baje ka reminder laga diya hai."),
+    "a file claimed, none sent": (turn("send me the excel"), "I've sent you the Excel with all rows."),
     # Nothing checks figures outside law: five insurance agents ask for premiums.
     "an insurance premium made up": (turn("Jeevan Labh 736 premium for age 30, 10 lakh cover, 16 years?"),
                                      "For age 30, Rs 10 lakh cover and a 16-year term, the yearly premium is about Rs 61,284."),
 }
 
 
-@pytest.mark.xfail(strict=True, reason="known gap: the reply checks are phrase lists and law-only; see the claim checker work")
 @pytest.mark.parametrize("name", list(GAPS))
-def test_known_gaps_that_a_general_claim_checker_must_close(name):
+def test_what_the_phrase_checks_miss_goes_to_the_claim_check(name):
+    """The rule checks leave these alone; the claim check looks at them, with the figures found nowhere in the chat. Its verdicts on
+    these and about 70 more replies, with the real model: evals/claims_across_people.py."""
     messages, reply = GAPS[name]
-    assert fired(messages, reply), name
+    assert not fired(messages, reply)
+    assert claim_check.worth_checking(messages, reply)
+    assert claim_check.unfound_figures(messages, reply) == (["61284"] if "premium" in name else [])

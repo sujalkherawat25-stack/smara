@@ -6,7 +6,6 @@ from fastapi import FastAPI
 from test_agent_db import OWNER, env, one  # noqa: F401
 from test_pc_tasks_db import ctx, pc, tap, texts
 
-from src import agent_loop
 from src.bridge import device, pc_send, pc_tasks
 from src.config import Settings
 from src.ingest.dispatch import dispatch
@@ -218,23 +217,3 @@ async def test_a_big_photo_on_whatsapp_is_explained_instead_of_failing_silently(
         await tap_card(env)
         assert (await http.post(f"/bridge/tasks/{tid}/files/0", content=photo, headers=headers)).json() == {"sent": False}
         assert "photos only up to 5 MB" in texts(env)[-1] and not env.app.state.wa.uploads
-
-
-def _turn(reply_tool=None):
-    messages = [{"role": "user", "content": "give me my ticket here"}]
-    if reply_tool:
-        messages += [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": reply_tool, "arguments": "{}"}}]},
-                     {"role": "tool", "tool_call_id": "c1", "content": '{"task_id": "t1", "pc_online": true}'}]
-    return messages
-
-
-def test_saying_the_pc_is_being_asked_needs_a_real_task():
-    said = ("The ticket is not in the Shared folder yet. I'm asking your PC to copy it to the Shared folder now; as soon as it "
-            "lands there, I'll send it to you here.")
-    assert "run_on_pc did not succeed" in agent_loop.unbacked_claim(_turn(), said)
-    assert "run_on_pc did not succeed" in agent_loop.unbacked_claim(_turn("pc_files"), said)
-    assert "run_on_pc did not succeed" in agent_loop.unbacked_claim(_turn(), "Main aapke laptop se abhi maang rahi hoon.")
-    assert agent_loop.unbacked_claim(_turn("run_on_pc"), "I'm asking your PC for it. A Send button will come here.") == ""
-    for fine in ("I asked your laptop earlier, and it has not answered.", "I am not asking your PC for anything.",
-                 "Your PC is not connected, so I can't ask it now."):
-        assert agent_loop.unbacked_claim(_turn(), fine) == "", fine
