@@ -1,6 +1,7 @@
 """Playwright tools. Run only inside the worker subprocess (see client.py)."""
 import os
 import re
+import select
 import shutil
 import subprocess
 import time
@@ -36,15 +37,30 @@ def start_virtual_display() -> subprocess.Popen | None:
     already a display, or Xvfb is not installed (then the browser falls back to headless)."""
     if os.environ.get("DISPLAY") or not shutil.which("Xvfb"):
         return None
-    number = 100 + os.getpid() % 800                  # one screen per worker process, so workers never share one
-    proc = subprocess.Popen(["Xvfb", f":{number}", "-screen", "0", "1366x900x24", "-nolisten", "tcp"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    sock = Path(f"/tmp/.X11-unix/X{number}")
-    for _ in range(50):
-        if sock.exists() or proc.poll() is not None:
-            break
-        time.sleep(0.1)
-    if proc.poll() is not None:
+    # Xvfb picks a free screen number itself and writes it to the pipe once it is ready (-displayfd). A number made from the
+    # process id could land on a screen another worker still held, and then the browser silently ran headless.
+    read_end, write_end = os.pipe()
+    try:
+        proc = subprocess.Popen(["Xvfb", "-displayfd", str(write_end), "-screen", "0", "1366x900x24", "-nolisten", "tcp"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(write_end,))
+    finally:
+        os.close(write_end)
+    number = ""
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not number.endswith("\n") and proc.poll() is None:
+            if select.select([read_end], [], [], 0.2)[0]:
+                chunk = os.read(read_end, 16).decode("ascii", "ignore")
+                if not chunk:
+                    break
+                number += chunk
+    finally:
+        os.close(read_end)
+    number = number.strip()
+    if proc.poll() is not None or not number.isdigit():
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
         return None
     os.environ["DISPLAY"] = f":{number}"
     return proc
@@ -117,6 +133,7 @@ async def browser_page(tenant_id: str | None = None):
     finally:
         if display is not None:
             display.kill()
+            display.wait()
 
 
 def parse_card(text: str) -> dict | None:

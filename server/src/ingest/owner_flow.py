@@ -26,6 +26,7 @@ from src.loop import checkin
 from src.loop.reminders import decide_reminder
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import text_message
+from src.loop.llm import METER_FOR
 from src.tenants import Tenant
 
 log = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ DEFAULT_MIME = {"image": "image/jpeg", "audio": "audio/ogg", "video": "video/mp4
 
 
 async def handle_owner(app, tenant: Tenant, msg: InboundMessage) -> None:
+    METER_FOR.set((str(tenant.id), None))          # reading a bill or voice note here counts against this account
     reply = await _route(app, tenant.id, msg)
     if reply:
         await send_to_owner(app, tenant, text_message(tenant.owner_phone, reply), kind="owner_text",

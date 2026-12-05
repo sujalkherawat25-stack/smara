@@ -219,7 +219,7 @@ async def compose(app, tenant_id: str) -> str:
         [{"role": "system", "content": f"{SYSTEM}\nLanguage: {rule}"},
          {"role": "user", "content": f"It is now {clock.describe()}.\nThe conversation, oldest first "
                                      f"(\"You\" is Smara):\n<conversation>\n{talk}\n</conversation>"}], [])
-    await _record_usage(pool, {"tenant_id": tenant_id, "id": None}, msg.pop("_usage", None))
+    await _record_usage(pool, {"tenant_id": tenant_id, "id": None}, msg.pop("_usage", None), "checkin")
     text = usable(msg.get("content") or "")
     if not text or prefs.wrong_language(chosen, text):
         return ""

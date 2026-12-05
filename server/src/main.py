@@ -28,6 +28,7 @@ from src.desktop_updates import router as desktop_updates_router
 from src.box.browser_session import BrowserSessions
 from src.box.sandbox import Sandbox
 from src.loop.llm import LLM
+from src.agent_loop import meter as _meter
 from src.loop.pay import router as pay_router
 from src.loop.scheduler import run_forever
 from src.loop.whatsapp import WhatsAppClient
@@ -63,6 +64,7 @@ async def lifespan(app: FastAPI):
                         agent_rpm=s.llm_agent_rpm, fallback_model=s.llm_fallback_model,
                         agent_burst=s.llm_agent_burst, fallback_on_busy=s.llm_fallback_on_busy,
                         api_keys=s.llm_keys(), reasoning_effort=s.llm_reasoning_effort)
+    app.state.llm.meter = lambda t, sid, u: _meter(app.state.pool, t, sid, u)     # the JSON calls count too
     app.state.bg = set()
     app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(), pc_allowed=lambda t: pc_allowed(s, t))   # cloud browser first; the owner's PC for sign-ins and blocked sites
     app.state.sandbox = Sandbox(s.sandbox_jobs_dir, s.sandbox_mode)

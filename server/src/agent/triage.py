@@ -73,7 +73,7 @@ async def look(llm, key: str, messages: list[dict]) -> dict | None:
     if (hit := _SEEN.get(k)) and now - hit[0] < KEEP_S:
         return hit[1]
     try:
-        out = await asyncio.wait_for(llm.json(SYSTEM, json.dumps(asked, ensure_ascii=False)), TIMEOUT_S)
+        out = await asyncio.wait_for(llm.json(SYSTEM, json.dumps(asked, ensure_ascii=False), purpose="triage"), TIMEOUT_S)
         if not isinstance(out, dict) or not isinstance(out.get("law"), bool):
             raise ValueError("no law flag")
     except Exception as err:             # never hold up the answer: the word lists decide instead

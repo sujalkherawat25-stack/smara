@@ -126,11 +126,42 @@ async def _run_one(app, t: dict) -> None:
         if status == "FAILED":                       # the model or a tool crashed: let the task retry
             raise RuntimeError("follow-up session failed")
         return
+    who = payload.get("label") or "the customer"
+    if not await claim_send(app.state.pool, t["id"]):
+        # An earlier try of this task got as far as sending and then failed or was cut off. WhatsApp cannot tell a repeat from a
+        # new message, so a customer message is never sent twice: the owner hears what is known instead.
+        sent = await sent_since(app.state.pool, t)
+        await _tell(app, tenant, f"The approved message to {who} was already sent." if sent else
+                    f"The approved message to {who} may not have gone out (the first try was cut off), and I will not send it "
+                    f"again in case it did. If they did not get it, send it from your own WhatsApp:\n\n{payload.get('text', '')}")
+        return
     ctx = SessionCtx(id=str(t["created_by_session"] or t["id"]), tenant_id=str(t["tenant_id"]), trust="TRUSTED")
     result = await actions.deliver_message(app, ctx, tenant, payload)
     if result.get("own_link"):      # own-WhatsApp mode: deliver_message already sent the owner the link to tap
         return
-    who = payload.get("label") or "the customer"
     note = (f"Sent the reminder to {who} (approved earlier, delivered now that the shop is open)." if result.get("sent")
             else f"I could not send the approved reminder to {who}: {result.get('error', 'unknown reason')}.")
-    await send_to_owner(app, tenant, text_message(tenant.owner_phone, note), kind="owner_note")
+    try:                            # the customer has it now: a failed note to the owner must not send it again
+        await send_to_owner(app, tenant, text_message(tenant.owner_phone, note), kind="owner_note")
+    except Exception:
+        log.exception("could not tell the owner that task %s was sent", t["id"])
+
+
+async def claim_send(pool, task_id) -> bool:
+    """Mark a deferred customer message as being sent, before it is sent. False when an earlier try already got that far."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            """UPDATE agent_tasks SET payload = payload || jsonb_build_object('send_started_at', now())
+                WHERE id = %s AND NOT (payload ? 'send_started_at') RETURNING id""", (task_id,))).fetchone()
+    return row is not None
+
+
+async def sent_since(pool, t: dict) -> bool:
+    """Whether WhatsApp accepted a message for this task's customer since its first try began."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            """SELECT 1 FROM agent_tasks a JOIN parties p ON p.id::text = a.payload->>'to' AND p.tenant_id = a.tenant_id
+                 JOIN outbound_messages o ON o.tenant_id = a.tenant_id AND o.to_phone = p.whatsapp_phone
+                WHERE a.id = %s AND o.created_at >= (a.payload->>'send_started_at')::timestamptz
+                  AND o.status <> 'failed' LIMIT 1""", (t["id"],))).fetchone()
+    return row is not None

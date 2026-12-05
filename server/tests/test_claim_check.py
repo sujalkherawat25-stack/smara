@@ -84,7 +84,7 @@ class _LLM:
     def __init__(self, out=None, err=None, wait=0.0):
         self.out, self.err, self.wait, self.calls = out, err, wait, []
 
-    async def json(self, system, user):
+    async def json(self, system, user, **kw):
         self.calls.append(json.loads(user))
         if self.wait:
             await asyncio.sleep(self.wait)
