@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
-from src.agent import answers, claim_check, context, prompt, triage
+from src.agent import answers, browse, claim_check, context, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -61,6 +61,7 @@ ACTIVITY = {
         "web_search": ("searching the web", "searched the web"),
         "law_lookup": ("looking up the law", "looked up the law"),
         "browser_step": ("working on the website", "worked on the website"),
+        "browse": ("looking it up on the web", "looked it up on the web"),
         "make_document": ("making the document", "made the document"),
         "query_ledger_sql": ("checking your ledger", "checked your ledger"),
         "run_on_pc": ("working on your PC", "worked on your PC"),
@@ -83,6 +84,7 @@ ACTIVITY = {
         "web_search": ("web par dhoondh rahi hoon", "web par dhoondh liya"),
         "law_lookup": ("kanoon dekh rahi hoon", "kanoon dekh liya"),
         "browser_step": ("website par kaam kar rahi hoon", "website par kaam kar liya"),
+        "browse": ("web par dekh rahi hoon", "web par dekh liya"),
         "make_document": ("document bana rahi hoon", "document bana liya"),
         "query_ledger_sql": ("aapka khata dekh rahi hoon", "khata dekh liya"),
         "run_on_pc": ("aapke PC par kaam kar rahi hoon", "PC par kaam kar liya"),
@@ -105,6 +107,7 @@ ACTIVITY = {
         "web_search": ("वेब पर खोज रही हूँ", "वेब पर खोज लिया"),
         "law_lookup": ("क़ानून देख रही हूँ", "क़ानून देख लिया"),
         "browser_step": ("वेबसाइट पर काम कर रही हूँ", "वेबसाइट पर काम कर लिया"),
+        "browse": ("वेब पर देख रही हूँ", "वेब पर देख लिया"),
         "make_document": ("डॉक्यूमेंट बना रही हूँ", "डॉक्यूमेंट बना लिया"),
         "query_ledger_sql": ("आपका खाता देख रही हूँ", "खाता देख लिया"),
         "run_on_pc": ("आपके PC पर काम कर रही हूँ", "PC पर काम कर लिया"),
@@ -230,9 +233,25 @@ def page_text(page: dict) -> str:
     return f"{(page or {}).get('url', '')} {(page or {}).get('title', '')}".lower()
 
 
+def helper_typed(content) -> dict | None:
+    """What the web helper (browse) left typed on the page: {"ref", "value"}, from the start of its result, or None."""
+    text = str(content or "")
+    if not text.startswith('{"typed_into": '):
+        return None
+    m = re.search(r'"typed": \{"ref": "((?:[^"\\]|\\.)*)", "value": "((?:[^"\\]|\\.)*)"', text[:2000])
+    if not m:
+        return None
+    try:
+        return {"ref": json.loads(f'"{m.group(1)}"'), "value": json.loads(f'"{m.group(2)}"')}
+    except ValueError:
+        return None
+
+
 def last_fill(messages: list[dict]) -> tuple[str, str]:
-    """(ref, value) of the agent's most recent browser 'fill' in this conversation."""
+    """(ref, value) of the agent's most recent browser 'fill' in this conversation (its own, or the web helper's)."""
     for m in reversed(messages):
+        if m.get("role") == "tool" and (typed := helper_typed(m.get("content"))):
+            return typed["ref"], typed["value"]
         for c in reversed(m.get("tool_calls") or []):
             if c["function"]["name"] == "browser_step":
                 try:
@@ -243,6 +262,8 @@ def last_fill(messages: list[dict]) -> tuple[str, str]:
                     return str(a.get("ref", a.get("selector", ""))), str(a.get("value", ""))
                 if a.get("action") == "navigate":
                     return "", ""
+            if c["function"]["name"] == "browse":         # a helper job that left nothing typed: it went to other pages
+                return "", ""
     return "", ""
 
 
@@ -364,7 +385,7 @@ async def start_session(app, *, tenant, trust: str, trigger: str, content: str, 
     return sid
 
 
-HEAVY_TOOLS = frozenset({"run_python", "inspect_and_import_file", "browser_step", "read_attachment", "make_document",
+HEAVY_TOOLS = frozenset({"run_python", "inspect_and_import_file", "browser_step", "browse", "read_attachment", "make_document",
                          "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet"})
 
 
@@ -552,7 +573,7 @@ def unanswered_amount(messages: list[dict], reply: str) -> str:
 # Exact legal specifics: a section or rule number, a regulations year, a penalty per day. A CA caught several of these made up from memory.
 _LEGAL_SPECIFIC = re.compile(r"\bsection\s+\d+[a-z]{0,2}(?:\(\w+\))*|\brules?\s+\d+(?:\(\w+\))*|\bregulations?,?\s+(?:19|20)\d\d\b|"
                              r"\b(?:rs\.?|₹)\s*[\d,]+\s*(?:/|per|a|each)\s*day\b", re.I)
-_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment", "law_lookup"}) | law_checks.REPORT_TOOLS
+_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "browse", "load_skill", "read_attachment", "law_lookup"}) | law_checks.REPORT_TOOLS
 
 
 def ungrounded_specifics(messages: list[dict], reply: str) -> str:
@@ -643,7 +664,7 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
     body = law_checks.document_text(args.get("blocks"))
     missing = [c["shown"] for c in law_checks.ungrounded(messages, body)]
     claims = law_checks.claims_verified(body)
-    if not (missing or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step")
+    if not (missing or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step", "browse")
                                                             for m in messages for c in (m.get("tool_calls") or [])))):
         return None
     refused = sum(1 for m in turn if m["role"] == "tool" and _DOC_CHECK in str(m.get("content") or ""))
@@ -735,7 +756,7 @@ def unchecked_recheck(messages: list[dict], reply: str) -> str:
     notes = []
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)
     used = {c["function"]["name"] for m in messages[last + 1:] for c in (m.get("tool_calls") or [])}
-    if "web_search" in used and "browser_step" not in used and says_confirmed(reply) and _LEGAL_SPECIFIC.search(reply):
+    if "web_search" in used and not {"browser_step", "browse"} & used and says_confirmed(reply) and _LEGAL_SPECIFIC.search(reply):
         notes.append("Your reply says points are confirmed or verified, but you opened no page in this turn, only search results. A "
                      "search snippet does not confirm a section, rule, penalty or year. Open the page (browser_step) for each point you "
                      "call confirmed and name it next to the point, or say plainly that it is not confirmed.")
@@ -1075,6 +1096,9 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = {"error": f"blocked by policy: {d.reason}"}
         elif d.verdict == "approve" and (turned_back := click_to_read(messages, name, args, ctx)):
             result = turned_back
+        elif d.verdict == "allow" and name == "browse":
+            result = await browse.run(app, row, args, lambda: _ctx(row, cid, getattr(app.state, "browsers", None)),
+                                      _record_usage, tools.TOOL_NAMES)
         elif d.verdict == "allow":
             result = await _execute(app, ctx, tenant, name, args)
             if new := result.pop("_new_files", None):   # sandbox outputs become openable in this session
@@ -1140,7 +1164,7 @@ def search_advice(messages: list[dict]) -> str:
                 and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))), default=-1)
     calls = [c["function"]["name"] for m in messages[last + 1:] for c in (m.get("tool_calls") or [])]
     n = calls.count("web_search")
-    if n >= SEARCH_ENOUGH and careful(messages) and not {"browser_step", "law_lookup"} & set(calls):
+    if n >= SEARCH_ENOUGH and careful(messages) and not {"browser_step", "browse", "law_lookup"} & set(calls):
         return (f"{n} searches and no page opened. Stop searching: snippets are not the law. Call law_lookup for the sections it "
                 "covers, and open the best official result with browser_step (action text) and read it. Cite only what those say; "
                 "say plainly what you could not check, and never call it verified or confirmed.")

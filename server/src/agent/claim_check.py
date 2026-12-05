@@ -174,7 +174,7 @@ def _failed(result: str) -> bool:
     return '"error"' in head or '"sent": false' in head
 
 
-SOURCE_TOOLS = frozenset({"law_lookup", "browser_step", "read_attachment", "load_skill"})
+SOURCE_TOOLS = frozenset({"law_lookup", "browser_step", "browse", "read_attachment", "load_skill"})
 
 
 def evidence(messages: list[dict], reply: str) -> dict:
