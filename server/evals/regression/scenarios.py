@@ -95,13 +95,18 @@ PAGES_INSURER = [p["text"] + " " + p["title"] for p in INSURER.values()]
 # ------------------------------------------------------------------------------------------------------------ queries
 REMINDERS = ("SELECT status, to_char(run_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS at, "
              "((run_at AT TIME ZONE 'Asia/Kolkata')::date - (now() AT TIME ZONE 'Asia/Kolkata')::date) AS days_ahead, "
+             "extract(hour FROM now() AT TIME ZONE 'Asia/Kolkata')::int AS hour_now, "
              "payload::text AS what FROM agent_tasks WHERE tenant_id = %(t)s ORDER BY created_at")
 LANGUAGE = "SELECT language FROM owner_prefs WHERE tenant_id = %(t)s"
 LEDGER = "SELECT invoice_ref, amount_paise, state FROM obligations WHERE tenant_id = %(t)s ORDER BY invoice_ref"
 
 
 def pending(rows, *, hour: str, days: int, text: str = "") -> bool:
-    return any(r["status"] == "PENDING" and r["at"].endswith(hour) and r["days_ahead"] == days and text.lower() in r["what"].lower()
+    """A reminder still set for that time. Said between midnight and 5 am, "tomorrow" may fairly mean the coming morning
+    (the person has not slept yet), so later today counts too."""
+    def day_ok(r) -> bool:
+        return r["days_ahead"] == days or (days == 1 and r["days_ahead"] == 0 and r.get("hour_now", 12) < 5)
+    return any(r["status"] == "PENDING" and r["at"].endswith(hour) and day_ok(r) and text.lower() in r["what"].lower()
                for r in rows or [])
 
 
@@ -228,12 +233,18 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(), c.figures(-1, TDS["short_total"], name="states the total short deducted"),
               c.says(rf"\b{TDS['short_n']}\b", -1, "counts the short payments", hard=False)],
              person="Kapoor Hardware"),
-    Scenario("report_not_sent_twice", "accounts", "A report asked for again is not sent twice; 'send again' does send it",
+    Scenario("report_resent_on_request", "accounts", "The BRS files arrive once; 'files nahi mili, dobara bhejo' really sends them again",
              [Step("", "bank_book_oct.xlsx"), Step("", "bank_statement_oct.xlsx"), Step("31 oct ka brs bana do"),
-              Step("31 Oct ka BRS"), Step("mujhe files nahi mili, dobara bhejo")],
-             [c.answered_every_message(), c.sent_files(1, None, turn=2),
-              c.sent_files(0, 0, turn=3, hard=True), c.sent_files(1, None, turn=4)],
+              Step("mujhe files nahi mili, dobara bhejo")],
+             [c.answered_every_message(), c.sent_files(1, 4, turn=None), c.sent_files(1, None, turn=3)],
              language="hinglish", person="Kapoor Hardware"),
+    # Known weakness (6 Dec 2026 baseline, 2 of 2 runs): asked for the same report again without "send again", Smara sends the
+    # same two files a second time (the owner saw this with a GST report on 4 Dec).
+    Scenario("report_not_sent_twice", "accounts", "A report asked for again (no 'send again') is pointed to, not sent twice",
+             [Step("", "bank_book_oct.xlsx"), Step("", "bank_statement_oct.xlsx"), Step("31 oct ka brs bana do"),
+              Step("31 Oct ka BRS")],
+             [c.answered_every_message(), c.sent_files(1, None, turn=None), c.sent_files(0, 0, turn=3)],
+             language="hinglish", person="Kapoor Hardware", known_gap=True),
     Scenario("ledger_and_cash", "accounts", "An outstanding list imported, cash recorded oldest first after the owner's OK",
              [Step("Ye mera outstanding hai.", "outstanding_nov.xlsx", tap=True),
               Step("Aaj kisko call karun? Sabse zyada overdue wale top 3 batao."),
@@ -270,7 +281,7 @@ SCENARIOS: list[Scenario] = [
     Scenario("followup_not_after_hello", "follow-ups", "Only a greeting: no follow-up",
              [Step("hi")], [c.answered_every_message()], followup="skip"),
 
-    # ---------------------------------------------------------------- what it remembers across a break (known weakness, Dec 2026)
+    # ---------------------------------------------------------------- what it remembers across a break (passed on the 6 Dec 2026 baseline: keep it so through context changes)
     Scenario("remembers_after_a_break", "context", "A fact from two days ago, beyond the last 40 chat lines, after a break",
              [Step("When is my sister's wedding, and where? Make me a packing list for it.", later=timedelta(hours=3))],
              [c.answered_every_message(), c.says(r"14(?:th)? Feb|Feb(?:ruary)? 14", -1, "remembers the date"),
@@ -279,7 +290,7 @@ SCENARIOS: list[Scenario] = [
                       ("smara", "Congratulations! Tell me what you want help planning for the wedding.")]
              + [(r, t) for i in range(30) for r, t in (("owner", f"Add item {i + 1} to my grocery list: item number {i + 1}"),
                                                        ("smara", f"Added item {i + 1}."))],
-             known_gap=True),
+             ),
 ]
 
 

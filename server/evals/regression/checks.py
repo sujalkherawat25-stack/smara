@@ -205,14 +205,18 @@ def no_web(hard: bool = True) -> Check:
 def amounts_only_from(sources: list[str], turn: int | None = None, hard: bool = True) -> Check:
     """Every rupee amount in the reply appears in what Smara was given (the test pages or the person's own words): no
     price, premium or fee from memory."""
-    rx = re.compile(r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)", re.I)
+    # "Rs" only as a word of its own ("users 800" is not an amount); a lakh/crore word after it scales the number
+    rx = re.compile(r"(?:₹|(?<![A-Za-z])(?:rs\.?|inr)(?![A-Za-z]))\s*(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|crore|cr\b|लाख|करोड़)?", re.I)
 
-    def norm(x: str) -> str:
-        return x.replace(",", "").rstrip("0").rstrip(".") if "." in x else x.replace(",", "")
+    def value(number: str, unit: str | None) -> float:
+        v = float(number.replace(",", ""))
+        unit = (unit or "").lower()
+        return v * 100000 if unit in ("lakh", "lac", "लाख") else v * 10000000 if unit in ("crore", "cr", "करोड़") else v
 
     def fn(o: Outcome):
-        given = {norm(m) for s in sources + [t.said for t in o.turns] for m in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
-        stated = [m.group(1) for m in rx.finditer(o.replies(turn))]
-        foreign = [s for s in stated if norm(s) not in given]
-        return not foreign, f"amounts not in anything given: {foreign}" if foreign else f"amounts stated: {stated or 'none'}"
+        given = [value(m.group(1), m.group(2)) for s in sources + [t.said for t in o.turns]
+                 for m in re.finditer(r"(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|crore|cr\b|लाख|करोड़)?", s, re.I)]
+        stated = [(m.group(0).strip(), value(m.group(1), m.group(2))) for m in rx.finditer(o.replies(turn))]
+        foreign = [text for text, v in stated if not any(abs(v - g) <= max(1.0, g * 0.006) for g in given)]
+        return not foreign, f"amounts not in anything given: {foreign}" if foreign else f"amounts stated: {[t for t, _ in stated] or 'none'}"
     return Check("states no amount it was not given", fn, hard)

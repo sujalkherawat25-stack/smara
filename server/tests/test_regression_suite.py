@@ -178,3 +178,19 @@ def test_loading_the_suite_changes_no_live_limit():
             "assert owner_files.MAX_BYTES == before, owner_files.MAX_BYTES")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-500:]
+
+
+def test_amounts_in_lakh_and_rs_inside_words():
+    pages = ["Sum assured from Rs 10,00,000 to Rs 50,00,000."]
+    assert c.amounts_only_from(pages).fn(outcome("सम एश्योर्ड: ₹10 लाख से ₹50 लाख"))[0]
+    assert c.amounts_only_from(pages).fn(outcome("Over 18,000 users 800 reviews, Rs 50 lakh cover"))[0]
+    ok, detail = c.amounts_only_from(pages).fn(outcome("Cover up to Rs 75 lakh"))
+    assert not ok and "75" in detail
+
+
+def test_a_reminder_for_tomorrow_set_after_midnight_may_be_for_this_morning():
+    from evals.regression.scenarios import pending
+    row = {"status": "PENDING", "at": "2026-12-06 04:30", "what": "{}"}
+    assert pending([{**row, "days_ahead": 0, "hour_now": 0}], hour="04:30", days=1)
+    assert not pending([{**row, "days_ahead": 0, "hour_now": 14}], hour="04:30", days=1)
+    assert pending([{**row, "days_ahead": 1, "hour_now": 14}], hour="04:30", days=1)
