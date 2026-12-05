@@ -30,6 +30,10 @@ MAX_TOKENS = 350_000         # prompt + answer tokens in one job (the old way sp
 MAX_SECONDS = 240            # one job's time: four jobs of 4 to 8 minutes each made one job search take 31 minutes (5 Dec 2026)
 PAGE_CHARS = 11000           # the latest page as the helper reads it
 LISTING_CHARS = 9000         # of which the numbered controls (a calendar or results list sits far down)
+TEXT_ROOM = 4000             # ...but the page's own words always get at least this much: a job or product page with 250 links
+                             # left no room for its text, and the helper reopened it again and again (5 Dec 2026)
+NOTES_CHARS = 8000           # what the helper wrote down from the pages it read, kept in front of it for the whole job
+NO_REFS = ("navigate", "read", "text", "back", "wait", "tabs", "tab")   # actions that do not point at a control on the page
 MAX_BATCH = 5                # browser actions in one step
 GIVE_UP_AFTER = 3            # repeated attempts turned back in a row: the job ends with what it has
 STUCK_AFTER = 3              # steps on one page with nothing new: leave that site
@@ -59,15 +63,19 @@ Search, then read the results with text. If the same thing failed twice, change 
 that, stop and say what is needed.
 - Report only what you read on a page in this job, each fact with the page address it came from. Prices and times as the page \
 showed them. Never fill a gap from memory.
+- Only the latest page is shown to you; earlier pages are gone. So before you move on from a page that has something the job \nneeds, put those facts in 'noted' on your next act or search (each fact with its page address). What you noted stays in front of \nyou for the whole job and is what your answer is built from. Never go back to a page just because you forgot what it said.
 - Stop as soon as you have enough for the job. Every step costs: no checking the same thing twice.
 
 When you are done, answer in plain text with no tool call: the facts found, each with its source address; then a line \
 'Not found:' for anything you could not get; then 'Sites that refused:' if any did."""
 
+NOTED = {"type": "string", "description": "Facts from the page you are on now (or just read) that the job needs, each with its page "
+         "address. Kept for the whole job; the page itself is not. Leave empty when the page had nothing for the job."}
+
 TOOLS = [
     {"type": "function", "function": {
         "name": "search", "description": "Search the web: up to 8 results with title, address and a short snippet.",
-        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "noted": NOTED}, "required": ["query"]}}},
     {"type": "function", "function": {
         "name": "act", "description": "Run 1 to 5 browser actions in order, then see the page. Actions: navigate (url), read, "
         "text (the whole page text), click (ref, or text = exact visible words of a control with no ref), hover, fill (ref + "
@@ -76,7 +84,8 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {"actions": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH, "items": {
             "type": "object", "properties": {
                 "action": {"type": "string", "enum": ACTIONS}, "url": {"type": "string"}, "ref": {"type": "integer"},
-                "text": {"type": "string"}, "value": {"type": "string"}}, "required": ["action"]}}},
+                "text": {"type": "string"}, "value": {"type": "string"}}, "required": ["action"]}},
+            "noted": NOTED},
             "required": ["actions"]}}},
 ]
 
@@ -103,10 +112,11 @@ def page_view(out: dict) -> str:
     if out.get("needs_owner"):
         lines.append("needs the person: " + ", ".join(out["needs_owner"]))
     listing = str(out.get("page") or "")
-    if listing:
-        cut = listing[:LISTING_CHARS]
-        lines.append("controls:\n" + cut + ("\n(more controls below: scroll, or use text to read)" if len(listing) > len(cut) else ""))
     text = str(out.get("text") or "")
+    if listing:
+        keep = PAGE_CHARS - sum(len(x) for x in lines) - min(len(text), TEXT_ROOM)
+        cut = listing[:max(1500, min(LISTING_CHARS, keep))]
+        lines.append("controls:\n" + cut + ("\n(more controls below: scroll, or use text to read)" if len(listing) > len(cut) else ""))
     room = PAGE_CHARS - sum(len(x) for x in lines)
     if text and room > 300:
         lines.append("text:\n" + text[:room])
@@ -159,6 +169,7 @@ class Job:
         self.started = time.monotonic()
         self.refused: set[str] = set()
         self.read: list[str] = []
+        self.notes: list[str] = []            # facts the helper wrote down, in its own words, with their pages
         self.steps: list[str] = []            # one line per earlier step: what the helper did and what came of it
         self.typed = {"ref": "", "value": "", "box": "", "url": ""}   # the helper's last fill: what Enter or a button would send
         self.tried: dict[str, int] = {}       # each batch of steps sent, and how often
@@ -185,7 +196,15 @@ class Job:
         if self.steps:
             done = "\n".join(self.steps[-40:])
             msgs[1]["content"] += f"\n\nSteps so far (only the latest page is shown below):\n{done}"
+        if self.notes:
+            kept = "\n".join(self.notes)[-NOTES_CHARS:]
+            msgs[1]["content"] += f"\n\nFacts you noted so far (keep building on these; do not reopen their pages):\n{kept}"
         return msgs + recent
+
+    def note(self, args: dict) -> None:
+        said = str(args.get("noted") or "").strip()
+        if said and said not in self.notes:
+            self.notes.append(said[:3000])
 
     async def model(self, msgs, tools):
         msg = await self.app.state.llm.chat(msgs, tools, effort=EFFORT) if EFFORT else await self.app.state.llm.chat(msgs, tools)
@@ -217,13 +236,13 @@ class Job:
         self.tried[key] = self.tried.get(key, 0) + 1
         if self.tried[key] > 2:                          # the same attempt a third time gets the same result: change course
             self.refusals += 1
-            self.steps.append("repeated attempt refused")
-            return ("You already tried these same controls twice on this page. Do something different: another control, "
-                    "read the page with text, or another site.\n\n" + page_view(self.last)), None
+            self.steps.append("the same step a third time: not run (the helper's own rule, not the site)")
+            return ("You already tried these same controls twice on this page, so they were not run again (the site did not "
+                    "refuse). Do something different: another control, read the page with text, or another site.\n\n" + page_view(self.last)), None
         self.refusals = 0
         notes, out = [], {}
         browsers, sid = self.app.state.browsers, str(self.row["id"])
-        for a in actions[:MAX_BATCH]:
+        for i, a in enumerate(actions[:MAX_BATCH]):
             a = {k: v for k, v in (a if isinstance(a, dict) else {}).items() if k in ("action", "url", "ref", "text", "value")}
             if a.get("action") not in ACTIONS:
                 notes.append(f"{a.get('action')!r}: not an action here")
@@ -271,8 +290,13 @@ class Job:
                 break
             if not out.get("error") and out.get("url") and (a["action"] == "navigate" or out["url"] != before):
                 out = await self.loaded(out)             # results pages fill in after they open: read them once they have
-            if out.get("error") or (before and out.get("url") and out["url"] != before):
-                break                                    # a failure, or a new page: its refs are new, look first
+            if out.get("error"):
+                break
+            later = [x for x in actions[i + 1:MAX_BATCH] if isinstance(x, dict)]
+            if out.get("url", before) != before or a["action"] == "navigate":
+                # A new page: its refs are new, so a step that points at a control must look first. Reading it (text) does not.
+                if any(x.get("ref") is not None or x.get("action") not in NO_REFS for x in later):
+                    break
         progressed = out.get("url") != self.last.get("url") or abs(len(str(out.get("text") or "")) -
                                                                   len(str(self.last.get("text") or ""))) > 300
         self.stuck = 0 if progressed or not self.last else self.stuck + 1
@@ -359,6 +383,7 @@ class Job:
                 except ValueError:
                     args = {}
                 name = c["function"]["name"]
+                self.note(args)
                 if name == "search":
                     seen = await self.search(args)
                 elif name == "act":
