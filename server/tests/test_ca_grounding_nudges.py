@@ -38,10 +38,13 @@ def test_for_my_report_gets_a_file_not_an_offer():
 
 
 def test_prompt_has_the_accuracy_rules():
+    from src.agent.prompt import LAW
     flat = " ".join(BASE.split())
-    for phrase in ("Income-tax Act, 2025 replaced the 1961 Act", "Cash or a bank balance is always an asset", "make the file in that turn",
-                   "never switch an English writer to it"):
+    for phrase in ("make the file in that turn", "never switch an English writer to it"):
         assert phrase in flat, phrase
+    law = " ".join(LAW.split())             # the law rules join when the message turns on law (src/agent/triage.py)
+    for phrase in ("Income-tax Act, 2025 replaced the 1961 Act", "Cash or a bank balance is always an asset"):
+        assert phrase in law, phrase
 
 
 def test_a_document_with_legal_specifics_needs_them_read_first():
@@ -81,7 +84,8 @@ def test_prompt_says_earlier_chat_is_not_evidence():
 
 
 def test_prompt_says_an_audit_checklist_covers_the_whole_company():
-    assert "income tax, TDS and GST" in BASE and "supplier (MSME)" in BASE
+    from src.agent.prompt import LAW
+    assert "income tax, TDS and GST" in LAW and "supplier (MSME)" in LAW
 
 
 def test_confirmed_after_only_a_search_is_sent_back():

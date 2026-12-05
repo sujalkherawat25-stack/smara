@@ -353,6 +353,12 @@ TOOLS = [
         {"to": _S, "text": _S, "obligation_id": _S}, ["to", "text"]),
 ]
 TOOL_NAMES = frozenset(t["function"]["name"] for t in TOOLS)
+# Tools for a person's own money records and business files: the ledger and the one-call reports on registers and statements. About
+# 17,000 characters that every step of every turn would otherwise carry; agent_loop.tools_for offers them when the turn needs them.
+ACCOUNTS_TOOLS = frozenset({"tds_check", "gst_reconcile", "bank_reconcile", "audit_gst_register", "ageing_report", "check_gstin",
+                            "query_ledger_sql", "set_customer_phone", "propose_ledger_adjustment", "record_sale", "record_payment",
+                            "find_customer", "build_payment_request"})
+CORE_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ACCOUNTS_TOOLS]
 
 
 def _plain(v):

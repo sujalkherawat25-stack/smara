@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
-from src.agent import answers, claim_check, context
+from src.agent import answers, claim_check, context, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -391,6 +391,10 @@ def careful(messages: list[dict]) -> bool:
     Smara's answers count only for what it said itself: a section quoted from its own report tools (GST's 'section 17(5)') is the
     tool's checked text, not legal reasoning. And a new file from the owner starts new work: an earlier legal answer does not make
     'here is my bank book' think at max."""
+    if (look := triage.CURRENT.get()) is not None:   # the triage read this message (src/agent/triage.py): its answer, or a
+        start = _turn_start(messages)                 # law lookup Smara makes in this turn
+        return look["law"] or any(c["function"]["name"] == "law_lookup"
+                                  for m in messages[start + 1:] for c in (m.get("tool_calls") or []))
     if any(c["function"]["name"] == "law_lookup" for m in messages[-30:] for c in (m.get("tool_calls") or [])):
         return True
     owner = [str(m.get("content") or "") for m in messages if m["role"] == "user"
@@ -447,7 +451,9 @@ def effort_for(messages: list[dict]) -> str | None:
     if t >= 2 or (answered_before and _CORRECTION.search(owner) and len(owner) < 600):    # 'that is wrong' is about an answer
         return "high"
     planning = not any(m["role"] == "assistant" for m in messages[start + 1:])
-    many_parts = len(owner) >= 350 or len(re.findall(r"\?|^\s*(?:\d+[.)]|[-*•])\s", owner, re.M)) >= 3
+    look = triage.CURRENT.get()
+    many_parts = look["parts"] if look is not None else \
+        len(owner) >= 350 or len(re.findall(r"\?|^\s*(?:\d+[.)]|[-*•])\s", owner, re.M)) >= 3
     if t == 1 or (planning and many_parts):
         return "medium"
     return None
@@ -897,9 +903,15 @@ async def _run(app, sid: str, fallback=None) -> None:
         if row["trigger"] == "owner_message":
             CURRENT_REPLY_CHANNEL.set(row["channel"])      # the sends in this run answer on the owner's channel
             ticker = asyncio.create_task(_progress(app, row, tenant))
+        look = None                # one quick look at the owner's message: law or not, several parts or not (triage.py)
+        if row["trigger"] == "owner_message" and row["trust"] == "TRUSTED":
+            look = await triage.look(app.state.llm, str(row["id"]), messages)
+        triage.CURRENT.set(look)
         if messages and messages[0]["role"] == "system":      # never carry a stale date/ledger/instructions into a new turn
             messages[0] = {"role": "system", "content": await build_system(app, tenant, row["trust"], str(row["id"]),
-                                                                          query=latest_owner_text(messages))}
+                                                                          query=latest_owner_text(messages),
+                                                                          law=look["law"] if look is not None else None,
+                                                                          books=look["books"] if look is not None else None)}
         while budget < limit or (limit < STEP_CEILING and still_progressing(messages)):
             if budget >= limit:            # a long task that is still getting somewhere: more steps, not a stop
                 limit = min(limit + STEP_GRACE, STEP_CEILING)
@@ -907,7 +919,8 @@ async def _run(app, sid: str, fallback=None) -> None:
             await _take_inbox(app, row, messages)          # owner messages sent during the last step are read now
             messages = compact(messages)
             try:
-                msg = await app.state.llm.chat(messages, tools.TOOLS, allow_fallback=not heavy(messages), effort=effort_for(messages))
+                msg = await app.state.llm.chat(messages, tools_for(messages), allow_fallback=not heavy(messages),
+                                               effort=effort_for(messages))
             except (RateLimited, httpx.TransportError, httpx.HTTPStatusError) as err:
                 if isinstance(err, httpx.HTTPStatusError) and err.response.status_code < 500:
                     raise                   # a 4xx other than a rate limit is a real error (bad request, bad key), not a hiccup
@@ -1083,14 +1096,41 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = {"error": err}
         if name == "web_search" and (advice := search_advice(messages)):
             result = {"advice": advice, **result}        # first, so the cut on long results never removes it
+        limit = 6000
         if name == "browser_step":
             result = _note_fill(args, ctx, result, getattr(app.state, "browsers", None))
-        messages.append({"role": "tool", "tool_call_id": cid,
-                         "content": tools.bounded(result, BROWSER_RESULT_CHARS if name == "browser_step" else 6000)})
+            limit = BROWSER_RESULT_CHARS
+            if isinstance(result, dict) and not guide_given(messages):    # how to work a page, with the first page of the turn
+                result, limit = {GUIDE_KEY: prompt.BROWSING, **result}, limit + len(prompt.BROWSING) + 40
+        messages.append({"role": "tool", "tool_call_id": cid, "content": tools.bounded(result, limit)})
         activity["now"] = None
         if not (isinstance(result, dict) and ("error" in result or "question" in result)):
             activity["done"].append(name)
     return False
+
+
+def tools_for(messages: list[dict]) -> list[dict]:
+    """The tools offered for the next step. The ledger and report tools (tools.ACCOUNTS_TOOLS) come when the turn may need them: the
+    books rules are in the instructions (a ledger, book words, or the triage found the message is about the person's records), a
+    file is in the conversation, one of them was used in it already, or there was no triage look (then everything, as before)."""
+    system = str(messages[0].get("content") or "") if messages and messages[0]["role"] == "system" else ""
+    if triage.CURRENT.get() is None or prompt.BOOKS_HEADING in system:
+        return tools.TOOLS
+    if any("file_ref" in str(m.get("content") or "") for m in messages[1:] if m["role"] in ("user", "tool")):
+        return tools.TOOLS
+    if any(c["function"]["name"] in tools.ACCOUNTS_TOOLS for m in messages for c in (m.get("tool_calls") or [])):
+        return tools.TOOLS
+    return tools.CORE_TOOLS
+
+
+GUIDE_KEY = "how_to_work_the_page"
+
+
+def guide_given(messages: list[dict]) -> bool:
+    """The browser guide (prompt.BROWSING) already came with a page in this turn. It comes once a turn, with the first page, instead
+    of in the instructions every step of every turn reads."""
+    return any(m["role"] == "tool" and f'"{GUIDE_KEY}"' in str(m.get("content") or "")[:60]
+               for m in messages[_turn_start(messages) + 1:])
 
 
 def search_advice(messages: list[dict]) -> str:
