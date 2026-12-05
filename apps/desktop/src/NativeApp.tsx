@@ -33,6 +33,8 @@ import NativeMarkdown from "./NativeMarkdown";
 import NativeFilePreview from "./NativeFilePreview";
 import NativeContextPicker from "./NativeContextPicker";
 import { contextMessage, type ContextFile } from "./nativeContext";
+import { loadAdvanced, saveAdvanced, showAdvanced, showModelPicker } from "./viewMode";
+import { MAX_PICTURES, PICTURE_ACCEPT, PICTURE_ONLY_TEXT, isPicturePath, isPictureType, joinPath, modelReadsPictures, pastedPictures, pictureInput, preparePicture, textInput, type PendingPicture } from "./pictures";
 import NativeTerminal from "./NativeTerminal";
 import NativeChanges, { reviewRequest } from "./NativeChanges";
 import NativeOutcome from "./NativeOutcome";
@@ -151,6 +153,10 @@ export default function NativeApp() {
   const [draft, setDraft] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
+  const [pictures, setPictures] = useState<PendingPicture[]>([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [advancedChoice, setAdvancedChoice] = useState<boolean | null>(() => loadAdvanced(typeof window === "undefined" ? undefined : window.localStorage));
+  const pictureInputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -305,8 +311,10 @@ export default function NativeApp() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const submitted = useRef("");
   const submittedFiles = useRef<ContextFile[]>([]);
+  const submittedPictures = useRef<PendingPicture[]>([]);
   const projectDrafts = useRef<Record<string, string>>({});
   const projectContexts = useRef<Record<string, ContextFile[]>>({});
+  const projectPictures = useRef<Record<string, PendingPicture[]>>({});
   const previousTurn = useRef("");
   const activeTurnRef = useRef("");
   const busyRef = useRef(false);
@@ -632,15 +640,39 @@ export default function NativeApp() {
     setDraft(text); setEditingPrompt(true);
     requestAnimationFrame(() => composerRef.current?.focus());
   };
+  const dropPictures = (sent: PendingPicture[]) => {
+    if (sent.length) setPictures(current => current.filter(picture => !sent.some(gone => gone.id === picture.id)));
+  };
+  /** Pictures that were pasted, dropped or chosen wait above the message box until it is sent. */
+  const addPictures = async (files: File[]) => {
+    if (!files.length) return;
+    setError("");
+    const room = Math.max(0, MAX_PICTURES - pictures.length), ready: PendingPicture[] = [], problems: string[] = [];
+    if (files.length > room) problems.push(`Up to ${MAX_PICTURES} pictures go with one message.`);
+    for (const file of files.slice(0, room)) {
+      try { ready.push({ id: crypto.randomUUID(), name: file.name || "Pasted picture", dataUrl: await preparePicture(file) }); }
+      catch (reason) { problems.push(reason instanceof Error ? reason.message : String(reason)); }
+    }
+    setPictures(current => [...current, ...ready].slice(0, MAX_PICTURES));
+    if (problems.length) setError(problems.join(" "));
+  };
+  /** What goes to the model: the words, then each picture. A new picture is first saved in the project, so Smara can use the file too. */
+  const messageInput = async (words: string, files: ContextFile[], added: PendingPicture[]) => {
+    const chosen = files.filter(file => !file.directory && isPicturePath(file.path)).slice(0, Math.max(0, MAX_PICTURES - added.length));
+    for (const picture of added) picture.saved ??= await invoke<string>("native_save_picture", { workspace, picture: picture.dataUrl });
+    const paths = [...added.map(picture => picture.saved!), ...chosen.map(file => file.path)];
+    return [textInput(contextMessage(words, files, new Set(chosen.map(file => file.path)))), ...paths.map(path => pictureInput(joinPath(workspace, path)))];
+  };
   const accepted = () => {
     const text = submitted.current;
     if (text) {
       setDraft(current => current === text ? "" : current);
       const sentPaths = new Set(submittedFiles.current.map(file => file.path));
       setContextFiles(current => current.filter(file => !sentPaths.has(file.path)));
+      dropPictures(submittedPictures.current);
       setThreads(current => current.map(thread => thread.id === threadRef.current && !thread.preview ? { ...thread, preview: text } : thread));
     }
-    submitted.current = ""; submittedFiles.current = []; setUncertain(false); setEditingPrompt(false);
+    submitted.current = ""; submittedFiles.current = []; submittedPictures.current = []; setUncertain(false); setEditingPrompt(false);
   };
 
   const receive = (message: RpcMessage) => {
@@ -936,6 +968,9 @@ export default function NativeApp() {
   };
   const send = async (overrideText?: string) => {
     const textToSend = overrideText ?? draft;
+    // Pictures belong to the message the owner is writing, never to a button that sends its own words.
+    const added = overrideText === undefined ? [...pictures] : [];
+    const words = textToSend.trim() ? textToSend : added.length ? PICTURE_ONLY_TEXT : "";
     if (/^\/new\s*$/i.test(textToSend.trim())) {
       setDraft(""); newConversation(); return;
     }
@@ -949,32 +984,33 @@ export default function NativeApp() {
     }
     if (/^\/goal(?:\s|$)/i.test(textToSend.trim())) {
       if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || approvals.length || connecting || goalPending || built !== true) return;
+      if (added.length) { setError("A background goal cannot take pictures yet. Send them as a normal message, or remove them."); return; }
       await startGoal(textToSend);
       return;
     }
-    if (textToSend.trim() && busyRef.current && activeTurnRef.current && !uncertain && !goalWorking && !goalPending && !lifecycleRef.current && !loadingThreadRef.current && !reviewBusyRef.current && !approvals.length && threadRef.current) {
+    if (words && busyRef.current && activeTurnRef.current && !uncertain && !goalWorking && !goalPending && !lifecycleRef.current && !loadingThreadRef.current && !reviewBusyRef.current && !approvals.length && threadRef.current) {
       // The agent is mid-task: hand the new message to the running turn. It
       // reads it at its next step, so the owner can steer without stopping it.
       const files = [...contextFiles], id = threadRef.current, expected = activeTurnRef.current;
-      const text = contextMessage(textToSend, files);
       try {
-        await clientRef.current!.request("turn/steer", { threadId: id, expectedTurnId: expected, input: [{ type: "text", text, text_elements: [] }] });
+        await clientRef.current!.request("turn/steer", { threadId: id, expectedTurnId: expected, input: await messageInput(words, files, added) });
         setDraft(current => current === textToSend ? "" : current);
+        dropPictures(added);
         const sent = new Set(files.map(file => file.path));
         setContextFiles(current => current.filter(file => !sent.has(file.path)));
         setError("");
         // The runtime normally echoes the message; show it ourselves if it does not.
-        window.setTimeout(() => setItems(current => current.some(item => item.kind === "user" && item.text.includes(textToSend.trim())) ? current : [...current, { id: `steer-${crypto.randomUUID()}`, kind: "user", text: textToSend.trim() }]), 1500);
+        window.setTimeout(() => setItems(current => current.some(item => item.kind === "user" && item.text.includes(words.trim())) ? current : [...current, { id: `steer-${crypto.randomUUID()}`, kind: "user", text: words.trim(), ...(added.length ? { pictures: added.map(picture => ({ url: picture.dataUrl })) } : {}) }]), 1500);
       } catch (reason) { setError(`Could not add that to the running task: ${String(reason)}`); }
       return;
     }
-    if (!textToSend.trim() || goalWorking || goalPending || workers.some(workerOutstanding) || busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || approvals.length || !profile || built !== true) return;
+    if (!words || goalWorking || goalPending || workers.some(workerOutstanding) || busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || approvals.length || !profile || built !== true) return;
     const filesToSend = [...contextFiles];
     if (!connected && !await connect()) return;
     // A failed history restoration must never turn a reply into a new chat.
     if (restoreThreadRef.current || busyRef.current) return;
     busyRef.current = true;
-    setError(""); setBusy(true); submitted.current = textToSend; submittedFiles.current = filesToSend;
+    setError(""); setBusy(true); submitted.current = words; submittedFiles.current = filesToSend; submittedPictures.current = added;
     try {
       let id = threadRef.current;
       if (!id) {
@@ -982,7 +1018,8 @@ export default function NativeApp() {
         id = result.thread.id; threadRef.current = id; setThreadId(id); assignChat(id);
         setThreads(current => [result.thread, ...current]);
       }
-      const text = contextMessage(textToSend, filesToSend);
+      // Saved before the snapshot below, so undoing a turn never takes the owner's own pictures away.
+      const input = await messageInput(words, filesToSend, added);
       setTurnDiff(""); setReviewNotice("");
       // Capture before acceptance, locally only. A non-Git workspace or an
       // unavailable snapshot must not prevent ordinary conversation.
@@ -1000,13 +1037,13 @@ export default function NativeApp() {
       }
       // Keep the draft until native confirms acceptance. A timeout is not
       // permission to repeat a potentially accepted turn automatically.
-      await clientRef.current!.request("turn/start", { threadId: id, input: [{ type: "text", text, text_elements: [] }], ...turnOverrides(modeRef.current) });
+      await clientRef.current!.request("turn/start", { threadId: id, input, ...turnOverrides(modeRef.current) });
       accepted();
     } catch (reason) {
       setError(String(reason));
       if (reason instanceof RpcOutcomeUnknown) {
         if (submitted.current) { setUncertain(true); setStatus("Acceptance unknown — check status or recover chat before retrying. No automatic resend."); }
-      } else { busyRef.current = false; setBusy(false); submitted.current = ""; submittedFiles.current = []; turnSnapshot.current = null; }
+      } else { busyRef.current = false; setBusy(false); submitted.current = ""; submittedFiles.current = []; submittedPictures.current = []; turnSnapshot.current = null; }
     }
   };
   const checkStatus = async () => {
@@ -1158,6 +1195,7 @@ export default function NativeApp() {
     try {
       projectDrafts.current[workspace] = draft;
       projectContexts.current[workspace] = contextFiles;
+      projectPictures.current[workspace] = pictures;
       const next = await nativeSettings(add ? "add_project" : "select_project", { workspace: path, label: projectName });
       updateSetup(next); setWorkspace(next.preferences.workspace); setThreads([]); setNextCursor(null); setItems([]); setWorkers([]);
       currentGoalRef.current = null; goalFingerprintRef.current = ""; setCurrentGoal(null); setGoalWorking(false); setAnswers({}); setGoalFeedback(""); setGoalPollError("");
@@ -1165,6 +1203,7 @@ export default function NativeApp() {
       const options = next.preferences.projects.find(project => sameWorkspace(project.workspace, next.preferences.workspace))?.options;
       setToolsEnabled(options?.tools_enabled ?? true); setWorkersEnabled(options?.workers_enabled ?? false); setBrowserOrigins(options?.browser_origins.join(" ") ?? "*"); setDraft(projectDrafts.current[next.preferences.workspace] ?? "");
       setContextFiles(projectContexts.current[next.preferences.workspace] ?? []); setContextOpen(false);
+      setPictures(projectPictures.current[next.preferences.workspace] ?? []);
       setAddingProject(false); setProjectPath(""); setProjectName(""); setSettingsOpen(false);
       setPanel(null); setTurnDiff(""); setReviewNotice(""); setPreviewPath(null);
       setStatus("Project selected");
@@ -1192,7 +1231,27 @@ export default function NativeApp() {
   const teamSplit = splitRoster(roster);
   const shownAgents = agentSearch ? roster.roster.filter(agent => `${agent.name} ${agent.role}`.toLowerCase().includes(agentSearch)) : roster.roster;
   const activeProfile = setup?.profiles.find(item => item.id === profile);
+  const advanced = showAdvanced(advancedChoice, profiles);
+  const chooseAdvanced = (shown: boolean) => {
+    setAdvancedChoice(shown); saveAdvanced(typeof window === "undefined" ? undefined : window.localStorage, shown);
+    if (!shown && panel === "terminal" && !terminalActive) setPanel(null);
+  };
   const hosted = hostedStatus(helper);
+  const dropRef = useRef((_files: File[]) => {});
+  dropRef.current = files => {
+    if (settingsOpen) return;
+    const found = files.filter(file => isPictureType(file.type));
+    void addPictures(found);
+    if (found.length < files.length) setError("Only pictures can be dropped here. For other files in your project, use Attach.");
+  };
+  useEffect(() => {
+    const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const over = (event: DragEvent) => { if (carriesFiles(event)) { event.preventDefault(); setDraggingFiles(true); } };
+    const leave = (event: DragEvent) => { if (!event.relatedTarget) setDraggingFiles(false); };
+    const drop = (event: DragEvent) => { if (carriesFiles(event)) { event.preventDefault(); setDraggingFiles(false); dropRef.current(Array.from(event.dataTransfer?.files ?? [])); } };
+    window.addEventListener("dragover", over); window.addEventListener("dragleave", leave); window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", drop); };
+  }, []);
   // Stable callbacks, so memoised rows are not re-rendered just because the parent did.
   const copyRef = useRef(copyMessage); copyRef.current = copyMessage;
   const editRef = useRef(editMessage); editRef.current = editMessage;
@@ -1384,7 +1443,7 @@ export default function NativeApp() {
           <button aria-pressed={panel === "inbox"} className={panel === "inbox" ? "selected" : ""} disabled={reviewBusy} onClick={() => openPane("inbox")}>Approvals{(panel === "inbox" ? inboxCount : approvals.length) > 0 ? <span className="count-badge">{panel === "inbox" ? inboxCount : approvals.length}</span> : null}</button>
           <button aria-pressed={panel === "board"} className={panel === "board" ? "selected" : ""} disabled={reviewBusy} onClick={() => openPane("board")}>Task board</button>
           <button aria-pressed={panel === "changes"} className={panel === "changes" ? "selected" : ""} disabled={reviewBusy || !workspace} onClick={() => setPanel(panel === "changes" ? null : "changes")}>Changes{turnDiff ? <span className="signal-dot" aria-hidden="true" /> : null}</button>
-          <button aria-pressed={panel === "terminal"} className={panel === "terminal" ? "selected" : ""} disabled={reviewBusy || goalWorking} onClick={() => setPanel(panel === "terminal" ? null : "terminal")}>Terminal{terminalActive ? <span className="signal-dot" aria-hidden="true" /> : null}</button>
+          {(advanced || terminalActive) && <button aria-pressed={panel === "terminal"} className={panel === "terminal" ? "selected" : ""} disabled={reviewBusy || goalWorking} onClick={() => setPanel(panel === "terminal" ? null : "terminal")}>Terminal{terminalActive ? <span className="signal-dot" aria-hidden="true" /> : null}</button>}
           <div className="tools-menu">
             <button aria-haspopup="menu" aria-expanded={morePanesOpen} onClick={() => setMorePanesOpen(!morePanesOpen)}>More</button>
             {morePanesOpen && <div className="tools-menu-list" role="menu">
@@ -1403,9 +1462,10 @@ export default function NativeApp() {
       }}>Stop computer control</button></div>}
       {built === false && <div className="native-warning">Native runtime is missing. Build scripts/build-smara-native.ps1; no old-engine fallback is used.</div>}
       {error && <div role="alert" className="native-error">{error}{!settingsOpen && !connected && (!busy || uncertain) && <button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Retry setup</button>}<button aria-label="Dismiss error" onClick={() => setError("")}>Dismiss</button></div>}
-      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} setup={setup} locked={busy || connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
+      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={busy || connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
       <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" ? "with-board" : ""}`}>
       <div className="native-chat-area">
+      {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
       {goalInThisConversation && currentGoal && <section className={`native-goal-status state-${currentGoal.state}`} aria-label="Autonomous goal progress">
         <div className="native-goal-heading"><div><span className="goal-live-dot" /><strong>{currentGoal.spec?.origin_thread_id ? goalLabel(currentGoal.state) : `Project goal · ${goalLabel(currentGoal.state)}`}</strong><small>Cycle {currentGoal.cycles || 0}/{currentGoal.spec?.max_cycles ?? 0} · {currentGoal.requests || 0}/{currentGoal.spec?.max_requests ?? 0} requests{currentGoal.spec?.max_token_estimate ? ` · ${Math.round((currentGoal.token_estimate || 0) / 1000)}k/${Math.round((currentGoal.spec.max_token_estimate) / 1000)}k safety estimate` : ""}</small></div><div className="goal-heading-aside"><small>{currentGoal.updated ? `Updated ${Math.max(0, Math.floor((activityClock - currentGoal.updated * 1000) / 1000))}s ago` : "Saved"}</small>{!currentGoal.lease && <button className="goal-dismiss-btn" disabled={goalPending} title="Dismiss goal" aria-label="Dismiss goal" onClick={() => void dismissGoal(currentGoal.id)}>✕</button>}</div></div>
@@ -1467,8 +1527,8 @@ export default function NativeApp() {
         {!transcriptItems.length && <EmptyChat agent={currentAgent} projectLabel={project?.label || "Smara"} hasModel={!!profile} connecting={connecting} onPick={pickStarter} />}
         {windowed.hidden > 0 && <button className="text-button show-earlier" onClick={() => setVisibleLimit(widenWindow)}>Show earlier ({windowed.hidden.toLocaleString()})</button>}
         {groupTranscript(windowed.visible).map(segment => segment.type === "item"
-          ? <TranscriptItem key={segment.item.id} item={segment.item} busy={busy} copied={copiedItemId === segment.item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} agentInitial={avatarInitial} agentTone={avatarTone} />
-          : <ToolGroup key={segment.key} items={segment.items} running={segment.running}>{item => <TranscriptItem item={item} busy={busy} copied={copiedItemId === item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} agentInitial={avatarInitial} agentTone={avatarTone} />}</ToolGroup>)}
+          ? <TranscriptItem key={segment.item.id} item={segment.item} busy={busy} copied={copiedItemId === segment.item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />
+          : <ToolGroup key={segment.key} items={segment.items} running={segment.running}>{item => <TranscriptItem item={item} busy={busy} copied={copiedItemId === item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />}</ToolGroup>)}
         {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, approvals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
         <div ref={bottom} />
       </div>
@@ -1477,10 +1537,11 @@ export default function NativeApp() {
           onOpenOwner={typeof approvals[0].params.threadId === "string" && threads.some(thread => thread.id === approvals[0].params.threadId) ? () => void selectThread(String(approvals[0].params.threadId)) : undefined} />
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={navigationLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
+        {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
         {finishedNotes.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedNotes.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>View</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
         {editingPrompt && <div className="composer-edit-notice">Sending this edited text adds a follow-up; the original stays in chat history. <button type="button" onClick={() => { setEditingPrompt(false); setDraft(""); }}>Cancel edit</button></div>}
         {slashOptions.length > 0 && <div className="slash-command-menu" role="listbox" aria-label="Smara commands">{slashOptions.map((option, index) => <button type="button" role="option" aria-selected={index === slashSelection} key={option.command} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSlashSelection(index)} onClick={() => chooseSlashCommand(option.command)}><code>{option.command}</code><span><strong>{option.label}</strong><small>{option.description}</small></span><kbd>↵</kbd></button>)}</div>}
-        <textarea ref={composerRef} aria-label="Message Smara" rows={2} placeholder={`Message ${currentAgent?.name ?? "Smara"} (/ for commands)`} value={draft} onChange={event => { setDraft(event.target.value); setSlashSelection(0); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 260)}px`; }} onKeyDown={event => {
+        <textarea ref={composerRef} aria-label="Message Smara" rows={2} placeholder={`Message ${currentAgent?.name ?? "Smara"} (/ for commands)`} value={draft} onChange={event => { setDraft(event.target.value); setSlashSelection(0); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 260)}px`; }} onPaste={event => { const found = pastedPictures(event.clipboardData); if (found.length) { event.preventDefault(); void addPictures(found); } }} onKeyDown={event => {
           if (slashOptions.length && !event.shiftKey && !event.nativeEvent.isComposing) {
             if (event.key === "ArrowDown") { event.preventDefault(); setSlashSelection(value => (value + 1) % slashOptions.length); return; }
             if (event.key === "ArrowUp") { event.preventDefault(); setSlashSelection(value => (value + slashOptions.length - 1) % slashOptions.length); return; }
@@ -1489,12 +1550,12 @@ export default function NativeApp() {
           }
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
         }} />
-        <div className="composer-toolbar"><div className="composer-context"><button type="button" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => setContextOpen(true)}>Attach</button><NativeVoice key={workspace + threadId} disabled={navigationLocked} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} /><small>{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
+        <div className="composer-toolbar"><div className="composer-context"><button type="button" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => setContextOpen(true)}>Attach</button><button type="button" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => pictureInputRef.current?.click()}>Picture</button><input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /><NativeVoice key={workspace + threadId} disabled={navigationLocked} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} /><small>{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
           <select className="mode-picker" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy} onChange={event => { const next = event.target.value as PermissionMode; setMode(next); saveMode(window.localStorage, next); }}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
-          <select aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>
+          {showModelPicker(advanced, profile, profiles) && <select aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
           {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
-          {(!busy || draft.trim()) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || !draft.trim() || approvals.length > 0)}>Send</button>}
+          {(!busy || draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || approvals.length > 0)}>Send</button>}
         </div></div>
       </form>}<div className="composer-status">{approvals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>

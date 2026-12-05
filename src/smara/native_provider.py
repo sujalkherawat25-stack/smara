@@ -290,6 +290,11 @@ PICTURE_UNSEEN = ("[A picture was opened here, but this model reads text only: i
                   "ask the owner before uploading). If that is declined or not available, say you could not read the picture; do not "
                   "spend steps writing or installing your own picture reader.]")
 PICTURE_FOLLOWS = "[The picture from this tool is attached in the next message.]"
+PICTURE_ATTACHED_UNSEEN = ("[The owner attached a picture here, but this model reads text only: it has NOT seen it. If its file path is "
+                           "given just above, use image_analyze or document_ocr when available (they ask the owner before uploading). "
+                           "Otherwise say you cannot read the picture. Never describe it.]")
+PICTURE_EARLIER = "[An earlier picture, not sent again. If you must look once more, open it from the file path given just above.]"
+KEPT_PICTURES = 8                     # the whole chat goes with every step, so only the latest pictures travel as pictures
 
 
 def _tool_output(output: Any, sees_pictures: bool) -> tuple[str, list]:
@@ -310,6 +315,23 @@ def _tool_output(output: Any, sees_pictures: bool) -> tuple[str, list]:
             texts.append(json.dumps(part, ensure_ascii=False))
     texts.append(PICTURE_FOLLOWS if pictures else PICTURE_UNSEEN)
     return "\n".join(texts), pictures
+
+
+def _fit_pictures(messages: list, sees_pictures: bool) -> None:
+    """Newest first: a model that reads text only is told of each picture in words; another gets the latest KEPT_PICTURES."""
+    seen = 0
+    for message in reversed(messages):
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for index in range(len(content) - 1, -1, -1):
+            if content[index].get("type") != "image_url":
+                continue
+            seen += 1
+            if not sees_pictures:
+                content[index] = {"type": "text", "text": PICTURE_ATTACHED_UNSEEN}
+            elif seen > KEPT_PICTURES:
+                content[index] = {"type": "text", "text": PICTURE_EARLIER}
 
 
 def _shorten_old_result(text: str) -> str:
@@ -344,11 +366,8 @@ def translate_request(
 ) -> tuple[dict[str, Any], dict[str, dict]]:
     if request.get("previous_response_id"):
         raise UnsupportedWireFeature("This adapter requires full input history, not previous_response_id")
-    image_urls = _image_urls(request)
-    if sarvam and image_urls:
-        if model != "gemma4":
-            raise UnsupportedWireFeature("Sarvam image input requires Gemma 4; the selected Sarvam model accepts text only")
-        if any(not isinstance(url, str) or not url.startswith("data:image/") or ";base64," not in url for url in image_urls):
+    if sarvam and model == "gemma4":
+        if any(not isinstance(url, str) or not url.startswith("data:image/") or ";base64," not in url for url in _image_urls(request)):
             raise UnsupportedWireFeature("Sarvam accepts inline base64 images only; remote image URLs are not supported")
     mapping: dict[str, dict] = {}
     functions = []
@@ -440,6 +459,7 @@ def translate_request(
         else:
             raise UnsupportedWireFeature(f"Unsupported input item: {kind}")
     attach_pictures()
+    _fit_pictures(messages, sees_pictures)
     payload: dict[str, Any] = {"model": model, "messages": messages, "stream": True, "stream_options": {"include_usage": True}}
     if functions:
         payload["tools"] = functions

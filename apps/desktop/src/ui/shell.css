@@ -749,3 +749,19 @@
 .welcome-screen button.primary:hover:not(:disabled) { background: var(--smara-accent); filter: brightness(1.06); }
 .welcome-screen .text-button { border: 0; background: none; padding: 0; color: var(--smara-accent); text-decoration: underline; }
 .welcome-screen .text-button:hover:not(:disabled) { background: none; }
+
+/* ---------- Pictures in messages ---------- */
+.native-app .composer-pictures { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 4px 2px; }
+.native-app .composer-pictures > span { position: relative; display: block; }
+.native-app .composer-pictures img { display: block; width: 64px; height: 64px; object-fit: cover; border: 1px solid var(--smara-line); border-radius: 10px; }
+.native-app .native-composer .composer-pictures button { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border-radius: 50%; line-height: 1; font-size: 13px; background: var(--smara-surface); border: 1px solid var(--smara-line); color: var(--smara-ink); }
+.native-app .composer-pictures small { color: var(--smara-muted); font-size: 12px; }
+.native-app .sent-pictures { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 8px; margin-bottom: 6px; }
+.native-app .sent-picture { display: block; padding: 0; overflow: hidden; background: none; border: 1px solid var(--smara-line); border-radius: 12px; }
+.native-app .sent-picture img { display: block; max-width: 260px; max-height: 200px; }
+.native-app .sent-picture-name { color: var(--smara-muted); font-size: 12px; }
+.native-app .native-chat-area { position: relative; }
+.native-app .drop-hint { position: absolute; inset: 10px; z-index: 30; display: grid; place-items: center; pointer-events: none; border: 2px dashed var(--smara-accent); border-radius: 16px; background: var(--smara-scrim); color: #fff; font-size: 15px; font-weight: 600; }
+.native-app .settings-advanced-toggle { display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px; font-size: 13px; cursor: pointer; }
+.native-app .settings-advanced-toggle input { width: auto; margin: 2px 0 0; }
+.native-app .settings-advanced-toggle small { display: block; color: var(--smara-muted); font-size: 11px; }
