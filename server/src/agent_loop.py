@@ -11,6 +11,8 @@ handled deterministically (never by the model) and resumes from that call.
 import asyncio
 import json
 import re
+import time
+from contextvars import ContextVar
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -19,14 +21,14 @@ import httpx
 import logging
 from datetime import date, datetime, timedelta, timezone
 
-from src import chatlog, clock, health_watch, prefs, proactive, tenants
+from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
 from src.agent.prompt import build_system, latest_owner_text
-from src.loop.llm import RateLimited
+from src.loop.llm import METER_FOR, RateLimited
 from src.loop.owner_channel import CURRENT_REPLY_CHANNEL, send_to_owner
 from src.loop.whatsapp import text_message
 
@@ -131,6 +133,14 @@ MAX_STEPS = 40          # model calls per turn (each owner message / resume gets
 STEP_GRACE = 20         # a turn still making progress at the budget gets this many more steps, again and again...
 STEP_CEILING = 100      # ...up to this; a turn that is looping or failing stops at the budget with an honest status
 BROWSER_RESULT_CHARS = 20000   # one page: what changed + every numbered control + some text
+# Hard limits on one turn, whatever the steps: on 5 Dec 2026 one flight question used 2.47M tokens in a single turn, more than half
+# of the owner's day, and Desktop (which shares that allowance) was refused. A turn that reaches one of these stops with an honest
+# status, like the step budget. The daily allowance is checked again inside the turn every ALLOWANCE_EVERY tokens, not only when
+# the message came in.
+TURN_MAX_TOKENS = 1_200_000
+TURN_MAX_S = 30 * 60
+ALLOWANCE_EVERY = 200_000
+TURN_USED: ContextVar[dict | None] = ContextVar("smara_turn_used", default=None)   # {"tokens": n} for the turn running here
 CONTINUE_WITHIN = timedelta(minutes=30)
 EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memory": tools.resolve_continuum_memory,
              "write_continuum_evidence": tools.write_continuum_evidence,
@@ -320,18 +330,53 @@ def owner_words(messages: list[dict], last: int = 12) -> str:
     return "\n".join(said[-last:])[-4000:]
 
 
-async def _record_usage(pool, row, usage: dict | None) -> None:
-    """Best effort: metering must never break a conversation."""
+async def _record_usage(pool, row, usage: dict | None, caller: str = "") -> None:
+    """Best effort: metering must never break a conversation. Also counts toward the running turn's limit (TURN_USED)."""
     if not usage or not usage.get("total"):
         return
+    if (turn := TURN_USED.get()) is not None:
+        turn["tokens"] = turn.get("tokens", 0) + int(usage["total"])
     try:
         async with pool.connection() as conn:
             await conn.execute(
-                """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
-                (row["tenant_id"], row["id"], usage["model"], usage["prompt"], usage["completion"], usage["total"]))
+                """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens,
+                                          cached_tokens, finish_reason, effort, caller)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (row["tenant_id"], row["id"], usage["model"], usage["prompt"], usage["completion"], usage["total"],
+                 int(usage.get("cached") or 0), str(usage.get("finish") or ""), str(usage.get("effort") or ""),
+                 caller or str(usage.get("caller") or "")))
     except Exception:
         log.warning("could not record model usage", exc_info=True)
+
+
+async def meter(pool, tenant_id: str, session_id: str | None, usage: dict) -> None:
+    """LLM.meter: the JSON calls (triage, claim checks, reading bills) counted like every other call."""
+    await _record_usage(pool, {"tenant_id": tenant_id, "id": session_id}, usage)
+
+
+async def turn_limit(pool, settings, tenant, turn: dict, started: float) -> str:
+    """Why this turn must stop now ('' while it may go on): its own token or time limit, or the account's daily allowance."""
+    if turn["tokens"] >= TURN_MAX_TOKENS:
+        return "tokens"
+    if time.monotonic() - started >= TURN_MAX_S:
+        return "time"
+    if tenant is not None and not getattr(tenant, "limits_exempt", False) and turn["tokens"] >= turn.get("next_check", ALLOWANCE_EVERY):
+        turn["next_check"] = turn["tokens"] + ALLOWANCE_EVERY
+        try:
+            used = (await limits.usage(pool, tenant.id))["tokens"]
+            if used >= limits.allowance(settings, tenant)["tokens"]:
+                return "allowance"
+        except Exception:
+            log.warning("could not check the allowance inside a turn", exc_info=True)
+    return ""
+
+
+STOP_NOTES = {
+    "steps": "Step budget reached.",
+    "tokens": "This request has used as much model time as one request may.",
+    "time": "This request has been running for 30 minutes, the most one request may.",
+    "allowance": "Today's usage allowance for this account is used up (it is shared with Smara Desktop).",
+}
 
 
 async def _save(pool, sid, messages, *, status=None, pending=..., steps=None) -> None:
@@ -917,6 +962,9 @@ async def _run(app, sid: str, fallback=None) -> None:
     language_nudged = specifics_nudged = report_nudged = recheck_nudged = citation_nudged = False
     claims_checked, claims_found, claims_flagged = False, {}, []   # the model's look at what a reply claims (claim_check)
     ticker, limit = None, MAX_STEPS
+    turn, started, why = {"tokens": 0}, time.monotonic(), "steps"
+    TURN_USED.set(turn)                                     # browse and the JSON checks count toward this turn too
+    METER_FOR.set((str(row["tenant_id"]), sid))
     _ACTIVITY[str(row["id"])] = {"now": None, "done": []}
     try:
         tenant = await tenants.by_id(pool, str(row["tenant_id"]))
@@ -937,6 +985,10 @@ async def _run(app, sid: str, fallback=None) -> None:
             if budget >= limit:            # a long task that is still getting somewhere: more steps, not a stop
                 limit = min(limit + STEP_GRACE, STEP_CEILING)
                 log.info("session %s still progressing at %d steps; budget now %d", sid, budget, limit)
+            if why := await turn_limit(pool, app.state.settings, tenant, turn, started):
+                log.warning("session %s stopped: %s (%d tokens, %.0fs)", sid, why, turn["tokens"], time.monotonic() - started)
+                break
+            why = "steps"
             await _take_inbox(app, row, messages)          # owner messages sent during the last step are read now
             messages = compact(messages)
             try:
@@ -952,7 +1004,7 @@ async def _run(app, sid: str, fallback=None) -> None:
                     await _finish(app, row, "Model abhi busy hai, main thodi der mein dobara try karti hoon. Aapko kuch nahi karna.")
                 await asyncio.sleep(RATE_RETRY_S)
                 continue
-            await _record_usage(pool, row, msg.pop("_usage", None))
+            await _record_usage(pool, row, msg.pop("_usage", None), "chat")
             steps += 1
             budget += 1
             calls = msg.get("tool_calls") or []
@@ -1043,9 +1095,11 @@ async def _run(app, sid: str, fallback=None) -> None:
                     return
         # Out of budget: never go silent. Ask the model for an honest status instead of a dead end.
         await _take_inbox(app, row, messages)              # what the owner sent meanwhile is in the status it writes
-        messages.append({"role": "user", "content": "[system note] Step budget reached. Without calling any tool, tell the owner "
-                         "briefly what you finished, what is left, and what you need from them to continue."})
-        summary = ((await app.state.llm.chat(messages, [])).get("content") or "").strip()
+        messages.append({"role": "user", "content": f"[system note] {STOP_NOTES.get(why, STOP_NOTES['steps'])} Without calling any "
+                         "tool, tell the owner briefly what you finished, what is left, and what you need from them to continue."})
+        last = await app.state.llm.chat(messages, [], effort="low")
+        await _record_usage(pool, row, last.pop("_usage", None), "status")
+        summary = (last.get("content") or "").strip()
         messages.append({"role": "assistant", "content": summary})
         await _save(pool, sid, messages, status="DONE", steps=steps)
         await _finish(app, row, summary or "This took more steps than I can do in one go. Tell me to continue and I will pick it up.")
@@ -1098,7 +1152,7 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = turned_back
         elif d.verdict == "allow" and name == "browse":
             result = await browse.run(app, row, args, lambda: _ctx(row, cid, getattr(app.state, "browsers", None)),
-                                      _record_usage, tools.TOOL_NAMES)
+                                      lambda pool, row, usage: _record_usage(pool, row, usage, "browse"), tools.TOOL_NAMES)
         elif d.verdict == "allow":
             result = await _execute(app, ctx, tenant, name, args)
             if new := result.pop("_new_files", None):   # sandbox outputs become openable in this session

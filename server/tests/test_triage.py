@@ -28,7 +28,7 @@ class Quick:
     def __init__(self, answer=None, fail=None, slow=False):
         self.answer, self.fail, self.slow, self.calls = answer, fail, slow, []
 
-    async def json(self, system, user):
+    async def json(self, system, user, **kw):
         self.calls.append(json.loads(user))
         if self.slow:
             await asyncio.sleep(60)

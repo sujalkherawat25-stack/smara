@@ -123,3 +123,22 @@ async def test_the_agent_reacts_on_whatsapp_once_in_a_while_with_an_allowed_emoj
     assert env.app.state.wa.reacted == [(OWNER, "w-last", "👍")]
     again = await extras.react_to_owner(env.app, ctx, {"emoji": "🎉"})
     assert again["reacted"] is False and len(env.app.state.wa.reacted) == 1             # not twice in a row
+
+
+# ------------------------------------------------------------------ an approved message deferred out of quiet hours goes out once
+
+async def test_a_deferred_customer_message_is_claimed_once_and_its_send_is_seen(env):
+    from src.loop import tasks
+    async with env.pool.connection() as c:
+        party = await (await c.execute("SELECT id, whatsapp_phone FROM parties WHERE tenant_id = %s AND whatsapp_phone IS NOT NULL "
+                                       "LIMIT 1", (env.t.id,))).fetchone()
+        task = await (await c.execute(
+            "INSERT INTO agent_tasks (tenant_id, run_at, kind, payload) VALUES (%s, now(), 'send_message', %s) RETURNING *",
+            (env.t.id, f'{{"to": "{party["id"]}", "text": "Payment reminder"}}'))).fetchone()
+    assert await tasks.claim_send(env.pool, task["id"]) is True
+    assert await tasks.claim_send(env.pool, task["id"]) is False                  # a retry finds it already started
+    assert await tasks.sent_since(env.pool, task) is False
+    async with env.pool.connection() as c:
+        await c.execute("INSERT INTO outbound_messages (msg_id, tenant_id, kind, to_phone, status) VALUES (%s, %s, 'customer_text', %s, 'sent')",
+                        (f"wamid.{uuid4().hex}", env.t.id, party["whatsapp_phone"]))
+    assert await tasks.sent_since(env.pool, task) is True

@@ -26,6 +26,9 @@ services:
     image: smara-app:${SMARA_VERSION:-local}
     container_name: smara_app
     restart: unless-stopped
+    # A small init as the first process: it collects processes whose parent has gone (a closed browser's helpers), which
+    # the app itself, as process 1, never did.
+    init: true
     env_file: ../.env
     environment:
       # The version being started (release.sh records it in .env only after the app is healthy, so env_file has the old one)

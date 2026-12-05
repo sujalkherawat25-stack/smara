@@ -11,11 +11,30 @@ import logging
 import random
 import re
 import time
+from contextvars import ContextVar
 
 import httpx
 
 log = logging.getLogger(__name__)
 RETRY_STATUS = {429, 500, 502, 503, 504}
+# Whose allowance a model call counts against: (tenant id, agent session id or None). Set where work for an account starts
+# (an owner or customer message, an agent run); calls made with nothing set are logged, not counted.
+METER_FOR: ContextVar[tuple[str, str | None] | None] = ContextVar("smara_meter_for", default=None)
+
+
+def usage_of(body: dict, model: str, effort: str = "") -> dict:
+    """What a call used, in the shape llm_usage keeps. cached is the part of the prompt the provider served from its cache (0
+    when it does not say); finish is why it stopped (stop, tool_calls, length)."""
+    u = body.get("usage") or {}
+    details = u.get("prompt_tokens_details") or {}
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    try:
+        finish = str(body["choices"][0].get("finish_reason") or "")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        finish = ""
+    return {"model": model, "prompt": int(u.get("prompt_tokens") or 0), "completion": int(u.get("completion_tokens") or 0),
+            "total": int(u.get("total_tokens") or 0), "cached": int(cached or u.get("prompt_cache_hit_tokens") or 0),
+            "finish": finish, "effort": effort or ""}
 
 
 _XML_PAIR = re.compile(r"\s*</arg_value>\s*<arg_key>(.*?)</arg_key>\s*<arg_value>", re.S)
@@ -187,6 +206,7 @@ class LLM:
         # model without making room. Set fallback_on_busy False to keep the spare for real failures (errors, timeouts, 429 storms).
         self.fallback_on_busy = fallback_on_busy
         self.stats = {"calls": 0, "retries": 0, "fallbacks": 0, "rate_limited": 0}
+        self.meter = None           # async (tenant_id, session_id, usage) -> None, set by the app: counts the JSON calls
         self.max_retries, self.max_backoff_s = max_retries, max_backoff_s
         # Bursts queue here instead of colliding with the provider's rate limit (shared with MemoryOS)
         self._slots = AdaptiveSlots(max_concurrency)
@@ -263,18 +283,34 @@ class LLM:
             await asyncio.sleep(wait)
         raise RuntimeError("unreachable")
 
-    async def json(self, system: str, user: str | list, *, escalate: bool = False) -> dict:
+    async def json(self, system: str, user: str | list, *, escalate: bool = False, purpose: str = "") -> dict:
         """Chat completion constrained to a JSON object. `user` may be multimodal parts."""
         model = self._reasoning if escalate else self._model
-        body = await self._post({
+        req = {
             "model": model,
             "temperature": 0,
             "max_tokens": 4096,                      # the provider's default (2048) cut a thinking model's JSON in half
             "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             **({} if escalate else effort_args(model, "low")),       # extraction is a short, structured job: no long thinking
-        })
+        }
+        body = await self._post(req)
+        await self.count({**usage_of(body, model, "" if escalate else "low"), "caller": purpose or "json"})
         return json.loads(body["choices"][0]["message"]["content"])
+
+    async def count(self, usage: dict) -> None:
+        """Record a call that its caller does not record itself (the JSON calls: triage, claim checks, reading bills and
+        messages) against the account in METER_FOR. Best effort: metering never fails the call."""
+        who = METER_FOR.get()
+        if self.meter is None or not usage.get("total"):
+            return
+        if who is None:
+            log.info("model call not counted against any account: %s, %s tokens", usage.get("model"), usage.get("total"))
+            return
+        try:
+            await self.meter(who[0], who[1], usage)
+        except Exception:
+            log.warning("could not count a model call", exc_info=True)
 
     async def chat(self, messages: list[dict], tools: list[dict], allow_fallback: bool = True, effort: str | None = None) -> dict:
         """One agent step: returns the assistant message (content and/or tool_calls). `effort` overrides the configured reasoning
@@ -294,7 +330,7 @@ class LLM:
             if fb and self.fallback_on_busy and self._best_wait() > self.fallback_after_s / 2:
                 self.stats["fallbacks"] += 1                    # the main model is busy: do not queue, use the spare one
                 body = await self._post_roomy(make(self.fallback_model))
-                return self._reply(body, self.fallback_model)
+                return self._reply(body, self.fallback_model, level)
         try:
             # with a fallback model, do not queue behind a rate limit for long: switch after a few seconds
             body = await self._post_roomy(req, max_wait=self.fallback_after_s if fb else None, paced=True)
@@ -304,15 +340,15 @@ class LLM:
             log.warning("agent model %s is rate limited; answering this step with %s", self.agent_model, self.fallback_model)
             self.stats["fallbacks"] += 1
             body = await self._post_roomy(make(self.fallback_model))
-            return self._reply(body, self.fallback_model)
-        msg = self._reply(body, self.agent_model)
+            return self._reply(body, self.fallback_model, level)
+        msg = self._reply(body, self.agent_model, level)
         if fb and not msg.get("tool_calls") and not (msg.get("content") or "").strip():
             # still nothing to show after the roomier retry: the model is lost in its own thinking. The owner must not wait minutes for
             # that, so this step goes to the spare model.
             log.warning("agent model %s gave an empty answer twice; answering this step with %s", self.agent_model, self.fallback_model)
             self.stats["fallbacks"] += 1
             body = await self._post_roomy(make(self.fallback_model))
-            return self._reply(body, self.fallback_model)
+            return self._reply(body, self.fallback_model, level)
         return msg
 
     async def _post_roomy(self, req: dict, **kw) -> dict:
@@ -339,7 +375,7 @@ class LLM:
             body = await self._post({**req, "max_tokens": min(req["max_tokens"] * 3, 32000)}, **kw)
         return body
 
-    def _reply(self, body: dict, model: str) -> dict:
+    def _reply(self, body: dict, model: str, effort: str = "") -> dict:
         self.last_usage = body.get("usage") or {}
         choice = body["choices"][0]
         msg = dict(choice["message"])
@@ -350,9 +386,7 @@ class LLM:
                         u.get("completion_tokens"), u.get("prompt_tokens"))
         if msg.get("tool_calls"):
             msg["tool_calls"] = [repair_call(c) for c in msg["tool_calls"]]
-        u = self.last_usage
-        msg["_usage"] = {"model": model, "prompt": int(u.get("prompt_tokens") or 0),
-                         "completion": int(u.get("completion_tokens") or 0), "total": int(u.get("total_tokens") or 0)}
+        msg["_usage"] = usage_of(body, model, effort)
         return msg
 
     async def aclose(self) -> None:
