@@ -77,5 +77,6 @@ async def calculate(app, ctx, args: dict) -> dict:
            "in_rupees": rs(float(q2))}
     if isinstance(places, int) and 0 <= places <= 6:
         out["rounded"] = str(value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
-    out["next"] = "Quote this result in your answer; never recompute it. Say what the figure is (for example 'after 2.5% discount and 5% GST')."
+    out["next"] = ("Quote this result; never redo the arithmetic in your head. It is only as right as the expression you wrote. Say what the "
+                   "figure is (for example 'after 2.5% discount and 5% GST').")
     return out

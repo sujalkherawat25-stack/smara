@@ -1,6 +1,10 @@
 """Keep an agent session inside a bounded context without breaking the
 tool_call/tool pairing providers require.
 
+A figure the agent has written into a sum stays in sight when the result it came from is cut: the lines holding it are
+kept after the cut. A flight page cut to its first 600 characters kept the title's "from" fare and lost the fare for
+the person's own date, which an earlier sum had used, so the sum was redone with the wrong one.
+
 Order of cuts (cheapest first):
   1. old tool-call arguments (big code, SQL) and old tool results are shortened; old browser pages go furthest;
   2. if the conversation is still over budget, old tool results are cut shorter, oldest first;
@@ -30,13 +34,84 @@ ARG_KEYS = ("action", "url", "query", "filename", "title", "to", "when", "invoic
 FILE_REF = re.compile(r"\b(?:sandbox|local|telegram|whatsapp|wa_link):(?:[^:\"'\\\n;\[\]|]{1,200}:)?"
                       r"[^:\"'\\\n;\[\]|]{1,200}?\.[A-Za-z0-9]{2,5}\b")
 MARK = re.compile(r"\.\.\.\[truncated \d+ chars\]$")
+SUM_TOOLS = ("calculate", "estimate_costs")
+KEPT = "\n[kept from the cut part, lines with figures you used in a sum] "
+KEPT_CHARS = 900
+FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+PAGE_REF = re.compile(r"\[\d+\]")           # a page control's number, '[500]': never a price
+LINE_BREAK = re.compile(r"\\n|\n")        # a tool result is JSON, so a page's line breaks arrive as backslash-n
 
 
-def _clip(text: str, limit: int) -> str:
-    mark = MARK.search(text)
-    if len(text) <= limit or (mark and mark.start() <= limit):      # already cut this far: keep the first count
+def _figure(text: str) -> str:
+    """'19,400' and '19400' are one figure; so are '2240.50' and '2240.5'."""
+    n = text.replace(",", "")
+    return n.rstrip("0").rstrip(".") if "." in n else n
+
+
+def _unnumbered(text: str) -> str:
+    """The text with page control numbers blanked, each at its own length."""
+    return PAGE_REF.sub(lambda m: " " * len(m[0]), text)
+
+
+def _figures(text: str) -> set[str]:
+    return {_figure(n) for n in FIGURE.findall(_unnumbered(text))}
+
+
+def used_figures(messages: list[dict]) -> frozenset[str]:
+    """Figures of three digits or more written into a sum in this conversation: calculate's expression, the prices given to
+    estimate_costs."""
+    found: set[str] = set()
+    for m in messages:
+        for c in m.get("tool_calls") or []:
+            if c["function"]["name"] not in SUM_TOOLS:
+                continue
+            try:
+                args = json.loads(c["function"]["arguments"])
+                items = args.get("items") if isinstance(args.get("items"), list) else []
+                written = [args.get("expression")] + [i.get(k) for i in items if isinstance(i, dict) for k in ("price", "up_to")]
+            except (ValueError, AttributeError, TypeError):
+                continue
+            found.update(n for w in written if w is not None for n in _figures(str(w)) if len(n.replace(".", "")) >= 3)
+    return frozenset(found)
+
+
+def _lines_with(text: str, figures: set[str]) -> list[str]:
+    """A short piece around the first place each of `figures` appears, with the line above a short one (a date over its fare). The
+    longest figures come first: where room runs out, a '500' that is on every page gives way to a '19400'."""
+    lines, out, left = LINE_BREAK.split(text), [], set(figures)
+    for i, line in enumerate(lines):
+        for found in FIGURE.finditer(_unnumbered(line)):
+            if (figure := _figure(found[0])) in left:
+                near = line[max(0, found.start() - 80):found.end() + 40]
+                if len(line) < 60 and i:
+                    near = f"{lines[i - 1][-60:]} / {near}"
+                left -= _figures(near)
+                out.append((len(figure), " ".join(near.split())))
+        if not left:
+            break
+    return [near for _, near in sorted(out, key=lambda o: -o[0])]
+
+
+def _joined(pieces: list[str]) -> str:
+    """As many whole pieces as fit in KEPT_CHARS."""
+    out = ""
+    for piece in pieces:
+        longer = f"{out} | {piece}" if out else piece
+        if len(longer) <= KEPT_CHARS:
+            out = longer
+    return out
+
+
+def _clip(text: str, limit: int, figures: frozenset[str] = frozenset()) -> str:
+    body, _, kept = text.partition(KEPT)
+    mark = MARK.search(body)
+    if len(body) <= limit or (mark and mark.start() <= limit):      # already cut this far: keep the first count
         return text
-    return text[:limit] + f"...[truncated {len(text) - limit} chars]"
+    cut = body[:limit] + f"...[truncated {len(body) - limit} chars]"
+    pieces = kept.split(" | ") if kept else []
+    if missing := figures - _figures(body[:limit]) - _figures(kept):
+        pieces += _lines_with(MARK.sub("", body)[max(0, limit - 30):], missing)     # from a little before: a figure on the cut
+    return cut + KEPT + _joined(pieces) if pieces else cut
 
 
 def _shrink_args(args_json: str, limit: int) -> str:
@@ -142,14 +217,15 @@ def _read_note(content: str) -> tuple[int, list[str]]:
 def compact(messages: list[dict], *, keep_recent: int = 10, tool_chars: int = 600, roomy_tool_chars: int = 2000,
             arg_chars: int = 500, budget_chars: int = HISTORY_CHARS, keep_pages: int = 2) -> list[dict]:
     cutoff = len(messages) - keep_recent
+    figures = used_figures(messages)
     pages = [i for i, m in enumerate(messages) if _is_page(m)]
     old_pages = set(pages[:-keep_pages]) if keep_pages else set(pages)
     out = []
     for i, m in enumerate(messages):
         if i in old_pages and i >= cutoff:              # an earlier page: what happened stays, its long listing goes
-            m = {**m, "content": _clip(m.get("content") or "", 1500)}
+            m = {**m, "content": _clip(m.get("content") or "", 1500, figures)}
         if i < cutoff and m["role"] == "tool":
-            m = {**m, "content": _clip(m.get("content") or "", tool_chars if _is_page(m) else max(tool_chars, roomy_tool_chars))}
+            m = {**m, "content": _clip(m.get("content") or "", tool_chars if _is_page(m) else max(tool_chars, roomy_tool_chars), figures)}
         elif i < cutoff and m["role"] == "assistant" and m.get("tool_calls"):
             m = {**m, "tool_calls": [{**c, "function": {**c["function"],
                                                        "arguments": _shrink_args(c["function"]["arguments"], arg_chars)}}
@@ -162,7 +238,7 @@ def compact(messages: list[dict], *, keep_recent: int = 10, tool_chars: int = 60
         if used <= budget_chars:
             break
         if rest[i]["role"] == "tool":
-            short = _clip(rest[i].get("content") or "", tool_chars)
+            short = _clip(rest[i].get("content") or "", tool_chars, figures)
             used -= len(rest[i].get("content") or "") - len(short)
             rest[i] = {**rest[i], "content": short}
     while size(rest) > budget_chars:
