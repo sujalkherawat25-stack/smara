@@ -52,19 +52,40 @@ BANNER_JS = """() => {
   };
   add(); document.addEventListener('DOMContentLoaded', add); setInterval(add, 1500);
 }"""
-async def settle(page, max_ms: int = 12000) -> None:
-    """App-like sites (search results, government portals, travel sites) keep drawing long after 'load' and often
-    never go network-idle. Wait until the visible text has stopped changing, so a read is never of a half-built page.
-    Never fails."""
-    try:
-        await page.wait_for_load_state("networkidle", timeout=4000)
-    except Exception:
-        pass
-    size_js = "() => (document.body ? document.body.innerText.length : 0) + document.querySelectorAll('a,button,input').length"
+# The page's size, whether it shows it is still loading (a spinner, a skeleton, a progress bar or aria-busy in view), and whether
+# the document itself is still being parsed. Read every few hundred milliseconds while a page settles.
+PROGRESS_JS = r"""() => {
+  const b = document.body;
+  if (!b) return [0, 0, 1];
+  const size = b.innerText.length + document.querySelectorAll('a,button,input').length;
+  const shown = e => { const r = e.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > innerHeight) return false;
+    const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
+  const marks = document.querySelectorAll('[aria-busy=true],[role=progressbar],[class*=spinner],[class*=loader],' +
+                                          '[class*=skeleton],[class*=shimmer],[class*=loading]');
+  let busy = 0;
+  for (let i = 0; i < marks.length && i < 200 && !busy; i++) if (shown(marks[i])) busy = 1;
+  return [size, busy, document.readyState === 'loading' ? 1 : 0];
+}"""
+BUSY_FOR_MS = 4500          # a page showing a spinner is waited for up to this long; one that always shows one is not waited on forever
+
+
+async def settle(page, max_ms: int = 12000, idle_ms: int = 1500) -> None:
+    """App-like sites (search results, government portals, travel sites) keep drawing long after 'load'. Wait until the visible
+    text has stopped changing and no loading spinner is in view, so a read is never of a half-built page. Never fails.
+
+    Network quiet is waited for only briefly (idle_ms, none after a scroll or a tab switch): sites with ads, chat widgets and
+    analytics are never quiet, and waiting the old 4 seconds for it on every step was most of a step's time on travel and
+    news sites (measured 5 Dec 2026: 6-7 s a step on yatra.com and easemytrip.com, a scroll included)."""
+    if idle_ms:
+        try:
+            await page.wait_for_load_state("networkidle", timeout=idle_ms)
+        except Exception:
+            pass
     last, stable, waited = -1, 0, 0
     while waited < max_ms:
         try:
-            size = await page.evaluate(size_js)
+            size, busy, parsing = await page.evaluate(PROGRESS_JS)
         except Exception:                                # mid-navigation (Enter or a click opened the next page)
             if page.is_closed():
                 return
@@ -72,16 +93,26 @@ async def settle(page, max_ms: int = 12000) -> None:
                 await page.wait_for_load_state("domcontentloaded", timeout=8000)
             except Exception:
                 pass
-            waited += 500
+            waited += 300
             last, stable = -1, 0
             continue
-        loading = size < 300 and waited < 3000           # near-empty early on: probably still being built
-        stable = stable + 1 if size == last and not loading else 0
+        loading = (size < 300 and waited < 3000) or parsing or (busy and waited < BUSY_FOR_MS)
+        same = last >= 0 and abs(size - last) <= max(20, size // 200)   # a ticking clock or counter is not the page loading
+        stable = stable + 1 if same and not loading else 0
         if stable >= 2:
             return
         last = size
-        await page.wait_for_timeout(500)
-        waited += 500
+        await page.wait_for_timeout(300)
+        waited += 300
+
+
+async def still_loading(page) -> bool:
+    """The page shows it is still loading right now (a spinner or skeleton in view, or nearly empty). Never fails."""
+    try:
+        size, busy, parsing = await page.evaluate(PROGRESS_JS)
+    except Exception:
+        return False
+    return bool(busy or parsing or size < 300)
 
 
 
@@ -98,7 +129,7 @@ SIGNALS_JS = r"""() => {
   if (payField || (payPage && /card number|cvv|enter upi|select payment method|net banking|pay securely|payment method/.test(t))) out.push('payment');
   if (/digital signature certificate|\bdsc\b|emsigner|sign with dsc/.test(t)) out.push('dsc');
   // The site refuses automated browsers (some government portals do): never try to get around it, hand it over.
-  if (t.length < 1500 && /permission denied|access denied|request blocked|you have been blocked|automated (access|queries)|bot detected|forbidden.{0,3}403/.test(t)) out.push('blocked');
+  if (t.length < 1500 && (/permission denied|access denied|request blocked|you have been blocked|automated (access|queries)|bot detected|forbidden.{0,3}403|checking your browser|checking if the site connection is secure|performing security verification|verifying you are (a )?human|enable javascript and cookies to continue|attention required/.test(t) || /^just a moment/.test(document.title.toLowerCase()))) out.push('blocked');
   return out;
 }"""
 SECRET_TYPES_JS = """e => ({type: (e.type || '').toLowerCase(), ac: (e.autocomplete || '').toLowerCase(),
@@ -794,6 +825,8 @@ async def observe(page, *, changes_since: dict | None = None, url_before: str | 
         rest = text_limit - len(screen)
         text = f"on screen now:\n{screen}" + (f"\n--- rest of the page ---\n{text[:rest]}" if rest > 200 else "")
     out["text"] = text[:text_limit + 60]
+    if await still_loading(page):
+        out["loading"] = True
     try:
         if needs := await page.evaluate(SIGNALS_JS):
             out["needs_owner"] = needs
@@ -937,7 +970,8 @@ async def wait_for_effect(page, sig: str, tabs_before: int, wait_ms: int) -> Non
         await page.wait_for_load_state("domcontentloaded", timeout=15000)
     except Exception:
         pass
-    await settle(page, max_ms=6000)
+    moved = sig.split("")[0] != page.url        # a new address: give its network a moment; a menu that opened needs none
+    await settle(page, max_ms=6000, idle_ms=1500 if moved else 0)
 
 
 async def follow_new_tab(page, tabs_before: int):
@@ -1186,7 +1220,7 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
                 PAGES[id(page)] = tab
                 page = tab
             extra["switched_to_tab"] = page.context.pages.index(page) + 1
-            await settle(page, max_ms=4000)
+            await settle(page, max_ms=4000, idle_ms=0)
         elif a == "close_tab":
             n = _tab_number(cmd, page) if cmd.get("value") not in (None, "") else page.context.pages.index(page) + 1
             if len(page.context.pages) <= 1:
@@ -1211,11 +1245,11 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
                 return {"error": f"blocked url: {why}"}
             await goto(page, cmd["url"])
         elif a == "read":
-            await settle(page, max_ms=6000)
+            await settle(page, max_ms=6000, idle_ms=0)
         elif a == "text":
-            await settle(page, max_ms=6000)
+            await settle(page, max_ms=6000, idle_ms=0)
             out = await observe(page, text_limit=15000)
-            return {k: out[k] for k in ("url", "title", "text", "needs_owner", "hint") if k in out}
+            return {k: out[k] for k in ("url", "title", "text", "needs_owner", "hint", "loading") if k in out}
         elif a == "click":
             loc, ref = await target_of(page, cmd)
             extra["target"] = (_SEEN.get(id(page)) or {}).get(ref, ref if isinstance(ref, str) else f"[{ref}]")
@@ -1255,7 +1289,7 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
             else:                                        # a custom drop-down: open it; the agent clicks the option next
                 await press_once(page, loc)
                 extra["hint"] = "this is not a plain list: it is now open; click the option you want by its ref"
-            await settle(page, max_ms=4000)
+            await settle(page, max_ms=4000, idle_ms=0)
         elif a == "press":
             key = str(cmd.get("value") or "Enter")
             if cmd.get("ref") not in (None, "") or cmd.get("selector") or cmd.get("text"):
@@ -1290,7 +1324,7 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
             else:
                 v = str(cmd.get("value") or "down").lower()
                 await wheel_scroll(page, v if v in ("top", "bottom", "up") else "down")
-            await settle(page, max_ms=3000)                # long lists load more as you scroll
+            await settle(page, max_ms=3000, idle_ms=0)     # long lists load more as you scroll
         elif a == "back":
             await page.go_back(wait_until="domcontentloaded")
             await settle(page)

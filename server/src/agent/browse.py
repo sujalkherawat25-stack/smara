@@ -15,6 +15,7 @@ would need the owner's tap (buying, sending, booking) stops the helper; the main
 card is shown. A site that wants a CAPTCHA or a sign-in is left alone and named in the report. The helper never downloads or uploads files."""
 import json
 import logging
+import time
 from urllib.parse import urlparse
 
 from src import clock
@@ -26,13 +27,15 @@ log = logging.getLogger(__name__)
 
 MAX_CALLS = 35               # model calls in one job (about 3,000 tokens each)
 MAX_TOKENS = 350_000         # prompt + answer tokens in one job (the old way spent this in about 13 clicks)
+MAX_SECONDS = 240            # one job's time: four jobs of 4 to 8 minutes each made one job search take 31 minutes (5 Dec 2026)
 PAGE_CHARS = 11000           # the latest page as the helper reads it
 LISTING_CHARS = 9000         # of which the numbered controls (a calendar or results list sits far down)
 MAX_BATCH = 5                # browser actions in one step
 GIVE_UP_AFTER = 3            # repeated attempts turned back in a row: the job ends with what it has
 STUCK_AFTER = 3              # steps on one page with nothing new: leave that site
 EFFORT = ""                  # the model's thinking level for the helper ("" = the configured one)
-LOAD_WAITS, LOAD_WAIT_MS = 3, 2500   # a page that is still filling in: look again up to 3 times, 2.5 s apart
+LOAD_WAITS, LOAD_WAIT_MS = 3, 1500   # a page that is still filling in: look again up to 3 times, 1.5 s apart
+THIN_PAGE = 1500                     # characters: a page with less text than this may be a frame still filling in
 OWNER_STEPS = {"login", "otp", "payment", "captcha", "login_or_payment", "dsc"}
 ACTIONS = ["navigate", "read", "text", "click", "hover", "fill", "select", "press", "scroll", "back", "wait", "tabs", "tab"]
 
@@ -153,6 +156,7 @@ class Job:
         self.goal = " ".join(str(args.get("goal") or "").split())[:1500]
         self.start = str(args.get("start_url") or "").strip()
         self.calls = self.tokens = 0
+        self.started = time.monotonic()
         self.refused: set[str] = set()
         self.read: list[str] = []
         self.steps: list[str] = []            # one line per earlier step: what the helper did and what came of it
@@ -285,18 +289,23 @@ class Job:
 
     async def loaded(self, out: dict) -> dict:
         """Many results pages (flights, products, listings) open with a frame and fill in a few seconds later. Wait while the
-        page's text keeps growing (up to LOAD_WAITS times), then return the page as it is now. Costs time, not tokens."""
+        page's text keeps growing (up to LOAD_WAITS times), then return the page as it is now. Costs time, not tokens.
+        A page that is plainly done (enough text, no spinner in view) is not waited on: that wait after every new page was about
+        5 s of each helper step (measured on real chats, 5 Dec 2026)."""
         browsers, sid, tid = self.app.state.browsers, str(self.row["id"]), str(self.row["tenant_id"])
         size = len(str(out.get("text") or ""))
+        if not out.get("loading") and size >= THIN_PAGE:
+            return out
         for _ in range(LOAD_WAITS):
             await browsers.step(sid, {"action": "wait", "value": str(LOAD_WAIT_MS)}, tenant_id=tid)
             now = await browsers.step(sid, {"action": "read"}, tenant_id=tid)
             if not isinstance(now, dict) or now.get("error"):
                 break
             grown = len(str(now.get("text") or ""))
-            out = {**out, **{k: now[k] for k in ("url", "title", "page", "text", "needs_owner") if k in now}}
-            if grown < size * 1.2 + 200:
-                break
+            out = {**{k: v for k, v in out.items() if k != "loading"},
+                   **{k: now[k] for k in ("url", "title", "page", "text", "needs_owner", "loading") if k in now}}
+            if grown < size * 1.2 + 200 and (not now.get("loading") or grown <= size + 50):
+                break                                    # done, or a spinner that never goes away on a page that is not growing
             size = grown
         return out
 
@@ -307,13 +316,17 @@ class Job:
             # first, so a cut never drops it: the main chat's checks then know what a button or Enter on this page would send
             out["typed_into"] = {"box": self.typed["box"], "url": self.typed["url"]}
             out["typed"] = {"ref": self.typed["ref"], "value": self.typed["value"][:500]}
-        out |= {"found": found.strip(), "pages_read": self.read[-12:], "model_calls": self.calls, "tokens": self.tokens}
+        out |= {"found": found.strip(), "pages_read": self.read[-12:], "model_calls": self.calls, "tokens": self.tokens,
+                "seconds": round(time.monotonic() - self.started)}
+        if self.read and not stopped:
+            out["note"] = ("pages_read were read in this job: do not open them again with browser_step unless you need one "
+                           "detail the report does not have. Sites in refused_sites will refuse again.")
         if self.refused:
             out["refused_sites"] = sorted(self.refused)
         if self.walls:
             out["sites_wanting_a_person"] = dict(sorted(self.walls.items()))
         if unfinished:
-            out["unfinished"] = "the helper reached its step limit; this is what it found so far"
+            out["unfinished"] = "the helper reached its step or time limit; this is what it found so far"
         if stopped:
             out.update(stopped)
             out["next"] = ("the browser is still on that page. If the owner wants that step, do it with browser_step (their tap "
@@ -330,6 +343,8 @@ class Job:
                 return self.result("", stopped=stop)
             recent = [{"role": "user", "content": "The start page is open:\n" + seen}]
         while self.calls < MAX_CALLS and self.tokens < MAX_TOKENS:
+            if time.monotonic() - self.started > MAX_SECONDS:
+                return self.result(await self.wrap_up("You reached the time limit for this job."), unfinished=True)
             msg = await self.model(self.context(recent), TOOLS)
             calls = msg.get("tool_calls") or []
             if not calls:

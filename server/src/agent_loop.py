@@ -488,6 +488,20 @@ _CORRECTION = re.compile(r"\b(wrong|incorrect|not (?:right|correct)|(?:your|a) m
                          r"re-?check|dobara (?:check|dekh)\w*|you missed|missed out|that'?s not|ye nahi|yeh nahi)\b", re.I)
 
 
+LOOKUPS_PER_REQUEST = 3      # web helper jobs for one request: a fourth rarely finds what three did not (5 Dec 2026: 4 jobs, 21 min)
+
+
+def enough_lookups(messages: list[dict]) -> dict | None:
+    """The browse helper has already run LOOKUPS_PER_REQUEST jobs for the owner's latest request: answer with what they found."""
+    done = sum(1 for m in messages[_turn_start(messages) + 1:] for c in (m.get("tool_calls") or [])
+               if c["function"]["name"] == "browse")
+    if done <= LOOKUPS_PER_REQUEST:                  # this call is already in the list
+        return None
+    return {"error": f"{LOOKUPS_PER_REQUEST} web lookups already ran for this request. Do not start another, and do not redo "
+                     "them page by page with browser_step. Answer now with what they found (each fact with its page), say "
+                     "plainly what could not be found or which sites refused, and offer to look further if the owner wants."}
+
+
 def _turn_start(messages: list[dict]) -> int:
     """Index of the owner's latest request (system notes, the omitted-history marker and a message sent while Smara was working on
     this task do not start a turn)."""
@@ -1149,6 +1163,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         elif d.verdict == "deny":
             result = {"error": f"blocked by policy: {d.reason}"}
         elif d.verdict == "approve" and (turned_back := click_to_read(messages, name, args, ctx)):
+            result = turned_back
+        elif d.verdict == "allow" and name == "browse" and (turned_back := enough_lookups(messages)):
             result = turned_back
         elif d.verdict == "allow" and name == "browse":
             result = await browse.run(app, row, args, lambda: _ctx(row, cid, getattr(app.state, "browsers", None)),

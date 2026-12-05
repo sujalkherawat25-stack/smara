@@ -16,6 +16,7 @@ import json
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 PAIR_TTL = timedelta(hours=1)
 ONLINE_WITHIN = timedelta(seconds=45)       # the bridge long-polls every ~25 s, so a live one is seen well inside this
@@ -260,12 +261,54 @@ class BrowserRouter:
     goes back to the cloud. Every result from a paired shop says which browser it came from, so the agent never pretends."""
 
     PC_NEEDS = frozenset({"login", "otp", "payment", "captcha", "blocked", "login_or_payment"})
+    # A site that turned the cloud browser away (a "checking your browser" page, a CAPTCHA, a refused connection) does the same
+    # on the next try. In one real chat (5 Dec 2026) Indeed, Jooble and SimplyHired were opened again and again after they had
+    # refused, each try a page load and a model step. For a while the chat is told at once instead. Never a way around the wall.
+    WALLS = frozenset({"captcha", "blocked"})
+    WALL_FOR_S = 1800
+    WALL_PAGE = 1500     # characters: a CAPTCHA box on a page full of content (a form's reCAPTCHA) is not a wall; the page was read
 
     def __init__(self, pool, server_browser, device_browser: DeviceBrowser | None = None, pc_allowed=None):
         self.server, self.device = server_browser, device_browser or DeviceBrowser(pool)
         self.pool = pool
         self._route: dict[str, object] = {}
         self._pc_allowed = pc_allowed or (lambda tenant_id: True)   # shops not allowed a PC always use the server browser
+        self._walls: dict[str, dict[str, tuple[float, str, int]]] = {}   # chat -> site -> (when, what it showed, how often)
+
+    def _wall(self, sid: str, url) -> tuple[str, str] | None:
+        """(site, what it showed) when this site turned the cloud browser away in this chat lately."""
+        site = site_of(url)
+        seen = self._walls.get(sid, {}).get(site)
+        if not site or not seen or time.monotonic() - seen[0] > self.WALL_FOR_S or seen[2] < self._needed(seen[1]):
+            return None
+        return site, seen[1]
+
+    @staticmethod
+    def _needed(what: str) -> int:
+        """A refused connection can be a passing network fault: it counts as a wall the second time. A refusal page, the first."""
+        return 2 if what == "refused the connection" else 1
+
+    def _note_wall(self, sid: str, args: dict, out) -> None:
+        if not isinstance(out, dict):
+            return
+        what = sorted(self.WALLS & set(out.get("needs_owner") or []))
+        if what == ["captcha"] and len(str(out.get("text") or "")) >= self.WALL_PAGE:
+            what = []
+        what = what or (["refused the connection"] if out.get("refused") else [])
+        site = site_of(args.get("url") if args.get("action") == "navigate" else out.get("url"))
+        if not (what and site):
+            return
+        now, label = time.monotonic(), ", ".join(what)
+        walls = self._walls.setdefault(sid, {})
+        before = walls.get(site)
+        seen = before[2] if before and before[1] == label and now - before[0] <= self.WALL_FOR_S else 0
+        walls[site] = (now, label, seen + 1)
+        for chat in list(self._walls):                       # forget what has expired, in every chat, so this never grows
+            kept = {k: v for k, v in self._walls[chat].items() if now - v[0] <= self.WALL_FOR_S}
+            if kept:
+                self._walls[chat] = kept
+            else:
+                self._walls.pop(chat)
 
     async def _paired(self, tenant_id: str | None):
         if not tenant_id or not self._pc_allowed(tenant_id):
@@ -327,7 +370,12 @@ class BrowserRouter:
                 return await self._cloud(sid, args, tenant_id, pc_failed=True)
             return out
         if b is not None and not (navigate and want_pc):
-            return await b.step(sid, args, tenant_id=tenant_id)
+            if navigate and b is self.server and self._wall(sid, args.get("url")):
+                return await self._cloud(sid, args, tenant_id)
+            out = await b.step(sid, args, tenant_id=tenant_id)
+            if b is self.server:
+                self._note_wall(sid, args, out)
+            return out
         if not navigate:
             return {"error": "no open page: navigate first"}
         if want_pc and await self.pc_ready(tenant_id):
@@ -337,8 +385,19 @@ class BrowserRouter:
         return await self._cloud(sid, args, tenant_id, pc_failed=want_pc)
 
     async def _cloud(self, sid: str, args: dict, tenant_id: str | None, pc_failed: bool = False) -> dict:
+        if wall := self._wall(sid, args.get("url")):
+            site, what = wall
+            if not pc_failed and await self.pc_ready(tenant_id):
+                why = (f"{site} turned Smara's cloud browser away earlier in this chat ({what}), so it opened in the owner's own "
+                       "PC browser instead.")
+                if got := await self._on_pc(sid, args, tenant_id, why):
+                    return got
+            return {"error": f"{site} turned Smara's cloud browser away earlier in this chat ({what}), so it was not opened again: "
+                             "it would show the same page. Use another site that has the same information. If only this site has "
+                             "it, tell the owner plainly (it may open in their own browser).", "refused": True, "browser": "cloud"}
         self._route[sid] = self.server
         out = await self.server.step(sid, args, tenant_id=tenant_id)
+        self._note_wall(sid, args, out)
         paired = await self._paired(tenant_id)
         if not paired or not isinstance(out, dict):
             return out
@@ -360,6 +419,14 @@ class BrowserRouter:
             await b.close(sid)
 
     async def close_all(self) -> None:
+        self._walls.clear()
         await self.server.close_all()
         await self.device.close_all()
         self._route.clear()
+
+
+def site_of(url) -> str:
+    """The site of an address, without www.: walls are remembered per site."""
+    url = str(url or "")
+    host = (urlparse(url if "//" in url else "https://" + url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
