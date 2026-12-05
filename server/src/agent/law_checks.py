@@ -20,7 +20,7 @@ import re
 REPORT_TOOLS = frozenset({"gst_reconcile", "bank_reconcile", "audit_gst_register", "tds_check", "ageing_report"})
 # Tool results that count as having read something. web_search is left out on purpose: a snippet is not the page.
 # The owner's files count however they were read (a sheet tool is reading the file just as read_attachment is).
-SOURCE_TOOLS = frozenset({"browser_step", "law_lookup", "read_attachment", "load_skill", "open_spreadsheet", "query_spreadsheet",
+SOURCE_TOOLS = frozenset({"browser_step", "browse", "law_lookup", "read_attachment", "load_skill", "open_spreadsheet", "query_spreadsheet",
                           "inspect_and_import_file"}) | REPORT_TOOLS
 
 _SUB = r"(?:[ \t]*\(\s*[0-9a-zA-Z]{1,5}\s*\))"     # not across a line break: "185(3)\n(b) The tax ..." is a list label, not 185(3)(b)

@@ -59,7 +59,7 @@ TOOLS = [
     _fn("query_ledger_sql", "Run ONE read-only SELECT on the shop's ledger. " + LEDGER_SCHEMA, {"sql": _S}, ["sql"]),
     _fn("web_search", "Search the web. Returns up to 8 results with title, url and a short snippet. Use it for anything outside "
         "the ledger: prices, places, suppliers, news, how-to, a rule or a rate. A snippet is only a pointer: open the best results "
-        "with browser_step (action navigate, then text) and answer from the page you read, naming it. Opening and reading a page needs "
+        "with browser_step (action navigate, then text), or hand the whole job to browse, and answer from the page read, naming it. Opening and reading a page needs "
         "no tap. Never call a law, section, rate or penalty verified or confirmed from snippets.",
         {"query": _S}, ["query"]),
     _fn("law_lookup", "Checked text of the Indian law auditors ask about most: Companies Act 2013 Sections 42 (private placement, "
@@ -172,6 +172,14 @@ TOOLS = [
         "card that lists them before anything is imported or closed.",
         {"file_ref": _S, "mode": {"type": "string", "enum": ["inspect", "import"]},
          "close_missing": {"type": "boolean"}}, ["file_ref", "mode"]),
+    _fn("browse", "Find or check something on public websites: prices, fares, flights and trains, products, schedules, availability, "
+        "opening hours, contacts, comparisons, any fact you need from the web. A web helper searches, opens the pages, works the "
+        "sites' own search forms and filters, and returns the facts with the page each came from (pages_read), which sites refused "
+        "it, and what it could not find. It never signs in, pays, books or sends. Give goal = exactly what to find with every detail "
+        "the owner gave (places, dates, budget, quantity, what to compare, how many options), and start_url when they named a site. "
+        "Use it instead of clicking through sites yourself with browser_step, which costs far more; use browser_step for the owner's "
+        "own accounts, for a step that needs their tap, or to continue on the page browse left open. Quote only what it returned.",
+        {"goal": _S, "start_url": _S}, ["goal"]),
     _fn("browser_step", "Drive the browser like a person: one step, then you get the page back. The result has url, title, "
         "changes (exactly what your step changed: new or gone controls, labels that changed, messages the site showed), page "
         "(every control as '[ref] role \"name\" state', an open dialog first) and text. Act ONLY by a ref number from the latest "
