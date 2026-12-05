@@ -26,7 +26,7 @@ jobs:
           tests/test_native_budget.py tests/test_native_memory.py tests/test_native_pdf.py
           tests/test_native_outcome_suite.py
           tests/test_native_sources.py
-          tests/test_native_release_manifest.py
+          tests/test_native_release_manifest.py tests/test_desktop_release_check.py
           tests/test_native_outreach.py
           tests/test_native_serialization.py
           tests/test_native_background.py tests/test_native_computer.py
