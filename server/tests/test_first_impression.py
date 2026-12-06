@@ -48,6 +48,12 @@ def test_the_language_is_never_a_gate_but_a_named_one_is_still_kept_to():
     assert "you do not ask which one" in fresh and "set_reply_style" in fresh
 
 
+def test_a_bare_greeting_is_answered_with_the_welcomes_own_question_not_a_second_pitch():
+    block = " ".join(newcomer_block(1).split())
+    assert "only a greeting" in block and "ask the question the welcome ended on" in block
+    assert "do not list it again" in block and "'what would you like to do today'" in block
+
+
 def test_the_welcome_is_for_anyone_and_names_only_things_smara_does_today():
     text = identity.welcome("Asha")
     for word in ("GST", "Tally", "ledger", "invoice", "dues", "baaki", "udhaar"):
@@ -73,7 +79,8 @@ def test_smara_knows_about_regular_messages_and_the_whatsapp_24_hour_rule():
     k = " ".join(identity.self_knowledge().split())
     assert "every morning or every week" in k and "schedule_followup" in k and "stops when they say so" in k
     assert "within 24 hours of the person's last message" in k and "arrives when they next write" in k
-    assert "Telegram has no such limit" in k
+    assert "Telegram has no such limit" in k and "sending 'telegram' on WhatsApp connects it" in k
+    assert "Never offer to move a reminder to Telegram yourself" in k
 
 
 def test_smara_knows_what_it_keeps_and_how_to_erase_it():
