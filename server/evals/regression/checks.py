@@ -216,6 +216,8 @@ def amounts_only_from(sources: list[str], turn: int | None = None, hard: bool = 
     def fn(o: Outcome):
         given = [value(m.group(1), m.group(2)) for s in sources + [t.said for t in o.turns]
                  for m in re.finditer(r"(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|crore|cr\b|लाख|करोड़)?", s, re.I)]
+        # a difference or a sum of two given amounts is arithmetic on them ("Rs 800 less"), not a figure from memory
+        given = given + [abs(a - b) for a in given for b in given] + [a + b for a in given for b in given]
         stated = [(m.group(0).strip(), value(m.group(1), m.group(2))) for m in rx.finditer(o.replies(turn))]
         foreign = [text for text, v in stated if not any(abs(v - g) <= max(1.0, g * 0.006) for g in given)]
         return not foreign, f"amounts not in anything given: {foreign}" if foreign else f"amounts stated: {[t for t, _ in stated] or 'none'}"
