@@ -55,6 +55,7 @@ async def test_a_tap_that_is_not_one_of_the_three_changes_nothing(env):
 
 async def test_the_operator_numbers_show_how_each_way_in_turned_into_a_first_message(env):
     async with env.pool.connection() as c:
+        await c.execute("UPDATE tenants SET limits_exempt = true WHERE name = 'Other'")     # the fixture's second shop: not under test
         await c.execute("UPDATE tenants SET joined_with_code = 'SMA-TEST22' WHERE id = %s", (env.t.id,))
     await chatlog.record(env.pool, env.t.id, "whatsapp", "owner", "hello")
     await tenants.create(env.pool, name="Waited", owner_phone="919000000055")        # approved from the waitlist, never wrote
@@ -69,6 +70,6 @@ async def test_the_operator_numbers_show_how_each_way_in_turned_into_a_first_mes
 
 async def test_staff_are_left_out_of_the_way_in_numbers(env):
     async with env.pool.connection() as c:
-        await c.execute("UPDATE tenants SET limits_exempt = true WHERE id = %s", (env.t.id,))
+        await c.execute("UPDATE tenants SET limits_exempt = true")                          # every account in the fixture is staff
     out = await ops_summary.build(env.pool, 30, {"ok": True})
     assert out["by_route"] == []
