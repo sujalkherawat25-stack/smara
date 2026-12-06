@@ -1,5 +1,5 @@
-"""Runs the agent's scheduled work: follow-ups it planned and approved sends that
-were deferred out of quiet hours. Never runs during quiet hours."""
+"""Runs the agent's scheduled work: reminders the owner asked for, follow-ups Smara planned for itself, and approved sends
+to customers that were deferred out of quiet hours. In quiet hours only the owner's own reminders run (run_due)."""
 import logging
 from datetime import datetime, timedelta
 
@@ -16,16 +16,17 @@ RETRY_AFTER = timedelta(minutes=10)
 
 
 async def run_due(app, now: datetime) -> int:
-    """Claim and run due tasks (overlap-safe); returns how many finished."""
-    if clock.is_quiet(app.state.settings, now):
-        return 0
+    """Claim and run due tasks (overlap-safe); returns how many finished. In quiet hours the only tasks that run are the
+    owner's own reminders (payload owner_asked): they keep the time they were given. Everything else waits for the morning."""
+    quiet = clock.is_quiet(app.state.settings, now)
     async with app.state.pool.connection() as conn:
         rows = await (await conn.execute(
             """UPDATE agent_tasks SET status = 'RUNNING', started_at = %(now)s, attempts = attempts + 1
                 WHERE id IN (SELECT id FROM agent_tasks
                               WHERE run_at <= %(now)s AND (status = 'PENDING' OR (status = 'RUNNING' AND started_at < %(stale)s))
+                                AND (NOT %(quiet)s OR (kind = 'followup' AND payload->>'owner_asked' = 'true'))
                               ORDER BY run_at LIMIT 5 FOR UPDATE SKIP LOCKED)
-            RETURNING *""", {"now": now, "stale": now - STALE_RUNNING})).fetchall()
+            RETURNING *""", {"now": now, "stale": now - STALE_RUNNING, "quiet": quiet})).fetchall()
     done = 0
     for t in rows:
         try:
@@ -75,8 +76,8 @@ def _asked_for(payload: dict) -> str:
     return reminder_text.for_reader(payload.get("instruction"))[:500]
 
 
-async def _tell(app, tenant, text: str) -> None:
-    await send_to_owner(app, tenant, text_message(tenant.owner_phone, text), kind="owner_note")
+async def _tell(app, tenant, text: str, *, requested: bool = False) -> None:
+    await send_to_owner(app, tenant, text_message(tenant.owner_phone, text), kind="owner_note", requested=requested)
 
 
 async def _say_it_failed(app, t: dict) -> None:
@@ -86,7 +87,7 @@ async def _say_it_failed(app, t: dict) -> None:
         return
     if t["kind"] == "followup":
         await _tell(app, tenant, "I couldn't run something you scheduled. So that it isn't missed, this is what you asked for:\n"
-                                 f"“{_asked_for(t['payload'])}”")
+                                 f"“{_asked_for(t['payload'])}”", requested=bool((t["payload"] or {}).get("owner_asked")))
     else:
         who = t["payload"].get("label") or "your customer"
         await _tell(app, tenant, f"I couldn't send the reminder you approved for {who}. Please send it yourself, or ask me again.")
@@ -106,9 +107,10 @@ async def _run_one(app, t: dict) -> None:
     if tenant is None:
         return
     payload = reminder_text.clean_payload(t["payload"])
+    asked = bool(payload.get("owner_asked"))             # the owner asked for this reminder: it is not held at night
     if t["kind"] == "followup" and await _out_of_allowance(app, tenant):      # the reminder still arrives, without the model
         await _tell(app, tenant, f"Your reminder:\n“{_asked_for(payload)}”\n\n(Today's AI allowance is used up, so this is "
-                                 "only what you asked for; I haven't checked or done anything else.)")
+                                 "only what you asked for; I haven't checked or done anything else.)", requested=asked)
         return
     if t["kind"] == "followup":
         said = (f"The owner's exact words when they asked (trust these over the summary): \"{payload['owner_said']}\"\n"
@@ -119,8 +121,8 @@ async def _run_one(app, t: dict) -> None:
                    f"said to them in their language ('call mom' becomes 'Reminder: call mom'); never write 'remind the owner' "
                    f"or call them 'the owner' in a message. If it cannot be done right now (e.g. their PC is off), tell the owner "
                    f"ONCE and at most retry once later; do not message them again about the same failure.")
-        sid = await start_session(app, tenant=tenant, trust="SYSTEM", trigger="scheduled_followup", content=content,
-                                  background=False)
+        sid = await start_session(app, tenant=tenant, trust="SYSTEM", trigger="owner_reminder" if asked else "scheduled_followup",
+                                  content=content, background=False)
         async with app.state.pool.connection() as conn:
             status = (await (await conn.execute("SELECT status FROM agent_sessions WHERE id = %s", (sid,))).fetchone())["status"]
         if status == "FAILED":                       # the model or a tool crashed: let the task retry

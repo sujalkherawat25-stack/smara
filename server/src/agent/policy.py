@@ -49,6 +49,7 @@ class SessionCtx:
     controls: str = ""             # the numbered controls of the current page ('[12] button "Add to cart"' per line)
     owner_words: str = ""          # the owner's last few messages: what a file edit may touch is what they named
     confirmed: bool = False        # the owner's latest message answers a question ask_owner put to them
+    asked_by_owner: bool = False   # a reminder the owner asked for is running: its message to them is not held at night
 
 
 @dataclass(frozen=True)

@@ -69,10 +69,12 @@ DB tests are skipped when `TEST_DATABASE_URL` is unset and they drop the `public
 Owner voice notes are transcribed (Sarvam) and handled like text. Long conversations are compacted
 (old tool output truncated, oldest turns dropped whole) so the context stays bounded.
 
-**Quiet hours** (`QUIET_HOURS_IST`, default 21-8): nothing proactive is sent. Reminders do not start,
-cards and agent notes wait and are released at opening (as one template nudge if the owner's WhatsApp window
-is closed), the digest only goes out 9:00-12:00, and a customer message the owner approved at night is
-sent automatically when the shop opens. Replies to something the owner just wrote are never delayed.
+**Quiet hours** (`QUIET_HOURS_IST`, default 21-8): nothing proactive is sent. Smara's own check-ins and
+its own follow-ups wait, cards and agent notes wait and are released at opening (as one template nudge if the
+owner's WhatsApp window is closed), the digest only goes out 9:00-12:00, and a customer message the owner
+approved at night is sent automatically when the shop opens. A reminder the owner asked for is never held:
+it runs at the time they gave, night included (`owner_asked` on the task). Replies to something the owner
+just wrote are never delayed.
 
 ## Agent harness
 

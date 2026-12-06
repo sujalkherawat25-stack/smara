@@ -23,13 +23,13 @@ MAX_RETRIES, RETRY_WINDOW = 2, timedelta(hours=6)     # quick re-schedules from 
 
 async def _retries_used(conn, ctx: SessionCtx) -> int:
     """How many soon-running follow-ups were scheduled by follow-up runs (i.e. retries) in the last 12 hours. 0 if this
-    session is not itself a follow-up run (the owner asking for reminders is never limited by this)."""
+    session is not itself a follow-up run (the owner asking for reminders in chat is never limited by this)."""
     me = await (await conn.execute("SELECT trigger FROM agent_sessions WHERE id::text = %s", (ctx.id,))).fetchone()
-    if not me or me["trigger"] != "scheduled_followup":
+    if not me or me["trigger"] not in ("scheduled_followup", "owner_reminder"):
         return 0
     row = await (await conn.execute(
         """SELECT count(*) n FROM agent_tasks t JOIN agent_sessions s ON s.id = t.created_by_session
-            WHERE t.tenant_id = %s AND t.kind = 'followup' AND s.trigger = 'scheduled_followup'
+            WHERE t.tenant_id = %s AND t.kind = 'followup' AND s.trigger IN ('scheduled_followup', 'owner_reminder')
               AND t.created_at > now() - interval '12 hours' AND t.run_at < t.created_at + interval '6 hours'""",
         (ctx.tenant_id,))).fetchone()
     return row["n"]
@@ -44,6 +44,8 @@ async def get_current_time(app, ctx: SessionCtx, args: dict) -> dict:
     return {"now_ist": now.strftime("%Y-%m-%d %H:%M"), "weekday": now.strftime("%A"), "date": now.date().isoformat(),
             "readable": clock.describe(now), "business_hours_open": not clock.is_quiet(s, now),
             "quiet_hours_ist": f"{s.quiet_start_hour}:00-{s.quiet_end_hour}:00",
+            "quiet_hours_apply_to": "Smara's own check-ins and digests, and messages to customers. A reminder the owner asks for is "
+                                    "sent at the time they gave, day or night.",
             "next_open_ist": clock.next_open(s, now).strftime("%Y-%m-%d %H:%M")}
 
 
@@ -154,8 +156,12 @@ async def schedule_followup(app, ctx: SessionCtx, args: dict) -> dict:
     if at < now + MIN_AHEAD or at > now + MAX_AHEAD:
         return {"error": "the first time must be between 1 minute and 400 days from now (check get_current_time)"}
     owner_said = await _owner_words(app, ctx.id)
-    shifted = clock.is_quiet(app.state.settings, at)
-    at = clock.next_open(app.state.settings, at)
+    # The owner asked in chat (a TRUSTED session): the time they gave stands, quiet hours or not. A follow-up that Smara plans
+    # during a scheduled run is its own initiative, so quiet hours still move it to the morning.
+    asked = ctx.trust == "TRUSTED"
+    run_at = clock.when_to_run(app.state.settings, at, asked_by_owner=asked)
+    shifted = run_at != at
+    at = run_at
     recur = _repeat(args, at)
     if isinstance(recur, str):
         return {"error": recur}
@@ -183,9 +189,11 @@ async def schedule_followup(app, ctx: SessionCtx, args: dict) -> dict:
         row = await (await conn.execute(
             """INSERT INTO agent_tasks (tenant_id, run_at, kind, payload, created_by_session)
                VALUES (%s, %s, 'followup', %s, %s) RETURNING id""",
-            (ctx.tenant_id, at, json.dumps({"instruction": instruction, "owner_said": owner_said, **({"recur": recur} if recur else {})}), ctx.id))).fetchone()
+            (ctx.tenant_id, at, json.dumps({"instruction": instruction, "owner_said": owner_said, "owner_asked": asked,
+                                             **({"recur": recur} if recur else {})}), ctx.id))).fetchone()
     out = {"task_id": str(row["id"]), "will_run_at_ist": at.strftime("%Y-%m-%d %H:%M"), "moved_out_of_quiet_hours": shifted,
-           "note": "When you confirm to the owner, use their exact words for any name; do not change names.",
+           "note": "When you confirm to the owner, use their exact words for any name; do not change names. Confirm the time "
+                   "you set, exactly as it will run (will_run_at_ist).",
            "next": "The reminder is only one part of your reply. If the owner also asked something in this message (an amount, a date, a total, a yes or no), "
                    "answer that FIRST with the figures, then confirm this reminder in one line."}
     if recur:

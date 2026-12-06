@@ -38,5 +38,11 @@ def next_open(settings, at: datetime | None = None) -> datetime:
     return opening if opening > at else opening + timedelta(days=1)
 
 
+def when_to_run(settings, at: datetime, *, asked_by_owner: bool) -> datetime:
+    """When a scheduled job runs. A reminder the owner asked for keeps the time they gave, night included. Smara's own
+    follow-ups (its check-ins, its retries) wait for the shop to open when their time falls in quiet hours."""
+    return at if asked_by_owner else next_open(settings, at)
+
+
 def describe(at: datetime | None = None) -> str:
     return (at or now()).astimezone(IST).strftime("%A %d %B %Y, %H:%M IST")
