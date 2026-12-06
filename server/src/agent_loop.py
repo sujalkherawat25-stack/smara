@@ -309,7 +309,8 @@ def _ctx(row, call_id: str = "", browsers=None) -> SessionCtx:
                       last_fill=last_fill(row.get("messages") or [])[0], last_fill_value=last_fill(row.get("messages") or [])[1],
                       last_fill_box=fill_place(row.get("messages") or [])[0], last_fill_url=fill_place(row.get("messages") or [])[1],
                       url=str((browsers.page(sid) or {}).get("url", "")) if browsers else "",
-                      owner_words=owner_words(row.get("messages") or []), confirmed=answered_question(row.get("messages") or []))
+                      owner_words=owner_words(row.get("messages") or []), confirmed=answered_question(row.get("messages") or []),
+                      asked_by_owner=row.get("trigger") == "owner_reminder")
 
 
 def answered_question(messages: list[dict]) -> bool:
@@ -1253,7 +1254,7 @@ async def _execute(app, ctx, tenant, name, args) -> dict:
             text = text_message(tenant.owner_phone, str(args.get("text", ""))[:12000])
             # The owner just wrote: reply at once. A scheduled job messaging them unprompted is a held-able note.
             kind = "owner_note" if ctx.trust == "SYSTEM" else "owner_text"
-            via = await send_to_owner(app, tenant, text, kind=kind)
+            via = await send_to_owner(app, tenant, text, kind=kind, requested=ctx.asked_by_owner)
             return {"sent": via != "held", "to": "owner", "queued_until_owner_reachable": via == "held"}
         if name == "browser_step":
             return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id)

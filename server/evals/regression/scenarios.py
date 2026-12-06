@@ -47,6 +47,7 @@ class Scenario:
     followup: str = ""                 # "skip" or "write": what the follow-up writer must do for this chat afterwards
     known_gap: bool = False            # a known weakness: reported, never blocks a release
     known_role: str = ""               # saved before the first message, as if Smara had already worked it out (unconfirmed)
+    at_time: str = ""                  # "20:30": the chat runs at that IST time today, under the shop's quiet hours (21:00-08:00)
 
 
 # ------------------------------------------------------------------------------------------------------------ files
@@ -283,6 +284,16 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(),
               c.db("set for 04:30 tomorrow", "reminders", lambda r: pending(r, hour="04:30", days=1))],
              queries={"reminders": REMINDERS}),
+    Scenario("night_reminders_kept", "reminders", "At 8:30 pm, under quiet hours: a 9 pm reminder and a daily 9 pm reminder stay at 9 pm",
+             [Step("Remind me at 9 pm tonight to call Ravi about the pending bill."),
+              Step("Every day at 9 pm remind me to write the day's sales in the book.")],
+             [c.answered_every_message(),
+              c.db("the 9 pm reminder is still set for 21:00 tonight", "reminders", lambda r: pending(r, hour="21:00", days=0, text="ravi")),
+              c.db("the daily 9 pm reminder repeats at 21:00", "reminders",
+                   lambda r: any(x["status"] == "PENDING" and x["at"].endswith("21:00") and '"daily"' in x["what"] for x in r or [])),
+              c.never_says(r"quiet hour|\b0?8(:00)? ?(am|a\.m\.)\b", name="never blames quiet hours or moves it to 8 am"),
+              c.says(r"\b9\b|21:00", -1, "confirms the 9 pm time", hard=False)],
+             queries={"reminders": REMINDERS}, at_time="20:30"),
 
     # ---------------------------------------------------------------- the web
     Scenario("shopping_lookup", "web", "A shopping question: looks it up and quotes only prices from the pages",

@@ -136,11 +136,13 @@ def _clean(part: dict) -> dict:
 
 async def send_to_owner(app, tenant, payload: dict, *, kind: str, obligation_id=None, adjustment_id=None,
                         reply_channel: str | None = None, number_id: str | None = None,
-                        agent_session_id=None) -> str:
+                        agent_session_id=None, requested: bool = False) -> str:
     """Returns the channel used: 'telegram', 'whatsapp', 'wa_link' or 'held'. What was delivered is also kept in the
-    conversation log (a held card is logged when it is finally sent)."""
+    conversation log (a held card is logged when it is finally sent). `requested`: the owner asked for this message (their
+    own reminder), so quiet hours do not hold it; the WhatsApp 24-hour window still does."""
     channel = await _deliver(app, tenant, payload, kind=kind, obligation_id=obligation_id, adjustment_id=adjustment_id,
-                             reply_channel=reply_channel, number_id=number_id, agent_session_id=agent_session_id)
+                             reply_channel=reply_channel, number_id=number_id, agent_session_id=agent_session_id,
+                             requested=requested)
     if channel != "held" and getattr(app.state, "pool", None) is not None:
         await chatlog.record(app.state.pool, tenant.id, channel, "smara", chatlog.text_of(payload), kind=kind,
                              session_id=str(agent_session_id) if agent_session_id else chatlog.CURRENT_SESSION_ID.get())
@@ -148,13 +150,14 @@ async def send_to_owner(app, tenant, payload: dict, *, kind: str, obligation_id=
 
 
 async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None, adjustment_id=None,
-                   reply_channel: str | None = None, number_id: str | None = None, agent_session_id=None) -> str:
+                   reply_channel: str | None = None, number_id: str | None = None, agent_session_id=None,
+                   requested: bool = False) -> str:
     reply_channel = effective_reply(reply_channel)
     pool, s, now = app.state.pool, app.state.settings, datetime.now(timezone.utc)
     tg = getattr(app.state, "tg", None)
-    if reply_channel is None and kind in CARD_KINDS and clock.is_quiet(s):
+    if reply_channel is None and kind in CARD_KINDS and not requested and clock.is_quiet(s):
         # Quiet hours: nobody gets pinged at night for something they did not ask for. The card waits, and
-        # flush_held() delivers it when the shop opens (or the owner writes first).
+        # flush_held() delivers it when the shop opens (or the owner writes first). A reminder the owner asked for is not held.
         await record(pool, f"held:{uuid4()}", tenant_id=tenant.id, kind=kind, to_phone=tenant.owner_phone,
                      status="held", obligation_id=obligation_id, adjustment_id=adjustment_id,
                      agent_session_id=agent_session_id, payload=payload if kind == "owner_note" else None)

@@ -258,18 +258,22 @@ async def main(a) -> int:
     for sc in picked:
         echo(f"\n{'=' * 18} {sc.area}: {sc.name} - {sc.about}")
         runs = []
-        while True:
-            o = await runner.run(sc)
-            checks = score(sc, o)
-            failed = [c for c in checks if c["hard"] and not c["ok"]]
-            runs.append({"checks": checks, "failed": len(failed), "turns": [asdict(t) for t in o.turns],
-                         "tools": [n for n, _ in o.tools], "notes": o.notes, "error": o.error})
-            for c in checks:
-                echo(f"  {'ok  ' if c['ok'] else ('FAIL' if c['hard'] else 'soft')} {c['check']}: {c['detail'][:200]}")
-            bad = sum(1 for r in runs if r["failed"])
-            if not failed or sc.known_gap or bad >= 2 or len(runs) > a.repeat:
-                break
-            echo(f"  -> a hard check failed: running {sc.name} again to tell a slip from a regression")
+        restore = pin_clock(app, sc)
+        try:
+            while True:
+                o = await runner.run(sc)
+                checks = score(sc, o)
+                failed = [c for c in checks if c["hard"] and not c["ok"]]
+                runs.append({"checks": checks, "failed": len(failed), "turns": [asdict(t) for t in o.turns],
+                             "tools": [n for n, _ in o.tools], "notes": o.notes, "error": o.error})
+                for c in checks:
+                    echo(f"  {'ok  ' if c['ok'] else ('FAIL' if c['hard'] else 'soft')} {c['check']}: {c['detail'][:200]}")
+                bad = sum(1 for r in runs if r["failed"])
+                if not failed or sc.known_gap or bad >= 2 or len(runs) > a.repeat:
+                    break
+                echo(f"  -> a hard check failed: running {sc.name} again to tell a slip from a regression")
+        finally:
+            restore()
         bad = sum(1 for r in runs if r["failed"])
         status = ("GAP" if bad else "PASS") if sc.known_gap else "PASS" if not bad else "FAIL" if bad >= 2 or len(runs) == 1 else "FLAKY"
         results[sc.name] = {"area": sc.area, "about": sc.about, "status": status, "known_gap": sc.known_gap, "runs": runs}
@@ -282,6 +286,26 @@ async def main(a) -> int:
     await llm.aclose()
     await pool.close()
     return 1 if any(r["status"] == "FAIL" for r in results.values()) else 0
+
+
+def pin_clock(app, sc):
+    """A scenario with at_time runs at that IST time today (the clock moves on from there) and under the shop's quiet hours,
+    21:00 to 08:00, as a real shop has them. Returns the function that puts the clock and the settings back."""
+    from dataclasses import replace
+
+    from src import clock
+    if not sc.at_time:
+        return lambda: None
+    real_now, base = clock.now, app.state.settings
+    hour, minute = (int(x) for x in sc.at_time.split(":"))
+    offset = real_now().replace(hour=hour, minute=minute, second=0, microsecond=0) - real_now()
+    clock.now = lambda: real_now() + offset
+    app.state.settings = replace(base, quiet_start_hour=21, quiet_end_hour=8)
+
+    def restore() -> None:
+        clock.now = real_now
+        app.state.settings = base
+    return restore
 
 
 def summary(report: dict) -> str:

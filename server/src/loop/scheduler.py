@@ -42,7 +42,13 @@ async def tick(app, now: datetime) -> int:
     except Exception:
         log.warning("health report pass failed")
     if clock.is_quiet(app.state.settings, now):
-        return 0          # nothing proactive at night: reminders wait, tasks wait, cards stay held
+        # Nothing proactive at night: no check-ins, digests, held cards or customer messages. The reminders the owner asked
+        # for are not proactive: they still run at their time (run_due holds every other task while it is quiet).
+        try:
+            return await run_due(app, now)
+        except Exception:
+            log.exception("owner reminders failed")
+            return 0
     try:
         await flush_held(app)
         await run_due(app, now)

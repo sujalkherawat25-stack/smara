@@ -109,9 +109,9 @@ async def test_limits_and_bad_input(env, monkeypatch):
     assert "task_id" in await extras.schedule_followup(env.app, ctx, {"instruction": "a plain one-off still works", "at_ist": "2026-12-02 09:00"})
 
 
-async def test_a_night_time_repeat_moves_to_the_morning_and_stays_there(env, monkeypatch):
+async def test_a_night_time_repeat_the_owner_asks_for_keeps_its_night_time(env, monkeypatch):
     env.app.state.settings = NIGHT
     monkeypatch.setattr(clock, "now", lambda: ist(2026, 11, 21, 10))
     ctx = SessionCtx(str(uuid4()), env.t.id, "TRUSTED")
     r = await extras.schedule_followup(env.app, ctx, {"instruction": "shutter band karna", "at_ist": "2026-11-22 23:00", "repeat": "daily"})
-    assert r["will_run_at_ist"] == "2026-11-23 08:00" and r["moved_out_of_quiet_hours"] is True and r["then_next"] == "2026-11-24 08:00"
+    assert r["will_run_at_ist"] == "2026-11-22 23:00" and r["moved_out_of_quiet_hours"] is False and r["then_next"] == "2026-11-23 23:00"
