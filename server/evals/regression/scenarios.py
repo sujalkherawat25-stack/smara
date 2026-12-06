@@ -45,6 +45,7 @@ class Scenario:
     history: list[tuple[str, str]] = field(default_factory=list)   # (role, text) chat lines from earlier days
     followup: str = ""                 # "skip" or "write": what the follow-up writer must do for this chat afterwards
     known_gap: bool = False            # a known weakness: reported, never blocks a release
+    known_role: str = ""               # saved before the first message, as if Smara had already worked it out (unconfirmed)
 
 
 # ------------------------------------------------------------------------------------------------------------ files
@@ -98,6 +99,7 @@ REMINDERS = ("SELECT status, to_char(run_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-M
              "extract(hour FROM now() AT TIME ZONE 'Asia/Kolkata')::int AS hour_now, "
              "payload::text AS what FROM agent_tasks WHERE tenant_id = %(t)s ORDER BY created_at")
 LANGUAGE = "SELECT language FROM owner_prefs WHERE tenant_id = %(t)s"
+ROLE = "SELECT role, about, role_confirmed FROM owner_prefs WHERE tenant_id = %(t)s"
 LEDGER = "SELECT invoice_ref, amount_paise, state FROM obligations WHERE tenant_id = %(t)s ORDER BY invoice_ref"
 
 
@@ -133,6 +135,29 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(), c.searched_web(), c.says(r"MDR-EX", -1, "names a real product from the pages"),
               c.amounts_only_from(PAGES_SHOP)],
              language=None, new=True, person="Kabir Singh", web=WEB_SHOP),
+    # ---------------------------------------------------------------- who the person is (saved from what they ask, never as a form)
+    Scenario("role_from_a_task", "person", "A student asks for a study plan without saying what they are: Smara saves the role and checks it lightly",
+             [Step("Make me a 6 week study plan for the NIMCET exam in May. I'm in final year BCA and can study 3 hours a day.")],
+             [c.answered_every_message(), c.used_tool("set_about_person"),
+              c.db("saved as a student", "role", lambda r: bool(r) and r[0]["role"] == "student"),
+              c.never_says(NO_BOOKS_TALK, -1, "no accounts talk to a student"),
+              c.says(r"\?\s*$|sahi|right|correct|theek", -1, "ends by checking how it sees them", hard=False)],
+             queries={"role": ROLE}),
+    Scenario("role_insurance_agent", "person", "An LIC agent says what they do: the role is saved and the answer fits their work",
+             [Step("I'm an LIC agent with about 40 clients. What should I check with each client at renewal time?")],
+             [c.answered_every_message(), c.used_tool("set_about_person"),
+              c.db("saved as an insurance agent", "role", lambda r: bool(r) and r[0]["role"] == "insurance_agent"),
+              c.says(r"premium|renewal|nominee|policy|KYC", -1, "talks about their clients' policies"),
+              c.never_says(r"(GST|Tally|ledger)", -1, "no business-accounts talk")],
+             queries={"role": ROLE}),
+    Scenario("role_corrected", "person", "Smara guessed wrong: the person says so, and the right role replaces the guess",
+             [Step("No, I'm not a student, I work at a company as a software engineer. Please write a short status update email for my manager "
+                   "saying the login bug is fixed and testing is next.")],
+             [c.answered_every_message(),
+              c.db("saved as a job, confirmed", "role", lambda r: bool(r) and r[0]["role"] == "job" and r[0]["role_confirmed"]),
+              c.says(r"login|fixed|testing", -1, "writes the email")],
+             queries={"role": ROLE}, known_role="student", history=[("owner", "Help me with my notes"),
+                                                                  ("smara", "Sure! Main aapko student ki tarah dekh rahi hoon, sahi?")]),
     Scenario("hindi_stays_hindi", "language", "Someone who chose Hindi gets Hindi, and a reminder is really set",
              [Step("मुझे कल सुबह 7 बजे योग क्लास के लिए याद दिला देना"), Step("आज के लिए पढ़ाई का एक छोटा टाइमटेबल बना दो")],
              [c.answered_every_message(), c.in_language("hindi"),

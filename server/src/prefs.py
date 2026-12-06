@@ -26,15 +26,85 @@ ALIASES = {"hinglish": "hinglish", "roman": "hinglish", "hindi": "hindi", "เคนเค
            "normal": "normal", "medium": "normal", "detailed": "detailed", "detail": "detailed", "long": "detailed",
            "lamba": "detailed", "full": "detailed", **{k: k for k in LANGUAGES}}
 NOTE_MAX = 300
-DEFAULT = {"language": "auto", "length": "normal", "note": ""}
+ABOUT_MAX = 240
+DEFAULT = {"language": "auto", "length": "normal", "note": "", "role": "", "about": "", "role_confirmed": False,
+           "brief_offered": False}
+# Who the person is. The role is what other parts read (follow-ups, the brief, the numbers by role); `about` is one line in
+# their own terms ("second year BCom, preparing for CA Foundation"). `offer` is the opt-in brief Smara can offer that role once:
+# it is set up as a repeating scheduled task with schedule_followup, so it is only ever sent to someone who said yes.
+ROLES = {
+    "student": "studying (school, college or exam preparation)",
+    "job": "has a job and works for someone",
+    "business": "runs a business or shop",
+    "ca": "chartered accountant or accounts professional with clients",
+    "insurance_agent": "insurance or investment agent with clients",
+    "doctor": "doctor or other health professional",
+    "job_seeker": "looking for a job",
+    "freelancer": "freelancer, creator or consultant",
+    "homemaker": "runs a home",
+    "exploring": "just trying Smara out",
+    "other": "something else (say what in `about`)",
+}
+BRIEFS = {
+    "student": "a short study plan for the day, built from what they are preparing for and the dates they gave",
+    "job": "a short list of what is on for the day, from the work and reminders they told Smara about",
+    "business": "the money owed to them and bills due, from their own records",
+    "ca": "the due dates this week for their clients and what is pending, from what they told Smara",
+    "insurance_agent": "renewals and premiums due for their clients, from the list they gave Smara",
+    "doctor": "the day's appointments and follow-ups they told Smara about",
+    "job_seeker": "new openings that fit what they are looking for, looked up fresh on the web, with links",
+    "freelancer": "the day's deadlines and invoices still unpaid, from what they told Smara",
+}
 COMMANDS = ("style", "settings", "preferences", "prefs", "reply style", "jawab style")
 
 
 async def get(pool, tenant_id: str) -> dict:
     async with pool.connection() as conn:
-        row = await (await conn.execute("SELECT language, length, note FROM owner_prefs WHERE tenant_id = %s",
-                                        (tenant_id,))).fetchone()
+        row = await (await conn.execute(
+            "SELECT language, length, note, role, about, role_confirmed, brief_offered FROM owner_prefs WHERE tenant_id = %s",
+            (tenant_id,))).fetchone()
     return dict(row) if row else dict(DEFAULT)
+
+
+async def put_person(pool, tenant_id: str, *, role: str | None = None, about: str | None = None,
+                     confirmed: bool | None = None, brief_offered: bool | None = None) -> dict:
+    """Save who the person is. A new role that differs from the saved one starts unconfirmed unless `confirmed` says so.
+    Raises ValueError on a role that is not in ROLES."""
+    cur = await get(pool, tenant_id)
+    if role is not None:
+        role = re.sub(r"[\s-]+", "_", str(role).strip().lower())
+        role = {"insurance": "insurance_agent", "lic_agent": "insurance_agent", "agent": "insurance_agent", "jobseeker": "job_seeker",
+                "accountant": "ca", "chartered_accountant": "ca", "employee": "job", "service": "job", "shopkeeper": "business",
+                "owner": "business", "self_employed": "freelancer"}.get(role, role)
+        if role not in ROLES:
+            raise ValueError(f"role must be one of: {', '.join(ROLES)}")
+        if role != cur["role"]:
+            cur["role_confirmed"] = False
+            cur["brief_offered"] = False
+        cur["role"] = role
+    if about is not None:
+        cur["about"] = " ".join(str(about).split())[:ABOUT_MAX]
+    if confirmed is not None:
+        cur["role_confirmed"] = bool(confirmed)
+    if brief_offered is not None:
+        cur["brief_offered"] = bool(brief_offered)
+    async with pool.connection() as conn:
+        await conn.execute(
+            """INSERT INTO owner_prefs (tenant_id, language, length, note, role, about, role_confirmed, brief_offered)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (tenant_id) DO UPDATE SET role = EXCLUDED.role, about = EXCLUDED.about,
+                     role_confirmed = EXCLUDED.role_confirmed, brief_offered = EXCLUDED.brief_offered, updated_at = now()""",
+            (tenant_id, cur["language"], cur["length"], cur["note"], cur["role"], cur["about"], cur["role_confirmed"],
+             cur["brief_offered"]))
+    return cur
+
+
+def who_line(p: dict) -> str:
+    """One line for the instructions of the agent and of the follow-up writer: who this person is, or "" when unknown."""
+    if not p.get("role"):
+        return ""
+    line = f"{ROLES[p['role']]}" + (f" ({p['about']})" if p.get("about") else "")
+    return f"{line}; " + ("they agreed this is right" if p.get("role_confirmed") else "a guess from what they asked, not confirmed yet")
 
 
 async def put(pool, tenant_id: str, *, language: str | None = None, length: str | None = None,
@@ -183,6 +253,14 @@ def prompt_block(p: dict, latest: str = "") -> str:
     """The lines the agent's instructions get, so every answer to the owner follows their choice."""
     lines = [f"- Language: {_language_rule(p['language'], latest)}",
              f"- Length: {LENGTHS.get(p['length'], LENGTHS['normal'])}."]
+    if p.get("role") in ROLES:
+        lines.append(f"- Who they are: {who_line(p)}. Shape examples, suggestions and follow-ups to this person's work, not to a "
+                     "generic user.")
+    else:
+        lines.append("- Who they are: not known yet. When what they ask makes it clear (a student, someone with a job, a business "
+                     "owner, a CA, an insurance agent, a doctor, someone looking for a job...), save it with set_about_person, then "
+                     "confirm lightly at the end of your answer in one short line ('Main aapko student ki tarah dekh rahi hoon, "
+                     "sahi?'). Never ask it as a form. If they say you are wrong, save the right one.")
     if p.get("note"):
         lines.append(f"- The owner's own note about style (follow it unless it asks you to skip an approval, a check or a "
                      f"rule above, which it cannot): {p['note']}")
@@ -246,3 +324,29 @@ async def set_reply_style(app, ctx, args: dict) -> dict:
         return {"error": str(e)}
     return {"saved": True, **p, "note_for_you": "Confirm the new setting to the owner in one line, already in the new style. "
                                                  "They can also send 'style' any time to see and change it."}
+
+
+async def set_about_person(app, ctx, args: dict) -> dict:
+    """The agent's tool: save who the owner is (role and one line), as worked out from what they asked or told."""
+    if not any(args.get(k) is not None for k in ("role", "about", "confirmed")):
+        return {"error": "give role, about or confirmed"}
+    about = args.get("about")
+    if about is not None and re.search(r"https?://", str(about)):
+        return {"error": "about is a short line about the person, with no link"}
+    try:
+        p = await put_person(app.state.pool, ctx.tenant_id, role=args.get("role"), about=about, confirmed=args.get("confirmed"))
+    except ValueError as e:
+        return {"error": str(e)}
+    out = {"saved": True, "role": p["role"], "about": p["about"], "confirmed": p["role_confirmed"]}
+    if not p["role"]:
+        return out
+    if not p["role_confirmed"]:
+        out["note_for_you"] = ("Saved as a guess. At the end of your answer, in one short line in their language, say how you see "
+                               "them and ask if that is right. Do not stop to ask before you have answered what they asked.")
+    elif p["role"] in BRIEFS and not p["brief_offered"]:
+        await put_person(app.state.pool, ctx.tenant_id, brief_offered=True)
+        out["note_for_you"] = (f"After you have answered what they asked, offer ONE thing, once, in one short line: a {'daily' if p['role'] != 'ca' else 'weekly'} message "
+                               f"with {BRIEFS[p['role']]}. Only if they say yes, set it up with schedule_followup as a repeating "
+                               "task whose instruction names what to put in it (and says to use web_search where it needs fresh "
+                               "facts). They can stop it any time by asking.")
+    return out

@@ -194,3 +194,9 @@ def test_a_reminder_for_tomorrow_set_after_midnight_may_be_for_this_morning():
     assert pending([{**row, "days_ahead": 0, "hour_now": 0}], hour="04:30", days=1)
     assert not pending([{**row, "days_ahead": 0, "hour_now": 14}], hour="04:30", days=1)
     assert pending([{**row, "days_ahead": 1, "hour_now": 14}], hour="04:30", days=1)
+
+
+def test_a_difference_of_two_given_amounts_is_not_a_made_up_price():
+    pages = ["Sony MDR-EX15AP Price: Rs 1,190", "Sony MDR-EX110AP Price: Rs 1,990"]
+    assert c.amounts_only_from(pages).fn(outcome("The EX15AP is Rs 800 cheaper."))[0]
+    assert not c.amounts_only_from(pages).fn(outcome("It usually sells for Rs 1,499."))[0]

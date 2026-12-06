@@ -154,7 +154,7 @@ async def test_the_owner_sets_their_reply_style_with_the_command_and_the_buttons
     await dispatch(env.app, owner("st3", "style short"))
     await dispatch(env.app, owner("st4", "style note amount lakh mein batao"))
     p = await prefs.get(env.pool, env.t.id)
-    assert p == {"language": "hindi", "length": "short", "note": "amount lakh mein batao"}
+    assert {k: p[k] for k in ("language", "length", "note")} == {"language": "hindi", "length": "short", "note": "amount lakh mein batao"}
     assert "Bhasha: Hindi" in env.app.state.wa.sent[-2]["text"]["body"] or "lakh" in env.app.state.wa.sent[-1]["text"]["body"]
     assert (await prefs.get(env.pool, env.other.id))["language"] == "auto"               # another shop is untouched
     await dispatch(env.app, owner("st5", "style reset"))
