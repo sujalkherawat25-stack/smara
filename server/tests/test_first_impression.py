@@ -117,3 +117,12 @@ def test_the_offer_reaches_the_instructions_only_when_it_is_due():
     assert "A regular message they may like" in prefs.prompt_block(student(), messages=prefs.BRIEF_AFTER)
     assert "A regular message they may like" not in prefs.prompt_block(student(), messages=1)
     assert "A regular message they may like" not in prefs.prompt_block(student())
+
+
+def test_the_operator_summary_has_no_percent_sign_in_its_queries():
+    """Its queries run with an (empty) parameter tuple, so psycopg reads every % as a placeholder: a LIKE 'tg%' once broke the
+    whole summary. Use left(), starts_with() or a bound value instead."""
+    from pathlib import Path
+
+    from src import ops_summary
+    assert "%" not in Path(ops_summary.__file__).read_text(encoding="utf-8")

@@ -15,7 +15,8 @@ def say(sender, body):
 
 
 def last(env, to):
-    return [m for m in env.app.state.wa.sent if m["to"] == to][-1]["text"]["body"]
+    m = [m for m in env.app.state.wa.sent if m["to"] == to][-1]      # a text, or the words above a message's buttons
+    return m["text"]["body"] if m["type"] == "text" else m["interactive"]["body"]["text"]
 
 
 def texts(env, to):

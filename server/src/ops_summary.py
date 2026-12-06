@@ -113,7 +113,7 @@ async def build(pool, days: int, health: dict) -> dict:
         # How people came in, and how many of them ever wrote after the welcome: the number the welcome is judged by.
         by_route = await many(f"""
             WITH per AS (
-              SELECT CASE WHEN t.owner_phone LIKE 'tg%' THEN 'telegram' WHEN t.joined_with_code IS NOT NULL THEN 'invite'
+              SELECT CASE WHEN left(t.owner_phone, 2) = 'tg' THEN 'telegram' WHEN t.joined_with_code IS NOT NULL THEN 'invite'
                           ELSE 'waitlist_or_open' END AS route,
                      (SELECT count(DISTINCT (c.created_at AT TIME ZONE 'Asia/Kolkata')::date) FROM chat_messages c
                        WHERE c.tenant_id = t.id AND c.role = 'owner') AS days
