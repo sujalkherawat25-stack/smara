@@ -1,7 +1,7 @@
 """Admin commands from an admin WhatsApp number; strangers land on the waitlist and the admins are told."""
 from test_agent_db import env, one  # noqa: F401
 
-from src import tenants
+from src import identity, tenants
 from src.config import Settings, admin_wa_number
 from src.ingest.dispatch import dispatch
 from src.ingest.payload import InboundMessage, parse_messages
@@ -20,6 +20,12 @@ def last(env, to):
 
 def texts(env, to):
     return [m["text"]["body"] for m in env.app.state.wa.sent if m["to"] == to and m["type"] == "text"]
+
+
+def said(env, to):
+    """What the person read, in order: plain texts and the words above the buttons of a button message."""
+    return [m["text"]["body"] if m["type"] == "text" else m["interactive"]["body"]["text"]
+            for m in env.app.state.wa.sent if m["to"] == to and m["type"] in ("text", "interactive")]
 
 
 def buttons(env, to):
@@ -115,27 +121,29 @@ async def test_one_tap_makes_the_account_and_tells_the_person_the_wait_is_over(e
     await dispatch(env.app, tap(ADMIN, buttons(env, ADMIN)[-1][0]))
     assert await accounts(env, STRANGER) == 1
     assert (await one(env.pool, "select name from tenants where owner_phone = %s", STRANGER))["name"] == "Meera K"
-    told = texts(env, STRANGER)[-1]
+    told = said(env, STRANGER)[-1]
     assert "Hi Meera! Your wait is over" in told and "No code needed" in told and "JOIN" not in told
+    assert identity.CAN_DO in told and told.rstrip().endswith("Tap one, or just tell me what you're working on.")
+    assert buttons(env, STRANGER)[-1] == ["role:student", "role:job", "role:business"]    # the one easy question, as three taps
     assert "Meera K" in texts(env, ADMIN)[-1] and "bhej diya" in texts(env, ADMIN)[-1] and "wa.me" not in texts(env, ADMIN)[-1]
-    before = len(texts(env, STRANGER))
+    before = len(said(env, STRANGER))
     await dispatch(env.app, tap(ADMIN, f"adm:approve:{STRANGER}"))                       # the old button, tapped again
-    assert "account pehle se hai" in texts(env, ADMIN)[-1] and len(texts(env, STRANGER)) == before
+    assert "account pehle se hai" in texts(env, ADMIN)[-1] and len(said(env, STRANGER)) == before
 
 
 async def test_after_a_day_of_silence_the_message_waits_for_their_next_one(env):
     as_admin(env)
     await wrote_without_an_invite(env)
     await went_quiet(env)
-    before = len(texts(env, STRANGER))
+    before = len(said(env, STRANGER))
     await dispatch(env.app, say(ADMIN, "/approve +91 98111 00888"))
-    assert await accounts(env, STRANGER) == 1 and len(texts(env, STRANGER)) == before     # WhatsApp would drop it
+    assert await accounts(env, STRANGER) == 1 and len(said(env, STRANGER)) == before     # WhatsApp would drop it
     assert "https://wa.me/916375168132?text=Hi" in texts(env, ADMIN)[-1]
     await dispatch(env.app, say(STRANGER, "Hi"))
-    assert sum("Your wait is over" in t for t in texts(env, STRANGER)) == 1
+    assert sum("Your wait is over" in t for t in said(env, STRANGER)) == 1
     await dispatch(env.app, say(STRANGER, "hello again"))
-    assert sum("Your wait is over" in t for t in texts(env, STRANGER)) == 1              # once
-    assert not any("waitlist" in t.lower() for t in texts(env, STRANGER)[before:])
+    assert sum("Your wait is over" in t for t in said(env, STRANGER)) == 1              # once
+    assert not any("waitlist" in t.lower() for t in said(env, STRANGER)[before:])
 
 
 async def test_an_approved_template_is_used_when_one_is_set_up(env):

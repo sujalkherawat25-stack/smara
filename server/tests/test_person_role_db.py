@@ -50,7 +50,13 @@ async def test_a_changed_role_must_be_confirmed_again_and_may_be_offered_its_own
     assert not p["role_confirmed"] and not p["brief_offered"]
 
 
+async def wrote(env, n):
+    for i in range(n):
+        await chatlog.record(env.pool, env.t.id, "whatsapp", "owner", f"message {i}")
+
+
 async def test_the_role_is_a_guess_until_they_agree_then_one_brief_is_offered_once(env):
+    await wrote(env, prefs.BRIEF_AFTER)
     first = await prefs.set_about_person(env.app, ctx(env), {"role": "insurance_agent", "about": "LIC agent, about 150 clients"})
     assert first["saved"] and first["confirmed"] is False and "say how you see them" in first["note_for_you"]
     agreed = await prefs.set_about_person(env.app, ctx(env), {"confirmed": True})
@@ -58,6 +64,38 @@ async def test_the_role_is_a_guess_until_they_agree_then_one_brief_is_offered_on
     again = await prefs.set_about_person(env.app, ctx(env), {"confirmed": True})
     assert "note_for_you" not in again                                     # offered once, never again
     assert (await person(env))["brief_offered"] is True
+
+
+async def test_no_brief_is_offered_to_someone_who_has_hardly_started(env):
+    await wrote(env, prefs.BRIEF_AFTER - 1)
+    out = await prefs.set_about_person(env.app, ctx(env), {"role": "student", "confirmed": True})
+    assert out["confirmed"] is True and "note_for_you" not in out and not (await person(env))["brief_offered"]
+    await wrote(env, 1)                                                    # three messages in: now it is the time
+    later = await prefs.set_about_person(env.app, ctx(env), {"confirmed": True})
+    assert "study plan" in later["note_for_you"] and (await person(env))["brief_offered"] is True
+
+
+async def test_the_instructions_offer_the_brief_once_to_someone_who_tapped_their_role(env):
+    """A person who tapped 'Student' on the welcome never calls the tool; the instructions carry the offer instead."""
+    await prefs.put_person(env.pool, env.t.id, role="student", confirmed=True)
+    await wrote(env, prefs.BRIEF_AFTER - 2)
+    async def system_for(wamid, text):
+        env.app.state.llm = ScriptLLM(say("An answer."))
+        await dispatch(env.app, typed(wamid, text))
+        return env.app.state.llm.seen[0][0]["content"]
+    assert "A regular message they may like" not in await system_for("b1", "Explain photosynthesis simply")    # message 2 of 3
+    assert "A regular message they may like" in await system_for("b2", "And what is chlorophyll?")             # message 3
+    assert (await person(env))["brief_offered"] is True
+    assert "A regular message they may like" not in await system_for("b3", "Thanks")                            # never repeated
+
+
+async def test_a_guess_that_was_never_confirmed_gets_no_brief_in_the_instructions(env):
+    await prefs.put_person(env.pool, env.t.id, role="student")
+    await wrote(env, 5)
+    env.app.state.llm = ScriptLLM(say("Sure."))
+    await dispatch(env.app, typed("g1", "Explain photosynthesis simply"))
+    assert "A regular message they may like" not in env.app.state.llm.seen[0][0]["content"]
+    assert not (await person(env))["brief_offered"]
 
 
 async def test_a_role_with_no_brief_is_never_offered_one(env):

@@ -23,7 +23,7 @@ from uuid import uuid4
 
 import httpx
 
-from src import limits, tenants
+from src import identity, limits, tenants
 from src.config import admin_wa_number
 from src.ingest import admin_tg, onboarding
 from src.loop.outbound import record
@@ -136,23 +136,15 @@ def _number(text: str) -> str | None:
 
 
 def approved_message(name: str) -> str:
-    """What a person reads when their wait ends. Everything in it is something Smara does today."""
+    """What a person reads when their wait ends: the one welcome every route shares, opened with the good news."""
     first = name.split(" ")[0] if name and name != "Friend" else ""
-    return (f"🎉 Hi{' ' + first if first else ''}! Your wait is over: you now have access to Smara.\n\n"
-            "I'm your AI assistant here on WhatsApp. Write to me like you would to a sharp colleague, in English, Hindi or "
-            "Hinglish, by text or voice note. I can:\n"
-            "• Write, fix and translate messages, emails and documents\n"
-            "• Read the PDFs, photos, spreadsheets and voice notes you send\n"
-            "• Make Excel sheets, PDFs, Word files and charts\n"
-            "• Research, plan, and remind you when it matters\n\n"
-            "I only act with your OK. I never move money and I never need your passwords.\n\n"
-            "No code needed. Just reply with the first thing you'd like help with.")
+    return identity.welcome(first, after_wait=True)
 
 
 async def _tell_approved(app, tenant, phone: str, name: str, wrote_recently: bool) -> str:
     """'now' if the message went out; otherwise it is kept and goes out when they next write ('template' if an approved
     template told them to in the meantime, else 'later')."""
-    payload = text_message(phone, approved_message(name))
+    payload = identity.role_card(phone, approved_message(name))
     if wrote_recently:
         try:
             # kept like a note: if WhatsApp refuses it later, it is sent again when they next write

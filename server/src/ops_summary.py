@@ -110,6 +110,16 @@ async def build(pool, days: int, health: dict) -> dict:
             SELECT role, count(*) FILTER (WHERE days >= 1) AS accounts, count(*) FILTER (WHERE days >= 2) AS returned,
                    coalesce(sum(messages), 0) AS messages, round(coalesce(sum(cost), 0)::numeric, 2) AS cost_inr
               FROM per GROUP BY role HAVING count(*) FILTER (WHERE days >= 1) > 0 ORDER BY accounts DESC""")
+        # How people came in, and how many of them ever wrote after the welcome: the number the welcome is judged by.
+        by_route = await many(f"""
+            WITH per AS (
+              SELECT CASE WHEN t.owner_phone LIKE 'tg%' THEN 'telegram' WHEN t.joined_with_code IS NOT NULL THEN 'invite'
+                          ELSE 'waitlist_or_open' END AS route,
+                     (SELECT count(DISTINCT (c.created_at AT TIME ZONE 'Asia/Kolkata')::date) FROM chat_messages c
+                       WHERE c.tenant_id = t.id AND c.role = 'owner') AS days
+                FROM tenants t WHERE NOT t.limits_exempt AND t.created_at > {window})
+            SELECT route, count(*) AS joined, count(*) FILTER (WHERE days >= 1) AS wrote, count(*) FILTER (WHERE days >= 2) AS returned
+              FROM per GROUP BY route ORDER BY joined DESC""")
         cost = await one(f"""SELECT round(coalesce(sum({COST_INR}), 0)::numeric, 2) AS cost_inr FROM llm_usage l
                               WHERE l.created_at > {window}""")
         recent = await many(f"""
@@ -130,6 +140,9 @@ async def build(pool, days: int, health: dict) -> dict:
                      "return_rate": round(r["returned"] / r["accounts"], 2), "messages": r["messages"],
                      "cost_inr": float(r["cost_inr"]), "cost_per_account_inr": round(float(r["cost_inr"]) / r["accounts"], 2)}
                     for r in by_role],
+        "by_route": [{"route": r["route"], "joined": r["joined"], "wrote": r["wrote"], "returned": r["returned"],
+                      "wrote_rate": round(r["wrote"] / r["joined"], 2), "return_rate": round(r["returned"] / r["joined"], 2)}
+                     for r in by_route],
         "runs": {r["status"]: r["n"] for r in runs},
         "waitlist": dict(waitlist),
         "invites": dict(invites),

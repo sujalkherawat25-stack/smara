@@ -34,6 +34,9 @@ def owner_key(chat_id: int) -> str:
     return f"tg{chat_id}"
 
 
+ROLE_KEYS = {"inline_keyboard": [[{"text": label, "callback_data": ref} for ref, label in identity.ROLE_BUTTONS]]}
+
+
 async def _say(app, chat_id: int, text: str, keys: dict | None = None) -> None:
     payload = {"chat_id": chat_id, "text": to_telegram_html(text), "parse_mode": "HTML"}
     if keys is not None:
@@ -105,7 +108,7 @@ async def _join(app, m: dict, chat_id: int, code: str | None) -> None:
         await conn.execute(
             "UPDATE tenants SET joined_with_code = %s, telegram_chat_id = %s, owner_last_channel = 'telegram' WHERE id = %s",
             (code, chat_id, t.id))
-    await _say(app, chat_id, welcome_done(name))
+    await _say(app, chat_id, welcome_done(name), ROLE_KEYS)
     log.info("new account %s joined on Telegram via %s", t.id, code or "open sign-up")
     await _tell_admins_joined(app, str(t.id), name, code)
 

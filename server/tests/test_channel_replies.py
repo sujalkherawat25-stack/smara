@@ -416,11 +416,12 @@ def test_the_instructions_do_not_limit_smara_to_businesses():
         assert "business owners" not in text.replace("business owners, professionals", "") and "dukaan" not in text
 
 
-def test_a_new_person_is_asked_language_and_about_themselves_not_pitched_accounts():
+def test_a_new_person_is_asked_about_themselves_not_which_language_and_not_pitched_accounts():
     from src.agent.prompt import BASE, newcomer_block
     assert "never call them that" in BASE and "student" in BASE
     fresh, chosen = newcomer_block(1, language_chosen=False), newcomer_block(1)
     assert "set_reply_style" in fresh and "set_reply_style" not in chosen
+    assert "you do not ask which one" in " ".join(fresh.split()) and "which language" not in fresh.lower()
     assert "never present yourself as made for businesses" in " ".join(chosen.split())
     assert "a student" in chosen and "someone exploring" in chosen
 

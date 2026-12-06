@@ -249,13 +249,34 @@ def _language_rule(lang: str, latest: str = "") -> str:
             f"even if earlier answers used a different one. Keep names, invoice numbers and amounts as they are. {others}")
 
 
-def prompt_block(p: dict, latest: str = "") -> str:
+BRIEF_AFTER = 3        # owner messages before a brief is offered: first answer the person, and only then suggest more
+
+
+def brief_due(p: dict, messages: int | None) -> bool:
+    """True when this person has agreed who they are, has a brief that fits, was never offered it, and has written enough that
+    the offer is not the first thing they hear. `messages` is None where no offer belongs (a scheduled run, a customer)."""
+    return bool(messages is not None and messages >= BRIEF_AFTER and p.get("role") in BRIEFS and p.get("role_confirmed")
+                and not p.get("brief_offered"))
+
+
+def brief_offer(role: str) -> str:
+    """What to tell the model to offer: one repeating message that fits this role, once, never sent without a yes."""
+    return (f"After you have answered what they asked, offer ONE thing, once, in one short line: a {'weekly' if role == 'ca' else 'daily'} "
+            f"message with {BRIEFS[role]}. On WhatsApp add, in a few words, that it comes straight away when they have written "
+            "to you in the last 24 hours and otherwise waits until they next write; on Telegram say nothing of this. Only if they say "
+            "yes, set it up with schedule_followup as a repeating task whose instruction names what to put in it (and says to use "
+            "web_search where it needs fresh facts). They can stop it any time by asking.")
+
+
+def prompt_block(p: dict, latest: str = "", messages: int | None = None) -> str:
     """The lines the agent's instructions get, so every answer to the owner follows their choice."""
     lines = [f"- Language: {_language_rule(p['language'], latest)}",
              f"- Length: {LENGTHS.get(p['length'], LENGTHS['normal'])}."]
     if p.get("role") in ROLES:
         lines.append(f"- Who they are: {who_line(p)}. Shape examples, suggestions and follow-ups to this person's work, not to a "
                      "generic user.")
+        if brief_due(p, messages):
+            lines.append(f"- A regular message they may like: {brief_offer(p['role'])}")
     else:
         lines.append("- Who they are: not known yet. When what they ask makes it clear (a student, someone with a job, a business "
                      "owner, a CA, an insurance agent, a doctor, someone looking for a job...), save it with set_about_person, then "
@@ -343,10 +364,14 @@ async def set_about_person(app, ctx, args: dict) -> dict:
     if not p["role_confirmed"]:
         out["note_for_you"] = ("Saved as a guess. At the end of your answer, in one short line in their language, say how you see "
                                "them and ask if that is right. Do not stop to ask before you have answered what they asked.")
-    elif p["role"] in BRIEFS and not p["brief_offered"]:
+    elif brief_due(p, await _owner_messages(app.state.pool, ctx.tenant_id)):
         await put_person(app.state.pool, ctx.tenant_id, brief_offered=True)
-        out["note_for_you"] = (f"After you have answered what they asked, offer ONE thing, once, in one short line: a {'daily' if p['role'] != 'ca' else 'weekly'} message "
-                               f"with {BRIEFS[p['role']]}. Only if they say yes, set it up with schedule_followup as a repeating "
-                               "task whose instruction names what to put in it (and says to use web_search where it needs fresh "
-                               "facts). They can stop it any time by asking.")
+        out["note_for_you"] = brief_offer(p["role"])
     return out
+
+
+async def _owner_messages(pool, tenant_id: str) -> int:
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT count(*) AS n FROM chat_messages WHERE tenant_id = %s AND role = 'owner'", (tenant_id,))).fetchone()
+    return int(row["n"])

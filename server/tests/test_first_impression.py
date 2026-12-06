@@ -1,0 +1,112 @@
+"""What a new person reads first, and what Smara knows about itself. No database. Names are made up.
+
+Seen live (Dec 2026): 10 of 30 people read the welcome and never wrote, most of them from the waitlist, whose welcome asked
+nothing. So there is one welcome for every way in, it names what people really use Smara for, it asks one easy question with
+three taps, and it never makes the language a gate."""
+import pytest
+
+from src import identity, prefs
+from src.agent.prompt import newcomer_block
+from src.ingest import admin_wa, onboarding, telegram_onboarding
+
+
+def test_every_way_in_is_welcomed_with_the_same_words():
+    plain = identity.welcome("Asha")
+    assert onboarding.welcome_done("Asha Verma") == plain                       # only the first name is used
+    waited = admin_wa.approved_message("Asha Verma")
+    assert waited == identity.welcome("Asha", after_wait=True) and waited.startswith("🎉 Hi Asha! Your wait is over")
+    for text in (plain, waited):
+        assert identity.WHAT_I_AM in text and identity.CAN_DO in text
+        assert text.rstrip().endswith("What do you do? Tap one, or just tell me what you're working on.")
+
+
+def test_the_welcome_fits_the_body_of_a_button_message_even_with_a_long_name():
+    for text in (identity.welcome(""), identity.welcome("A" * 40), identity.welcome("A" * 40, after_wait=True)):
+        assert len(text) < 1000
+    card = identity.role_card("919000000001", identity.welcome("A" * 40, after_wait=True))
+    assert card["interactive"]["body"]["text"].endswith("working on.")           # nothing was cut off
+
+
+def test_the_three_taps_are_the_same_on_whatsapp_and_telegram_and_each_has_words_of_its_own():
+    card = identity.role_card("919000000001", "x")
+    buttons = card["interactive"]["action"]["buttons"]
+    assert [b["reply"]["id"] for b in buttons] == ["role:student", "role:job", "role:business"]
+    assert all(len(b["reply"]["title"]) <= 20 for b in buttons)                  # WhatsApp cuts a longer title
+    keys = telegram_onboarding.ROLE_KEYS["inline_keyboard"][0]
+    assert [k["callback_data"] for k in keys] == [b["reply"]["id"] for b in buttons]
+    for ref, _ in identity.ROLE_BUTTONS:
+        assert ref.split(":", 1)[1] in identity.ROLE_TAPS and ref.split(":", 1)[1] in prefs.ROLES
+
+
+def test_the_language_is_never_a_gate_but_a_named_one_is_still_kept_to():
+    for text in (identity.welcome("Asha"), identity.welcome("Asha", after_wait=True)):
+        assert "which language" not in text.lower() and "First," not in text
+        assert "English, Hindi or Hinglish" in text
+        # a bare 'Hindi' after the welcome is still taken as the choice: prefs.choose looks for both words in Smara's last message
+        assert all(word in text.lower() for word in ("hinglish", "english"))
+    fresh = " ".join(newcomer_block(1, language_chosen=False).split())
+    assert "you do not ask which one" in fresh and "set_reply_style" in fresh
+
+
+def test_the_welcome_is_for_anyone_and_names_only_things_smara_does_today():
+    text = identity.welcome("Asha")
+    for word in ("GST", "Tally", "ledger", "invoice", "dues", "baaki", "udhaar"):
+        assert word.lower() not in text.lower(), word
+    for use in ("Excel", "CVs", "every morning", "Study plans", "Remind"):
+        assert use in text, use
+    assert "OK" in text and "never move money" in text and "passwords" in text
+
+
+def test_the_waitlist_replies_say_the_same_thing_as_the_welcome():
+    for text in (onboarding.INVITE_ONLY, telegram_onboarding.NOT_INVITED):
+        assert identity.ABOUT in text
+
+
+# ------------------------------------------------------------------------------------------------- what Smara knows about itself
+def test_smara_knows_it_has_no_announced_price_and_never_to_name_one():
+    k = " ".join(identity.self_knowledge().split())
+    assert "No price for later has been announced" in k and "never name a figure" in k and identity.EMAIL in k
+    assert "₹" not in k and "Rs " not in k and "per month" not in k.lower()
+
+
+def test_smara_knows_about_regular_messages_and_the_whatsapp_24_hour_rule():
+    k = " ".join(identity.self_knowledge().split())
+    assert "every morning or every week" in k and "schedule_followup" in k and "stops when they say so" in k
+    assert "within 24 hours of the person's last message" in k and "arrives when they next write" in k
+    assert "Telegram has no such limit" in k
+
+
+def test_smara_knows_what_it_keeps_and_how_to_erase_it():
+    k = " ".join(identity.self_knowledge().split())
+    assert "What Smara keeps about them" in k and "'delete my data' erases everything it holds" in k
+    assert "'style'" in k and identity.COMMANDS in identity.self_knowledge()
+
+
+def test_self_knowledge_is_plain_text_the_prompt_can_carry():
+    k = identity.self_knowledge()
+    assert "{" not in k and "}" not in k
+    assert identity.self_knowledge() in identity.prompt_block()
+
+
+# ------------------------------------------------------------------------------------------------- the brief is offered at the right time
+def student(**kw):
+    return {**prefs.DEFAULT, "role": "student", "role_confirmed": True, "brief_offered": False, **kw}
+
+
+@pytest.mark.parametrize("p, messages, due", [
+    (student(), prefs.BRIEF_AFTER, True),
+    (student(), prefs.BRIEF_AFTER - 1, False),               # the first answers are for what they asked
+    (student(), None, False),                                # a scheduled run or a customer chat: no offer
+    (student(role_confirmed=False), 10, False),              # a guess is not enough
+    (student(brief_offered=True), 10, False),                # once
+    (student(role="exploring"), 10, False),                  # no brief fits
+    (student(role=""), 10, False),
+])
+def test_when_a_brief_is_due(p, messages, due):
+    assert prefs.brief_due(p, messages) is due
+
+
+def test_the_offer_reaches_the_instructions_only_when_it_is_due():
+    assert "A regular message they may like" in prefs.prompt_block(student(), messages=prefs.BRIEF_AFTER)
+    assert "A regular message they may like" not in prefs.prompt_block(student(), messages=1)
+    assert "A regular message they may like" not in prefs.prompt_block(student())
