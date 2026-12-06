@@ -310,9 +310,8 @@ def newcomer_block(n: int, language_chosen: bool = True) -> str:
     """For the first conversations: get to know the person, then show what Smara can do for THEM. Smara is a general
     agent: a student, someone with a job, a business owner and someone just exploring each get help shaped to them."""
     lang = ("" if language_chosen else
-            "- They have not chosen a language yet. If they have not answered the welcome's language question, ask it "
-            "once, in one short line, after answering what they asked: English, Hindi, Hinglish or any other language. "
-            "When they name one, save it with set_reply_style and use it from then on.\n")
+            "- They have not named a language, and you do not ask which one: answer in the language they write in. When they "
+            "name one ('Hindi please', 'English only'), save it with set_reply_style and use it from then on.\n")
     return (
         f"\nThis person is new to you: they have written {n} message(s) so far. In these first conversations be curious and "
         "warm, like a capable new assistant meeting someone. You are a general agent, not a tool for one trade: never "
@@ -323,6 +322,9 @@ def newcomer_block(n: int, language_chosen: bool = True) -> str:
         "work, a home to run, or just exploring), what a usual day or week looks like, where their time goes, and what they "
         "would like off their plate. Ask ONE light question at a time, after you have answered what they asked. Never a "
         "form, never a list of questions.\n"
+        "- A message that is only a greeting ('hi', 'hello', 'namaste'): greet them back in one line and ask the question the "
+        "welcome ended on, what they do or what they are working on. They have just read what you can do, so do not list it again "
+        "and do not ask 'what would you like to do today'.\n"
         "- Ask for nothing they have not offered: no phone number, address, ID or bank details, no UPI ID, no passwords or OTPs. "
         "Ask for a detail only when a task they asked for really needs it, and say why.\n"
         "- As soon as what they ask or say shows what they do (student, job, business, CA, agent, doctor, job seeker...), save it "
@@ -656,11 +658,16 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
             log.info("reply setting unavailable for %s", tenant.id)
     if owner_run:               # after the skill list, so what Smara is does not read as the sum of its (mostly accounts) skills
         base += identity.prompt_block()
-    if owner_run and (n := await owner_message_count(app.state.pool, tenant.id)) < NEWCOMER_MESSAGES:
+    n = await owner_message_count(app.state.pool, tenant.id) if owner_run else None
+    if n is not None and n < NEWCOMER_MESSAGES:
         base += newcomer_block(n, language_chosen=reply_setting is None or reply_setting.get("language") != "auto")
     style = ""
     if reply_setting is not None:  # last, so it is the freshest instruction the model reads before answering
-        style = "\n\n" + prefs.prompt_block(reply_setting, (query or "") if owner_run else "")
+        style = "\n\n" + prefs.prompt_block(reply_setting, (query or "") if owner_run else "", messages=n)
+        if query is not None and prefs.brief_due(reply_setting, n):
+            # Told once, so it is marked now and a missed offer is never repeated at them. Only the build that has the person's
+            # message (the run loop's, which replaces the one made at session start) is the one the model reads.
+            await prefs.put_person(app.state.pool, tenant.id, brief_offered=True)
     return base + "\n" + ROLE[trust] + style
 
 

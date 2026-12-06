@@ -72,12 +72,12 @@ def test_sample_sheet_is_in_assets_and_parses_with_the_owner_import_path():
     assert {r.party for r in rows} >= {"Sharma Traders", "Agarwal Agencies"}
 
 
-def test_welcome_message_asks_language_then_about_them():
+def test_welcome_message_says_what_smara_does_then_asks_about_them_with_no_language_gate():
     text = welcome_done("Ramesh")
-    assert text.index("which language") < text.index("tell me a little about yourself")
-    assert all(w in text for w in ("*English*", "*Hindi*", "*Hinglish*"))
+    assert text.startswith("Hi Ramesh! I'm Smara") and text.index("What people use me for") < text.index("What do you do?")
+    assert "which language" not in text.lower() and "English, Hindi or Hinglish" in text    # kept to the language they name
     assert "Tally" not in text and "business running" not in text
-    assert len(text) < 1600
+    assert len(text) < 1000                                                                 # the body of a button message
 
 
 # ---------- Fix 3: PDFs ----------

@@ -133,9 +133,13 @@ class Runner:
                 if step.later and tenant_id:
                     await self.move_back(tenant_id, step.later)
                 mark = len(self.wa.sent)
-                echo(f"\n>>> {sc.person}: {text}" + (f"  [file {step.file}]" if step.file else ""))
+                echo(f"\n>>> {sc.person}: {text}" + (f"  [file {step.file}]" if step.file else "")
+                     + (f"  [taps {step.button}]" if step.button else ""))
                 started = time.monotonic()
-                if step.file:
+                if step.button:
+                    msg = InboundMessage(wamid=f"m{next(self.seq)}", sender=phone, kind="interactive", button_id=step.button,
+                                         profile_name=sc.person)
+                elif step.file:
                     name, _ = FILES[step.file]
                     msg = InboundMessage(wamid=f"m{next(self.seq)}", sender=phone, kind="document", caption=text, media_id=step.file,
                                          filename=name, mime=XLSX, profile_name=sc.person)
@@ -147,7 +151,7 @@ class Runner:
                 o.tenant_id = tenant_id or ""
                 if step.tap and tenant_id:
                     await self.tap(tenant_id, phone)
-                turn = TurnResult(said=text, file=step.file, seconds=round(time.monotonic() - started, 1))
+                turn = TurnResult(said=text or step.button, file=step.file, seconds=round(time.monotonic() - started, 1))
                 for p in self.wa.sent[mark:]:
                     if str(p.get("to") or "").lstrip("+") != phone:
                         o.to_others.append(f"to {p.get('to')}: {body(p) or p.get('type')}")

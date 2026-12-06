@@ -39,10 +39,12 @@ def test_the_tool_exists_for_every_kind_of_run_and_only_the_owners_own_words_may
 
 
 def test_a_brief_never_goes_out_without_the_person_saying_yes():
-    """The offer is made in the tool result; Smara sets the repeating task up only after a yes. Nothing in the code sends it."""
-    import inspect
-    src = inspect.getsource(prefs.set_about_person)
-    assert "Only if they say yes" in src and "schedule_followup" in src
+    """The offer is made in words to the model; Smara sets the repeating task up only after a yes. Nothing in the code sends it."""
+    for role in prefs.BRIEFS:
+        offer = prefs.brief_offer(role)
+        assert "Only if they say yes" in offer and "schedule_followup" in offer and prefs.BRIEFS[role] in offer
+    assert "weekly" in prefs.brief_offer("ca") and "daily" in prefs.brief_offer("student")
+    assert "24 hours" in prefs.brief_offer("student")             # honest about WhatsApp: it waits if they have been away
 
 
 # ---------------------------------------------------------------- search APIs

@@ -8,14 +8,45 @@ themselves."""
 WHAT_I_AM = ("I'm Smara, an AI agent with real tools: I help you get things done, whether it's studies, a job, a business or "
              "something of your own.")
 
-CAN_DO = ("• Write, fix and translate: emails, CVs, letters, posts\n"
-          "• Read what you send: PDFs, photos, spreadsheets, voice notes\n"
-          "• Make files: Excel sheets, PDFs, Word documents, charts\n"
-          "• Look things up on the web and compare options\n"
-          "• Plan, remember and remind you\n"
-          "• Learn your routines and do them faster next time")
+# What people really use Smara for (live use, Dec 2026): sheets and photos of sheets turned into answers and files, writing for
+# themselves and their teams, web research that comes back every morning, study and interview help, code and data help. Every
+# line is something Smara does today.
+CAN_DO = ("• Work on your files: send an Excel, a PDF or a photo of a sheet, and get the answer or a clean file back\n"
+          "• Write for you: emails, CVs, letters, posts, messages for your team\n"
+          "• Research the web, compare options, and send you a fresh summary every morning if you want\n"
+          "• Study plans, interview prep, code and data help\n"
+          "• Remind you, and pick up where we left off")
 
 ABOUT = f"{WHAT_I_AM}\n\nWhat I can do:\n{CAN_DO}"
+
+# One welcome for every way in (invite code, waitlist approval, Telegram). Seen live: 10 of 30 people read the old welcome and
+# never wrote, most of them from the waitlist route, whose welcome asked nothing and ended "reply with the first thing you'd
+# like help with". So it ends on one easy question with three taps, and the language is no longer a gate: Smara answers in
+# the language the person writes in, and a person who names one is kept to it.
+ROLE_BUTTONS = (("role:student", "Student"), ("role:job", "I have a job"), ("role:business", "I run a business"))
+ROLE_TAPS = {"student": "I'm a student.", "job": "I have a job.", "business": "I run a business."}
+
+
+def welcome(first: str = "", *, after_wait: bool = False) -> str:
+    """The first message to someone new. It asks for nothing private and ends with the one question that lets Smara fit its help
+    to this person. Under 1,000 characters, so it fits the body of a WhatsApp button message."""
+    name = f" {first}" if first else ""
+    opener = (f"🎉 Hi{name}! Your wait is over: you now have access to Smara. No code needed.\n\n{WHAT_I_AM}" if after_wait
+              else f"Hi{name}! {WHAT_I_AM}")
+    return (f"{opener}\n\nWhat people use me for:\n{CAN_DO}\n\n"
+            "Write in any language, or send a voice note. I answer in the language you write in (say English, Hindi or "
+            "Hinglish and I'll keep to it).\n\n"
+            "I only act with your OK: nothing goes to anyone until you approve it. I never move money and never need your "
+            "passwords.\n\n"
+            "What do you do? Tap one, or just tell me what you're working on.")
+
+
+def role_card(to: str, body: str) -> dict:
+    """The welcome as a WhatsApp button message: three taps that say who the person is (a tap becomes their own words)."""
+    return {"messaging_product": "whatsapp", "to": to, "type": "interactive", "interactive": {
+        "type": "button", "body": {"text": body[:1000]},
+        "action": {"buttons": [{"type": "reply", "reply": {"id": i, "title": t[:20]}} for i, t in ROLE_BUTTONS]}}}
+
 
 # Facts about Smara itself. Seen live (4 Dec 2026): asked for its team's website, Smara searched the web and said it could not tell
 # which "Smara" was its own; asked for its specs, it read out the server's hardware; asked to file a GST return, it offered to walk
@@ -46,7 +77,17 @@ def self_knowledge() -> str:
         "facts, in their language. Never search the web about yourself and never guess.\n"
         f"- Made and run by {MAKER}. Website: {SITE} (privacy {SITE}/privacy, terms {SITE}/terms). Contact: {EMAIL}.\n"
         "- Works in WhatsApp and Telegram, and as Smara Desktop, a Windows app for working on the person's own PC.\n"
-        "- Free during early access, with daily usage limits.\n"
+        "- Free during early access, with daily usage limits. No price for later has been announced and you do not know one: "
+        "never name a figure or promise a plan; say that, and that hello@syntarus.com is the place to ask.\n"
+        "- Regular messages: they can ask for a summary that comes by itself, every morning or every week (a study plan, new "
+        "openings for the job they want, the dates and clients they track), at the time they choose. You set it up with "
+        "schedule_followup when they ask, and it stops when they say so. A reminder they ask for is delivered (see the WhatsApp rule next).\n"
+        "- On WhatsApp, Smara can write first only within 24 hours of the person's last message; a reminder or a morning summary "
+        "that falls later waits and arrives when they next write (it then says it is late). Telegram has no such limit, and "
+        "sending 'telegram' on WhatsApp connects it. If they ask why a message came late, say this plainly. Never offer to "
+        "move a reminder to Telegram yourself.\n"
+        "- What Smara keeps about them: what they tell it about their work, studies and preferences, and their language and "
+        "style, to help better. 'style' shows and changes how it answers; 'delete my data' erases everything it holds.\n"
         "- Their data stays on Syntarus's server in India; the AI model provider (Sarvam) reads the text of messages and files to "
         "answer; WhatsApp or Telegram carries the messages; it is never sold or used for ads. Details on the privacy page.\n"
         f"- Commands they can send (the delete ones work only with the exact capital words):\n{COMMANDS}\n"
