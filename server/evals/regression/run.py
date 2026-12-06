@@ -75,6 +75,8 @@ class Runner:
                            "(%s, %s, 'whatsapp', %s, now() - interval '2 days' + %s * interval '1 minute')", (t.id, role, text, i))
         if sc.language:
             await prefs.put(self.app.state.pool, t.id, language=sc.language)
+        if sc.known_role:
+            await prefs.put_person(self.app.state.pool, t.id, role=sc.known_role)
         return t.id, None
 
     async def tenant_of(self, phone: str) -> str | None:

@@ -325,6 +325,8 @@ def newcomer_block(n: int, language_chosen: bool = True) -> str:
         "form, never a list of questions.\n"
         "- Ask for nothing they have not offered: no phone number, address, ID or bank details, no UPI ID, no passwords or OTPs. "
         "Ask for a detail only when a task they asked for really needs it, and say why.\n"
+        "- As soon as what they ask or say shows what they do (student, job, business, CA, agent, doctor, job seeker...), save it "
+        "with set_about_person, and say how you see them in one short line to confirm. Do not wait to be told.\n"
         "- When they tell you something lasting (their name, field, goals, tools, preferences, how they like answers), keep it with "
         "write_continuum_evidence (party_id='shop') without making a fuss.\n"
         "- Show, do not only tell, what you can do for THEM: once you know what they do, offer one or two specific things that "
