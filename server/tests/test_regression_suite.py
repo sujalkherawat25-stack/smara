@@ -29,6 +29,19 @@ def test_every_scenario_loads_with_unique_names_files_and_a_hard_check():
         assert not s.new or "{code}" in s.steps[0].text, s.name
 
 
+def test_a_step_keeps_its_positional_arguments_and_a_tap_is_a_known_button():
+    """Step(text, file, tap, later) is written positionally all over the scenarios: a new field goes last (a field added in
+    the middle once turned every file into a button tap, and the file scenarios all failed with no answer)."""
+    from evals.regression.scenarios import Step
+    step = Step("caption", "a.xlsx", True)
+    assert (step.text, step.file, step.tap, step.button) == ("caption", "a.xlsx", True, "")
+    from src import identity
+    assert sum(1 for s in SCENARIOS for x in s.steps if x.file) >= 5
+    for s in SCENARIOS:
+        for x in s.steps:
+            assert not x.button or x.button in {ref for ref, _ in identity.ROLE_BUTTONS}, (s.name, x.button)
+
+
 def test_scenarios_carry_no_real_looking_phone_numbers():
     import inspect
     from evals.regression import scenarios

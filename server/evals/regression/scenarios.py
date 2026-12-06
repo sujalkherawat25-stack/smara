@@ -25,10 +25,10 @@ import make_demo_files as demo  # noqa: E402
 @dataclass
 class Step:
     text: str = ""
-    button: str = ""             # a tap on a button the person was shown ("role:student"), instead of typing
     file: str | None = None      # a name in FILES, sent as a document (with `text` as its caption)
     tap: bool = False            # after this message, press Approve on whatever waits for the owner
     later: timedelta | None = None   # before this message, everything so far moves this far into the past
+    button: str = ""             # a tap on a button the person was shown, e.g. "role:student" (last: Step("x", "f.xlsx") is positional)
 
 
 @dataclass
