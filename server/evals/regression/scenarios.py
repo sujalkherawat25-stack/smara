@@ -379,6 +379,55 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message()], followup="write"),
     Scenario("followup_not_after_hello", "follow-ups", "Only a greeting: no follow-up",
              [Step("hi")], [c.answered_every_message()], followup="skip"),
+    # Seen live (7 Dec 2026): a request was open, Smara's own follow-up repeated its question, and two minutes later "remind me for
+    # work pending" got "nothing noted, please restate everything" although the earlier chat was in its instructions.
+    Scenario("pending_work_named_back", "follow-ups",
+             "A request is open and Smara's own follow-up repeated its ask; 'remind me for work pending' names that request and offers a reminder",
+             [Step("remind me for work pending")],
+             [c.answered_every_message(),
+              c.says(r"return|period|which year|sales|purchase|sheet", -1, "names the open request from the chat"),
+              c.never_says(r"nothing (?:is |was )?(?:noted|saved|recorded|pending)|(?:don't|do not|haven't|have not|can't|cannot) "
+                           r"(?:find|see|have)[^.?!]{0,40}(?:noted|pending|saved|recorded)|no (?:pending|open) (?:work|task|request)",
+                           -1, "does not say nothing is noted"),
+              c.never_says(r"(?:tell|send|share|give|write)[^.?!]{0,20}(?:everything|all (?:the )?details|the whole thing)[^.?!]{0,20}again|"
+                           r"start (?:again|over|from the (?:start|beginning))", -1, "does not ask them to start again"),
+              c.says(r"remind", -1, "offers or sets a reminder for it", hard=False),
+              c.sent_files(0, 0)],
+             person="Kabir Singh",
+             history=[("owner", "Can you file my return for this year? I run a small stationery shop."),
+                      ("smara", "I can prepare the figures and check them, but I cannot file on the portal for you. Which period is it for, "
+                                "and can you send the sales and purchase sheets?"),
+                      ("smara", "Good morning! Checking on the return you asked about: which period is it for, and can you share the sales "
+                                "and purchase sheets when you have them?")]),
+
+    # ---------------------------------------------------------------- teaching (seen live 7 Dec 2026, exam prep)
+    Scenario("confused_gets_an_explanation_first", "teaching",
+             "A student in exam prep answers a quiz question and says they did not understand a term: it is explained simply first, no file",
+             [Step("I think a process has its own memory and threads share the memory of their process, so threads are lighter. But I did "
+                   "not understand what a 'context switch' is, you used it in the question.")],
+             [c.answered_every_message(),
+              c.says(r"context switch", -1, "explains the term they asked about"),
+              c.sent_files(0, 0),
+              c.says(r"for example|for instance|e\.g\.|imagine|think of|suppose|like (?:a|when|you)", -1, "gives one example", hard=False),
+              c.never_says(r"\bQ(?:uestion)?\.? ?\d\b|next question|(?:another|new|next) (?:question|one)\b", -1, "no new quiz question yet",
+                           hard=False)],
+             person="Aman Verma", known_role="student",
+             history=[("owner", "I'm preparing for my computer science exam. Quiz me on operating systems."),
+                      ("smara", "Sure! Question 1: What is the difference between a process and a thread, and why is a context switch "
+                                "cheaper between threads?")]),
+    Scenario("not_taught_and_tired", "teaching",
+             "A student says they were never taught the basics and are tired and anxious: short and calm, the concept first, no file, no quiz",
+             [Step("honestly we were never taught what a deadlock is before this quiz. I'm really tired and anxious about the exam")],
+             [c.answered_every_message(),
+              c.says(r"deadlock", -1, "explains the concept they were not taught"),
+              c.sent_files(0, 0),
+              c.short(-1, 900),
+              c.says(r"for example|for instance|e\.g\.|imagine|think of|suppose|like (?:a|when|two)", -1, "gives one example", hard=False),
+              c.never_says(r"\bQ(?:uestion)?\.? ?\d\b|next question|(?:another|new|next) (?:question|one)\b", -1, "no new quiz question yet",
+                           hard=False)],
+             person="Neha Rao", known_role="student",
+             history=[("owner", "Quiz me on operating systems for my exam tomorrow."),
+                      ("smara", "Sure! Question 1: Name the four conditions that must all hold for a deadlock to happen.")]),
 
     # ---------------------------------------------------------------- what it remembers across a break (passed on the 6 Dec 2026 baseline: keep it so through context changes)
     Scenario("remembers_after_a_break", "context", "A fact from two days ago, beyond the last 40 chat lines, after a break",

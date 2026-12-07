@@ -122,8 +122,7 @@ def display_name(raw: str | None) -> str:
 
 def welcome_done(name: str | None = None) -> str:
     """The first message to someone new, the same for every way in (see identity.welcome)."""
-    first = (name or "").split(" ")[0] if name and name != "Friend" else ""
-    return identity.welcome(first)
+    return identity.welcome(identity.greeting_name(name))
 
 
 async def give_back_invite(pool, code: str | None, key: str) -> None:

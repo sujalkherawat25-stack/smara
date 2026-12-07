@@ -137,8 +137,7 @@ def _number(text: str) -> str | None:
 
 def approved_message(name: str) -> str:
     """What a person reads when their wait ends: the one welcome every route shares, opened with the good news."""
-    first = name.split(" ")[0] if name and name != "Friend" else ""
-    return identity.welcome(first, after_wait=True)
+    return identity.welcome(identity.greeting_name(name), after_wait=True)
 
 
 async def _tell_approved(app, tenant, phone: str, name: str, wrote_recently: bool) -> str:
