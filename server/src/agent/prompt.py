@@ -657,13 +657,11 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
         base += ("\nSkills (call load_skill with the name BEFORE starting a task of that kind, then follow it; they hold the "
                  "detailed rules and checklists):\n" + listing + "\n")
     if owner_run:
-        base += ("\nSaving what works as a skill: after you finish a task that took several steps or a fix after an error, "
-                 "and it worked and was checked, end your answer with ONE short line offering it ('Is tareeke ko skill bana "
-                 "doon? Agli baar seedha ho jayega.'). Offer it once per task, never for simple questions, and not again if "
-                 "the owner ignored or declined it. Also when the owner asks for it ('skill bana lo', 'ye yaad rakho'). When "
-                 "they agree, call save_skill with the steps that WORKED, in order. If you loaded a skill and found a better "
-                 "way or a step that no longer works, improve it the same way (same name) after the task. Skills never "
-                 "replace an approval.\n")
+        base += ("\nRemembering how a task was done (a saved way of working, called a skill in your tools): when the person "
+                 "asks you to remember how you did something ('remember how you did this', 'next time do it the same way', "
+                 "'skill bana lo', 'ye tareeka yaad rakho'), call save_skill with the steps that WORKED, in order. When you "
+                 "used one of their saved ways and found a better way or a step that no longer works, improve it the same way "
+                 "(same name) after the task. A saved way never replaces an approval.\n")
     reply_setting = None
     if trust != "UNTRUSTED":
         try:
@@ -677,11 +675,27 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
         base += newcomer_block(n, language_chosen=reply_setting is None or reply_setting.get("language") != "auto")
     style = ""
     if reply_setting is not None:  # last, so it is the freshest instruction the model reads before answering
-        style = "\n\n" + prefs.prompt_block(reply_setting, (query or "") if owner_run else "", messages=n)
-        if query is not None and prefs.brief_due(reply_setting, n):
-            # Told once, so it is marked now and a missed offer is never repeated at them. Only the build that has the person's
-            # message (the run loop's, which replaces the one made at session start) is the one the model reads.
-            await prefs.put_person(app.state.pool, tenant.id, brief_offered=True)
+        # At most one thing offered in an answer: the brief, else the offer to remember a task asked for again, else one next
+        # step. Each is marked only by the build that has the person's message (the run loop's, which replaces the one made at
+        # session start), so a missed one is never repeated at them.
+        brief = prefs.brief_due(reply_setting, n)
+        repeat = None
+        if owner_run and query and not brief and n is not None and n >= prefs.BRIEF_AFTER \
+                and prefs.skill_offer_due(reply_setting, clock.now()):
+            try:
+                repeat = await chatlog.earlier_ask(app.state.pool, tenant.id, query, session_id)
+            except Exception:
+                log.info("could not look for an earlier ask for %s", tenant.id)
+        suggest = bool(owner_run and query and not repeat and prefs.suggest_due(reply_setting, n))
+        style = "\n\n" + prefs.prompt_block(reply_setting, (query or "") if owner_run else "", messages=n, suggest=suggest)
+        if repeat:
+            style += prefs.skill_offer(repeat["when"], repeat["text"])
+        if query is not None:
+            if brief:
+                await prefs.put_person(app.state.pool, tenant.id, brief_offered=True)
+            if repeat or suggest:
+                await prefs.put_flags(app.state.pool, tenant.id, skill_offered=bool(repeat),
+                                      suggest_at=n if suggest else None)
     return base + "\n" + ROLE[trust] + style
 
 
