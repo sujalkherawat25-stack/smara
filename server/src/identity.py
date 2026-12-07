@@ -4,6 +4,7 @@ The waitlist replies (WhatsApp and Telegram), the welcome, the 'help' command an
 here, so a person hears the same thing before and after joining. Smara is a general agent: accounts and business work are
 some of what it can help with, never what it is. A model's answer is tailored only by what the person has said about
 themselves."""
+import re
 
 WHAT_I_AM = ("I'm Smara, an AI agent with real tools: I help you get things done, whether it's studies, a job, a business or "
              "something of your own.")
@@ -25,6 +26,27 @@ ABOUT = f"{WHAT_I_AM}\n\nWhat I can do:\n{CAN_DO}"
 # the language the person writes in, and a person who names one is kept to it.
 ROLE_BUTTONS = (("role:student", "Student"), ("role:job", "I have a job"), ("role:business", "I run a business"))
 ROLE_TAPS = {"student": "I'm a student.", "job": "I have a job.", "business": "I run a business."}
+
+# What people put in front of their name on WhatsApp and Telegram: a profession or a courtesy, not a name to greet them by (seen
+# live: someone registered as "Dr ..." was welcomed with "Hi Dr!"). Written without dots and in lower case; see greeting_name.
+TITLES = frozenset("dr doctor ca cs cma adv advocate er engr prof professor mr mrs ms miss mx shri shree sri srimati smt sh kumari "
+                   "sir madam capt col maj hon".split())
+_EDGE = ".,;:!()[]\"'"
+
+
+def greeting_name(name: str | None) -> str:
+    """The word to greet someone by, from the name their app shows: the first word that is not a title ('Dr', 'CA', 'Adv.', 'c.a.',
+    'MRS', in any case, with or without a full stop). '' when there is nothing to greet by (no name, 'Friend' which stands for
+    none, or only titles), so the greeting is simply 'Hi!'."""
+    if not name or name == "Friend":
+        return ""
+    for word in name.split():
+        core = word.strip(_EDGE)
+        while (m := re.match(r"([A-Za-z]{1,10})\.(?=[^\W\d_])", core)) and m[1].lower() in TITLES:    # 'Dr.Asha': no space after the dot
+            core = core[m.end():]
+        if core and core.replace(".", "").lower() not in TITLES:
+            return core.strip(_EDGE)
+    return ""
 
 
 def welcome(first: str = "", *, after_wait: bool = False) -> str:
