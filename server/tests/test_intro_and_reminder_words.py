@@ -165,7 +165,7 @@ async def test_a_reminder_saved_earlier_fires_in_plain_words_and_repeats_clean(e
     env.app.state.llm = ScriptLLM(call("send_whatsapp_message", to="owner", text="Reminder: call mom"), say("sent"))
     assert await tasks.run_due(env.app, datetime.now(timezone.utc)) == 1
     asked = env.app.state.llm.seen[0][-1]["content"]
-    assert "What you asked yourself to do:\ncall mom\n" in asked and "Remind the owner to call mom" not in asked
+    assert "What it says:\ncall mom\n[end of what it says]" in asked and "Remind the owner to call mom" not in asked
     assert "Reminder: call mom" in bodies(env)[-1]
     assert (await pending(env))["payload"]["instruction"] == "call mom"             # the next day's copy is clean in the database
 

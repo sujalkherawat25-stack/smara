@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timedelta
 
 from src import clock
-from src.agent import actions, reminder_text
+from src.agent import actions, due_run, reminder_text
 from src.agent.policy import REACTIONS, SessionCtx
 from src.box.gstin import check_gstin_status
 from src.loop.owner_channel import pick_channel, send_document_to_owner, window_open
@@ -112,21 +112,53 @@ def _repeat(args: dict, at: datetime) -> dict | str | None:
     return {"every": every, "day": at.day, **({"until": until} if until else {})}
 
 
-async def _owner_words(app, session_id: str) -> str:
-    """The owner's latest message in this conversation, verbatim. Stored with a follow-up so that if the model
-    paraphrases or 'corrects' a name or a time, the original words still travel with the task."""
+async def _session_state(app, session_id: str) -> tuple[str, list]:
+    """(what started this session, its messages); ('', []) when it cannot be read."""
     try:
         async with app.state.pool.connection() as conn:
-            row = await (await conn.execute("SELECT messages FROM agent_sessions WHERE id::text = %s", (session_id,))).fetchone()
+            row = await (await conn.execute("SELECT trigger, messages FROM agent_sessions WHERE id::text = %s", (session_id,))).fetchone()
     except Exception:
-        return ""
-    users = [m["content"] for m in (row["messages"] if row else []) if m["role"] == "user"
-             and not m["content"].startswith("[Earlier conversation omitted")]
+        return "", []
+    return (row["trigger"], row["messages"] or []) if row else ("", [])
+
+
+def _owner_words(messages: list, due: dict | None, same_task: bool = False) -> str:
+    """The owner's latest message in this conversation, verbatim. Stored with a follow-up so that if the model
+    paraphrases or 'corrects' a name or a time, the original words still travel with the task. In a run that a due task
+    started, the latest message is our own due prompt, never theirs: a retry of that task keeps the owner's saved words,
+    and anything else the run plans on its own has no words of the owner's to keep."""
+    if due is not None:
+        return due["owner_said"][:500] if same_task else ""
+    users = [m["content"] for m in messages if m["role"] == "user" and not m["content"].startswith("[Earlier conversation omitted")
+             and not due_run.is_due_prompt(m["content"])]
     return users[-1][:500] if users else ""
 
 
 def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"\w+", re.sub(r"(?<=\d),(?=\d)", "", str(text).lower())) if len(w) >= 3 or w.isdigit()}
+
+
+_FILLER = frozenset("the and for that with about this from when then them him her you your today tonight tomorrow now please "
+                    "remind reminder owner follow send tell message".split())
+
+
+def _names(text: str) -> set[str]:
+    """Words written with a capital letter after the first word (people, shops, places), as _words writes them."""
+    return {w.lower() for w in re.findall(r"\w+", str(text))[1:] if w[:1].isupper() and len(w) >= 3} - _FILLER
+
+
+def is_the_due_task(instruction: str, due: dict) -> bool:
+    """Whether a new follow-up says the same thing as the saved task that started this run (its note or the owner's words),
+    however the model phrased it. A name decides: 'check whether Sharma paid' is not 'check whether Ravi paid'."""
+    new = _words(instruction) - _FILLER
+    note = _words(reminder_text.for_reader(due["instruction"])) - _FILLER
+    old = note | (_words(due["owner_said"]) - _FILLER)
+    if not new or not old or not _names(instruction) <= old:
+        return False
+    if new == note:
+        return True
+    shared = new & old
+    return len(shared) >= min(2, len(new)) and len(shared) / min(len(new), len(old)) >= 0.6
 
 
 async def _already_scheduled(conn, tenant_id: str, at, instruction: str) -> str | None:
@@ -155,10 +187,20 @@ async def schedule_followup(app, ctx: SessionCtx, args: dict) -> dict:
         return {"error": at}
     if at < now + MIN_AHEAD or at > now + MAX_AHEAD:
         return {"error": "the first time must be between 1 minute and 400 days from now (check get_current_time)"}
-    owner_said = await _owner_words(app, ctx.id)
+    trigger, messages = await _session_state(app, ctx.id)
+    due = due_run.due_of(messages) if trigger in due_run.DUE_TRIGGERS else None
+    same_task = bool(due) and is_the_due_task(instruction, due)
+    if same_task and at >= now + RETRY_WINDOW:
+        # The reminder that woke this run is due now. Its saved words are history: setting it again for the time they name
+        # (or any later time) only queues a stale copy, which the next due run would queue again. A retry within a few hours,
+        # when the work truly cannot be done now, is still allowed (and capped below), and so is anything different.
+        return {"error": "This is the reminder that started this run, and it is due now: send it now, do not schedule it again. "
+                         "A reminder that repeats already comes back by itself. Only if it truly cannot be done right now, "
+                         "schedule a retry for within the next few hours."}
+    owner_said = _owner_words(messages, due, same_task)
     # The owner asked in chat (a TRUSTED session): the time they gave stands, quiet hours or not. A follow-up that Smara plans
     # during a scheduled run is its own initiative, so quiet hours still move it to the morning.
-    asked = ctx.trust == "TRUSTED"
+    asked = in_chat = ctx.trust == "TRUSTED"      # in_chat: the answer to this call is a reply in the owner's chat
     run_at = clock.when_to_run(app.state.settings, at, asked_by_owner=asked)
     shifted = run_at != at
     at = run_at
@@ -169,7 +211,8 @@ async def schedule_followup(app, ctx: SessionCtx, args: dict) -> dict:
         twin = await _already_scheduled(conn, ctx.tenant_id, at, instruction)
         if twin:
             return {"task_id": twin, "already_scheduled": True, "will_run_at_ist": at.strftime("%Y-%m-%d %H:%M"),
-                    "note": "The same reminder is already set for this time, so nothing new was added. Tell the owner it is set (once)."}
+                    "note": "The same reminder is already set for this time, so nothing new was added." +
+                            (" Tell the owner it is set (once)." if in_chat else "")}
         c = await (await conn.execute(
             """SELECT count(*) FILTER (WHERE status = 'PENDING') pending,
                       count(*) FILTER (WHERE created_at > now() - interval '24 hours') today
@@ -191,15 +234,19 @@ async def schedule_followup(app, ctx: SessionCtx, args: dict) -> dict:
                VALUES (%s, %s, 'followup', %s, %s) RETURNING id""",
             (ctx.tenant_id, at, json.dumps({"instruction": instruction, "owner_said": owner_said, "owner_asked": asked,
                                              **({"recur": recur} if recur else {})}), ctx.id))).fetchone()
-    out = {"task_id": str(row["id"]), "will_run_at_ist": at.strftime("%Y-%m-%d %H:%M"), "moved_out_of_quiet_hours": shifted,
-           "note": "When you confirm to the owner, use their exact words for any name; do not change names. Confirm the time "
-                   "you set, exactly as it will run (will_run_at_ist).",
-           "next": "The reminder is only one part of your reply. If the owner also asked something in this message (an amount, a date, a total, a yes or no), "
-                   "answer that FIRST with the figures, then confirm this reminder in one line."}
+    out = {"task_id": str(row["id"]), "will_run_at_ist": at.strftime("%Y-%m-%d %H:%M"), "moved_out_of_quiet_hours": shifted}
     if recur:
         nxt = next_run(at, recur, at)
         out["repeats"] = recur["every"] + (f" until {recur['until']}" if recur.get("until") else " until cancelled")
         out["then_next"] = nxt.strftime("%Y-%m-%d %H:%M") if nxt else None
+    if not in_chat:       # a scheduled run has no reply to the owner to put these in, and a message it sends must not hold them
+        out["note"] = ("Scheduled. This is bookkeeping for this run: do not put it in a message to the owner unless the job "
+                       "that started this run asks you to tell them.")
+        return out
+    out["note"] = ("When you confirm to the owner, use their exact words for any name; do not change names. Confirm the time "
+                   "you set, exactly as it will run (will_run_at_ist).")
+    out["next"] = ("The reminder is only one part of your reply. If the owner also asked something in this message (an amount, a date, a total, a yes or no), "
+                   "answer that FIRST with the figures, then confirm this reminder in one line.")
     if warning := await _whatsapp_cannot_reach(app, ctx.tenant_id, at):
         out["delivery_warning"] = warning
         out["next"] += " " + warning
