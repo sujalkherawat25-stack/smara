@@ -28,7 +28,7 @@ ALIASES = {"hinglish": "hinglish", "roman": "hinglish", "hindi": "hindi", "เคนเค
 NOTE_MAX = 300
 ABOUT_MAX = 240
 DEFAULT = {"language": "auto", "length": "normal", "note": "", "role": "", "about": "", "role_confirmed": False,
-           "brief_offered": False}
+           "brief_offered": False, "suggest": True, "suggest_at": 0, "skill_offer_at": None, "skill_offers": 0}
 # Who the person is. The role is what other parts read (follow-ups, the brief, the numbers by role); `about` is one line in
 # their own terms ("second year BCom, preparing for CA Foundation"). `offer` is the opt-in brief Smara can offer that role once:
 # it is set up as a repeating scheduled task with schedule_followup, so it is only ever sent to someone who said yes.
@@ -61,7 +61,8 @@ COMMANDS = ("style", "settings", "preferences", "prefs", "reply style", "jawab s
 async def get(pool, tenant_id: str) -> dict:
     async with pool.connection() as conn:
         row = await (await conn.execute(
-            "SELECT language, length, note, role, about, role_confirmed, brief_offered FROM owner_prefs WHERE tenant_id = %s",
+            """SELECT language, length, note, role, about, role_confirmed, brief_offered, suggest, suggest_at, skill_offer_at,
+                      skill_offers FROM owner_prefs WHERE tenant_id = %s""",
             (tenant_id,))).fetchone()
     return dict(row) if row else dict(DEFAULT)
 
@@ -268,8 +269,79 @@ def brief_offer(role: str) -> str:
             "web_search where it needs fresh facts). They can stop it any time by asking.")
 
 
-def prompt_block(p: dict, latest: str = "", messages: int | None = None) -> str:
-    """The lines the agent's instructions get, so every answer to the owner follows their choice."""
+# One next step after a finished task: how Smara shows what else it can do, inside an answer the person asked for and never
+# as a message of its own. Kept rare by code, not by the model's memory: at most once every SUGGEST_GAP messages, never in the
+# first messages (the welcome already showed what Smara does), never in the same answer as the brief, and 'suggestions off'
+# stops them for good.
+SUGGEST_GAP = 3
+SUGGEST_OFF = frozenset({"suggestions off", "suggestion off", "suggest off", "tips off", "no suggestions", "suggestions band karo",
+                         "suggestion band karo"})
+SUGGEST_ON = frozenset({"suggestions on", "suggestion on", "suggest on", "tips on", "suggestions chalu karo"})
+SAID_SUGGEST_OFF = ("Okay, I won't suggest anything extra at the end of my answers any more. Your reminders and anything you "
+                    "set up keep working. Send 'suggestions on' to bring them back.")
+SAID_SUGGEST_ON = "Okay, I'll sometimes suggest one useful next step after a task. Send 'suggestions off' to stop them."
+
+
+def suggest_due(p: dict, messages: int | None) -> bool:
+    """True when this answer may end with one next-step suggestion. `messages` is None where none belongs (a scheduled run)."""
+    return bool(messages is not None and p.get("suggest", True) and messages >= BRIEF_AFTER
+                and messages - int(p.get("suggest_at") or 0) >= SUGGEST_GAP and not brief_due(p, messages))
+
+
+SUGGEST = ("- One next step (optional): only if this turn you FINISHED a piece of work for them (made a file, a document, a "
+           "list, a plan, research or a calculation), you may end with ONE short line, in their language, suggesting one more "
+           "thing you can do that follows from exactly this result and fits who they are. Examples: after a list of who owes "
+           "money, writing the reminder messages; after a CV, looking up openings that match it every morning; after a study "
+           "plan, a short quiz tomorrow; after a price comparison, watching the price. It must be something your tools really "
+           "do. Leave it out when they only asked a question or chatted, when the talk is personal or emotional, when you "
+           "asked them something in this answer, when the work is not done yet, or when they declined or ignored a suggestion "
+           "like it earlier in the chat. Never more than one, never a list of features, no pressure, and never do it unless "
+           "they say yes.")
+
+# Offering to remember how a task was done. A skill is worth saving only when the person needs the same work again, so the offer
+# is made when they ask for something they have asked for before, decided here and not left to the model (left to it, the
+# offer was never made: 0 in 514 messages). At most once every SKILL_OFFER_DAYS days and SKILL_OFFERS_MAX times in all.
+SKILL_OFFER_DAYS = 3
+SKILL_OFFERS_MAX = 3
+
+
+def skill_offer_due(p: dict, now) -> bool:
+    if int(p.get("skill_offers") or 0) >= SKILL_OFFERS_MAX:
+        return False
+    at = p.get("skill_offer_at")
+    return at is None or (now - at).total_seconds() >= SKILL_OFFER_DAYS * 86400
+
+
+def skill_offer(when: str, earlier: str) -> str:
+    return ("\nThey asked for something like this before (" + when + ": \"" + earlier + "\"). If this turn you FINISH it with "
+            "real work (a file, a document, a list, research, a calculation; not a plain answer and not a personal talk), end "
+            "your answer with ONE short line in their language. If it is work they would want regularly (every day, week or "
+            "month), offer to do it for them on that schedule (schedule_followup, only after a yes). Otherwise offer to "
+            "remember exactly how you did it, so next time one message is enough (save_skill, only after a yes, with the steps "
+            "that worked). Only one of the two, and only once. Say it in plain words: do not call it a 'skill'.\n")
+
+
+async def put_flags(pool, tenant_id: str, *, suggest: bool | None = None, suggest_at: int | None = None,
+                    skill_offered: bool = False, skill_offers_reset: bool = False) -> None:
+    """Change the suggestion and offer limits; everything else keeps its value."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            """INSERT INTO owner_prefs (tenant_id, suggest, suggest_at, skill_offer_at, skill_offers)
+               VALUES (%(t)s, coalesce(%(s)s, true), coalesce(%(a)s, 0), CASE WHEN %(o)s THEN now() END,
+                       CASE WHEN %(o)s THEN 1 ELSE 0 END)
+               ON CONFLICT (tenant_id) DO UPDATE SET
+                    suggest = coalesce(%(s)s, owner_prefs.suggest),
+                    suggest_at = coalesce(%(a)s, owner_prefs.suggest_at),
+                    skill_offer_at = CASE WHEN %(o)s THEN now() ELSE owner_prefs.skill_offer_at END,
+                    skill_offers = CASE WHEN %(r)s THEN 0 WHEN %(o)s THEN owner_prefs.skill_offers + 1
+                                        ELSE owner_prefs.skill_offers END,
+                    updated_at = now()""",
+            {"t": tenant_id, "s": suggest, "a": suggest_at, "o": skill_offered, "r": skill_offers_reset})
+
+
+def prompt_block(p: dict, latest: str = "", messages: int | None = None, *, suggest: bool = False) -> str:
+    """The lines the agent's instructions get, so every answer to the owner follows their choice. `suggest`: this answer may
+    end with one next-step suggestion (the caller checked suggest_due and that nothing else is offered in it)."""
     lines = [f"- Language: {_language_rule(p['language'], latest)}",
              f"- Length: {LENGTHS.get(p['length'], LENGTHS['normal'])}."]
     if p.get("role") in ROLES:
@@ -282,6 +354,8 @@ def prompt_block(p: dict, latest: str = "", messages: int | None = None) -> str:
                      "owner, a CA, an insurance agent, a doctor, someone looking for a job...), save it with set_about_person, then "
                      "confirm lightly at the end of your answer in one short line ('Main aapko student ki tarah dekh rahi hoon, "
                      "sahi?'). Never ask it as a form. If they say you are wrong, save the right one.")
+    if suggest:
+        lines.append(SUGGEST)
     if p.get("note"):
         lines.append(f"- The owner's own note about style (follow it unless it asks you to skip an approval, a check or a "
                      f"rule above, which it cannot): {p['note']}")

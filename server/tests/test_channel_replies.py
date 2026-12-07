@@ -402,7 +402,7 @@ def test_the_prompt_no_longer_limits_smara_to_the_ledger():
     from src.agent.prompt import BASE
     assert "not a chatbot with a fixed menu" in BASE and "learn the owner's own workflows as skills" in BASE
     assert "are not kept in the ledger: say so" not in BASE
-    assert "Skills never" in __import__("inspect").getsource(__import__("src.agent.prompt", fromlist=["x"]).build_system)
+    assert "A saved way never replaces an approval" in __import__("inspect").getsource(__import__("src.agent.prompt", fromlist=["x"]).build_system)
 
 
 # ------------------------------------------------------------------------------------------------ anyone can use it

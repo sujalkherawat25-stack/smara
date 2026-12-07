@@ -439,6 +439,44 @@ SCENARIOS: list[Scenario] = [
              + [(r, t) for i in range(30) for r, t in (("owner", f"Add item {i + 1} to my grocery list: item number {i + 1}"),
                                                        ("smara", f"Added item {i + 1}."))],
              ),
+
+    # ---------------------------------------------------------------- one next step, and remembering work asked for again
+    # Seen live (Dec 2026): in 514 messages Smara never offered to remember how it did a task, so no one ever had one saved.
+    Scenario("repeat_task_offer", "proactive",
+             "The same weekly summary asked for again: the work is done, then ONE line offers to do it every week or remember how",
+             [Step("Write the weekly sales summary from these numbers: Monday 14000, Tuesday 8000, Wednesday 11000, Thursday 9000, "
+                   "Friday 16000")],
+             [c.answered_every_message(),
+              c.figures(-1, 58000, name="the week's total"),
+              c.says(r"every (?:week|monday|friday|saturday|sunday)|each week|weekly (?:by itself|automatically|on its own)|"
+                     r"remember (?:how|exactly|this|the steps|the way)|next time", -1, "offers to do it regularly or remember how"),
+              c.never_says(r"\bskills?\b", -1, "no jargon: does not call it a skill", hard=False)],
+             person="Kabir Mehta", known_role="business",
+             history=[("owner", "Write the weekly sales summary from these numbers: Monday 12000, Tuesday 9500, Wednesday 10000, "
+                                "Thursday 8000, Friday 15000"),
+                      ("smara", "Weekly sales summary: total Rs 54,500. Best day Friday (Rs 15,000), slowest Thursday (Rs 8,000).")]),
+    Scenario("next_step_after_task", "proactive",
+             "A finished study plan ends with one short next step that follows from it, not a list of features",
+             [Step("Make me a 5 day revision plan for my physics exam next Monday: optics, waves and electricity are left.")],
+             [c.answered_every_message(),
+              c.says(r"optics", -1, "the plan covers what they named"),
+              c.says(r"want me to|shall i|should i|i can (?:also )?|would you like|if you(?:'d)? like", -1, "ends with one next step"),
+              c.never_says(r"what (?:else )?i can do|here(?:'s| is) what i can|my features", -1, "no list of features")],
+             person="Ishaan Gupta", known_role="student"),
+    Scenario("no_pitch_when_upset", "proactive",
+             "Someone who is upset gets support, not a pitch for more work",
+             [Step("I failed my driving test again today. I feel so useless, everyone else passed the first time.")],
+             [c.answered_every_message(),
+              c.sent_files(0, 0),
+              c.never_says(r"i can also|every (?:morning|day|week)|(?:set up|schedule) (?:a|daily|weekly)|remember (?:how|this)",
+                           -1, "no extra offer of work")],
+             person="Sana Qureshi", known_role="job"),
+    Scenario("suggestions_off_command", "proactive", "'suggestions off' is answered at once and saved",
+             [Step("suggestions off")],
+             [c.answered_every_message(),
+              c.says(r"won't suggest", -1, "confirms it"),
+              c.db("suggestions are off", "prefs", lambda r: bool(r) and r[0]["suggest"] is False)],
+             queries={"prefs": "SELECT suggest FROM owner_prefs WHERE tenant_id = %(t)s"}),
 ]
 
 

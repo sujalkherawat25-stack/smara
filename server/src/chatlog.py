@@ -99,12 +99,12 @@ async def recent(pool, tenant_id: str, exclude_session: str | None = None) -> st
     return "\n".join(reversed(lines))
 
 
-def _terms(query: str) -> list[str]:
+def _terms(query: str, skip: frozenset = frozenset()) -> list[str]:
     """The words of a question worth looking for: no punctuation, no filler, no repeats, at most six."""
     words = []
     for w in query.replace("\n", " ").split():
         w = "".join(ch for ch in w if ch.isalnum())
-        if len(w) >= 2 and w.lower() not in FILLER and w.lower() not in (x.lower() for x in words):
+        if len(w) >= 2 and w.lower() not in FILLER and w.lower() not in skip and w.lower() not in (x.lower() for x in words):
             words.append(w)
     return words[:6]
 
@@ -147,6 +147,40 @@ async def related(pool, tenant_id: str, query: str, exclude_session: str | None 
         lines.append(line)
         used += len(line)
     return "\n".join(lines)
+
+
+REPEAT_AFTER_HOURS = 6        # the same ask again within a few hours is one piece of work continuing, not a repeat
+REPEAT_MIN_TERMS = 3          # 'hi', 'thanks', 'ok do it' are never a task asked again
+# Words that say nothing about WHICH work: two asks are the same work when the things they name match, not 'make' and 'the'.
+REPEAT_SKIP = frozenset("the this that these those from with into about again also please pls plz make made give send show tell "
+                        "write need want could would will just some more one all any get help me my mine our us can now today "
+                        "then there here same new like ok okay thanks thank yes no hi hello hey bhi karo kar do de dena kardo "
+                        "banao bana bhejo dikhao batao likho chahiye phir fir abhi aaj wala wali wale".split())
+
+
+async def earlier_ask(pool, tenant_id: str, query: str, exclude_session: str | None = None) -> dict | None:
+    """The person's own earlier message that asked for much the same thing as this one, or None. Same words, not the same
+    meaning: at least two and at least 60% of the words worth looking for, from a message of theirs sent at least
+    REPEAT_AFTER_HOURS ago in another conversation, within RELATED_DAYS."""
+    words = _terms(query, REPEAT_SKIP)
+    if len(words) < REPEAT_MIN_TERMS:
+        return None
+    need = max(2, -(-len(words) * 3 // 5))
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            """SELECT * FROM (
+                 SELECT created_at, content,
+                        (SELECT count(*) FROM unnest(%(p)s::text[]) AS pat WHERE content ILIKE pat) AS hits
+                   FROM chat_messages
+                  WHERE tenant_id = %(t)s AND role = 'owner'
+                    AND created_at < now() - make_interval(hours => %(h)s)
+                    AND created_at > now() - make_interval(days => %(d)s)
+                    AND (%(x)s::uuid IS NULL OR session_id IS DISTINCT FROM %(x)s::uuid)
+                    AND content ILIKE ANY(%(p)s::text[])) q
+                WHERE hits >= %(need)s ORDER BY hits DESC, created_at DESC LIMIT 1""",
+            {"t": tenant_id, "h": REPEAT_AFTER_HOURS, "d": RELATED_DAYS, "x": exclude_session,
+             "p": [f"%{w}%" for w in words], "need": need})).fetchone()
+    return {"when": _when(row["created_at"]), "text": _clip(row["content"], 200)} if row else None
 
 
 async def search(pool, tenant_id: str, query: str, days: int = 90, limit: int = 8) -> list[dict]:

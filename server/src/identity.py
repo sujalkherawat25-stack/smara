@@ -83,7 +83,8 @@ COMMANDS = ("• 'files': the files you sent me, by number ('delete 3', then 'ye
             "• 'delete my data', then DELETE MY ACCOUNT: erases everything I hold about you\n"
             "• 'style': language and length of my answers\n"
             "• 'follow-up off': no follow-up from me after we chat\n"
-            "• 'skills': your saved skills\n"
+            "• 'suggestions off': no extra next-step idea at the end of my answers\n"
+            "• 'skills': the ways of working I remember for you\n"
             "• 'digest': today's summary ('digest off' stops the Monday summary and alerts)")
 
 CANNOT = ("file a return or submit anything on a government, tax or bank portal; sign in to the person's accounts or take their "

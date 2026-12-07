@@ -251,6 +251,9 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
     if cmd in ("digest off", "summary off", "weekly off", "digest band", "digest band karo", "digest stop"):
         await review.set_digest(app.state.pool, tenant_id, False)
         return "Theek hai, ab main hafte ka summary aur daily alerts nahi bhejunga. Dobara chahiye to 'digest on' likhiye."
+    if cmd in prefs.SUGGEST_OFF or cmd in prefs.SUGGEST_ON:
+        await prefs.put_flags(app.state.pool, tenant_id, suggest=cmd in prefs.SUGGEST_ON)
+        return prefs.SAID_SUGGEST_ON if cmd in prefs.SUGGEST_ON else prefs.SAID_SUGGEST_OFF
     if cmd in checkin.OFF_COMMANDS or cmd in checkin.ON_COMMANDS:
         await checkin.set_off(app.state.pool, tenant_id, cmd in checkin.OFF_COMMANDS)
         return checkin.SAID_OFF if cmd in checkin.OFF_COMMANDS else checkin.SAID_ON
