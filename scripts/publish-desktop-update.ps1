@@ -19,6 +19,10 @@ $name = "Smara Desktop_${version}_x64-setup.exe"
 $installer = Join-Path $root "apps\desktop\src-tauri\target\release\bundle\nsis\$name"
 $signature = "$installer.sig"
 if (-not (Test-Path $installer) -or -not (Test-Path $signature)) { throw "Build $version first: $name and its .sig are missing." }
+# Signature, one engine file, packed from this checkout, the packaged program runs: nothing is uploaded otherwise.
+$python = Join-Path $root '.venv\Scripts\python.exe'
+& $python (Join-Path $PSScriptRoot 'check_desktop_release.py')
+if ($LASTEXITCODE -ne 0) { throw 'The desktop release check failed: nothing was published.' }
 
 $manifest = [ordered]@{ version = $version; file = $name; notes = $Notes; pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ');
                         signature = (Get-Content $signature -Raw).Trim() }

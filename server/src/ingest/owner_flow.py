@@ -26,13 +26,13 @@ from src.loop import checkin
 from src.loop.reminders import decide_reminder
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import text_message
+from src.loop.llm import METER_FOR
 from src.tenants import Tenant
 
 log = logging.getLogger(__name__)
 HELP = (f"{identity.ABOUT}\n\n"
         "Just talk to me, in English, Hindi or Hinglish, by text or voice note, or send a file and say what you need from it.\n\n"
-        "When something works well, I can save it as a skill so it is faster next time. I only act with your OK: nothing "
-        "is sent to anyone or changed until you approve it.\n\n"
+        "I only act with your OK: nothing is sent to anyone or changed until you approve it.\n\n"
         f"Commands:\n{identity.COMMANDS}\n"
         "• 'export', 'sample': if you keep accounts, how to get a list out of Tally or Busy, "
         "and a sample file\n"
@@ -52,6 +52,7 @@ DEFAULT_MIME = {"image": "image/jpeg", "audio": "audio/ogg", "video": "video/mp4
 
 
 async def handle_owner(app, tenant: Tenant, msg: InboundMessage) -> None:
+    METER_FOR.set((str(tenant.id), None))          # reading a bill or voice note here counts against this account
     reply = await _route(app, tenant.id, msg)
     if reply:
         await send_to_owner(app, tenant, text_message(tenant.owner_phone, reply), kind="owner_text",
@@ -78,6 +79,13 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         said = msg.text or (f"[{msg.kind}: {msg.filename or msg.kind}] {msg.caption}".strip() if msg.media_id else "")
         await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said,
                              kind="voice" if spoken_note else ("file" if msg.media_id else "text"), ref=msg.wamid)
+    if msg.button_id and msg.button_id.startswith("role:") and msg.button_id[5:] in identity.ROLE_TAPS             and getattr(app.state, "pool", None) is not None:
+        # a tap on the welcome's "Student / I have a job / I run a business": saved as who they are, then it is their own words
+        # (as if they had typed it) and goes on to the agent like any message, so the first tap is answered, not just noted
+        said = identity.ROLE_TAPS[msg.button_id[5:]]
+        await prefs.put_person(app.state.pool, tenant_id, role=msg.button_id[5:], confirmed=True)
+        await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said, kind="text", ref=msg.wamid)
+        msg = replace(msg, kind="text", text=said, button_id=None)
     if msg.button_id and ":" in msg.button_id:
         action, ref = msg.button_id.split(":", 1)
         if action in ("approve", "reject"):
@@ -243,6 +251,9 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
     if cmd in ("digest off", "summary off", "weekly off", "digest band", "digest band karo", "digest stop"):
         await review.set_digest(app.state.pool, tenant_id, False)
         return "Theek hai, ab main hafte ka summary aur daily alerts nahi bhejunga. Dobara chahiye to 'digest on' likhiye."
+    if cmd in prefs.SUGGEST_OFF or cmd in prefs.SUGGEST_ON:
+        await prefs.put_flags(app.state.pool, tenant_id, suggest=cmd in prefs.SUGGEST_ON)
+        return prefs.SAID_SUGGEST_ON if cmd in prefs.SUGGEST_ON else prefs.SAID_SUGGEST_OFF
     if cmd in checkin.OFF_COMMANDS or cmd in checkin.ON_COMMANDS:
         await checkin.set_off(app.state.pool, tenant_id, cmd in checkin.OFF_COMMANDS)
         return checkin.SAID_OFF if cmd in checkin.OFF_COMMANDS else checkin.SAID_ON

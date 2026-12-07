@@ -103,6 +103,7 @@ class Settings:
     llm_agent_burst: int = 4           # calls allowed at once before the per-minute pace applies (the provider allows a burst)
     llm_fallback_on_busy: bool = True  # False: the spare model is for real failures only (it shares the key's quota)
     brave_search_api_key: str = ""
+    tavily_api_key: str = ""           # the search API tried first when set; Brave second; then the cloud browser
     llm_fallback_model: str = ""
     llm_reasoning_effort: str = ""        # "low": the agent model thinks less (faster, steadier); "" keeps the provider's default
     # Sarvam speech-to-text for voice notes (owner and customers). Empty key = voice notes are off.
@@ -191,6 +192,7 @@ def load_settings() -> Settings:
         llm_agent_burst=int(env.get("LLM_AGENT_BURST", "4")),
         llm_fallback_on_busy=env.get("LLM_FALLBACK_ON_BUSY", "1").strip().lower() not in ("0", "false", "no", "off"),
         brave_search_api_key=env.get("BRAVE_SEARCH_API_KEY", ""),
+        tavily_api_key=env.get("TAVILY_API_KEY", ""),
         llm_fallback_model=env.get("LLM_FALLBACK_MODEL", ""),
         llm_reasoning_effort=env.get("LLM_REASONING_EFFORT", ""),
         sarvam_api_key=env.get("SARVAM_API_KEY", ""),

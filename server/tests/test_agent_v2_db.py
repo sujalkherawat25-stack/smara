@@ -116,7 +116,7 @@ async def test_schedule_list_cancel_followups_with_limits_and_isolation(env, mon
     ok = await extras.schedule_followup(env.app, ctx, {"instruction": "check Ravi payment", "at_ist": "2026-11-04 15:30"})
     assert ok["will_run_at_ist"] == "2026-11-04 15:30" and ok["moved_out_of_quiet_hours"] is False
     late = await extras.schedule_followup(env.app, ctx, {"instruction": "nudge me", "at_ist": "2026-11-04 23:15"})
-    assert late["will_run_at_ist"] == "2026-11-05 08:00" and late["moved_out_of_quiet_hours"] is True   # never at night
+    assert late["will_run_at_ist"] == "2026-11-04 23:15" and late["moved_out_of_quiet_hours"] is False   # the owner's own time stands
     for bad in ({"instruction": "x", "at_ist": "2026-11-04 10:59"}, {"instruction": "x", "in_minutes": 500 * 24 * 60},
                 {"instruction": "x", "at_ist": "tomorrow"}, {"instruction": "", "in_minutes": 5}, {"instruction": "x"}):
         assert "error" in await extras.schedule_followup(env.app, ctx, bad), bad
@@ -148,13 +148,12 @@ async def test_due_followup_wakes_the_agent_and_messages_the_owner(env, monkeypa
     said = (await one(env.pool, "select payload from agent_tasks"))["payload"]["owner_said"]
     assert said == "3 baje check karna Ravi ne pay kiya ya nahi"                  # the owner's words, verbatim
     assert await tasks.run_due(env.app, at(14, 59)) == 0                         # not yet due
-    assert await tasks.run_due(env.app, at(22, 30)) == 0                         # due but it is night: waits
     n_before = len(env.app.state.wa.sent)
     monkeypatch.setattr(clock, "now", lambda: at(15, 1))
     assert await tasks.run_due(env.app, at(15, 1)) == 1
     assert (await one(env.pool, "select status from agent_tasks"))["status"] == "DONE"
-    sess = await one(env.pool, "select trust, trigger from agent_sessions where trigger = 'scheduled_followup'")
-    assert sess == {"trust": "SYSTEM", "trigger": "scheduled_followup"}
+    sess = await one(env.pool, "select trust, trigger from agent_sessions where trigger = 'owner_reminder'")
+    assert sess == {"trust": "SYSTEM", "trigger": "owner_reminder"}                # the owner asked in chat: not held at night
     assert any("INV-1 abhi bhi ACTIVE" in m.get("text", {}).get("body", "") for m in env.app.state.wa.sent[n_before:])
     assert "Check whether Ravi paid" in llm.seen[2][1]["content"] and "15:01 IST" in llm.seen[2][1]["content"]
     assert "exact words" in llm.seen[2][1]["content"] and "3 baje check karna Ravi ne pay kiya ya nahi" in llm.seen[2][1]["content"]

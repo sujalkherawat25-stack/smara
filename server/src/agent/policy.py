@@ -49,6 +49,7 @@ class SessionCtx:
     controls: str = ""             # the numbered controls of the current page ('[12] button "Add to cart"' per line)
     owner_words: str = ""          # the owner's last few messages: what a file edit may touch is what they named
     confirmed: bool = False        # the owner's latest message answers a question ask_owner put to them
+    asked_by_owner: bool = False   # a reminder the owner asked for is running: its message to them is not held at night
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,15 @@ SECRET_FIELD = re.compile(r"pass(word|wd)|\botp\b|\bm?pin\b(?!.?code)|cvv|card.?
 SENSITIVE_PAGE = re.compile(r"login|log-in|signin|sign-in|sign in|checkout|payment|/pay|otp|password|captcha", re.I)
 
 
-SEARCH_BOX = re.compile(r"search|query|\bq\b|find|filter|lookup|khoj", re.I)
+# Boxes that only look things up: a search box, and the fields of a search form (places, dates, travellers). What is
+# typed there goes nowhere until a search runs. A message, comment or review box is never one of these.
+SEARCH_BOX = re.compile(r"(?!.*\b(message|comment|review|reply|note|feedback|post)\b)(search|query|\bq\b|find|filter|lookup|khoj|"
+                        r"where from|where to|leaving from|going to|departure from|destination|origin|\bcity\b|location|"
+                        r"\bdepart|check.?in|check.?out|travell?ers?|passengers?|guests?|\"(from|to)\b)", re.I)
+# A button that only looks things up with what was typed (a flight or product search form): it sends nothing to anyone.
+SEARCH_BUTTON = re.compile(r'^(button|link|clickable|submit)? ?"\s*(search|search flights|search trains|search buses|search hotels|'
+                           r'find|find flights|show results|show flights|check fares|check availability|go|apply|apply filters?|'
+                           r'filter|done|khojen|khoje|dhoondhein)\s*"', re.I)
 
 
 def control(controls: str, ref) -> str:
@@ -130,7 +139,10 @@ def server_looks_around(args: dict, ctx) -> bool:
     if ctx.trust != "TRUSTED" or SENSITIVE_PAGE.search(ctx.page):
         return False
     pushes = action == "click" or (action == "press" and str(args.get("value", "")).strip().lower() in ("", "space"))
-    return not (pushes and typed_into_form(ctx))
+    # Picking a suggestion, ticking a filter or switching a tab chooses something on the page; it sends nothing.
+    looks_up = action == "click" and (bool(SEARCH_BUTTON.match(target_words(args, ctx))) or
+                                      target_words(args, ctx).startswith(("option ", "radio ", "checkbox ", "tab ", "menuitemradio ")))
+    return not (pushes and typed_into_form(ctx) and not looks_up)
 
 
 def sensitive_step(args: dict, ctx=None) -> bool:
@@ -156,11 +168,11 @@ def deletes(name: str, args: dict) -> bool:
 
 def tier_of(name: str, args: dict) -> str:
     if name in ("query_ledger_sql", "resolve_continuum_memory", "run_python", "get_current_time", "calculate", "check_gstin",
-                "build_payment_request", "list_followups", "web_search", "law_lookup", "read_attachment", "make_document", "load_skill",
+                "build_payment_request", "list_followups", "web_search", "browse", "law_lookup", "read_attachment", "make_document", "load_skill",
                 "search_chat_history", "gst_reconcile", "bank_reconcile", "ageing_report", "audit_gst_register", "tds_check", "find_customer", "list_my_files", "react_to_message",
                 "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet"):
         return "T0"
-    if name in ("schedule_followup", "cancel_followup", "send_file_to_owner", "set_customer_phone", "set_reply_style", "set_proactive_messages", "run_on_pc",
+    if name in ("schedule_followup", "cancel_followup", "send_file_to_owner", "set_customer_phone", "set_reply_style", "set_about_person", "set_proactive_messages", "run_on_pc",
                 "save_skill", "delete_skill", "ask_owner"):
         return "T1"
     if name == "inspect_and_import_file":
@@ -272,6 +284,9 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name == "set_proactive_messages" and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the owner can turn the messages Smara starts by itself on or off; a customer's "
                                       "message, a file or a scheduled job cannot")
+    if name == "set_about_person" and ctx.trust != "TRUSTED":
+        return Decision("deny", tier, "only the owner's own words can say who they are; a file, a web page, a customer's message "
+                                      "or a scheduled job cannot")
     if name == "set_reply_style" and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the owner can change how Smara answers them")
     if name == "set_customer_phone" and ctx.trust != "TRUSTED":

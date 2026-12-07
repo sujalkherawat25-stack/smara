@@ -74,18 +74,20 @@ async def chat_completions(request: Request, authorization: str | None = Header(
     usage = msg.pop("_usage", {}) or {}
     try:
         async with app.state.pool.connection() as conn:
-            for spent in [usage, *readings]:
+            for spent, caller in [(usage, "desktop"), *((r, "desktop-picture") for r in readings)]:
                 await conn.execute(
-                    """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens)
-                       VALUES (%s, NULL, %s, %s, %s, %s)""",
+                    """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens,
+                                              cached_tokens, finish_reason, effort, caller)
+                       VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s)""",
                     (tid, "desktop:" + str(spent.get("model") or MODEL_NAME), spent.get("prompt", 0), spent.get("completion", 0),
-                     spent.get("total", 0)))
+                     spent.get("total", 0), spent.get("cached", 0), spent.get("finish", ""), spent.get("effort", ""), caller))
     except Exception:
         log.warning("desktop model usage not recorded for %s", tid[:8], exc_info=True)
     message = {"role": "assistant", "content": msg.get("content") or ""}
     if msg.get("tool_calls"):
         message["tool_calls"] = msg["tool_calls"]
-    finish = "tool_calls" if msg.get("tool_calls") else "stop"
+    # The model's own reason, so Desktop can tell an answer cut off for length from a finished one.
+    finish = usage.get("finish") or ("tool_calls" if msg.get("tool_calls") else "stop")
     out_usage = {"prompt_tokens": usage.get("prompt", 0), "completion_tokens": usage.get("completion", 0),
                  "total_tokens": usage.get("total", 0)}
     rid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())

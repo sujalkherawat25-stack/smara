@@ -1,4 +1,6 @@
 """Pictures from Smara Desktop reach a model that reads text only as written readings; a model that takes them gets them as is."""
+import json
+
 import httpx
 import pytest
 
@@ -87,3 +89,75 @@ async def test_other_failures_are_not_mistaken_for_a_refused_picture():
     with pytest.raises(httpx.HTTPStatusError):                          # no picture in the request: nothing to work around
         await pictures.chat(plain, [{"role": "user", "content": "hi"}], [])
     assert not plain.looked
+
+
+class Rows:
+    """A pool that keeps what the proxy writes, so the usage rows can be checked without a database."""
+
+    def __init__(self):
+        self.rows = []
+
+    def connection(self):
+        rows = self.rows
+
+        class Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def execute(self, sql, params=()):
+                rows.append((sql, params))
+        return Conn()
+
+
+async def test_the_proxy_counts_the_answer_and_each_picture_reading_apart(monkeypatch):
+    from fastapi import FastAPI
+
+    from src import tenants
+    from src.bridge import approvals, llm_proxy
+
+    async def owner(pool, token):
+        return {"tenant_id": "t-1"}
+
+    async def nobody(pool, tid):
+        return None
+    monkeypatch.setattr(approvals, "owner_for_token", owner)
+    monkeypatch.setattr(tenants, "by_id", nobody)
+    model = Model()
+    app = FastAPI()
+    app.state.pool, app.state.llm = Rows(), model
+    model.enabled = True
+    app.include_router(llm_proxy.router)
+    body = {"messages": ASK}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bridge.test") as http:
+        r = await http.post("/bridge/llm/v1/chat/completions", json=body, headers={"Authorization": "Bearer sma_x"})
+        assert r.status_code == 200, r.text
+        assert r.json()["choices"][0]["message"]["content"] == "7319"
+        big = await http.post("/bridge/llm/v1/chat/completions", content=b" " * (llm_proxy.MAX_BODY + 1),
+                              headers={"Authorization": "Bearer sma_x"})
+        assert big.status_code == 413
+    assert llm_proxy.MAX_BODY == 12_000_000
+    assert [(p[1], p[-1]) for _, p in app.state.pool.rows] == [("desktop:agent", "desktop"), ("desktop:quick", "desktop-picture")]
+    assert all(sql.count("%s") == len(p) for sql, p in app.state.pool.rows)           # every column has its value
+
+
+async def test_the_quick_model_reads_the_picture_and_says_what_it_used():
+    from src.loop.llm import LLM
+
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "TOTAL 7319"}, "finish_reason": "stop"}],
+                                         "usage": {"prompt_tokens": 40, "completion_tokens": 6, "total_tokens": 46}})
+    llm = LLM("http://llm.test/v1", "k", "quick-model", agent_model="agent-model", max_backoff_s=0.01)
+    for k in llm._keys:
+        await k.http.aclose()
+        k.http = httpx.AsyncClient(base_url="http://llm.test/v1", transport=httpx.MockTransport(handler))
+    parts = [{"type": "text", "text": "the total?"}, {"type": "image_url", "image_url": {"url": URL}}]
+    reply = await llm.look(pictures.READ_PROMPT, parts)
+    assert reply["content"] == "TOTAL 7319"
+    assert reply["_usage"]["model"] == "quick-model" and reply["_usage"]["total"] == 46 and reply["_usage"]["effort"] == "low"
+    assert bodies[0]["model"] == "quick-model" and bodies[0]["messages"][1]["content"] == parts

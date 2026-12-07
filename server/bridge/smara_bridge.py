@@ -52,19 +52,40 @@ BANNER_JS = """() => {
   };
   add(); document.addEventListener('DOMContentLoaded', add); setInterval(add, 1500);
 }"""
-async def settle(page, max_ms: int = 12000) -> None:
-    """App-like sites (search results, government portals, travel sites) keep drawing long after 'load' and often
-    never go network-idle. Wait until the visible text has stopped changing, so a read is never of a half-built page.
-    Never fails."""
-    try:
-        await page.wait_for_load_state("networkidle", timeout=4000)
-    except Exception:
-        pass
-    size_js = "() => (document.body ? document.body.innerText.length : 0) + document.querySelectorAll('a,button,input').length"
+# The page's size, whether it shows it is still loading (a spinner, a skeleton, a progress bar or aria-busy in view), and whether
+# the document itself is still being parsed. Read every few hundred milliseconds while a page settles.
+PROGRESS_JS = r"""() => {
+  const b = document.body;
+  if (!b) return [0, 0, 1];
+  const size = b.innerText.length + document.querySelectorAll('a,button,input').length;
+  const shown = e => { const r = e.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > innerHeight) return false;
+    const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
+  const marks = document.querySelectorAll('[aria-busy=true],[role=progressbar],[class*=spinner],[class*=loader],' +
+                                          '[class*=skeleton],[class*=shimmer],[class*=loading]');
+  let busy = 0;
+  for (let i = 0; i < marks.length && i < 200 && !busy; i++) if (shown(marks[i])) busy = 1;
+  return [size, busy, document.readyState === 'loading' ? 1 : 0];
+}"""
+BUSY_FOR_MS = 4500          # a page showing a spinner is waited for up to this long; one that always shows one is not waited on forever
+
+
+async def settle(page, max_ms: int = 12000, idle_ms: int = 1500) -> None:
+    """App-like sites (search results, government portals, travel sites) keep drawing long after 'load'. Wait until the visible
+    text has stopped changing and no loading spinner is in view, so a read is never of a half-built page. Never fails.
+
+    Network quiet is waited for only briefly (idle_ms, none after a scroll or a tab switch): sites with ads, chat widgets and
+    analytics are never quiet, and waiting the old 4 seconds for it on every step was most of a step's time on travel and
+    news sites (measured 5 Dec 2026: 6-7 s a step on yatra.com and easemytrip.com, a scroll included)."""
+    if idle_ms:
+        try:
+            await page.wait_for_load_state("networkidle", timeout=idle_ms)
+        except Exception:
+            pass
     last, stable, waited = -1, 0, 0
     while waited < max_ms:
         try:
-            size = await page.evaluate(size_js)
+            size, busy, parsing = await page.evaluate(PROGRESS_JS)
         except Exception:                                # mid-navigation (Enter or a click opened the next page)
             if page.is_closed():
                 return
@@ -72,16 +93,26 @@ async def settle(page, max_ms: int = 12000) -> None:
                 await page.wait_for_load_state("domcontentloaded", timeout=8000)
             except Exception:
                 pass
-            waited += 500
+            waited += 300
             last, stable = -1, 0
             continue
-        loading = size < 300 and waited < 3000           # near-empty early on: probably still being built
-        stable = stable + 1 if size == last and not loading else 0
+        loading = (size < 300 and waited < 3000) or parsing or (busy and waited < BUSY_FOR_MS)
+        same = last >= 0 and abs(size - last) <= max(20, size // 200)   # a ticking clock or counter is not the page loading
+        stable = stable + 1 if same and not loading else 0
         if stable >= 2:
             return
         last = size
-        await page.wait_for_timeout(500)
-        waited += 500
+        await page.wait_for_timeout(300)
+        waited += 300
+
+
+async def still_loading(page) -> bool:
+    """The page shows it is still loading right now (a spinner or skeleton in view, or nearly empty). Never fails."""
+    try:
+        size, busy, parsing = await page.evaluate(PROGRESS_JS)
+    except Exception:
+        return False
+    return bool(busy or parsing or size < 300)
 
 
 
@@ -98,7 +129,7 @@ SIGNALS_JS = r"""() => {
   if (payField || (payPage && /card number|cvv|enter upi|select payment method|net banking|pay securely|payment method/.test(t))) out.push('payment');
   if (/digital signature certificate|\bdsc\b|emsigner|sign with dsc/.test(t)) out.push('dsc');
   // The site refuses automated browsers (some government portals do): never try to get around it, hand it over.
-  if (t.length < 1500 && /permission denied|access denied|request blocked|you have been blocked|automated (access|queries)|bot detected|forbidden.{0,3}403/.test(t)) out.push('blocked');
+  if (t.length < 1500 && (/permission denied|access denied|request blocked|you have been blocked|automated (access|queries)|bot detected|forbidden.{0,3}403|checking your browser|checking if the site connection is secure|performing security verification|verifying you are (a )?human|enable javascript and cookies to continue|attention required/.test(t) || /^just a moment/.test(document.title.toLowerCase()))) out.push('blocked');
   return out;
 }"""
 SECRET_TYPES_JS = """e => ({type: (e.type || '').toLowerCase(), ac: (e.autocomplete || '').toLowerCase(),
@@ -331,7 +362,7 @@ async def goto(page, url: str) -> None:
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=30000)
     except Exception:
-        await page.goto(url, wait_until="commit", timeout=45000)
+        await page.goto(url, wait_until="commit", timeout=25000)      # the whole step stays inside the server's step limit
         try:
             await page.wait_for_load_state("domcontentloaded", timeout=20000)
         except Exception:
@@ -413,6 +444,24 @@ SNAPSHOT_JS = r"""(max) => {
     if (!n) n = e.title || e.placeholder || '';
     return clean(n).slice(0, 80);
   };
+  // A day in a calendar shows only its number ('8'), and two months on screen show two of each. Name it in full ('8 December
+  // 2026') from what the calendar itself says: the cell's data-month/data-year (jQuery UI and many others), or the one month
+  // heading in the nearest part of the calendar around it.
+  const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const MONTH_YEAR = new RegExp('\\b(' + MONTHS.join('|') + '|' + MONTHS.map(m => m.slice(0, 3)).join('|') + ")[a-z]*'?\\s*,?\\s*(\\d{4}|'?\\d{2})\\b", 'i');
+  const dayName = (e, n) => {
+    if (!/^\d{1,2}$/.test(n)) return n;
+    const cell = e.closest('td,[role=gridcell]') || e;
+    const m = cell.getAttribute('data-month'), y = cell.getAttribute('data-year');
+    if (m !== null && y !== null && MONTHS[+m]) return n + ' ' + MONTHS[+m] + ' ' + y;
+    let up = cell.parentElement;
+    for (let i = 0; up && i < 8; i++, up = up.parentElement) {
+      const heads = (up.innerText || '').match(new RegExp(MONTH_YEAR.source, 'gi')) || [];
+      if (heads.length === 1) return n + ' ' + clean(heads[0]);
+      if (heads.length > 1) break;                // a level that holds several months: the cell's own month was below it
+    }
+    return n;
+  };
   const regionOf = e => {
     if (e.closest('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]')) return 'dialog';
     if (e.closest('header,nav,[role=banner],[role=navigation]')) return 'top';
@@ -444,7 +493,7 @@ SNAPSHOT_JS = r"""(max) => {
     let ref = R.map.get(e); if (!ref) { ref = ++R.n; R.map.set(e, ref); }
     e.setAttribute('data-smara-ref', String(ref));
     const role = roleOf(e);
-    const item = {ref, role, name: nameOf(e), region: regionOf(e)};
+    const item = {ref, role, name: dayName(e, nameOf(e)), region: regionOf(e)};
     if (e.disabled || e.getAttribute('aria-disabled') === 'true') item.disabled = true;
     if (e.checked || e.getAttribute('aria-checked') === 'true') item.checked = true;
     if (e.getAttribute('aria-expanded')) item.expanded = e.getAttribute('aria-expanded') === 'true';
@@ -633,9 +682,14 @@ TEXT_HIT_JS = r"""(want) => {
     return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[aria-hidden=true],#smara-agent-banner'); };
   document.querySelectorAll('[data-smara-hit]').forEach(e => e.removeAttribute('data-smara-hit'));
   const hits = [...document.querySelectorAll('body *')].filter(e => norm(e.innerText || e.value || e.getAttribute('aria-label')) === w && shown(e));
-  const inner = hits.filter(e => !hits.some(o => o !== e && e.contains(o)));
+  let inner = hits.filter(e => !hits.some(o => o !== e && e.contains(o)));
   if (!inner.length) return 0;
   const vh = window.innerHeight;
+  const reachable = e => { const r = e.getBoundingClientRect(); const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    if (cy < 0 || cy > vh) return true;          // off screen: it scrolls into view before the press
+    const t = document.elementFromPoint(cx, cy); return !!t && (t === e || e.contains(t)); };
+  const seen = inner.filter(reachable);        // the same words drawn twice (one copy behind the other): a person sees the top one
+  if (seen.length) inner = seen;
   const score = e => { const r = e.getBoundingClientRect();
     return (e.closest('dialog[open],[role=dialog],[aria-modal=true]') ? 0 : 2) + (r.bottom > 0 && r.top < vh ? 0 : 1); };
   inner.sort((a, b) => score(a) - score(b));
@@ -771,6 +825,8 @@ async def observe(page, *, changes_since: dict | None = None, url_before: str | 
         rest = text_limit - len(screen)
         text = f"on screen now:\n{screen}" + (f"\n--- rest of the page ---\n{text[:rest]}" if rest > 200 else "")
     out["text"] = text[:text_limit + 60]
+    if await still_loading(page):
+        out["loading"] = True
     try:
         if needs := await page.evaluate(SIGNALS_JS):
             out["needs_owner"] = needs
@@ -813,6 +869,28 @@ async def target_of(page, cmd: dict):
     return await resolve(page, ref)
 
 
+# What is in front of a control a click could not reach. When it is an open list or popup (a suggestion list, a menu) that shows
+# this very choice (same words), the point of that choice is returned so the press lands on what the person sees.
+COVER_JS = r"""(e) => {
+  const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const r = e.getBoundingClientRect();
+  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  if (!top || top === e || e.contains(top) || top.contains(e)) return null;
+  const desc = (top.getAttribute('role') || top.tagName.toLowerCase()) + ' "' +
+    norm(top.innerText || top.getAttribute('aria-label') || '').slice(0, 60) + '"';
+  const want = norm(e.innerText || e.value || e.getAttribute('aria-label'));
+  const pop = top.closest('[role=listbox],[role=menu],[role=dialog],[aria-modal=true],ul,ol,[class*=suggest],' +
+    '[class*=autocomplete],[class*=dropdown],[class*=popover],[class*=overlay],[class*=popup],[class*=menu]') || top;
+  if (!want) return {desc};
+  const shown = c => { const b = c.getBoundingClientRect(); return b.width > 1 && b.height > 1; };
+  const hits = [...pop.querySelectorAll('*')].filter(c => norm(c.innerText || c.getAttribute('aria-label')) === want && shown(c));
+  const inner = hits.filter(c => !hits.some(o => o !== c && c.contains(o)));
+  if (inner.length !== 1) return {desc};
+  const b = inner[0].getBoundingClientRect();
+  return {desc, x: b.left + b.width / 2, y: b.top + b.height / 2};
+}"""
+
+
 async def press_once(page, loc) -> None:
     """Real pointer travel and one press. If something covers the control, Playwright's own click says what."""
     await loc.scroll_into_view_if_needed(timeout=4000)
@@ -825,7 +903,59 @@ async def press_once(page, loc) -> None:
     except Exception:
         pressed = False
     if not pressed:
-        await loc.click(timeout=6000)
+        try:
+            await loc.click(timeout=6000)
+        except Exception as e:
+            if "intercepts pointer events" not in str(e):
+                raise
+            cover = await loc.evaluate(COVER_JS)       # what is in front of it: often the open suggestion list itself
+            if cover and cover.get("x") is not None:   # that list shows this same choice: press it where it is drawn
+                await human_move(page, cover["x"], cover["y"])
+                await page.mouse.down()
+                await page.mouse.up()
+                return
+            if await pick_by_keys(page, loc):           # a choice in the list of the box being typed in: the keyboard reaches it
+                return
+            raise RuntimeError("COVERED:" + ((cover or {}).get("desc") or "")) from None
+
+
+# A choice in a suggestion list that belongs to the box that has the typing focus. Many sites lay a clear backdrop over the page
+# while the list is open, so no pointer reaches the choice; a keyboard user picks it with the arrow keys and Enter.
+LIST_PLACE_JS = r"""(e) => {
+  const a = document.activeElement;
+  if (!a || !/^(INPUT|TEXTAREA)$/.test(a.tagName)) return null;
+  const list = e.closest('[role=listbox],ul,ol');
+  if (!list) return null;
+  const ids = ((a.getAttribute('aria-controls') || '') + ' ' + (a.getAttribute('aria-owns') || '')).split(/\s+/).filter(Boolean);
+  const owned = ids.some(id => { const n = document.getElementById(id); return n && (n.contains(list) || list.contains(n)); });
+  const near = (() => { let n = a.parentElement; for (let i = 0; n && i < 6; i++, n = n.parentElement) if (n.contains(list)) return true; return false; })();
+  if (!owned && !near) return null;
+  const shown = c => { const b = c.getBoundingClientRect(); return b.width > 1 && b.height > 1; };
+  const kids = [...list.querySelectorAll('[role=option],li')].filter(c => shown(c) && !c.querySelector('[role=option],li'));
+  const i = kids.findIndex(c => c === e || c.contains(e) || e.contains(c));
+  return i < 0 || i > 30 ? null : i + 1;
+}"""
+CHOSEN_JS = r"""(e) => {
+  const a = document.activeElement, id = a && a.getAttribute('aria-activedescendant');
+  if (id) { const n = document.getElementById(id); if (n) return n === e || e.contains(n) || n.contains(e); }
+  if (e.getAttribute('aria-selected') === 'true') return true;
+  return /(^|[\s_-])(highlight|highlighted|active|focused|selected|hover)([\s_-]|$)/i.test(e.className || '');
+}"""
+
+
+async def pick_by_keys(page, loc) -> bool:
+    steps = await loc.evaluate(LIST_PLACE_JS)
+    if not steps:
+        return False
+    for _ in range(steps):
+        await page.keyboard.press("ArrowDown")
+        await page.wait_for_timeout(60)
+    if not await loc.evaluate(CHOSEN_JS):                # not sure the right choice is the highlighted one: press nothing
+        for _ in range(steps):
+            await page.keyboard.press("ArrowUp")
+        return False
+    await page.keyboard.press("Enter")
+    return True
 
 
 async def wait_for_effect(page, sig: str, tabs_before: int, wait_ms: int) -> None:
@@ -840,7 +970,8 @@ async def wait_for_effect(page, sig: str, tabs_before: int, wait_ms: int) -> Non
         await page.wait_for_load_state("domcontentloaded", timeout=15000)
     except Exception:
         pass
-    await settle(page, max_ms=6000)
+    moved = sig.split("")[0] != page.url        # a new address: give its network a moment; a menu that opened needs none
+    await settle(page, max_ms=6000, idle_ms=1500 if moved else 0)
 
 
 async def follow_new_tab(page, tabs_before: int):
@@ -871,6 +1002,10 @@ async def fill_secret(page, ref, value: str) -> None:
     await loc.fill(str(value))
 
 
+TEXT_BOX_JS = ("e => e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && "
+               "!/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/i.test(e.type))")
+
+
 async def type_into(page, box, value: str) -> None:
     """Type like a person. Rich editors (chat and post boxes) only notice real key events."""
     kind = await box.evaluate("""e => e.tagName === 'SELECT' ? 'select' : e.isContentEditable ? 'editable'
@@ -878,6 +1013,14 @@ async def type_into(page, box, value: str) -> None:
     if kind == "select":
         await box.select_option(label=value)
         return
+    if kind != "editable" and not await box.evaluate(TEXT_BOX_JS):
+        # A drop-down drawn as a box (a div with role combobox): a person clicks it, and a search field opens inside it.
+        await press_once(page, box)
+        await page.wait_for_timeout(500)
+        focused = page.locator(":focus").first
+        if not (await focused.count() and await focused.evaluate(TEXT_BOX_JS)):
+            raise RuntimeError("NOT_A_BOX")
+        box, kind = focused, "suggest"
     if kind == "plain" and len(value) > 300:
         await box.fill(value, timeout=10000)
         return
@@ -891,7 +1034,7 @@ async def type_into(page, box, value: str) -> None:
             await page.keyboard.press("ControlOrMeta+A")
             await page.keyboard.press("Delete")
             await page.keyboard.insert_text(value)
-        else:
+        elif await box.evaluate(TEXT_BOX_JS):
             await box.fill(value, timeout=10000)
 
 
@@ -934,9 +1077,15 @@ async def send_message(page, box) -> dict:
                      "worked). Read the page and click the send button by its ref, or ask the owner to press Send."}
 
 
+REFUSED = re.compile(r"ERR_HTTP2_PROTOCOL_ERROR|ERR_CONNECTION_(RESET|CLOSED|REFUSED)|ERR_EMPTY_RESPONSE|ERR_BLOCKED_BY_RESPONSE")
+
+
 def failure(e: BaseException, action: str) -> dict:
     """An error the agent can act on: what happened, and what to do next. The fresh page is added by the caller."""
     msg = str(e) or type(e).__name__
+    if msg == "NOT_A_BOX":
+        return {"error": f"could not {action}: that control is not a text box, and clicking it opened no box to type in. "
+                         "Read the page below: it may now show a list to pick from, or a text box with its own ref."}
     if msg == "DISABLED":
         return {"error": f"could not {action}: that control is disabled. The page wants something first (a required "
                          "field, an option, a size or a delivery pincode), or it is not available. Look at the page for "
@@ -945,6 +1094,14 @@ def failure(e: BaseException, action: str) -> dict:
         return {"error": f"could not {action}: {msg}. Use a ref number from the page below (it is fresh)."}
     if isinstance(e, PermissionError):
         return {"error": msg}
+    if msg.startswith("COVERED:"):
+        what = msg[len("COVERED:"):].strip()
+        return {"error": f"could not {action}: something is in front of that control" + (f" ({what})" if what else "") +
+                         ". Close or finish that first (a popup, a banner, or an open list: pick from the list instead), then "
+                         "try again with a ref from the page below."}
+    if REFUSED.search(msg):
+        return {"error": f"the site refused this browser ({msg[:80]}). Many sites turn away automated browsers. Do not try "
+                         "this site again in this task: use another site that has the same information.", "refused": True}
     if "intercepts pointer events" in msg:
         return {"error": f"could not {action}: something is covering that control (a popup, banner or overlay). "
                          "Close it first (look for it under 'open dialog' on the page below), then try again."}
@@ -1063,7 +1220,7 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
                 PAGES[id(page)] = tab
                 page = tab
             extra["switched_to_tab"] = page.context.pages.index(page) + 1
-            await settle(page, max_ms=4000)
+            await settle(page, max_ms=4000, idle_ms=0)
         elif a == "close_tab":
             n = _tab_number(cmd, page) if cmd.get("value") not in (None, "") else page.context.pages.index(page) + 1
             if len(page.context.pages) <= 1:
@@ -1088,11 +1245,11 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
                 return {"error": f"blocked url: {why}"}
             await goto(page, cmd["url"])
         elif a == "read":
-            await settle(page, max_ms=6000)
+            await settle(page, max_ms=6000, idle_ms=0)
         elif a == "text":
-            await settle(page, max_ms=6000)
+            await settle(page, max_ms=6000, idle_ms=0)
             out = await observe(page, text_limit=15000)
-            return {k: out[k] for k in ("url", "title", "text", "needs_owner", "hint") if k in out}
+            return {k: out[k] for k in ("url", "title", "text", "needs_owner", "hint", "loading") if k in out}
         elif a == "click":
             loc, ref = await target_of(page, cmd)
             extra["target"] = (_SEEN.get(id(page)) or {}).get(ref, ref if isinstance(ref, str) else f"[{ref}]")
@@ -1132,7 +1289,7 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
             else:                                        # a custom drop-down: open it; the agent clicks the option next
                 await press_once(page, loc)
                 extra["hint"] = "this is not a plain list: it is now open; click the option you want by its ref"
-            await settle(page, max_ms=4000)
+            await settle(page, max_ms=4000, idle_ms=0)
         elif a == "press":
             key = str(cmd.get("value") or "Enter")
             if cmd.get("ref") not in (None, "") or cmd.get("selector") or cmd.get("text"):
@@ -1167,7 +1324,7 @@ async def handle(page, cmd: dict, allow_private: bool = False) -> dict:
             else:
                 v = str(cmd.get("value") or "down").lower()
                 await wheel_scroll(page, v if v in ("top", "bottom", "up") else "down")
-            await settle(page, max_ms=3000)                # long lists load more as you scroll
+            await settle(page, max_ms=3000, idle_ms=0)     # long lists load more as you scroll
         elif a == "back":
             await page.go_back(wait_until="domcontentloaded")
             await settle(page)

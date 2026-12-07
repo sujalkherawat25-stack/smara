@@ -174,7 +174,7 @@ def _failed(result: str) -> bool:
     return '"error"' in head or '"sent": false' in head
 
 
-SOURCE_TOOLS = frozenset({"law_lookup", "browser_step", "read_attachment", "load_skill"})
+SOURCE_TOOLS = frozenset({"law_lookup", "browser_step", "browse", "read_attachment", "load_skill"})
 
 
 def evidence(messages: list[dict], reply: str) -> dict:
@@ -223,7 +223,7 @@ List only real problems; when unsure, leave it out. Empty lists when the reply i
 async def check(llm, messages: list[dict], reply: str) -> dict:
     """The model's findings, {} when it found nothing, failed or took too long (the reply then goes out as it is)."""
     try:
-        out = await asyncio.wait_for(llm.json(SYSTEM, json.dumps(evidence(messages, reply), ensure_ascii=False)), CHECK_TIMEOUT_S)
+        out = await asyncio.wait_for(llm.json(SYSTEM, json.dumps(evidence(messages, reply), ensure_ascii=False), purpose="claim_check"), CHECK_TIMEOUT_S)
     except Exception as err:            # a check that cannot run must never hold up or lose the answer
         STATS["skipped"] += 1
         log.warning("claim check skipped: %s", type(err).__name__)

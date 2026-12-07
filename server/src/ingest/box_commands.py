@@ -87,7 +87,7 @@ async def _propose(app, tenant_id: str, phone: str, instruction: str, number_id,
     if not app.state.llm.enabled:
         return "Browser tasks need the LLM configured to plan steps."
     try:
-        plan = validate_plan((await app.state.llm.json(PLAN_SYSTEM, instruction)).get("plan"))
+        plan = validate_plan((await app.state.llm.json(PLAN_SYSTEM, instruction, purpose="box_plan")).get("plan"))
     except Exception as e:
         return f"I could not make a safe plan for that ({e})."
     async with app.state.pool.connection() as conn:

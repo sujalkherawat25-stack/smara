@@ -78,7 +78,7 @@ async def index_for(pool, tenant_id: str) -> str:
         own = {}
     if own:
         mine = "\n".join(f"- {n}: {s['description']}" for n, s in own.items())
-        lines = f"{lines}\nThis shop's own skills (saved from workflows that worked here):\n{mine}" if lines else mine
+        lines = f"{lines}\nThis person's own saved ways of working (from tasks that worked for them before):\n{mine}" if lines else mine
     return lines
 
 
@@ -125,6 +125,11 @@ async def save_skill(app, ctx, args: dict) -> dict:
             """INSERT INTO owner_skills (tenant_id, name, description, body) VALUES (%s, %s, %s, %s)
                ON CONFLICT (tenant_id, name) DO UPDATE SET description = EXCLUDED.description, body = EXCLUDED.body,
                     version = owner_skills.version + 1, updated_at = now()""", (ctx.tenant_id, name, desc, body))
+    try:                                   # they took an offer like this up: later offers are welcome again
+        from src import prefs
+        await prefs.put_flags(app.state.pool, ctx.tenant_id, skill_offers_reset=True)
+    except Exception:
+        pass
     return {"saved": True, "name": name, "updated": bool(have), "version": (have["version"] + 1) if have else 1,
             "note_for_you": "Tell the owner in one line that the skill is saved and what it is called. They can send 'skills' "
                             "to see their skills or 'skill delete <name>' to remove one."}
@@ -140,7 +145,7 @@ async def delete_skill(app, ctx, args: dict) -> dict:
 def summary(own: dict[str, dict]) -> str:
     """The owner's 'skills' command."""
     if not own:
-        return ("Abhi koi skill saved nahi hai. Jab bhi koi kaam achhe se ho jaye, main poochunga: 'Isko skill bana doon?' "
-                "Haan bol dijiye, agli baar wahi kaam seedha ho jayega.")
+        return ("Nothing saved yet. When you ask me for the same kind of work again, I'll offer to remember exactly how I did "
+                "it, so next time one message is enough. You can also say 'remember how you did this' after any task.")
     lines = [f"• {n}: {s['description']} (used {s['uses']}x)" for n, s in own.items()]
-    return "Aapki skills:\n" + "\n".join(lines) + "\n\nHatane ke liye: skill delete <naam>"
+    return "Ways of working I remember for you:\n" + "\n".join(lines) + "\n\nTo remove one: skill delete <name>"

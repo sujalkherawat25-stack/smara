@@ -11,6 +11,8 @@ handled deterministically (never by the model) and resumes from that call.
 import asyncio
 import json
 import re
+import time
+from contextvars import ContextVar
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -19,14 +21,14 @@ import httpx
 import logging
 from datetime import date, datetime, timedelta, timezone
 
-from src import chatlog, clock, health_watch, prefs, proactive, tenants
+from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
-from src.agent import answers, claim_check, context, prompt, triage
+from src.agent import answers, browse, claim_check, context, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
 from src.agent.prompt import build_system, latest_owner_text
-from src.loop.llm import RateLimited
+from src.loop.llm import METER_FOR, RateLimited
 from src.loop.owner_channel import CURRENT_REPLY_CHANNEL, send_to_owner
 from src.loop.whatsapp import text_message
 
@@ -61,6 +63,7 @@ ACTIVITY = {
         "web_search": ("searching the web", "searched the web"),
         "law_lookup": ("looking up the law", "looked up the law"),
         "browser_step": ("working on the website", "worked on the website"),
+        "browse": ("looking it up on the web", "looked it up on the web"),
         "make_document": ("making the document", "made the document"),
         "query_ledger_sql": ("checking your ledger", "checked your ledger"),
         "run_on_pc": ("working on your PC", "worked on your PC"),
@@ -83,6 +86,7 @@ ACTIVITY = {
         "web_search": ("web par dhoondh rahi hoon", "web par dhoondh liya"),
         "law_lookup": ("kanoon dekh rahi hoon", "kanoon dekh liya"),
         "browser_step": ("website par kaam kar rahi hoon", "website par kaam kar liya"),
+        "browse": ("web par dekh rahi hoon", "web par dekh liya"),
         "make_document": ("document bana rahi hoon", "document bana liya"),
         "query_ledger_sql": ("aapka khata dekh rahi hoon", "khata dekh liya"),
         "run_on_pc": ("aapke PC par kaam kar rahi hoon", "PC par kaam kar liya"),
@@ -105,6 +109,7 @@ ACTIVITY = {
         "web_search": ("वेब पर खोज रही हूँ", "वेब पर खोज लिया"),
         "law_lookup": ("क़ानून देख रही हूँ", "क़ानून देख लिया"),
         "browser_step": ("वेबसाइट पर काम कर रही हूँ", "वेबसाइट पर काम कर लिया"),
+        "browse": ("वेब पर देख रही हूँ", "वेब पर देख लिया"),
         "make_document": ("डॉक्यूमेंट बना रही हूँ", "डॉक्यूमेंट बना लिया"),
         "query_ledger_sql": ("आपका खाता देख रही हूँ", "खाता देख लिया"),
         "run_on_pc": ("आपके PC पर काम कर रही हूँ", "PC पर काम कर लिया"),
@@ -128,6 +133,14 @@ MAX_STEPS = 40          # model calls per turn (each owner message / resume gets
 STEP_GRACE = 20         # a turn still making progress at the budget gets this many more steps, again and again...
 STEP_CEILING = 100      # ...up to this; a turn that is looping or failing stops at the budget with an honest status
 BROWSER_RESULT_CHARS = 20000   # one page: what changed + every numbered control + some text
+# Hard limits on one turn, whatever the steps: on 5 Dec 2026 one flight question used 2.47M tokens in a single turn, more than half
+# of the owner's day, and Desktop (which shares that allowance) was refused. A turn that reaches one of these stops with an honest
+# status, like the step budget. The daily allowance is checked again inside the turn every ALLOWANCE_EVERY tokens, not only when
+# the message came in.
+TURN_MAX_TOKENS = 1_200_000
+TURN_MAX_S = 30 * 60
+ALLOWANCE_EVERY = 200_000
+TURN_USED: ContextVar[dict | None] = ContextVar("smara_turn_used", default=None)   # {"tokens": n} for the turn running here
 CONTINUE_WITHIN = timedelta(minutes=30)
 EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memory": tools.resolve_continuum_memory,
              "write_continuum_evidence": tools.write_continuum_evidence,
@@ -138,7 +151,7 @@ EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memo
              "calculate": calc.calculate, "check_gstin": extras.check_gstin, "build_payment_request": extras.build_payment_request,
              "send_file_to_owner": extras.send_file_to_owner, "react_to_message": extras.react_to_owner, "web_search": web.web_search,
              "pc_files": pc.pc_files, "set_customer_phone": bookkeeping.set_customer_phone,
-             "find_customer": bookkeeping.find_customer, "set_reply_style": prefs.set_reply_style, "set_proactive_messages": proactive.set_proactive_messages, "run_on_pc": pc_tasks.run_on_pc,
+             "find_customer": bookkeeping.find_customer, "set_reply_style": prefs.set_reply_style, "set_about_person": prefs.set_about_person, "set_proactive_messages": proactive.set_proactive_messages, "run_on_pc": pc_tasks.run_on_pc,
              "gst_reconcile": gst.gst_reconcile, "bank_reconcile": bank.bank_reconcile, "ageing_report": ageing.ageing_report,
              "audit_gst_register": register_audit.audit_gst_register, "tds_check": tds_check.tds_check,
              "open_spreadsheet": sheet_tools.open_spreadsheet,
@@ -230,9 +243,25 @@ def page_text(page: dict) -> str:
     return f"{(page or {}).get('url', '')} {(page or {}).get('title', '')}".lower()
 
 
+def helper_typed(content) -> dict | None:
+    """What the web helper (browse) left typed on the page: {"ref", "value"}, from the start of its result, or None."""
+    text = str(content or "")
+    if not text.startswith('{"typed_into": '):
+        return None
+    m = re.search(r'"typed": \{"ref": "((?:[^"\\]|\\.)*)", "value": "((?:[^"\\]|\\.)*)"', text[:2000])
+    if not m:
+        return None
+    try:
+        return {"ref": json.loads(f'"{m.group(1)}"'), "value": json.loads(f'"{m.group(2)}"')}
+    except ValueError:
+        return None
+
+
 def last_fill(messages: list[dict]) -> tuple[str, str]:
-    """(ref, value) of the agent's most recent browser 'fill' in this conversation."""
+    """(ref, value) of the agent's most recent browser 'fill' in this conversation (its own, or the web helper's)."""
     for m in reversed(messages):
+        if m.get("role") == "tool" and (typed := helper_typed(m.get("content"))):
+            return typed["ref"], typed["value"]
         for c in reversed(m.get("tool_calls") or []):
             if c["function"]["name"] == "browser_step":
                 try:
@@ -243,6 +272,8 @@ def last_fill(messages: list[dict]) -> tuple[str, str]:
                     return str(a.get("ref", a.get("selector", ""))), str(a.get("value", ""))
                 if a.get("action") == "navigate":
                     return "", ""
+            if c["function"]["name"] == "browse":         # a helper job that left nothing typed: it went to other pages
+                return "", ""
     return "", ""
 
 
@@ -278,7 +309,8 @@ def _ctx(row, call_id: str = "", browsers=None) -> SessionCtx:
                       last_fill=last_fill(row.get("messages") or [])[0], last_fill_value=last_fill(row.get("messages") or [])[1],
                       last_fill_box=fill_place(row.get("messages") or [])[0], last_fill_url=fill_place(row.get("messages") or [])[1],
                       url=str((browsers.page(sid) or {}).get("url", "")) if browsers else "",
-                      owner_words=owner_words(row.get("messages") or []), confirmed=answered_question(row.get("messages") or []))
+                      owner_words=owner_words(row.get("messages") or []), confirmed=answered_question(row.get("messages") or []),
+                      asked_by_owner=row.get("trigger") == "owner_reminder")
 
 
 def answered_question(messages: list[dict]) -> bool:
@@ -299,18 +331,53 @@ def owner_words(messages: list[dict], last: int = 12) -> str:
     return "\n".join(said[-last:])[-4000:]
 
 
-async def _record_usage(pool, row, usage: dict | None) -> None:
-    """Best effort: metering must never break a conversation."""
+async def _record_usage(pool, row, usage: dict | None, caller: str = "") -> None:
+    """Best effort: metering must never break a conversation. Also counts toward the running turn's limit (TURN_USED)."""
     if not usage or not usage.get("total"):
         return
+    if (turn := TURN_USED.get()) is not None:
+        turn["tokens"] = turn.get("tokens", 0) + int(usage["total"])
     try:
         async with pool.connection() as conn:
             await conn.execute(
-                """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
-                (row["tenant_id"], row["id"], usage["model"], usage["prompt"], usage["completion"], usage["total"]))
+                """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens,
+                                          cached_tokens, finish_reason, effort, caller)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (row["tenant_id"], row["id"], usage["model"], usage["prompt"], usage["completion"], usage["total"],
+                 int(usage.get("cached") or 0), str(usage.get("finish") or ""), str(usage.get("effort") or ""),
+                 caller or str(usage.get("caller") or "")))
     except Exception:
         log.warning("could not record model usage", exc_info=True)
+
+
+async def meter(pool, tenant_id: str, session_id: str | None, usage: dict) -> None:
+    """LLM.meter: the JSON calls (triage, claim checks, reading bills) counted like every other call."""
+    await _record_usage(pool, {"tenant_id": tenant_id, "id": session_id}, usage)
+
+
+async def turn_limit(pool, settings, tenant, turn: dict, started: float) -> str:
+    """Why this turn must stop now ('' while it may go on): its own token or time limit, or the account's daily allowance."""
+    if turn["tokens"] >= TURN_MAX_TOKENS:
+        return "tokens"
+    if time.monotonic() - started >= TURN_MAX_S:
+        return "time"
+    if tenant is not None and not getattr(tenant, "limits_exempt", False) and turn["tokens"] >= turn.get("next_check", ALLOWANCE_EVERY):
+        turn["next_check"] = turn["tokens"] + ALLOWANCE_EVERY
+        try:
+            used = (await limits.usage(pool, tenant.id))["tokens"]
+            if used >= limits.allowance(settings, tenant)["tokens"]:
+                return "allowance"
+        except Exception:
+            log.warning("could not check the allowance inside a turn", exc_info=True)
+    return ""
+
+
+STOP_NOTES = {
+    "steps": "Step budget reached.",
+    "tokens": "This request has used as much model time as one request may.",
+    "time": "This request has been running for 30 minutes, the most one request may.",
+    "allowance": "Today's usage allowance for this account is used up (it is shared with Smara Desktop).",
+}
 
 
 async def _save(pool, sid, messages, *, status=None, pending=..., steps=None) -> None:
@@ -364,7 +431,7 @@ async def start_session(app, *, tenant, trust: str, trigger: str, content: str, 
     return sid
 
 
-HEAVY_TOOLS = frozenset({"run_python", "inspect_and_import_file", "browser_step", "read_attachment", "make_document",
+HEAVY_TOOLS = frozenset({"run_python", "inspect_and_import_file", "browser_step", "browse", "read_attachment", "make_document",
                          "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet"})
 
 
@@ -420,6 +487,20 @@ _FILE_ASK = re.compile(r"\b(pdf|excel|xlsx)\b", re.I)
 # where the plan is made. Each step is graded afresh, so the extra thinking is spent only where the turn has shown it is needed.
 _CORRECTION = re.compile(r"\b(wrong|incorrect|not (?:right|correct)|(?:your|a) mistake|galat|sahi nahi|theek nahi|check (?:it )?again|"
                          r"re-?check|dobara (?:check|dekh)\w*|you missed|missed out|that'?s not|ye nahi|yeh nahi)\b", re.I)
+
+
+LOOKUPS_PER_REQUEST = 3      # web helper jobs for one request: a fourth rarely finds what three did not (5 Dec 2026: 4 jobs, 21 min)
+
+
+def enough_lookups(messages: list[dict]) -> dict | None:
+    """The browse helper has already run LOOKUPS_PER_REQUEST jobs for the owner's latest request: answer with what they found."""
+    done = sum(1 for m in messages[_turn_start(messages) + 1:] for c in (m.get("tool_calls") or [])
+               if c["function"]["name"] == "browse")
+    if done <= LOOKUPS_PER_REQUEST:                  # this call is already in the list
+        return None
+    return {"error": f"{LOOKUPS_PER_REQUEST} web lookups already ran for this request. Do not start another, and do not redo "
+                     "them page by page with browser_step. Answer now with what they found (each fact with its page), say "
+                     "plainly what could not be found or which sites refused, and offer to look further if the owner wants."}
 
 
 def _turn_start(messages: list[dict]) -> int:
@@ -552,7 +633,7 @@ def unanswered_amount(messages: list[dict], reply: str) -> str:
 # Exact legal specifics: a section or rule number, a regulations year, a penalty per day. A CA caught several of these made up from memory.
 _LEGAL_SPECIFIC = re.compile(r"\bsection\s+\d+[a-z]{0,2}(?:\(\w+\))*|\brules?\s+\d+(?:\(\w+\))*|\bregulations?,?\s+(?:19|20)\d\d\b|"
                              r"\b(?:rs\.?|₹)\s*[\d,]+\s*(?:/|per|a|each)\s*day\b", re.I)
-_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "load_skill", "read_attachment", "law_lookup"}) | law_checks.REPORT_TOOLS
+_LOOKUP_TOOLS = frozenset({"web_search", "browser_step", "browse", "load_skill", "read_attachment", "law_lookup"}) | law_checks.REPORT_TOOLS
 
 
 def ungrounded_specifics(messages: list[dict], reply: str) -> str:
@@ -643,7 +724,7 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
     body = law_checks.document_text(args.get("blocks"))
     missing = [c["shown"] for c in law_checks.ungrounded(messages, body)]
     claims = law_checks.claims_verified(body)
-    if not (missing or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step")
+    if not (missing or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step", "browse")
                                                             for m in messages for c in (m.get("tool_calls") or [])))):
         return None
     refused = sum(1 for m in turn if m["role"] == "tool" and _DOC_CHECK in str(m.get("content") or ""))
@@ -735,7 +816,7 @@ def unchecked_recheck(messages: list[dict], reply: str) -> str:
     notes = []
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not str(m["content"]).startswith("[system note]")), default=-1)
     used = {c["function"]["name"] for m in messages[last + 1:] for c in (m.get("tool_calls") or [])}
-    if "web_search" in used and "browser_step" not in used and says_confirmed(reply) and _LEGAL_SPECIFIC.search(reply):
+    if "web_search" in used and not {"browser_step", "browse"} & used and says_confirmed(reply) and _LEGAL_SPECIFIC.search(reply):
         notes.append("Your reply says points are confirmed or verified, but you opened no page in this turn, only search results. A "
                      "search snippet does not confirm a section, rule, penalty or year. Open the page (browser_step) for each point you "
                      "call confirmed and name it next to the point, or say plainly that it is not confirmed.")
@@ -896,6 +977,9 @@ async def _run(app, sid: str, fallback=None) -> None:
     language_nudged = specifics_nudged = report_nudged = recheck_nudged = citation_nudged = False
     claims_checked, claims_found, claims_flagged = False, {}, []   # the model's look at what a reply claims (claim_check)
     ticker, limit = None, MAX_STEPS
+    turn, started, why = {"tokens": 0}, time.monotonic(), "steps"
+    TURN_USED.set(turn)                                     # browse and the JSON checks count toward this turn too
+    METER_FOR.set((str(row["tenant_id"]), sid))
     _ACTIVITY[str(row["id"])] = {"now": None, "done": []}
     try:
         tenant = await tenants.by_id(pool, str(row["tenant_id"]))
@@ -916,6 +1000,10 @@ async def _run(app, sid: str, fallback=None) -> None:
             if budget >= limit:            # a long task that is still getting somewhere: more steps, not a stop
                 limit = min(limit + STEP_GRACE, STEP_CEILING)
                 log.info("session %s still progressing at %d steps; budget now %d", sid, budget, limit)
+            if why := await turn_limit(pool, app.state.settings, tenant, turn, started):
+                log.warning("session %s stopped: %s (%d tokens, %.0fs)", sid, why, turn["tokens"], time.monotonic() - started)
+                break
+            why = "steps"
             await _take_inbox(app, row, messages)          # owner messages sent during the last step are read now
             messages = compact(messages)
             try:
@@ -931,7 +1019,7 @@ async def _run(app, sid: str, fallback=None) -> None:
                     await _finish(app, row, "Model abhi busy hai, main thodi der mein dobara try karti hoon. Aapko kuch nahi karna.")
                 await asyncio.sleep(RATE_RETRY_S)
                 continue
-            await _record_usage(pool, row, msg.pop("_usage", None))
+            await _record_usage(pool, row, msg.pop("_usage", None), "chat")
             steps += 1
             budget += 1
             calls = msg.get("tool_calls") or []
@@ -1022,9 +1110,11 @@ async def _run(app, sid: str, fallback=None) -> None:
                     return
         # Out of budget: never go silent. Ask the model for an honest status instead of a dead end.
         await _take_inbox(app, row, messages)              # what the owner sent meanwhile is in the status it writes
-        messages.append({"role": "user", "content": "[system note] Step budget reached. Without calling any tool, tell the owner "
-                         "briefly what you finished, what is left, and what you need from them to continue."})
-        summary = ((await app.state.llm.chat(messages, [])).get("content") or "").strip()
+        messages.append({"role": "user", "content": f"[system note] {STOP_NOTES.get(why, STOP_NOTES['steps'])} Without calling any "
+                         "tool, tell the owner briefly what you finished, what is left, and what you need from them to continue."})
+        last = await app.state.llm.chat(messages, [], effort="low")
+        await _record_usage(pool, row, last.pop("_usage", None), "status")
+        summary = (last.get("content") or "").strip()
         messages.append({"role": "assistant", "content": summary})
         await _save(pool, sid, messages, status="DONE", steps=steps)
         await _finish(app, row, summary or "This took more steps than I can do in one go. Tell me to continue and I will pick it up.")
@@ -1075,6 +1165,11 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = {"error": f"blocked by policy: {d.reason}"}
         elif d.verdict == "approve" and (turned_back := click_to_read(messages, name, args, ctx)):
             result = turned_back
+        elif d.verdict == "allow" and name == "browse" and (turned_back := enough_lookups(messages)):
+            result = turned_back
+        elif d.verdict == "allow" and name == "browse":
+            result = await browse.run(app, row, args, lambda: _ctx(row, cid, getattr(app.state, "browsers", None)),
+                                      lambda pool, row, usage: _record_usage(pool, row, usage, "browse"), tools.TOOL_NAMES)
         elif d.verdict == "allow":
             result = await _execute(app, ctx, tenant, name, args)
             if new := result.pop("_new_files", None):   # sandbox outputs become openable in this session
@@ -1140,7 +1235,7 @@ def search_advice(messages: list[dict]) -> str:
                 and not str(m.get("content") or "").startswith(("[system note]", "[Earlier conversation omitted"))), default=-1)
     calls = [c["function"]["name"] for m in messages[last + 1:] for c in (m.get("tool_calls") or [])]
     n = calls.count("web_search")
-    if n >= SEARCH_ENOUGH and careful(messages) and not {"browser_step", "law_lookup"} & set(calls):
+    if n >= SEARCH_ENOUGH and careful(messages) and not {"browser_step", "browse", "law_lookup"} & set(calls):
         return (f"{n} searches and no page opened. Stop searching: snippets are not the law. Call law_lookup for the sections it "
                 "covers, and open the best official result with browser_step (action text) and read it. Cite only what those say; "
                 "say plainly what you could not check, and never call it verified or confirmed.")
@@ -1159,7 +1254,7 @@ async def _execute(app, ctx, tenant, name, args) -> dict:
             text = text_message(tenant.owner_phone, str(args.get("text", ""))[:12000])
             # The owner just wrote: reply at once. A scheduled job messaging them unprompted is a held-able note.
             kind = "owner_note" if ctx.trust == "SYSTEM" else "owner_text"
-            via = await send_to_owner(app, tenant, text, kind=kind)
+            via = await send_to_owner(app, tenant, text, kind=kind, requested=ctx.asked_by_owner)
             return {"sent": via != "held", "to": "owner", "queued_until_owner_reachable": via == "held"}
         if name == "browser_step":
             return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id)

@@ -154,7 +154,7 @@ async def test_the_owner_sets_their_reply_style_with_the_command_and_the_buttons
     await dispatch(env.app, owner("st3", "style short"))
     await dispatch(env.app, owner("st4", "style note amount lakh mein batao"))
     p = await prefs.get(env.pool, env.t.id)
-    assert p == {"language": "hindi", "length": "short", "note": "amount lakh mein batao"}
+    assert {k: p[k] for k in ("language", "length", "note")} == {"language": "hindi", "length": "short", "note": "amount lakh mein batao"}
     assert "Bhasha: Hindi" in env.app.state.wa.sent[-2]["text"]["body"] or "lakh" in env.app.state.wa.sent[-1]["text"]["body"]
     assert (await prefs.get(env.pool, env.other.id))["language"] == "auto"               # another shop is untouched
     await dispatch(env.app, owner("st5", "style reset"))
@@ -402,7 +402,7 @@ def test_the_prompt_no_longer_limits_smara_to_the_ledger():
     from src.agent.prompt import BASE
     assert "not a chatbot with a fixed menu" in BASE and "learn the owner's own workflows as skills" in BASE
     assert "are not kept in the ledger: say so" not in BASE
-    assert "Skills never" in __import__("inspect").getsource(__import__("src.agent.prompt", fromlist=["x"]).build_system)
+    assert "A saved way never replaces an approval" in __import__("inspect").getsource(__import__("src.agent.prompt", fromlist=["x"]).build_system)
 
 
 # ------------------------------------------------------------------------------------------------ anyone can use it
@@ -416,11 +416,12 @@ def test_the_instructions_do_not_limit_smara_to_businesses():
         assert "business owners" not in text.replace("business owners, professionals", "") and "dukaan" not in text
 
 
-def test_a_new_person_is_asked_language_and_about_themselves_not_pitched_accounts():
+def test_a_new_person_is_asked_about_themselves_not_which_language_and_not_pitched_accounts():
     from src.agent.prompt import BASE, newcomer_block
     assert "never call them that" in BASE and "student" in BASE
     fresh, chosen = newcomer_block(1, language_chosen=False), newcomer_block(1)
     assert "set_reply_style" in fresh and "set_reply_style" not in chosen
+    assert "you do not ask which one" in " ".join(fresh.split()) and "which language" not in fresh.lower()
     assert "never present yourself as made for businesses" in " ".join(chosen.split())
     assert "a student" in chosen and "someone exploring" in chosen
 

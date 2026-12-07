@@ -85,12 +85,36 @@ async def api_search(key: str, query: str, client=None) -> list[dict]:
             for x in rows if x.get("url", "").startswith("http")][:MAX_RESULTS]
 
 
+async def tavily_search(key: str, query: str, client=None) -> list[dict]:
+    """Tavily search API: made for AI agents, reliable from a server. Used first when TAVILY_API_KEY is set."""
+    import httpx
+    http = client or httpx.AsyncClient(timeout=15)
+    try:
+        r = await http.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
+                            json={"query": query, "max_results": MAX_RESULTS, "search_depth": "basic", "country": "india"})
+        r.raise_for_status()
+        rows = r.json().get("results") or []
+    finally:
+        if client is None:
+            await http.aclose()
+    return [{"title": (x.get("title") or "")[:150], "url": x.get("url", ""), "snippet": (x.get("content") or "")[:300]}
+            for x in rows if (x.get("url") or "").startswith("http")][:MAX_RESULTS]
+
+
 async def web_search(app, ctx: SessionCtx, args: dict) -> dict:
     query = " ".join(str(args.get("query", "")).split())[:300]
     if len(query) < 2:
         return {"error": "query is too short"}
     browsers, sid, last_error = app.state.browsers, f"{ctx.id}:search", ""
     used_device = False
+    tavily = getattr(app.state.settings, "tavily_api_key", "")
+    if tavily:                       # the first choice: made for agents; a failure or an empty answer falls through to Brave
+        try:
+            if results := await tavily_search(tavily, query):
+                return {"query": query, "engine": "tavily-api", "via": "api", "results": results,
+                        "next": "open a result with browser_step navigate, then read it"}
+        except Exception as e:
+            last_error = f"tavily failed: {type(e).__name__}"
     key = getattr(app.state.settings, "brave_search_api_key", "")
     if key:                          # the search API first: reliable from a server, no browser needed
         try:

@@ -11,6 +11,11 @@ from src import health_watch
 
 MAX_ACCOUNTS = 200
 MAX_RUNS = 40
+# What the model costs, in rupees per million tokens (GLM-5.3 on Sarvam): cached input is a sixth of the normal price. Prompt
+# tokens are counted with the cached ones inside them. A guide for pricing and decisions, not an invoice.
+PRICE_IN, PRICE_CACHED, PRICE_OUT = 126.0, 20.0, 390.0
+COST_INR = (f"(((l.prompt_tokens - l.cached_tokens) * {PRICE_IN} + l.cached_tokens * {PRICE_CACHED} "
+            f"+ l.completion_tokens * {PRICE_OUT}) / 1000000.0)")
 
 
 def _tail(phone: str | None) -> str:
@@ -84,10 +89,39 @@ async def build(pool, days: int, health: dict) -> dict:
                    (SELECT count(*) FROM chat_messages c WHERE c.tenant_id = t.id AND c.role = 'owner' AND c.created_at > {window}) AS messages,
                    (SELECT count(*) FROM chat_messages c WHERE c.tenant_id = t.id AND c.role = 'owner') AS messages_total,
                    (SELECT coalesce(sum(total_tokens), 0) FROM llm_usage l WHERE l.tenant_id = t.id AND l.created_at > {window}) AS tokens,
+                   (SELECT round(coalesce(sum({COST_INR}), 0)::numeric, 2) FROM llm_usage l WHERE l.tenant_id = t.id AND l.created_at > {window}) AS cost_inr,
+                   coalesce(nullif((SELECT role FROM owner_prefs p WHERE p.tenant_id = t.id), ''), 'unknown') AS person_role,
                    (SELECT count(*) FROM agent_sessions s WHERE s.tenant_id = t.id AND s.trust = 'TRUSTED' AND s.created_at > {window}) AS runs,
                    (SELECT count(*) FROM agent_sessions s WHERE s.tenant_id = t.id AND s.status = 'FAILED' AND s.created_at > {window}) AS failed_runs,
                    (SELECT count(*) FROM owner_skills k WHERE k.tenant_id = t.id) AS skills
               FROM tenants t ORDER BY last_active DESC NULLS LAST, t.created_at DESC LIMIT {MAX_ACCOUNTS}""")
+        # Who comes back, and what each kind of person costs. "Returned" = wrote on two different days. Staff and testers (limits
+        # exempt) are left out, and so are accounts that never wrote.
+        by_role = await many(f"""
+            WITH per AS (
+              SELECT coalesce(nullif(p.role, ''), 'unknown') AS role,
+                     (SELECT count(DISTINCT (c.created_at AT TIME ZONE 'Asia/Kolkata')::date) FROM chat_messages c
+                       WHERE c.tenant_id = t.id AND c.role = 'owner') AS days,
+                     (SELECT count(*) FROM chat_messages c WHERE c.tenant_id = t.id AND c.role = 'owner'
+                         AND c.created_at > {window}) AS messages,
+                     (SELECT coalesce(sum({COST_INR}), 0) FROM llm_usage l WHERE l.tenant_id = t.id
+                         AND l.created_at > {window}) AS cost
+                FROM tenants t LEFT JOIN owner_prefs p ON p.tenant_id = t.id WHERE NOT t.limits_exempt)
+            SELECT role, count(*) FILTER (WHERE days >= 1) AS accounts, count(*) FILTER (WHERE days >= 2) AS returned,
+                   coalesce(sum(messages), 0) AS messages, round(coalesce(sum(cost), 0)::numeric, 2) AS cost_inr
+              FROM per GROUP BY role HAVING count(*) FILTER (WHERE days >= 1) > 0 ORDER BY accounts DESC""")
+        # How people came in, and how many of them ever wrote after the welcome: the number the welcome is judged by.
+        by_route = await many(f"""
+            WITH per AS (
+              SELECT CASE WHEN left(t.owner_phone, 2) = 'tg' THEN 'telegram' WHEN t.joined_with_code IS NOT NULL THEN 'invite'
+                          ELSE 'waitlist_or_open' END AS route,
+                     (SELECT count(DISTINCT (c.created_at AT TIME ZONE 'Asia/Kolkata')::date) FROM chat_messages c
+                       WHERE c.tenant_id = t.id AND c.role = 'owner') AS days
+                FROM tenants t WHERE NOT t.limits_exempt AND t.created_at > {window})
+            SELECT route, count(*) AS joined, count(*) FILTER (WHERE days >= 1) AS wrote, count(*) FILTER (WHERE days >= 2) AS returned
+              FROM per GROUP BY route ORDER BY joined DESC""")
+        cost = await one(f"""SELECT round(coalesce(sum({COST_INR}), 0)::numeric, 2) AS cost_inr FROM llm_usage l
+                              WHERE l.created_at > {window}""")
         recent = await many(f"""
             SELECT s.created_at, s.updated_at, s.channel, s.trigger, s.trust, s.status, s.steps, t.name,
                    (SELECT coalesce(sum(total_tokens), 0) FROM llm_usage l WHERE l.session_id = s.id) AS tokens
@@ -101,14 +135,21 @@ async def build(pool, days: int, health: dict) -> dict:
         "scope": "operator_metadata_only",
         "days": days,
         "totals": dict(totals),
-        "llm": {**dict(llm), "by_model": [dict(r) for r in by_model]},
+        "llm": {**dict(llm), "cost_inr": float(cost["cost_inr"]), "by_model": [dict(r) for r in by_model]},
+        "by_role": [{"role": r["role"], "accounts": r["accounts"], "returned": r["returned"],
+                     "return_rate": round(r["returned"] / r["accounts"], 2), "messages": r["messages"],
+                     "cost_inr": float(r["cost_inr"]), "cost_per_account_inr": round(float(r["cost_inr"]) / r["accounts"], 2)}
+                    for r in by_role],
+        "by_route": [{"route": r["route"], "joined": r["joined"], "wrote": r["wrote"], "returned": r["returned"],
+                      "wrote_rate": round(r["wrote"] / r["joined"], 2), "return_rate": round(r["returned"] / r["joined"], 2)}
+                     for r in by_route],
         "runs": {r["status"]: r["n"] for r in runs},
         "waitlist": dict(waitlist),
         "invites": dict(invites),
         "invite_links": [dict(r) for r in invite_links],
         "daily": [{**dict(r), "day": r["day"].isoformat()} for r in daily],
         "accounts": [{**{k: v for k, v in dict(a).items() if k not in ("id", "owner_phone")},
-                      "account": str(a["id"])[:8], "contact": _tail(a["owner_phone"])} for a in accounts],
+                      "account": str(a["id"])[:8], "contact": _tail(a["owner_phone"]), "cost_inr": float(a["cost_inr"])} for a in accounts],
         "recent_runs": [{**dict(r), "seconds": max(0, round((r["updated_at"] - r["created_at"]).total_seconds()))} for r in recent],
         "delivery_problems": [dict(r) for r in events],
         "errors": health_watch.snapshot(),

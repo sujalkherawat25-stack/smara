@@ -121,20 +121,8 @@ def display_name(raw: str | None) -> str:
 
 
 def welcome_done(name: str | None = None) -> str:
-    """The first message to someone new. It asks for nothing private: it asks which language they want, then about them
-    (what they do and where their time goes), so Smara can work out how to help this particular person. It does not
-    present Smara as a tool for one kind of user: students, people with a job, business owners and the curious all get it."""
-    first = (name or "").split(" ")[0] if name and name != "Friend" else ""
-    hi = f"Hi {first}! " if first else "Hi! "
-    return (
-        f"{hi}{identity.WHAT_I_AM}\n\n"
-        "First, which language should I use with you? Reply *English*, *Hindi* or *Hinglish* (or name any other "
-        "language).\n\n"
-        "Then tell me a little about yourself: what do you do (studies, a job, a business, something of your own), and what "
-        "takes up most of your time these days? I'll learn how you work and show you where I can help.\n\n"
-        f"What I can do:\n{identity.CAN_DO}\n\n"
-        "I only act with your OK: nothing goes to anyone until you approve it. I never move money and never need your "
-        "passwords.")
+    """The first message to someone new, the same for every way in (see identity.welcome)."""
+    return identity.welcome(identity.greeting_name(name))
 
 
 async def give_back_invite(pool, code: str | None, key: str) -> None:
@@ -170,5 +158,5 @@ async def create_shop(app, phone: str, name: str | None, code: str | None, numbe
                                        "please send your invite code again in a minute.", number_id)
     async with pool.connection() as conn:
         await conn.execute("UPDATE tenants SET joined_with_code = %s WHERE id = %s", (code, t.id))
-    await _send(app, phone, welcome_done(name), number_id)
+    await app.state.wa.send(identity.role_card(phone, welcome_done(name)), number_id=number_id or None)
     log.info("new account %s joined via %s", t.id, code or "open sign-up")

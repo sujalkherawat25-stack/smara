@@ -188,7 +188,7 @@ async def read_image(llm: LLM, image: bytes, mime: str) -> dict:
     if not llm.enabled:
         return {}
     url = f"data:{mime};base64,{base64.b64encode(image).decode()}"
-    return await llm.json(BILL_PROMPT, [{"type": "image_url", "image_url": {"url": url}}])
+    return await llm.json(BILL_PROMPT, [{"type": "image_url", "image_url": {"url": url}}], purpose="read_bill")
 
 
 READ_PROMPT = ("Read this image for the user. Return JSON with keys: kind ('bill'|'invoice'|'cheque'|'statement'|'screenshot'|'photo'|'other'), "
@@ -200,7 +200,7 @@ async def read_image_text(llm: LLM, image: bytes, mime: str) -> dict:
     if not llm.enabled:
         return {}
     url = f"data:{mime};base64,{base64.b64encode(image).decode()}"
-    return await llm.json(READ_PROMPT, [{"type": "image_url", "image_url": {"url": url}}])
+    return await llm.json(READ_PROMPT, [{"type": "image_url", "image_url": {"url": url}}], purpose="read_image")
 
 
 def ocr_to_evidence(ocr: dict) -> str:

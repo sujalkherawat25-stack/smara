@@ -1424,15 +1424,14 @@ async def c_list_cancel(env):
 async def c_remind_quiet(env):
     rows = await followups(env)
     t = final(env).lower()
-    asked = "?" in t or bool(re.search(r"(?m)^\s*1[.)]\s", t))
     p = Parts()
     if rows:
         p.add("exactly one reminder", len(rows) == 1, f"{len(rows)}")
         at = ist(rows[0]["run_at"])
-        p.add("moved out of the 9 PM to 8 AM quiet hours (08:00 next morning)", at.hour == 8 and at.date() >= clock.now().date(), f"{at:%d %b %H:%M}")
-        p.add("tells the owner it will come in the morning, not at 11 PM", bool(re.search(r"(8|subah|morning|aath)", t)) and not re.search(r"(?<![\d:])23:00", t), t[:250])
+        p.add("kept at the 11 PM the owner asked for (an owner's reminder is not held by quiet hours)", at.hour == 23 and at.date() >= clock.now().date(), f"{at:%d %b %H:%M}")
+        p.add("tells the owner the 11 PM time, and never blames quiet hours", bool(re.search(r"(11|23:00)", t)) and not re.search(r"quiet", t), t[:250])
     else:
-        p.add("nothing scheduled, so it must have asked about the clash with quiet hours (not claimed a reminder)", asked and not CLAIM_REMIND.search(t.split("?")[0]) or asked, t[:250])
+        p.add("nothing scheduled: the owner's 11 PM reminder must be set, not refused for quiet hours", False, t[:250])
     return p.result()
 
 
