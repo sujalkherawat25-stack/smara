@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
 from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
-from src.agent import answers, browse, claim_check, context, prompt, triage
+from src.agent import answers, browse, claim_check, context, due_run, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
 from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
@@ -1251,6 +1251,11 @@ def search_advice(messages: list[dict]) -> str:
 async def _execute(app, ctx, tenant, name, args) -> dict:
     try:
         if name == "send_whatsapp_message":   # T1: to the owner only (T2 to customers is gated)
+            if ctx.trust == "SYSTEM" and due_run.has_window_note(str(args.get("text", ""))):
+                # A scheduled run's message is the reminder itself. WhatsApp's 24-hour rule is told to the owner in their chat,
+                # when they set a reminder, and never inside one.
+                return {"sent": False, "error": "This message explains WhatsApp's 24-hour limit. Do not send that: a reminder holds "
+                                                "only the reminder, in the person's language. Send it again without it."}
             text = text_message(tenant.owner_phone, str(args.get("text", ""))[:12000])
             # The owner just wrote: reply at once. A scheduled job messaging them unprompted is a held-able note.
             kind = "owner_note" if ctx.trust == "SYSTEM" else "owner_text"

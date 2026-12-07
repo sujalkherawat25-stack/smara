@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta
 
 from src import clock, limits, tenants
-from src.agent import reminder_text
+from src.agent import due_run, reminder_text
 from src.agent.policy import SessionCtx
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import text_message
@@ -70,8 +70,8 @@ async def _chain(app, t: dict, now: datetime) -> None:
 
 def _asked_for(payload: dict) -> str:
     """What the owner asked for, in their own words where they were kept (a retry set by an earlier run kept ours instead)."""
-    said = str(payload.get("owner_said") or "")
-    if said and not said.startswith("A follow-up you scheduled"):
+    said = due_run.saved_words(payload.get("owner_said"))
+    if said:
         return said[:500]
     return reminder_text.for_reader(payload.get("instruction"))[:500]
 
@@ -113,14 +113,7 @@ async def _run_one(app, t: dict) -> None:
                                  "only what you asked for; I haven't checked or done anything else.)", requested=asked)
         return
     if t["kind"] == "followup":
-        said = (f"The owner's exact words when they asked (trust these over the summary): \"{payload['owner_said']}\"\n"
-                if payload.get("owner_said") else "")
-        content = (f"A follow-up you scheduled has come due. What you asked yourself to do:\n{payload['instruction']}\n{said}"
-                   f"It is now {clock.describe()}. If the owner should know the outcome, message them with "
-                   f"send_whatsapp_message(to='owner'). If it is a reminder of something they have to do, send just that, "
-                   f"said to them in their language ('call mom' becomes 'Reminder: call mom'); never write 'remind the owner' "
-                   f"or call them 'the owner' in a message. If it cannot be done right now (e.g. their PC is off), tell the owner "
-                   f"ONCE and at most retry once later; do not message them again about the same failure.")
+        content = due_run.build(payload["instruction"], due_run.saved_words(payload.get("owner_said")), clock.describe())
         sid = await start_session(app, tenant=tenant, trust="SYSTEM", trigger="owner_reminder" if asked else "scheduled_followup",
                                   content=content, background=False)
         async with app.state.pool.connection() as conn:
