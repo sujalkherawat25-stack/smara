@@ -312,6 +312,13 @@ class LLM:
         except Exception:
             log.warning("could not count a model call", exc_info=True)
 
+    async def look(self, system: str, parts: list) -> dict:
+        """One reply in plain words from the quick model, which takes pictures. Used to read a picture for a model that cannot."""
+        body = await self._post_roomy({"model": self._model, "temperature": 0, "max_tokens": 4096,
+                                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": parts}],
+                                       **effort_args(self._model, "low")})
+        return self._reply(body, self._model, "low")
+
     async def chat(self, messages: list[dict], tools: list[dict], allow_fallback: bool = True, effort: str | None = None) -> dict:
         """One agent step: returns the assistant message (content and/or tool_calls). `effort` overrides the configured reasoning
         effort for this step ("max" for law and accounting); thinking more needs more room, so max_tokens is raised with it."""

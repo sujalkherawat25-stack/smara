@@ -4,8 +4,9 @@
 
 The owner does not need an API key: Smara Desktop's default model profile points here after sign-in, and their own keys
 (BYOK) stay available under Advanced. The server picks the model (the same one the chat uses), so the request's "model"
-is ignored. Usage is recorded in llm_usage like any chat run, so it shares the owner's one daily token budget
-(OWNER_DAILY_TOKENS), and one PC can have only a couple of calls in flight so a looping run cannot starve the shops' chats.
+is ignored. Pictures reach a model that reads text only as written readings (see pictures.py). Usage, readings included, is
+recorded in llm_usage like any chat run, so it shares the owner's one daily token budget (OWNER_DAILY_TOKENS), and one PC
+can have only a couple of calls in flight so a looping run cannot starve the shops' chats.
 Streaming requests are answered with the whole reply as one event (enough for every OpenAI-compatible client)."""
 import json
 import logging
@@ -16,12 +17,12 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from src import limits, tenants
-from src.bridge import approvals
+from src.bridge import approvals, pictures
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/bridge/llm/v1")
 
-MAX_BODY = 4_000_000          # bytes; a desktop run with files inlined stays well under this
+MAX_BODY = 12_000_000         # bytes; room for the pictures Smara Desktop resends with each step (it keeps only the latest)
 IN_FLIGHT = 2                 # calls one shop may have running at the same time
 MODEL_NAME = "smara"
 
@@ -64,7 +65,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         return _error(429, "Smara is already answering two requests from this PC; try again in a moment.", "rate_limit_error")
     busy[tid] = busy.get(tid, 0) + 1
     try:
-        msg = await llm.chat(messages, tools)
+        msg, readings = await pictures.chat(llm, messages, tools)
     except Exception as err:
         log.warning("desktop model call failed for %s: %s", tid[:8], type(err).__name__)
         return _error(502, "Smara's model did not answer; try again.", "server_error")
@@ -73,12 +74,13 @@ async def chat_completions(request: Request, authorization: str | None = Header(
     usage = msg.pop("_usage", {}) or {}
     try:
         async with app.state.pool.connection() as conn:
-            await conn.execute(
-                """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens,
-                                          cached_tokens, finish_reason, effort, caller)
-                   VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, 'desktop')""",
-                (tid, "desktop:" + str(usage.get("model") or MODEL_NAME), usage.get("prompt", 0), usage.get("completion", 0),
-                 usage.get("total", 0), usage.get("cached", 0), usage.get("finish", ""), usage.get("effort", "")))
+            for spent, caller in [(usage, "desktop"), *((r, "desktop-picture") for r in readings)]:
+                await conn.execute(
+                    """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens,
+                                              cached_tokens, finish_reason, effort, caller)
+                       VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (tid, "desktop:" + str(spent.get("model") or MODEL_NAME), spent.get("prompt", 0), spent.get("completion", 0),
+                     spent.get("total", 0), spent.get("cached", 0), spent.get("finish", ""), spent.get("effort", ""), caller))
     except Exception:
         log.warning("desktop model usage not recorded for %s", tid[:8], exc_info=True)
     message = {"role": "assistant", "content": msg.get("content") or ""}

@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from smara.native_provider import ChatEndpoint, ResponsesAdapter, UnsupportedWireFeature, response_tool, translate_request
+from smara.native_provider import (KEPT_PICTURES, PICTURE_ATTACHED_UNSEEN, PICTURE_EARLIER, ChatEndpoint, ResponsesAdapter, UnsupportedWireFeature,
+                                   response_tool, translate_request)
 from smara.native_runtime import active_profile, launch_options, native_binary
 
 
@@ -103,11 +104,20 @@ def test_sarvam_image_inputs_are_restricted_to_gemma_inline_data_urls():
     image = {"type": "input_image", "image_url": "data:image/png;base64,c3ludGhldGlj"}
     payload, _ = translate_request({"input": [{"type": "message", "role": "user", "content": [image]}]}, "gemma4", sarvam=True)
     assert payload["messages"][0]["content"][0]["image_url"]["url"] == image["image_url"]
-    with pytest.raises(UnsupportedWireFeature, match="requires Gemma 4"):
-        translate_request({"input": [{"type": "message", "role": "user", "content": [image]}]}, "glm5.3", sarvam=True)
+    blind, _ = translate_request({"input": [{"type": "message", "role": "user", "content": [image]}]}, "glm5.3", sarvam=True)
+    assert blind["messages"][0]["content"] == [{"type": "text", "text": PICTURE_ATTACHED_UNSEEN}]   # said in words, the chat goes on
     remote = {"type": "input_image", "image_url": "https://example.test/image.png"}
     with pytest.raises(UnsupportedWireFeature, match="inline base64"):
         translate_request({"input": [{"type": "message", "role": "user", "content": [remote]}]}, "gemma4", sarvam=True)
+
+
+def test_only_the_latest_pictures_of_a_chat_travel_as_pictures():
+    chat = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": f"picture {n}"},
+             {"type": "input_image", "image_url": f"data:image/png;base64,{n}"}]} for n in range(KEPT_PICTURES + 3)]
+    payload, _ = translate_request({"input": chat}, "smara")
+    parts = [message["content"][1] for message in payload["messages"]]
+    assert [part["type"] for part in parts] == ["text"] * 3 + ["image_url"] * KEPT_PICTURES
+    assert parts[0]["text"] == PICTURE_EARLIER and parts[-1]["image_url"]["url"].endswith(f",{KEPT_PICTURES + 2}")
 
 
 @pytest.mark.parametrize(("model", "context"), [

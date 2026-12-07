@@ -100,6 +100,10 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   const chatReleaseModule = evaluate("../src/chatRelease.ts", () => assert.fail("Chat release rules must have no side-effect imports"));
   function Markdown() {}
   function Voice() {}
+  function Pictures() {}
+  const picturesModule = evaluate("../src/pictures.ts", () => assert.fail("Picture helpers must have no side-effect imports"));
+  picturesModule.preparePicture = async () => "data:image/png;base64,AA";     // the real one draws on a canvas
+  const viewModeModule = evaluate("../src/viewMode.ts", () => assert.fail("View mode must have no side-effect imports"));
   const toolCard = evaluate("../src/ui/ToolCard.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -115,6 +119,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("NativeVoice")) return { default: () => null, ReadAloud: Voice, __esModule: true };
     if (name.endsWith("ui/ToolCard")) return toolCard;
     if (name.endsWith("transcriptWindow")) return transcriptWindow;
+    if (name.endsWith("ui/MessagePictures")) return { MessagePictures: Pictures };
     assert.fail(`Unexpected import ${name}`);
   });
   const jobNoticesModule = evaluate("../src/jobNotices.ts", name => assert.fail(`Unexpected import ${name}`));
@@ -147,8 +152,13 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   const App = evaluate("../src/NativeApp.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
-    if (name === "@tauri-apps/api/core") return { invoke: async () => ({ built: true, windowsTerminalBuild: terminalPlatformSupported }) };
+    if (name === "@tauri-apps/api/core") return { invoke: async (command, args) => {
+      if (command === "native_save_picture") { calls.push({ method: command, workspace: args.workspace, picture: args.picture }); return "Smara pictures/picture-1.png"; }
+      return { built: true, windowsTerminalBuild: terminalPlatformSupported };
+    } };
     if (name.endsWith("TranscriptItem")) return transcriptItem;
+    if (name === "./pictures") return picturesModule;
+    if (name === "./viewMode") return viewModeModule;
     if (name.endsWith("ui/AgentRoster")) return rosterComponent;
     if (name.endsWith("ui/EmptyChat")) return emptyChat;
     if (name.endsWith("jobNotices")) return jobNoticesModule;
@@ -265,6 +275,28 @@ test("turn snapshots are local, captured before acceptance and sealed after comp
   await f.flush();
   assert.equal(f.calls.filter(call => call.method === "review/seal").length, 1);
   assert.deepEqual(f.calls.find(call => call.method === "turn/start").params.input, [{ type: "text", text: "Synthetic coding task", text_elements: [] }]);
+});
+
+test("a pasted screenshot is saved in the project and sent as a picture, with or without words", async () => {
+  const f = fixture(); await f.flush();
+  const paste = (words, files) => {
+    let kept = false;
+    f.nodes().find(node => node.type === "textarea").props.onPaste({ clipboardData: { getData: () => words, files }, preventDefault() { kept = true; } });
+    return kept;
+  };
+  assert.equal(paste("A1	B1", [{ type: "image/png", name: "image.png" }]), false, "copied cells paste as text");
+  assert.equal(paste("", [{ type: "image/png", name: "image.png" }]), true);
+  await f.flush();
+  const waiting = () => f.nodes().filter(node => node.type === "img" && node.props.src === "data:image/png;base64,AA").length;
+  assert.equal(waiting(), 1);
+  assert.equal(f.button("Send message").props.disabled, false, "a picture alone can be sent");
+  f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
+  await f.flush(); await f.flush();
+  assert.deepEqual(f.calls.find(call => call.method === "turn/start").params.input, [
+    { type: "text", text: "Look at the attached picture.", text_elements: [] }, { type: "localImage", path: "C:/first/Smara pictures/picture-1.png" }]);
+  const order = f.calls.map(call => call.method);
+  assert.ok(order.indexOf("native_save_picture") < order.indexOf("review/capture"), "undoing a turn must not remove the owner's picture");
+  assert.equal(waiting(), 0, "sent pictures leave the message box");
 });
 
 test("an active background goal blocks a new foreground turn", async () => {
