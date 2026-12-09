@@ -412,9 +412,9 @@ async def send_file_to_owner(app, ctx: SessionCtx, args: dict, report_ref: str |
 
 
 async def ask_owner(app, ctx: SessionCtx, args: dict) -> dict:
-    """A question when the owner's words can mean more than one thing. Telegram shows the options as buttons (a tap sends
-    the option as the owner's reply); WhatsApp gets them numbered. The turn ends here: the answer arrives as the owner's
-    next message in this same conversation."""
+    """A question when the owner's words can mean more than one thing, or they must pick before Smara goes on. The options
+    are numbered in the text and can be tapped: Telegram's keyboard, WhatsApp's buttons or list (a tap arrives as the owner's
+    typed answer). The turn ends here: the answer arrives as the owner's next message in this same conversation."""
     from src import tenants
     from src.loop.owner_channel import send_to_owner
     from src.loop.whatsapp import text_message

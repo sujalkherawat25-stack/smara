@@ -69,6 +69,14 @@ def shared_text(m: dict) -> str:
     return ""
 
 
+def answer_tapped(m: dict) -> str:
+    """A tap on one of the answers ask_owner offered (id 'ans:<n>', src/loop/owner_channel.py): the answer's words, so it reaches
+    Smara as if the owner had typed it. '' for any other message or tap."""
+    i = m.get("interactive") or {}
+    r = i.get("button_reply") or i.get("list_reply") or {}
+    return _line(r.get("description") or r.get("title")) if str(r.get("id") or "").startswith("ans:") else ""
+
+
 def parse_messages(payload: dict) -> list[InboundMessage]:
     out: list[InboundMessage] = []
     for entry in payload.get("entry", []):
@@ -78,17 +86,19 @@ def parse_messages(payload: dict) -> list[InboundMessage]:
             names = {c.get("wa_id", ""): ((c.get("profile") or {}).get("name") or "") for c in value.get("contacts", [])}
             for m in value.get("messages", []):
                 kind = m.get("type", "unknown")
+                tapped = answer_tapped(m)
                 msg = InboundMessage(
                     wamid=m.get("id", ""),
                     sender=normalize_phone(m.get("from", "")),
-                    kind=kind,
-                    text=(m.get("text") or {}).get("body", "") or shared_text(m),
+                    kind="text" if tapped else kind,
+                    text=tapped or (m.get("text") or {}).get("body", "") or shared_text(m),
                     media_id=(m.get(kind) or {}).get("id") if kind in MEDIA_KINDS else None,
                     caption=(m.get(kind) or {}).get("caption", "") if kind in ("image", "document", "video") else "",
                     filename=(m.get(kind) or {}).get("filename", "") if kind == "document" else "",
                     number_id=number_id,
                     mime=(m.get(kind) or {}).get("mime_type", "") if kind in MEDIA_KINDS else "",
-                    button_id=(((i := m.get("interactive") or {}).get("button_reply") or i.get("list_reply")) or {}).get("id"),
+                    button_id=None if tapped else
+                    (((i := m.get("interactive") or {}).get("button_reply") or i.get("list_reply")) or {}).get("id"),
                     reply_to=(m.get("context") or {}).get("id", ""),
                     profile_name=names.get(m.get("from", ""), ""),
                 )

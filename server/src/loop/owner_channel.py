@@ -95,6 +95,26 @@ def pick_channel(app, tenant, now: datetime, reply_channel: str | None = None) -
     return "whatsapp"
 
 
+ANSWER_ID = "ans:"       # a tap on one of these comes back as the owner's typed answer (src/ingest/payload.py)
+
+
+def answer_card(payload: dict) -> dict:
+    """A question with answers to tap, for the official WhatsApp number: up to three short answers as buttons, more or longer
+    ones as a list (WhatsApp allows 20 characters on a button, 24 on a list row and 72 under it). The question text keeps the
+    numbered answers, so a cut one can still be read in full, and the owner can type instead."""
+    options = payload.get("_options") or []
+    body = str((payload.get("text") or {}).get("body", ""))
+    if len(options) <= 3 and all(len(o) <= 20 for o in options):
+        kind, action = "button", {"buttons": [{"type": "reply", "reply": {"id": f"{ANSWER_ID}{i}", "title": o}}
+                                              for i, o in enumerate(options, 1)]}
+    else:
+        rows = [{"id": f"{ANSWER_ID}{i}", "title": o} if len(o) <= 24 else
+                {"id": f"{ANSWER_ID}{i}", "title": o[:23].rstrip() + "…", "description": o[:72]} for i, o in enumerate(options[:10], 1)]
+        kind, action = "list", {"button": "Tap to choose", "sections": [{"title": "Answers", "rows": rows}]}
+    rest = {k: v for k, v in payload.items() if k != "text"}
+    return {**rest, "type": "interactive", "interactive": {"type": kind, "body": {"text": body}, "action": action}}
+
+
 def wa_to_telegram(payload: dict, chat_id: int) -> dict:
     """Telegram gets the same text as WhatsApp, with the marks turned into Telegram's HTML."""
     from src.loop.wa_format import wa_to_html
@@ -162,7 +182,7 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
                      status="held", obligation_id=obligation_id, adjustment_id=adjustment_id,
                      agent_session_id=agent_session_id, payload=payload if kind == "owner_note" else None)
         return "held"
-    options = payload.get("_options")        # answer buttons for a question (Telegram); WhatsApp gets them numbered in the text
+    options = payload.get("_options")        # answers to tap for a question: Telegram's keyboard, WhatsApp's buttons or list
     parts = [_clean(p) for p in parts_of(payload)]
     if pick_channel(app, tenant, now, reply_channel) == "telegram":
         for i, part in enumerate(parts):
@@ -196,6 +216,8 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
                          agent_session_id=agent_session_id, payload=payload if kind == "owner_note" else None)
         await nudge(app, tenant)
         return "held"
+    if options and payload.get("type") == "text":     # the official number shows them as buttons or a list to tap
+        parts = [_clean(p) for p in parts_of(answer_card(payload))]
     for i, part in enumerate(parts):   # owners hear from Smara's own number, never from their shop's
         if i:
             await asyncio.sleep(PART_GAP_S)
