@@ -21,12 +21,32 @@ def compose(text: str, said: str) -> str:
     return f'{text} (owner\'s words: "{said}")' if said else text
 
 
-async def topics(pool, tenant_id: str, limit: int = 30) -> list[dict]:
-    """What is already on file, for the memory pass to reuse a topic when the owner changes something."""
+TOPICS_SHOWN = 30       # newest topics shown to the memory pass
+TOPICS_RELATED = 15     # and as many older ones that share a word with what the owner just said
+TOPICS_SCANNED = 500
+_SKIP = frozenset("the and for are was has have had now with that this from you your our not but all any per has its "
+                  "owner owners shop they them their she her him his who what when will can".split())
+
+
+def _keywords(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", str(text or "").lower()) if len(w) >= 3 and w not in _SKIP}
+
+
+async def topics(pool, tenant_id: str, limit: int = TOPICS_SHOWN, about: str = "") -> list[dict]:
+    """What is already on file, for the memory pass to reuse a topic when the owner changes something: the newest
+    `limit`, plus older ones whose topic or text shares a word with `about` (what the owner just said). Without these an
+    old topic falls off the list once enough newer facts are saved, and a changed value is filed under a second topic,
+    leaving the old value current beside it (one owner's '13 merged PRs' outlived their '15' and then '16' that way)."""
     async with pool.connection() as conn:
-        return await (await conn.execute(
+        rows = await (await conn.execute(
             """SELECT f.topic, f.text, p.canonical_name AS customer FROM shop_facts f LEFT JOIN parties p ON p.id = f.party_id
-                WHERE f.tenant_id = %s ORDER BY f.updated_at DESC LIMIT %s""", (tenant_id, limit))).fetchall()
+                WHERE f.tenant_id = %s ORDER BY f.updated_at DESC LIMIT %s""", (tenant_id, TOPICS_SCANNED))).fetchall()
+    shown, older = list(rows[:limit]), rows[limit:]
+    want = _keywords(about)
+    if want and older:
+        scored = [(len(want & _keywords(f"{r['topic'].replace('_', ' ')} {r['text']}")), i, r) for i, r in enumerate(older)]
+        shown += [r for n, _, r in sorted(scored, key=lambda s: (-s[0], s[1])) if n][:TOPICS_RELATED]
+    return shown
 
 
 async def upsert(pool, tenant_id: str, party_id: str | None, topic: str, text: str, said: str,

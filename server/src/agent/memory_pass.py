@@ -91,9 +91,9 @@ async def _party_id(pool, tenant_id: str, name: str) -> str | None:
     return str(rows[0]["id"]) if len(rows) == 1 else None
 
 
-async def _on_file(pool, tenant_id: str) -> str:
+async def _on_file(pool, tenant_id: str, about: str = "") -> str:
     try:
-        rows = await shop_facts.topics(pool, tenant_id)
+        rows = await shop_facts.topics(pool, tenant_id, about=about)
     except Exception:
         log.warning("memory pass could not read the facts on file", exc_info=True)
         return ""
@@ -126,7 +126,7 @@ async def remember_from_turn(app, tenant_id: str, session_id: str, messages: lis
     pool = app.state.pool
     STATS["runs"] += 1
     try:
-        out = await ask(SYSTEM, f"Owner wrote:\n{owner_said}\n\nAssistant replied:\n{reply[:800]}\n\n{await _on_file(pool, tenant_id)}")
+        out = await ask(SYSTEM, f"Owner wrote:\n{owner_said}\n\nAssistant replied:\n{reply[:800]}\n\n{await _on_file(pool, tenant_id, owner_said)}")
         found = [f for f in (out.get("facts") or []) if isinstance(f, dict) and str(f.get("fact", "")).strip()][:MAX_FACTS]
     except Exception:
         STATS["failed"] += 1
