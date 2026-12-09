@@ -50,13 +50,15 @@ async def topics(pool, tenant_id: str, limit: int = TOPICS_SHOWN, about: str = "
 
 
 async def upsert(pool, tenant_id: str, party_id: str | None, topic: str, text: str, said: str,
-                 is_rule: bool = False) -> str:
+                 is_rule: bool = False, replaced: list | None = None) -> str:
     """Set the current value of a topic. Returns 'new', 'updated' (the old wording is kept as superseded) or 'same'.
-    `is_rule`: the owner set it as a rule for Smara's work; a topic that was a rule stays one when its value changes."""
+    `is_rule`: the owner set it as a rule for Smara's work; a topic that was a rule stays one when its value changes.
+    `replaced`: when given, on 'updated' it gets the old text and every earlier value of the topic, newest first (to
+    correct saved tasks that still carry any of them, see agent/task_facts)."""
     slot = f"{party_id or 'shop'}:{topic}"
     async with pool.connection() as conn:
         async with conn.transaction():
-            old = await (await conn.execute("SELECT text, said FROM shop_facts WHERE tenant_id = %s AND slot = %s FOR UPDATE",
+            old = await (await conn.execute("SELECT text, said, superseded FROM shop_facts WHERE tenant_id = %s AND slot = %s FOR UPDATE",
                                             (tenant_id, slot))).fetchone()
             if old is None:
                 await conn.execute(
@@ -72,7 +74,10 @@ async def upsert(pool, tenant_id: str, party_id: str | None, topic: str, text: s
                           superseded = array_append(array_remove(superseded, %s), %s)
                     WHERE tenant_id = %s AND slot = %s""",
                 (text, said, is_rule, compose(text, said), compose(old["text"], old["said"]), tenant_id, slot))
-            return "updated"
+    if replaced is not None:
+        replaced.append(old["text"])
+        replaced.extend(w.split(" (owner's words:")[0] for w in reversed(old["superseded"] or []))
+    return "updated"
 
 
 async def current(pool, tenant_id: str, party_ids=(), limit: int = MAX_SHOWN) -> list[dict]:

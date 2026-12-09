@@ -19,6 +19,7 @@ import logging
 import re
 
 from src import facts as shop_facts
+from src.agent import task_facts
 from src.agent.prompt import forget_standing
 from src.bridge.continuum import scope_user
 from src.bridge.outbox import enqueue_standalone
@@ -153,7 +154,9 @@ async def remember_from_turn(app, tenant_id: str, session_id: str, messages: lis
             continue
         try:
             if topic:
-                await shop_facts.upsert(pool, tenant_id, pid, topic, text, said, is_rule)
+                replaced: list = []
+                if await shop_facts.upsert(pool, tenant_id, pid, topic, text, said, is_rule, replaced=replaced) == "updated":
+                    await task_facts.refresh_tasks(app, tenant_id, replaced, text)
             if saved:
                 written += 1
                 continue
