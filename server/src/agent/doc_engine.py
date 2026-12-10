@@ -549,7 +549,7 @@ def _check_pdf(spec, src, out_bytes, plan, keep, n_pages, fields) -> dict:
 def _all_paragraphs(doc):
     """Every paragraph of a Word file: body, tables (nested), text boxes, headers and footers."""
     from docx.text.paragraph import Paragraph
-    seen = set()
+    seen = set()        # the elements themselves, not id(): an lxml proxy that is freed can hand its id to the next paragraph
     roots = [doc.element.body]
     for s in doc.sections:
         for part in (s.header, s.footer, s.first_page_header, s.first_page_footer, s.even_page_header, s.even_page_footer):
@@ -560,9 +560,9 @@ def _all_paragraphs(doc):
                 continue
     for root in roots:
         for p in root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
-            if id(p) in seen:
+            if p in seen:
                 continue
-            seen.add(id(p))
+            seen.add(p)
             yield Paragraph(p, None)
 
 
