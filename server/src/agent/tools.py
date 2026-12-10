@@ -139,6 +139,17 @@ TOOLS = [
         "(#VALUE!, moved totals), verified, and file_ref (send it; use it for the next change to this file).",
         {"file_ref": _S, "changes": {"type": "array", "items": {"type": "object"}}, "preview": {"type": "boolean"}},
         ["file_ref", "changes"]),
+    _fn("edit_document", "Change a PDF or Word (.docx) file the owner SENT, in place: it keeps the logos, frame, fonts and layout "
+        "and only the words you give change, then reads the saved file back to prove nothing else moved. Use it whenever they send "
+        "a template, form or document and ask to edit, fill, correct or use it (a cover page, an application, a letter). replacements: "
+        "[{find: the words as they are in the file (from read_attachment), replace: the new words, page?, occurrence?: n | 'all'}]; "
+        "find must match ONE place, else give a longer find or occurrence. fields: {name: value} fills a PDF form's fillable fields. "
+        "keep_pages: [1] keeps only those pages. preview: true = dry run. PDF text is written at the same place, size and "
+        "alignment; Hindi/Gujarati text cannot be written into a PDF (use a Word file). A photo or scan has no text to edit: ask for the "
+        "original file. Returns file_ref (send it) and note when old words could only be covered.",
+        {"file_ref": _S, "replacements": {"type": "array", "items": {"type": "object"}}, "fields": {"type": "object"},
+         "keep_pages": {"type": "array", "items": {"type": "integer"}}, "output_name": _S, "preview": {"type": "boolean"}},
+        ["file_ref"]),
     _fn("ask_owner", "Ask the owner one question with 2-4 tap-able options, each saying exactly what you would do, when "
         "their instruction can be read in ways that give different results. Option 1 is their words taken literally. Ends "
         "your turn; the answer is their next message.",
@@ -151,7 +162,9 @@ TOOLS = [
         "account statement, needs party_id), reminder_letter (needs party_id and body = the letter's paragraph(s) only), "
         "payables_schedule (supplier bills with 43B(h) deadlines), owner_report (receivables, ageing, collections; days = period), "
         "or custom (title + blocks you provide). Numbers for the first four come from the database, not from you. Returns a "
-        "file_ref and the headline figures; then call send_file_to_owner. Read the making-documents skill for custom blocks.",
+        "file_ref and the headline figures; then call send_file_to_owner. Read the making-documents skill for custom blocks. "
+        "NOT for a PDF or Word file the owner sent to be edited, filled or reused: that is edit_document (a new document would lose its "
+        "logos and layout).",
         {"kind": {"type": "string", "enum": ["statement", "reminder_letter", "payables_schedule", "owner_report", "custom"]},
          "format": {"type": "string", "enum": ["pdf", "docx"]}, "party_id": _S, "body": _S, "days": {"type": "integer"},
          "title": _S, "subtitle": _S, "blocks": {"type": "array", "items": {"type": "object"}}}, ["kind"]),

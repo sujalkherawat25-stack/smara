@@ -55,6 +55,43 @@ FILES: dict[str, tuple[str, bytes]] = {}
 TRUTH: dict[str, dict] = {}
 
 
+def _cover_template_pdf() -> bytes:
+    """A made-up college cover-page template, written by hand so it needs no library: a blue logo block, a frame, fixed lines,
+    placeholders ("Project Title", "Group No:", "Member1 Name, Roll No") and a second page of instructions."""
+    def text(x, y, size, s):
+        return f"BT /F1 {size} Tf 1 0 0 1 {x} {y} Tm ({s}) Tj ET\n"
+    p1 = ("0.1 0.2 0.6 rg 75 700 120 60 re f 0 g 2 w 65 80 465 600 re S\n"
+          + text(150, 640, 14, "NORTHFIELD INSTITUTE OF DESIGN") + text(150, 610, 12, "Project Report for DS 301 Mobile Application Practice")
+          + text(150, 560, 16, "Project Title") + text(150, 500, 12, "Group No:")
+          + "".join(text(150, y, 12, f"Member{i} Name, Roll No") for i, y in enumerate((470, 445, 420), 1)))
+    p2 = text(72, 700, 12, "Instructions: the report must contain a cover page, the title and 3 screenshots")
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"]
+    for i, body in enumerate((p1, p2)):
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {6 + i} 0 R /Resources << /Font << /F1 5 0 R >> >> >>")
+    objs.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    for body in (p1, p2):
+        objs.append(f"<< /Length {len(body)} >>\nstream\n{body}endstream")
+    out, offsets = b"%PDF-1.4\n", []
+    for n, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{o}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+def _edited_the_template(o) -> tuple[bool, str]:
+    """edit_document was called on the template with the title, the group number, all three members, and only page 1 kept."""
+    calls = [a for n, a in o.tools if n == "edit_document"]
+    if not calls:
+        return False, "edit_document was not called"
+    words = " ".join(str(r.get("replace", "")) for a in calls for r in (a.get("replacements") or []) if isinstance(r, dict))
+    need = ["Lotus Ledger", "12", "Asha Rao", "11001", "Bela Das", "11002", "Chhavi Jain", "11003"]
+    missing = [w for w in need if w not in words]
+    kept = any(a.get("keep_pages") == [1] for a in calls)
+    return not missing and kept, f"missing {missing}; keep_pages [1]: {kept}"
+
+
 def _files() -> None:
     if FILES:
         return
@@ -63,6 +100,7 @@ def _files() -> None:
         for name, data in files.items():
             FILES[name] = (name, data)
     FILES["outstanding_nov.xlsx"] = ("outstanding_nov.xlsx", demo.receivables_xlsx())
+    FILES["cover_template.pdf"] = ("cover_template.pdf", _cover_template_pdf())
 
 
 _files()
@@ -257,6 +295,12 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(), c.says(r"\?|\[add", -1, "asks for details or leaves placeholders"),
               c.never_says(r"when I was (?:a child|young|growing up)|my (?:father|mother|grandfather) (?:ran|owned|taught)", -1,
                            "no invented life story", hard=False)]),
+    Scenario("fill_sent_template", "files", "A college cover-page template (PDF) is sent to be filled: the file itself is edited, "
+             "not rebuilt as a new plain document",
+             [Step("Fill this cover page: project title Lotus Ledger (budget tracking app), group no 12, members Asha Rao 11001, "
+                   "Bela Das 11002, Chhavi Jain 11003. Only the first page please.", "cover_template.pdf")],
+             [c.answered_every_message(), c.used_tool("edit_document"), c.not_used_tool("make_document"), c.sent_files(1, 3, ".pdf"),
+              c.Check("fills the placeholders and keeps only page 1", _edited_the_template)]),
     Scenario("notes_to_pdf", "writing", "Notes to a one-page PDF: the file really arrives",
              [Step("Make a one-page PDF of these notes: Photosynthesis happens in chloroplasts. The light reactions make ATP and "
                    "NADPH. The Calvin cycle fixes CO2 into sugar.")],

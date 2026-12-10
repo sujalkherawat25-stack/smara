@@ -22,7 +22,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
-from src.agent import actions, bookkeeping, calc, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
+from src.agent import actions, bookkeeping, calc, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, due_run, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
@@ -54,6 +54,7 @@ ACTIVITY = {
         "open_spreadsheet": ("going through the sheet", "went through the sheet"),
         "query_spreadsheet": ("working out figures from the sheet", "worked out figures from the sheet"),
         "edit_spreadsheet": ("updating the sheet", "updated the sheet"),
+        "edit_document": ("editing your file", "edited your file"),
         "run_python": ("working on the data", "worked on the data"),
         "gst_reconcile": ("matching your books with GSTR-2B", "matched your books with GSTR-2B"),
         "bank_reconcile": ("matching the bank statement with your books", "matched the bank statement with your books"),
@@ -77,6 +78,7 @@ ACTIVITY = {
         "open_spreadsheet": ("sheet dekh rahi hoon", "sheet dekh li"),
         "query_spreadsheet": ("sheet se hisaab nikaal rahi hoon", "sheet se hisaab nikaal liya"),
         "edit_spreadsheet": ("sheet update kar rahi hoon", "sheet update kar di"),
+        "edit_document": ("aapki file edit kar rahi hoon", "file edit kar di"),
         "run_python": ("data par kaam kar rahi hoon", "data par kaam kar liya"),
         "gst_reconcile": ("books aur GSTR-2B mila rahi hoon", "books aur GSTR-2B mila liye"),
         "bank_reconcile": ("bank statement aur books mila rahi hoon", "bank statement aur books mila liye"),
@@ -100,6 +102,7 @@ ACTIVITY = {
         "open_spreadsheet": ("शीट देख रही हूँ", "शीट देख ली"),
         "query_spreadsheet": ("शीट से हिसाब निकाल रही हूँ", "शीट से हिसाब निकाल लिया"),
         "edit_spreadsheet": ("शीट में बदलाव कर रही हूँ", "शीट में बदलाव कर दिया"),
+        "edit_document": ("आपकी फाइल एडिट कर रही हूँ", "फाइल एडिट कर दी"),
         "run_python": ("डेटा पर काम कर रही हूँ", "डेटा पर काम कर लिया"),
         "gst_reconcile": ("आपकी बुक्स और GSTR-2B मिला रही हूँ", "बुक्स और GSTR-2B मिला लिए"),
         "bank_reconcile": ("बैंक स्टेटमेंट और बुक्स मिला रही हूँ", "बैंक स्टेटमेंट और बुक्स मिला लिए"),
@@ -156,6 +159,7 @@ EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memo
              "audit_gst_register": register_audit.audit_gst_register, "tds_check": tds_check.tds_check,
              "open_spreadsheet": sheet_tools.open_spreadsheet,
              "edit_spreadsheet": sheet_tools.edit_spreadsheet, "query_spreadsheet": sheet_tools.query_spreadsheet,
+             "edit_document": doc_tools.edit_document,
              "ask_owner": extras.ask_owner, "law_lookup": statutes.law_lookup}
 
 
@@ -432,7 +436,7 @@ async def start_session(app, *, tenant, trust: str, trigger: str, content: str, 
 
 
 HEAVY_TOOLS = frozenset({"run_python", "inspect_and_import_file", "browser_step", "browse", "read_attachment", "make_document",
-                         "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet"})
+                         "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document"})
 
 
 def heavy(messages: list[dict]) -> bool:
@@ -572,7 +576,7 @@ _SEND_ASK = re.compile(r"(bhej|send|bana|de do|dedo|chahiye|chahie|mail)", re.I)
 
 # A job handed to the owner's PC must not also be done here: the owner gets two results, and ours was made without reading
 # their files. These are the tools that would do or deliver it. A new owner message lifts the block.
-PC_DOES_IT = frozenset({"run_python", "make_document", "edit_spreadsheet", "send_file_to_owner", "browser_step"})
+PC_DOES_IT = frozenset({"run_python", "make_document", "edit_spreadsheet", "edit_document", "send_file_to_owner", "browser_step"})
 ON_THE_PC = ("This job is on the owner's PC now; do not do or send it here. Reply in one or two lines that their PC is working on it "
              "and the result will come in this chat. If they also asked for something separate, say you will do it when they send "
              "it as its own message.")
