@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sealed-off regression run on the production host, before a release. Real model, throwaway everything else.
 #   bash deploy/regression.sh up                      # a throwaway database and code sandbox (smara_reg_*)
+#       SANDBOX_IMAGE=<image> bash deploy/regression.sh up   # when the candidate changes the sandbox image (build it first, under its own tag)
 #   bash deploy/regression.sh prepare <tarball>       # unpack a release candidate (the same tarball release.sh takes)
 #   bash deploy/regression.sh run live [only]         # the scenarios against the code that is live now
 #   bash deploy/regression.sh run candidate [only]    # the same scenarios against the candidate
@@ -25,7 +26,7 @@ up)
   # the code sandbox: the live one's flags, no network, its own jobs volume
   docker run -d --name smara_reg_sb --network none --read-only --tmpfs /tmp:size=1g,mode=1777 --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges:true \
-    --pids-limit 512 --memory 2g -v smara_reg_jobs:/jobs "smara-sandbox:$TAG" python -u runner.py >/dev/null
+    --pids-limit 512 --memory 2g -v smara_reg_jobs:/jobs "${SANDBOX_IMAGE:-smara-sandbox:$TAG}" python -u runner.py >/dev/null
   for i in $(seq 1 30); do docker exec smara_reg_pg pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break; sleep 1; done
   echo "regression copy up (live image $TAG)" ;;
 prepare)
