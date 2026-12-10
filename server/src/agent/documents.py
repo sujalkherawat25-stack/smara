@@ -213,6 +213,39 @@ async def owner_report(app, tenant, args: dict, today: date) -> tuple[dict, dict
                   "open_supplier_bills": len(pay), "past_deadline_supplier_bills": len(late)}
 
 
+def tidy_args(args: dict) -> dict:
+    """Take the model's make_document call as it was meant. Seen on 10 Dec 2026: an empty call, then 'blocks' as a list of
+    sentences cut at their commas out of one JSON text, each refused with an error the model could not act on. What can be read
+    is read: no kind but blocks means a custom document; 'blocks' as a JSON text or a list of sentences is the same blocks; a block
+    with words but no type is a paragraph, and one with columns and rows is a table."""
+    args = dict(args)
+    blocks = args.get("blocks")
+    if isinstance(blocks, str):
+        try:
+            blocks = json.loads(blocks)
+        except ValueError:
+            blocks = [blocks]
+    if isinstance(blocks, list) and blocks and all(isinstance(b, str) for b in blocks):
+        try:
+            joined = json.loads(",".join(blocks))          # one JSON list cut into pieces at its commas
+            blocks = joined if isinstance(joined, list) else blocks
+        except ValueError:
+            pass
+    if isinstance(blocks, list):
+        fixed = []
+        for b in blocks:
+            if isinstance(b, str):
+                b = {"type": "paragraph", "text": b} if b.strip() else None
+            elif isinstance(b, dict) and "type" not in b:
+                b = {**b, "type": "table" if b.get("columns") and b.get("rows") else "paragraph"}
+            if b is not None:
+                fixed.append(b)
+        args["blocks"] = fixed
+        if not args.get("kind"):
+            args["kind"] = "custom"
+    return args
+
+
 def clean_custom(args: dict) -> list[dict]:
     """The model's own blocks, trimmed to a safe size. Only the whitelisted block types are kept."""
     blocks = args.get("blocks")

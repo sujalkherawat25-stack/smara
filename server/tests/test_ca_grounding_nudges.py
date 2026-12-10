@@ -49,10 +49,13 @@ def test_prompt_has_the_accuracy_rules():
 
 def test_a_document_with_legal_specifics_needs_them_read_first():
     args = {"kind": "custom", "title": "Observation", "blocks": [{"text": "Penalty under Section 405(4) of Rs 20,000."}]}
-    first = al.unchecked_document(turn("Write it for my report"), "make_document", args)
-    assert "Section 405(4)" in first["error"] and "law_lookup" in first["error"]
-    # a search alone is snippets: still sent back
-    assert "Section 405(4)" in al.unchecked_document(turn("Write it for my report", "web_search"), "make_document", args)["error"]
+    # not sent back (a bounce costs a round of research): the file is made, the point is written into it as unchecked, the model is told
+    assert al.unchecked_document(turn("Write it for my report"), "make_document", args) is None
+    assert "Section 405(4)" in args["_unchecked"] and args["blocks"][-1]["text"].startswith("Check before use.")
+    args = {"kind": "custom", "title": "Observation", "blocks": [{"text": "Penalty under Section 405(4) of Rs 20,000."}]}
+    # a search alone is snippets: still unchecked
+    assert al.unchecked_document(turn("Write it for my report", "web_search"), "make_document", args) is None and args["_unchecked"]
+    args = {"kind": "custom", "title": "Observation", "blocks": [{"text": "Penalty under Section 405(4) of Rs 20,000."}]}
     page = turn("Write it for my report") + [
         {"role": "assistant", "content": "", "tool_calls": [{"id": "p", "type": "function", "function": {"name": "browser_step", "arguments": "{}"}}]},
         {"role": "tool", "tool_call_id": "p", "content": json.dumps({"text": "405. Power ... (4) ... a penalty of twenty thousand rupees"})}]
