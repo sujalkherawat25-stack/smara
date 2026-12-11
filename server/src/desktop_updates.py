@@ -50,6 +50,16 @@ async def update(target: str, arch: str, current: str, request: Request):
             "url": f"{base}/desktop/download/{latest['file'].replace(' ', '%20')}", "signature": latest["signature"]}
 
 
+@router.get("/windows")
+async def latest_installer(request: Request):
+    """The public download: always the current installer, so a page or a chat can link one address that never goes stale."""
+    latest = manifest(request.app)
+    if latest is None:
+        raise HTTPException(status_code=404)
+    return FileResponse(releases_dir(request.app) / latest["file"], media_type="application/octet-stream", filename=latest["file"],
+                        headers={"Cache-Control": "no-cache"})
+
+
 @router.get("/download/{name}")
 async def download(name: str, request: Request):
     if not FILE.match(name):
