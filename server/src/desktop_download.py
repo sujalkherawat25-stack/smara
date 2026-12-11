@@ -24,5 +24,5 @@ async def reply_for(app, tenant_id: str) -> str:
         return NOT_READY
     base = app.state.settings.public_base_url.rstrip("/")
     return (f"Download Smara Desktop for Windows: {base}/windows\n\n{UNSIGNED}\n\n"
-            "After installing, open it and press Sign in. It shows a short code: send me \"login\" followed by that code from this "
-            "chat, and answer YES when I ask. Nobody can sign in to your account without that.")
+            "Then open it, press Sign in, tap Open WhatsApp (or Telegram), send the message it fills in, and tap Yes when I ask. "
+            "Nobody can sign in to your account without that tap.")

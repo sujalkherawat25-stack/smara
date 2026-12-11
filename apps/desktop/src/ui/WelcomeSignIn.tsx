@@ -17,7 +17,7 @@ export default function WelcomeSignIn({ onSignedIn, onOwnKey }: { onSignedIn: ()
       <ol className="welcome-steps" aria-label="How sign-in works">
         <li>Press <strong>Sign in</strong>.</li>
         <li>Tap <strong>Open WhatsApp</strong> (or Telegram) and send the message it fills in.</li>
-        <li>Reply <strong>YES</strong> when Smara asks. This window carries on by itself.</li>
+        <li>Tap <strong>Yes</strong> when Smara asks. This window carries on by itself.</li>
       </ol>
       <p className="welcome-note">New to Smara? <button type="button" className="text-button" onClick={() => open(SMARA_HOME)}>Get Smara on WhatsApp</button> first. Once your account is ready, come back and sign in.</p>
       <details className="welcome-advanced"><summary>Advanced</summary>

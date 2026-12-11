@@ -12,5 +12,5 @@ async def test_writing_desktop_in_chat_gets_the_public_page_and_the_sign_in_step
     (tmp_path / "latest.json").write_text(json.dumps({"version": "0.2.7", "file": "Smara Desktop_0.2.7_x64-setup.exe", "signature": "c2ln"}))
     await dispatch(env.app, owner("dd-1", "desktop"))
     reply = env.app.state.wa.sent[-1]["text"]["body"]
-    assert "https://smara.test/smara/windows" in reply and "Run anyway" in reply and "login" in reply and "YES" in reply
+    assert "https://smara.test/smara/windows" in reply and "Run anyway" in reply and "Sign in" in reply and "tap Yes" in reply
     assert (await one(env.pool, "SELECT count(*) AS n FROM desktop_download_links"))["n"] == 0

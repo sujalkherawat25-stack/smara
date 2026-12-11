@@ -3,7 +3,7 @@
 1. The PC asks for a login (``start``) and shows a short code. Nothing is trusted yet.
 2. The owner opens a link (or sends ``login ABCD-EFGH``) from the WhatsApp or Telegram that is linked to their shop.
    That chat is what proves who they are, so the code lands on *their* shop (``ask``).
-3. Smara asks "Connect <PC name>? Reply YES" and the owner compares the code with the one on their PC screen, so a code
+3. Smara asks "Connect <PC name>?" with Yes and No buttons (typing YES also works) and the owner compares the code with the one on their PC screen, so a code
    somebody else made up cannot be slipped in. YES approves it (``answer``).
 4. The PC polls with its secret and receives both tokens once (``poll``): the browser helper's device token and the
    approvals token. Only hashes are stored, and the tokens are never kept here.
@@ -60,6 +60,9 @@ async def start(pool, name: str) -> dict | None:
     return {"code": code, "secret": secret, "expires_in": int(TTL.total_seconds())}
 
 
+ASKING = "Connect your PC"        # the question starts with this; the chat sends it with Yes / No buttons
+
+
 async def ask(pool, tenant_id: str, code: str) -> str:
     """The owner sent the code from their linked chat. Returns the reply to send."""
     async with pool.connection() as conn:
@@ -71,9 +74,9 @@ async def ask(pool, tenant_id: str, code: str) -> str:
         shop = await (await conn.execute("SELECT name FROM tenants WHERE id = %s", (tenant_id,))).fetchone()
     if row is None:
         return "That sign-in code is wrong, used or expired. On your PC press Sign in again to get a new one."
-    return (f"Connect your PC \"{row['name']}\" to {shop['name'] if shop else 'your shop'}?\n"
+    return (f"{ASKING} \"{row['name']}\" to {shop['name'] if shop else 'your shop'}?\n"
             f"Only say yes if you just pressed Sign in on that PC and it shows the code {code.upper()}.\n\n"
-            "Reply YES to connect, NO to cancel.")
+            "Tap Yes to connect, or No to cancel.")
 
 
 async def has_asked(pool, tenant_id: str) -> bool:
