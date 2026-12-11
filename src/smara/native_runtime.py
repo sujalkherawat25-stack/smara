@@ -120,7 +120,16 @@ def _search_credential_available() -> bool:
         return False
 
 
-def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, tools_enabled: bool = False, search_enabled: bool = False, workers_enabled: bool = False, browser_origins: list[str] | None = None, interactive: bool = False, computer: bool = False, agent_label: str = "", task_id: str = "", read_only: bool = False) -> tuple[list[str], dict[str, str]]:
+# A task sent from the owner's phone is answered through Smara's server, so the server (or whoever controls the owner's
+# chat account) could answer "Allow" to anything. The engine itself therefore refuses the requests that would lift the
+# sandbox: running a command outside it (also the only way to get the internet for a command), and asking for wider file
+# or network access. Delete rules, file changes and tool cards (browser, apps, uploads) still ask, and can still be
+# answered from the phone. The owner can do the refused things in a Desktop chat.
+PHONE_APPROVAL_FLAGS = ["-c", 'approval_policy={ granular = { sandbox_approval = false, rules = true, skill_approval = false, '
+                              'request_permissions = false, mcp_elicitations = true } }']
+
+
+def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, tools_enabled: bool = False, search_enabled: bool = False, workers_enabled: bool = False, browser_origins: list[str] | None = None, interactive: bool = False, computer: bool = False, agent_label: str = "", task_id: str = "", read_only: bool = False, phone_task: bool = False) -> tuple[list[str], dict[str, str]]:
     if not workspace.is_dir():
         raise ValueError("Workspace must be an existing directory")
     adapter.configure_memory(workspace)
@@ -344,6 +353,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
     from .native_secret_paths import profile_flags, untrusted_project_flags
     argv += profile_flags(":read-only" if read_only else ":workspace", runtime_home=home.resolve())
     argv += untrusted_project_flags(workspace.resolve())
+    if phone_task:
+        argv += PHONE_APPROVAL_FLAGS
     environment = dict(os.environ)
     environment["CODEX_HOME"] = str(home.resolve())
     # Never inherit an ambient opt-in from an unrelated runtime/test process.

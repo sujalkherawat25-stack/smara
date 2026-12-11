@@ -48,6 +48,7 @@ def test_a_phone_task_runs_as_a_goal_and_its_approval_and_result_go_back(tmp_pat
     goal_id = started[0]["goal_id"]
     goal = store.claim()
     assert goal["id"] == goal_id and "GST return" in goal["spec"]["objective"] and goal["spec"]["sandbox"] == "workspace-write"
+    assert goal["spec"]["from_phone"] is True               # the engine then refuses to lift the sandbox for this task, whatever the server answers
 
     request_id = store.pending(goal, {"id": 15, "method": "item/commandExecution/requestApproval", "params": {"command": ["dir", "C:\\Reports"]}})
     conn.relay()
