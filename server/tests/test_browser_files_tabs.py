@@ -88,15 +88,6 @@ def test_upload_takes_only_a_file_from_the_shared_folder(shared, tmp_path):
     drive(steps)
 
 
-def test_files_never_move_in_the_server_browser(monkeypatch):
-    monkeypatch.setattr(mb, "FILES_ALLOWED", False)
-    async def steps(page):
-        for action in ("download", "upload"):
-            out = await mb.handle(page, {"action": action, "ref": 1, "value": "x.pdf"})
-            assert "only in the owner's own PC browser" in out["error"]
-    drive(steps)
-
-
 def test_tabs_list_switch_and_close():
     async def steps(page):
         r = await mb.handle(page, {"action": "read"})
@@ -135,28 +126,15 @@ KNOWN = frozenset({"browser_step"})
 
 
 def ctx(**kw):
-    base = dict(id="s", tenant_id="t", trust="TRUSTED", on_device=True, host="bank.example", page="https://bank.example/statements",
+    base = dict(id="s", tenant_id="t", trust="TRUSTED", host="bank.example", page="https://bank.example/statements",
                 controls='[4] link "Download statement"\n[7] button "Attach invoice"')
     base.update(kw)
     return SessionCtx(**base)
 
 
-def test_download_and_upload_always_wait_for_the_owner_even_with_a_site_grant():
-    d = pre_tool_use(ctx(grants=("bank.example",)), "browser_step", {"action": "download", "ref": 4}, KNOWN)
-    assert d.verdict == "approve" and "DOWNLOAD" in d.card and "Download statement" in d.card
-    u = pre_tool_use(ctx(), "browser_step", {"action": "upload", "ref": 7, "value": "invoice.pdf"}, KNOWN)
-    assert u.verdict == "approve" and "UPLOAD" in u.card and "invoice.pdf" in u.card
-
-
-def test_files_are_refused_off_device_for_counterparties_and_without_a_path():
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "download", "ref": 4}, KNOWN).verdict == "deny"
-    assert pre_tool_use(ctx(trust="UNTRUSTED", party_id="p"), "browser_step", {"action": "download", "ref": 4}, KNOWN).verdict == "deny"
-    assert pre_tool_use(ctx(), "browser_step", {"action": "upload", "ref": 7}, KNOWN).verdict == "deny"
-
-
 def test_tabs_are_free_and_so_is_closing_one():
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "tabs"}, KNOWN).verdict == "allow"
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "tab", "value": "2"}, KNOWN).verdict == "allow"
+    assert pre_tool_use(ctx(), "browser_step", {"action": "tabs"}, KNOWN).verdict == "allow"
+    assert pre_tool_use(ctx(), "browser_step", {"action": "tab", "value": "2"}, KNOWN).verdict == "allow"
     assert pre_tool_use(ctx(page="https://news.example/"), "browser_step", {"action": "close_tab", "value": "2"}, KNOWN).verdict == "allow"
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "close_tab"}, KNOWN).verdict == "allow"
+    assert pre_tool_use(ctx(), "browser_step", {"action": "close_tab"}, KNOWN).verdict == "allow"
     assert pre_tool_use(ctx(), "browser_step", {"action": "evaluate"}, KNOWN).verdict == "deny"

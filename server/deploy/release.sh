@@ -31,9 +31,7 @@ if [ ! -s secrets/vault_master_key ]; then
 fi
 PREVIOUS=$(docker inspect -f '{{.Config.Image}}' smara_app 2>/dev/null | cut -d: -f2 || true)
 export SMARA_VERSION=$VERSION
-# The WhatsApp link sidecar is off unless COMPOSE_PROFILES=wa-link is set (see the compose file).
-if [ "${COMPOSE_PROFILES:-}" = "wa-link" ]; then WA_SVC=smara_wa_link; else WA_SVC=; fi
-docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --build smara_sandbox $WA_SVC smara_app
+docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --build smara_sandbox smara_app
 wait_healthy() {
   for i in $(seq 1 60); do
     [ "$(docker inspect -f '{{.State.Health.Status}}' smara_app 2>/dev/null)" = healthy ] && return 0; sleep 3
@@ -47,7 +45,7 @@ roll_back() {
     echo "$1; NOT rolled back (previous: ${PREVIOUS:-none})" >&2; exit 1
   fi
   echo "$1; rolling back to $PREVIOUS" >&2
-  SMARA_VERSION=$PREVIOUS docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --no-build smara_sandbox $WA_SVC smara_app
+  SMARA_VERSION=$PREVIOUS docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --no-build smara_sandbox smara_app
   if wait_healthy; then echo "ROLLED BACK: $PREVIOUS is running again and healthy" >&2
   else echo "ROLLBACK STARTED BUT $PREVIOUS IS NOT HEALTHY: look now" >&2; fi
   exit 1

@@ -21,7 +21,7 @@ from src.ingest.guides import EXPORT_GUIDE
 from src.ingest.telegram import link_message, unlink
 from src.ingest.sheet_mapper import SheetRow, map_sheet_detail, parse_amount_paise, parse_date, parse_phone
 from src.agent_loop import attach_to_running, resume, start_session
-from src.loop import review, wa_link
+from src.loop import review
 from src.loop.digest import build_digest
 from src.loop import checkin
 from src.loop.reminders import decide_reminder
@@ -102,10 +102,7 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         if action in ("send", "own", "snooze", "paid"):
             return await decide_reminder(app, tenant_id, ref, action, datetime.now(timezone.utc)) \
                 or "That reminder was already handled."
-        if action in ("ag_ok", "ag_no", "ag_site"):
-            if action == "ag_site":     # approve this step and let the agent keep working on this one site for 15 minutes
-                from src.agent_loop import grant_site
-                await grant_site(app, tenant_id, ref)
+        if action in ("ag_ok", "ag_no", "ag_site"):   # ag_site: an old card; it approves this one step and grants nothing
             ok = await resume(app, tenant_id, sid=ref, approved=action != "ag_no",
                               background=getattr(app.state, "agent_background", True))
             return None if ok else "That was already handled."   # the resumed agent reports the outcome itself
@@ -216,11 +213,6 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         return erasure.ASK_ACCOUNT
     if cmd in ("connect whatsapp", "whatsapp connect", "connect my whatsapp", "apna number jodo", "number connect karo"):
         from src.ingest.connect import configured, new_link
-        if app.state.settings.wa_link_url:            # the shop's own SIM, through the link sidecar (QR code page)
-            link = await new_link(app.state.pool, app.state.settings, tenant_id, path="/connect/wa-link")
-            return (f"To link your WhatsApp SIM number to Smara, open this link (valid 24 hours, one time) and scan the QR "
-                    f"code with that SIM's WhatsApp:\n{link}\n\n"
-                    "Customer messages will go out from that number. Nothing is sent without your approval.")
         if not configured(app.state.settings):
             return ("Apna khud ka WhatsApp number jodna abhi chalu nahi hua hai. Tab tak main customer ke liye message "
                     "likhkar de sakti hoon, aur aap use apne WhatsApp se bhej sakte hain.")
@@ -267,8 +259,7 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         return reply
     if cmd == "digest":                    # the full summary on demand: built from the ledger, no model
         digest = await build_digest(app.state.pool, tenant_id, clock.today())
-        line = await wa_link.health_line(app.state.pool, tenant_id)
-        return f"{line}\n\n{digest}" if line else digest
+        return digest
     if getattr(getattr(app.state, "llm", None), "enabled", False):
         return await _agent(app, tenant_id, msg)
     if msg.kind == "document":
@@ -282,15 +273,7 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         return None  # plan card already sent
     if msg.text.strip().lower() in ("digest", "summary", "overdue", "status"):
         digest = await build_digest(app.state.pool, tenant_id, clock.today())
-        line = await wa_link.health_line(app.state.pool, tenant_id)
-        return f"{line}\n\n{digest}" if line else digest
-    if cmd in ("whatsapp status", "wa status", "link status"):
-        return await wa_link.health_line(app.state.pool, tenant_id, always=True)
-    if cmd in ("disconnect whatsapp", "whatsapp disconnect"):
-        if not wa_link.configured(app):
-            return "No WhatsApp SIM link is set up on this server."
-        await wa_link.disconnect(app, tenant_id)
-        return "The SIM link is disconnected. Customer messages are paused until you send 'connect whatsapp' again."
+        return digest
     return HELP
 
 
@@ -440,8 +423,6 @@ async def fetch_media(app, msg: InboundMessage) -> tuple[bytes, str]:
     mime = msg.mime or DEFAULT_MIME.get(msg.kind, "application/octet-stream")
     if msg.channel == "telegram":
         data = await app.state.tg.download(msg.media_id)          # Telegram itself refuses files over 20 MB
-    elif msg.channel == "wa_link":
-        data = await wa_link.media(app, msg.link_tenant_id, msg.media_id)
     else:
         return await download_media(await media_token(app, msg.number_id), msg.media_id, max_bytes=limit)
     if len(data) > limit:

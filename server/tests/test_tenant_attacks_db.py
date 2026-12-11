@@ -225,7 +225,3 @@ def test_api_docs_are_not_published_and_internal_routes_check_the_secret_before_
 
     from src.main import app
     assert app.docs_url is None and app.openapi_url is None and app.redoc_url is None
-    from src.ingest import wa_link_connect
-    for r in wa_link_connect.router.routes:
-        if r.path.startswith("/internal/wa-link/"):
-            assert any(d.call is wa_link_connect._sidecar_only for d in r.dependant.dependencies), r.path

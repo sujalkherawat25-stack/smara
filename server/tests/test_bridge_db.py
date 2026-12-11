@@ -1,16 +1,13 @@
 """Browser on the owner's device: pairing, the job queue, routing, site grants, and the bridge's own safety checks."""
-import asyncio
 import json
 import sys
 from pathlib import Path
 
 import httpx
-import pytest
 from fastapi import FastAPI
 from test_agent_db import OWNER, FakeBrowsers, ScriptLLM, call, env, one, owner, say  # noqa: F401
 
 from src.bridge import device
-from src.bridge.device import BrowserRouter, DeviceBrowser
 from src.bridge.device_api import router as device_router
 from src.ingest.dispatch import dispatch
 
@@ -99,93 +96,6 @@ async def test_a_device_only_sees_its_own_shops_jobs(env):
 
 # ---------------------------------------------------------------- the job queue and the router
 
-async def test_device_browser_round_trip_and_offline_message(env):
-    db = DeviceBrowser(env.pool, step_timeout_s=10)
-    assert "not connected" in (await db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id))["error"]
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        out, _ = await asyncio.gather(db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-        assert out["title"] == "Page" and db.alive("s1") and db.page("s1")["url"] == "https://example.com/page"
-        assert "navigate first" in (await db.step("s2", {"action": "click", "selector": "#x"}, tenant_id=env.t.id))["error"]
-
-
-async def test_a_job_nobody_answers_times_out_instead_of_hanging(env):
-    async with api(env) as http:
-        await pair(env, http)
-        db = DeviceBrowser(env.pool, step_timeout_s=1)
-        out = await db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert "did not answer" in out["error"]
-    assert (await one(env.pool, "select status from bridge_jobs"))["status"] == "EXPIRED"
-
-
-async def test_the_cloud_browser_is_used_first_even_when_the_pc_is_on(env):
-    server = FakeBrowsers()
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    await router.step("a", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert router.where("a") == "server" and [s["action"] for s in server.steps] == ["navigate"]     # no bridge yet
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        out = await router.step("b", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-        assert router.where("b") == "server" and out["browser"] == "cloud" and "on_pc=true" in out["note"]   # PC on: still cloud
-        out, _ = await asyncio.gather(router.step("c", {"action": "navigate", "url": "https://example.com", "on_pc": True},
-                                                  tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-    assert router.where("c") == "device" and out["title"] == "Page" and out["browser"] == "pc"        # asked for: the PC
-    assert all("on_pc" not in s for s in server.steps)                                               # never passed on
-    await router.close("c")
-    assert not router.alive("c")
-
-
-async def test_a_page_that_needs_a_sign_in_in_the_cloud_moves_to_the_pc_and_stays_there(env):
-    server = FakeBrowsers()
-
-    async def login_page(sid, args, **kw):
-        server.steps.append(args)
-        server.open.add(sid)
-        return {"url": args.get("url", ""), "title": "Sign in", "text": "Sign in", "needs_owner": ["login"]}
-    server.step = login_page
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        out, _ = await asyncio.gather(router.step("a", {"action": "navigate", "url": "https://mail.example.com"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-        assert router.where("a") == "device" and out["browser"] == "pc" and "sign-in" in out["note"]
-        assert "a" not in server.open                                                                # the cloud page was closed
-        out, _ = await asyncio.gather(router.step("a", {"action": "navigate", "url": "https://mail.example.com/inbox"},
-                                                  tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-    assert router.where("a") == "device" and len(server.steps) == 1                                 # the sign-in carries on there
-
-
-async def test_a_pc_that_is_off_or_not_answering_never_stops_browsing(env, monkeypatch):
-    server = FakeBrowsers()
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-    async with env.pool.connection() as conn:                       # gone for an hour: the chat carries on in the cloud browser
-        await conn.execute("UPDATE bridge_devices SET last_seen_at = now() - interval '1 hour'")
-    out = await router.step("z", {"action": "navigate", "url": "https://example.com", "on_pc": True}, tenant_id=env.t.id)
-    assert "error" not in out and router.where("z") == "server" and [s["action"] for s in server.steps] == ["navigate"]
-    assert out["browser"] == "cloud" and "PC" in out["note"] and "not signed in" in out["note"]
-    assert "pair" not in out["note"].replace("Do not ask them to pair again", "")
-    # The PC looks connected (seen just now) but its browser never picks the step up: the page opens in the cloud anyway.
-    monkeypatch.setattr(device, "CLAIM_WAIT_S", 0.5)
-    device._stalled.clear()
-    async with env.pool.connection() as conn:
-        await conn.execute("UPDATE bridge_devices SET last_seen_at = now()")
-    out = await router.step("y", {"action": "navigate", "url": "https://example.com", "on_pc": True}, tenant_id=env.t.id)
-    assert "error" not in out and router.where("y") == "server" and out["browser"] == "cloud"
-    device._stalled.clear()
-
-
-async def test_a_shop_without_a_pc_gets_no_pc_note_from_the_cloud_browser(env):
-    server = FakeBrowsers()
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    out = await router.step("n", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert router.where("n") == "server" and "note" not in out and "browser" not in out
-
-
 # ---------------------------------------------------------------- owner chat commands
 
 async def test_owner_pairs_and_unpairs_from_chat(env):
@@ -251,8 +161,6 @@ def test_sign_in_pages_scheduled_jobs_and_customers_stay_strict():
     assert _verdict(job, action="click", ref=7) == "allow"
     assert _verdict(job, action="click", ref=2) == "approve" and _verdict(job, action="fill", ref=3, value="x") == "approve"
     assert _verdict(_server(trust="UNTRUSTED", party_id="p"), action="click", ref=7) == "deny"
-    pc = _server(on_device=True, page="https://shop.example/login sign in")
-    assert _verdict(pc, action="click", ref=7) == "approve"                        # the owner's PC rules are unchanged
 
 
 async def test_a_server_browser_task_asks_once_and_only_before_the_send(env):
@@ -442,58 +350,6 @@ async def test_search_api_is_used_on_the_server_and_falls_back_to_the_browser(en
     assert out["engine"] == "brave-api" and out["results"][0]["url"] == "https://example.org/m" and "q=pizza+banswara" in calls[0]
 
 
-# ---------------------------------------------------------------- autonomy on the owner's own browser
-
-class DeviceFakeBrowsers(FakeBrowsers):
-    """A fake browser that reports it is the owner's PC."""
-    def where(self, sid):
-        return "device" if sid in self.open else ""
-
-
-async def test_on_the_owners_pc_the_agent_clicks_and_types_by_itself_but_asks_before_spending(env):
-    br = env.app.state.browsers = DeviceFakeBrowsers()
-    env.app.state.llm = ScriptLLM(
-        call("browser_step", action="navigate", url="https://example.com/menu"),
-        call("browser_step", action="click", selector="a:has-text('Order Online')"),
-        call("browser_step", action="fill", selector="#search", value="veg pizza"),
-        call("browser_step", action="press", value="Enter"),
-        call("browser_step", action="scroll", value="down"),
-        call("browser_step", action="click", selector="button:has-text('Place order')"),     # spends money: asks
-        say("Done."))
-    await dispatch(env.app, owner("au1", "find veg pizza on example.com and get it ready"))
-    assert [s["action"] for s in br.steps] == ["navigate", "click", "fill", "press", "scroll"]       # no taps for those
-    sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
-    assert "Place order" in env.app.state.wa.sent[-1]["interactive"]["body"]["text"]
-    await dispatch(env.app, owner("au2", button=f"ag_no:{sid}"))
-    assert [s["action"] for s in br.steps][-1] == "scroll"                                          # rejected: never ran
-
-
-async def test_login_captcha_and_payment_are_handed_to_the_owner_who_taps_done(env):
-    br = env.app.state.browsers = DeviceFakeBrowsers()
-    llm = env.app.state.llm = ScriptLLM(
-        call("browser_step", action="navigate", url="https://example.com/account"),
-        call("hand_off_to_owner", reason="Please sign in to your account in the open browser window."),
-        call("browser_step", action="click", selector="#orders"),
-        say("Opened your orders after you signed in."))
-    await dispatch(env.app, owner("ho1", "check my orders on example.com"))
-    sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
-    card = env.app.state.wa.sent[-1]["interactive"]
-    assert "Your turn in the browser" in card["body"]["text"] and "sign in" in card["body"]["text"]
-    assert [b["reply"]["title"] for b in card["action"]["buttons"]] == ["Done, continue", "Cancel"]
-    await dispatch(env.app, owner("ho2", button=f"ag_ok:{sid}"))
-    done = json.loads([m for m in llm.seen[-1] if m["role"] == "tool"][-2]["content"])
-    assert done["owner_done"] is True and done["url"].startswith("https://example.com")               # fresh page handed back
-    assert [s["action"] for s in br.steps] == ["navigate", "read", "click"]
-    assert env.app.state.wa.sent[-1]["text"]["body"].startswith("Opened your orders")
-
-
-async def test_only_the_owners_own_conversation_can_hand_off(env):
-    from src.agent.policy import SessionCtx, pre_tool_use
-    from src.agent.tools import TOOL_NAMES
-    for trust in ("UNTRUSTED", "SYSTEM"):
-        ctx = SessionCtx(id="s", tenant_id="t", trust=trust, party_id="p")
-        assert pre_tool_use(ctx, "hand_off_to_owner", {"reason": "x"}, TOOL_NAMES).verdict == "deny"
-
 
 NEW_ACTIONS_PROBE = r"""
 import asyncio, json, sys
@@ -565,27 +421,6 @@ async def test_pair_browser_does_not_ask_again_when_a_pc_is_already_paired(env):
     await dispatch(env.app, owner("np3", "pair new browser"))
     body = env.app.state.wa.sent[-1]["text"]["body"]
     assert "Smara Desktop > Settings > Browser" in body and "--code" in body                     # deliberate new PC: a code
-
-
-async def test_an_offline_paired_pc_is_explained_to_the_agent_not_re_paired(env):
-    from src.agent import web
-    from src.agent.policy import SessionCtx
-    server = FakeBrowsers()
-
-    async def blocked(sid, args, **kw):
-        server.steps.append(args)
-        return {"url": args.get("url", ""), "title": "403", "text": "403 Forbidden", "elements": []}
-    server.step = blocked
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=2))
-    async with api(env) as http:
-        await pair(env, http)
-    async with env.pool.connection() as c:
-        await c.execute("update bridge_devices set last_seen_at = now() - interval '2 hours'")
-    out = await router.step("s9", {"action": "navigate", "url": "https://www.indiamart.com/"}, tenant_id=env.t.id)
-    assert out["browser"] == "cloud" and "Do not ask them to pair again" in out["note"] and len(server.steps) == 1
-    env.app.state.browsers = router
-    res = await web.web_search(env.app, SessionCtx(id="w1", tenant_id=env.t.id, trust="TRUSTED"), {"query": "banarasi saree"})
-    assert "PC is off" in res["next"] and "Never say web browsing needs the PC" in res["next"]
 
 
 def test_activity_lines_never_include_typed_values():
@@ -802,7 +637,7 @@ def test_the_bridge_moves_the_real_pointer_types_like_a_person_and_reports_click
 
 
 async def test_pressing_enter_in_a_message_box_needs_the_owners_tap_but_search_boxes_do_not(env):
-    br = env.app.state.browsers = DeviceFakeBrowsers()
+    br = env.app.state.browsers = FakeBrowsers()
     env.app.state.llm = ScriptLLM(
         call("browser_step", action="navigate", url="https://www.linkedin.com/messaging/"),
         call("browser_step", action="fill", selector="input[aria-label='Search messages']", value="Manvi Jain"),
@@ -878,34 +713,3 @@ def test_approvals_read_the_controls_name_from_the_page_listing():
     assert submits_typed_text(enter, SessionCtx(id="s", tenant_id="t", trust="TRUSTED", controls=listing, last_fill="5"))
     assert not submits_typed_text(enter, SessionCtx(id="s", tenant_id="t", trust="TRUSTED", controls=listing, last_fill="3"))
 
-
-async def test_a_pc_that_does_not_pick_the_step_up_is_stalled_fast_and_later_steps_do_not_wait(env, monkeypatch):
-    """17 Nov: the owner's PC browser was slow to start; each search waited 60 s per engine and the owner got 3 minutes of
-    'Still working on it'. Now a step nobody picks up fails after CLAIM_WAIT_S and the next ones fail at once."""
-    import time
-    monkeypatch.setattr(device, "CLAIM_WAIT_S", 0.6)
-    device._stalled.clear()
-    async with api(env) as http:
-        await pair(env, http)
-        db = DeviceBrowser(env.pool, step_timeout_s=30)
-        t0 = time.monotonic()
-        out = await db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-        assert "did not respond" in out["error"] and time.monotonic() - t0 < 5
-        t1 = time.monotonic()
-        again = await db.step("s1", {"action": "navigate", "url": "https://example.com/2"}, tenant_id=env.t.id)
-        assert "did not respond" in again["error"] and time.monotonic() - t1 < 0.5        # no second wait
-        assert (await one(env.pool, "select count(*) as n from bridge_jobs"))["n"] == 1       # and no second job was queued
-
-
-async def test_the_stall_clears_when_the_pc_answers_again(env, monkeypatch):
-    monkeypatch.setattr(device, "CLAIM_WAIT_S", 0.5)
-    device._stalled.clear()
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        db = DeviceBrowser(env.pool, step_timeout_s=30)
-        await db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-        assert device.is_stalled(env.t.id)
-        device._stalled.pop(str(env.t.id))                      # the cooldown ends (or the helper wakes up)
-        out, _ = await asyncio.gather(db.step("s2", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-        assert out.get("title") == "Page" and not device.is_stalled(env.t.id)

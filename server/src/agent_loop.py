@@ -22,7 +22,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
-from src.agent import actions, bookkeeping, calc, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
+from src.agent import actions, bookkeeping, calc, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, due_run, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
@@ -68,7 +68,6 @@ ACTIVITY = {
         "make_document": ("making the document", "made the document"),
         "query_ledger_sql": ("checking your ledger", "checked your ledger"),
         "run_on_pc": ("working on your PC", "worked on your PC"),
-        "pc_files": ("looking at files on your PC", "looked at files on your PC"),
         "search_chat_history": ("looking through our earlier chats", "looked through our earlier chats"),
         "send_file_to_owner": ("sending you the file", "sent you a file"),
     },
@@ -92,7 +91,6 @@ ACTIVITY = {
         "make_document": ("document bana rahi hoon", "document bana liya"),
         "query_ledger_sql": ("aapka khata dekh rahi hoon", "khata dekh liya"),
         "run_on_pc": ("aapke PC par kaam kar rahi hoon", "PC par kaam kar liya"),
-        "pc_files": ("aapke PC ki files dekh rahi hoon", "PC ki files dekh li"),
         "search_chat_history": ("purani baatcheet dekh rahi hoon", "purani baatcheet dekh li"),
         "send_file_to_owner": ("aapko file bhej rahi hoon", "file bhej di"),
     },
@@ -116,7 +114,6 @@ ACTIVITY = {
         "make_document": ("डॉक्यूमेंट बना रही हूँ", "डॉक्यूमेंट बना लिया"),
         "query_ledger_sql": ("आपका खाता देख रही हूँ", "खाता देख लिया"),
         "run_on_pc": ("आपके PC पर काम कर रही हूँ", "PC पर काम कर लिया"),
-        "pc_files": ("आपके PC की फ़ाइलें देख रही हूँ", "PC की फ़ाइलें देख लीं"),
         "search_chat_history": ("पुरानी बातचीत देख रही हूँ", "पुरानी बातचीत देख ली"),
         "send_file_to_owner": ("आपको फ़ाइल भेज रही हूँ", "फ़ाइल भेज दी"),
     },
@@ -153,7 +150,7 @@ EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memo
              "list_followups": extras.list_followups, "list_my_files": extras.list_my_files, "cancel_followup": extras.cancel_followup,
              "calculate": calc.calculate, "check_gstin": extras.check_gstin, "build_payment_request": extras.build_payment_request,
              "send_file_to_owner": extras.send_file_to_owner, "react_to_message": extras.react_to_owner, "web_search": web.web_search,
-             "pc_files": pc.pc_files, "set_customer_phone": bookkeeping.set_customer_phone,
+             "set_customer_phone": bookkeeping.set_customer_phone,
              "find_customer": bookkeeping.find_customer, "set_reply_style": prefs.set_reply_style, "set_about_person": prefs.set_about_person, "set_proactive_messages": proactive.set_proactive_messages, "run_on_pc": pc_tasks.run_on_pc,
              "gst_reconcile": gst.gst_reconcile, "bank_reconcile": bank.bank_reconcile, "ageing_report": ageing.ageing_report,
              "audit_gst_register": register_audit.audit_gst_register, "tds_check": tds_check.tds_check,
@@ -307,7 +304,6 @@ def _ctx(row, call_id: str = "", browsers=None) -> SessionCtx:
     return SessionCtx(id=sid, tenant_id=str(row["tenant_id"]), trust=row["trust"],
                       party_id=str(row["party_id"]) if row["party_id"] else None, files=tuple(row["files"]), call_id=call_id,
                       grants=active_grants(row), host=host_of(browsers.page(sid)) if browsers else "",
-                      on_device=bool(browsers) and getattr(browsers, "where", lambda _: "")(sid) == "device",
                       page=page_text(browsers.page(sid)) if browsers else "",
                       controls=str((browsers.page(sid) or {}).get("page", "")) if browsers else "",
                       last_fill=last_fill(row.get("messages") or [])[0], last_fill_value=last_fill(row.get("messages") or [])[1],
@@ -799,7 +795,7 @@ def click_to_read(messages: list[dict], name: str, args, ctx: SessionCtx) -> dic
     payment or sign-in page. Law articles often do ('... Delayed Payment Interest'), and a CA asking for corrections got an
     approval card instead of an answer. The first such click in a turn comes back with 'read it with text'; the same step
     again opens the owner's card exactly as before, so no click ever runs without the owner's tap."""
-    if name != "browser_step" or not isinstance(args, dict) or args.get("action") != "click" or ctx.on_device or ctx.trust != "TRUSTED":
+    if name != "browser_step" or not isinstance(args, dict) or args.get("action") != "click" or ctx.trust != "TRUSTED":
         return None
     if not SENSITIVE_PAGE.search(ctx.page) or sensitive_step(args, ctx) or typed_into_form(ctx):
         return None

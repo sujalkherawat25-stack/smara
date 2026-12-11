@@ -195,8 +195,8 @@ TOOLS = [
         "sites' own search forms and filters, and returns the facts with the page each came from (pages_read), which sites refused "
         "it, and what it could not find. It never signs in, pays, books or sends. Give goal = exactly what to find with every detail "
         "the owner gave (places, dates, budget, quantity, what to compare, how many options), and start_url when they named a site. "
-        "Use it instead of clicking through sites yourself with browser_step, which costs far more; use browser_step for the owner's "
-        "own accounts, for a step that needs their tap, or to continue on the page browse left open. Quote only what it returned.",
+        "Use it instead of clicking through sites yourself with browser_step, which costs far more; use browser_step only for a "
+        "step that needs their tap, or to continue on the page browse left open. Quote only what it returned.",
         {"goal": _S, "start_url": _S}, ["goal"]),
     _fn("browser_step", "Drive the browser like a person: one step, then you get the page back. The result has url, title, "
         "changes (exactly what your step changed: new or gone controls, labels that changed, messages the site showed), page "
@@ -207,26 +207,12 @@ TOOLS = [
         "cookie banner too, so to read, never click those away: a click can wait for the owner's tap), click (ref or text), hover (ref or text, opens "
         "menus), fill (ref + value), select (ref + value), press (value = key, e.g. Enter; ref optional), scroll (value "
         "down/up/top/bottom, or ref/text to bring it into view), back, wait (value ms), tabs (list the open tabs), tab (value = "
-        "tab number: carry on in that tab), close_tab (value = tab number, or the current one). Only in the owner's own PC "
-        "browser: download (ref or text of the link/button that downloads; the file is saved in the Smara Shared folder "
-        "under Downloads) and upload (ref of the file box + value = a file's path in the Smara Shared folder); both always "
-        "wait for the owner's tap. In the owner's own "
-        "browser most steps run on their own; paying, placing orders, sending, deleting and signing in wait for the owner's tap; "
-        "OTP, card details and CAPTCHA are the owner's to do (use hand_off_to_owner).",
+        "tab number: carry on in that tab), close_tab (value = tab number, or the current one). Most steps run on their own; paying, placing orders, sending, deleting and signing in wait for the owner's tap. OTP, card details and CAPTCHA are the owner's to do: say so plainly and stop, because they cannot sign in or pay in Smara's browser. For anything on the owner's own PC, use run_on_pc.",
         {"action": {"type": "string", "enum": ["navigate", "read", "text", "click", "hover", "fill", "select", "press", "scroll",
-                                               "back", "wait", "tabs", "tab", "close_tab", "download", "upload"]},
+                                               "back", "wait", "tabs", "tab", "close_tab"]},
          "url": _S, "ref": {"type": "integer", "description": "the number in [ ] before a control in the latest page"},
          "text": {"type": "string", "description": "exact visible words of a control that has no ref"},
-         "value": _S,
-         "on_pc": {"type": "boolean", "description": "navigate only: open the page in the owner's own PC browser instead of "
-                   "Smara's cloud browser. Only for their own accounts (sites they are signed in to on their PC) or a "
-                   "download/upload. Leave it out otherwise: the cloud browser is used first, and a page that needs a sign-in "
-                   "or blocks the cloud moves to their PC by itself when it is on."}}, ["action"]),
-    _fn("hand_off_to_owner", "Pause and ask the owner to do a step themselves in the open browser: signing in, entering a password, "
-        "OTP or card details, paying, or solving a CAPTCHA. Say exactly what they should do. They tap Done when finished and you "
-        "get the fresh page back to continue. Use it when a page result lists needs_owner (captcha, login, otp, payment) AND you are in "
-        "the owner's own PC browser. It is refused on the server browser, which the owner cannot see: there, stop and tell them.",
-        {"reason": _S}, ["reason"]),
+         "value": _S}, ["action"]),
     _fn("propose_ledger_adjustment", "Propose changing an invoice: PARTIAL_PAYMENT (give paid_rupees), DISCOUNT_CLAIM "
         "(give discount_percent, or new_amount_rupees if they state a new total), PROMISE_DATE_CHANGE (new_due_date), or "
         "UTR_PROOF (fully paid, with proof). Do not do the arithmetic yourself. Nothing changes until the owner approves.",
@@ -371,14 +357,6 @@ TOOLS = [
         "mh.bank_statement_pdf(path, password='') reads a bank statement PDF: every row, totals, top credits/debits and a tie-out against the closing balance (check r['ties'] and r['notes']); never add up statement numbers by reading text. "
         "Pass the file_refs of every file you open: without them ./in is empty.",
         {"code": _S, "file_refs": {"type": "array", "items": _S}, "timeout_s": {"type": "integer"}}, ["code"]),
-    _fn("pc_files", "Reach the Smara Shared folder on the owner's own PC (only that folder, only text files; it cannot send a "
-        "file into this chat, use run_on_pc for that). action=list shows "
-        "what is in it, read opens a text file, write saves a new text file there (the owner approves each write). Use it when the "
-        "owner says 'save this on my PC', 'what is in my Smara folder' or asks you to use a file they left on their PC.",
-        {"action": {"type": "string", "enum": ["list", "read", "write"]},
-         "path": {"type": "string", "description": "relative to the Shared folder, e.g. 'bills/oct.csv'; empty for the folder itself"},
-         "text": {"type": "string", "description": "write: the full file content"},
-         "overwrite": {"type": "boolean", "description": "write: replace a file that already exists"}}, ["action"]),
     _fn("send_whatsapp_message", "to='owner' messages the owner directly. to=<party_id> PREPARES a message for one of the "
         "owner's saved customers: the owner approves it on a card and then gets a WhatsApp link with the text, which THEY send from "
         "their own number. Smara never messages a customer itself, so never say you sent, will send or delivered it to the "

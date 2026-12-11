@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from src import clock, health_watch, proactive, tenants
 from src.bridge.outbox import drain
 from src.ingest import owner_files
-from src.loop import checkin, wa_link
+from src.loop import checkin
 from src.loop import review
 from src.loop.digest import build_digest
 from src.loop.reminders import (claim_due, draft_reminder, release_claim, reminder_card, reopen_unanswered,
@@ -29,10 +29,6 @@ async def tick(app, now: datetime) -> int:
         await drain(pool, app.state.continuum, now)
     except Exception:
         log.exception("outbox drain failed")  # must never block reminders
-    try:
-        await wa_link.reconcile(app)      # a restarted sidecar: start the shops' own numbers again (also at night)
-    except Exception:
-        log.exception("link reconcile failed")
     try:                                  # files the owner deleted are removed for good 30 days after that (restorable before)
         await asyncio.to_thread(owner_files.purge_due, app.state.settings.owner_files_dir, now)
     except Exception:
@@ -83,9 +79,6 @@ async def _remind(app, pool, now, o: dict, agent_draft: bool, gate: asyncio.Sema
         known[tid] = await tenants.by_id(pool, tid)
     t = known[tid]
     if t is None:
-        return False
-    if await wa_link.paused(pool, tid, app=app):    # the shop's own number is down: ask nothing until it is back
-        await release_claim(pool, o, now)
         return False
     if agent_draft and getattr(getattr(app.state, "llm", None), "enabled", False):
         async with gate:

@@ -93,7 +93,7 @@ async def test_progress_notes_follow_the_work_and_never_repeat(monkeypatch):
 
     async def fake_send(app, tenant, payload, **kw):
         sent.append(payload["text"]["body"])
-        return "wa_link"
+        return "whatsapp"
 
     def advance(*_):
         try:
@@ -103,7 +103,7 @@ async def test_progress_notes_follow_the_work_and_never_repeat(monkeypatch):
         return state
     monkeypatch.setattr(al, "send_to_owner", fake_send)
     monkeypatch.setattr(al, "_ACTIVITY", SimpleNamespace(get=advance))
-    await al._progress(None, {"channel": "wa_link", "id": "s1"}, SimpleNamespace(owner_phone="919000000001"))
+    await al._progress(None, {"channel": "whatsapp", "id": "s1"}, SimpleNamespace(owner_phone="919000000001"))
     assert len(sent) == len(set(sent)) == 3          # an unchanged state sends nothing new, however long it lasts
     assert "Now reading your file" in sent[0]
     assert "Done so far: read your file. Now matching the bank statement with your books" in sent[1]

@@ -24,7 +24,7 @@ LINE_CHARS = 400
 FILLER = frozenset("ka ke ki ko se me mein hai hain tha thi the kya kaun kab kahan kitna kitne kitni kis kuch ye yeh wo woh aur ya "
                    "to na ho hu hun mera meri mere humara hamara apna is us in on of or an at by if it as be do so and for "
                    "you your what who when where which how can did was are has had".split())
-CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp", "wa_link": "WhatsApp"}
+CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
 
 
 def text_of(payload: dict) -> str:
