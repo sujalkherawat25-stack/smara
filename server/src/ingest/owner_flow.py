@@ -170,6 +170,10 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
                 "starts by itself whenever the PC is on, and I will use your own browser (your logins stay on your PC).\n\n"
                 f"No Smara Desktop? Run once: python smara_bridge.py pair --code {code} && python smara_bridge.py install-startup\n"
                 "Send 'unpair browser' to disconnect.")
+    if msg.kind == "text" and getattr(app.state, "pool", None) is not None:
+        from src import desktop_download           # the Windows app: a one-time link for a person Smara already knows
+        if desktop_download.is_command(cmd):
+            return await desktop_download.reply_for(app, tenant_id)
     if cmd in ("desktop approvals", "approvals on desktop", "pc approvals", "desktop approval"):
         if not pc_allowed(getattr(app.state, "settings", None), tenant_id):
             return PC_LATER

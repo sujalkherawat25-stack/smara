@@ -47,7 +47,7 @@ TENANT_TABLES = (
     "agent_sessions", "agent_tasks", "bridge_jobs", "bridge_devices", "bridge_pairings", "browser_tasks", "chat_messages",
     "customer_routing", "data_requests", "digest_log", "digest_optin", "digest_optout", "proactive_optin","pc_task_asks", "pc_tasks", "llm_usage", "outbound_messages", "owner_inbound_log", "owner_prefs",
     "owner_skills", "desktop_logins", "owner_desktop_tokens", "owner_desktop_pairings", "owner_memory_sharing", "payables", "shop_facts", "tally_syncs", "tenant_keys", "tenant_secrets", "wa_link_daily_sends",
-    "wa_links", "whatsapp_connect_links", "whatsapp_connections", "obligations", "parties",
+    "wa_links", "desktop_download_links", "whatsapp_connect_links", "whatsapp_connections", "obligations", "parties",
 )
 
 
