@@ -261,8 +261,29 @@ def _result_text(item: dict) -> str:
     return ""
 
 
+# Approval requests the engine sends for things that are not MCP tool calls: a shell command outside the sandbox
+# (or needing it lifted), a file change in the project, a wider permission. Each is recorded with the owner's answer.
+APPROVAL_METHODS = {"item/commandExecution/requestApproval": "command", "item/fileChange/requestApproval": "file change",
+                    "item/permissions/requestApproval": "permission"}
+MAX_COMMAND = 400
+
+
+def _accepted(result) -> bool:
+    if not isinstance(result, dict):
+        return False
+    decision = result.get("decision")
+    if isinstance(decision, dict):
+        return any(str(key).startswith("accept") for key in decision)
+    if isinstance(decision, str):
+        return decision.startswith("accept")
+    if "permissions" in result:
+        return bool(result.get("permissions"))
+    return result.get("action") == "accept"
+
+
 class RuntimeAuditor:
-    """Watches the native JSON-RPC stream (both directions) and records tool calls and approval answers.
+    """Watches the native JSON-RPC stream (both directions) and records tool calls, shell commands, file changes
+    and approval answers.
 
     It only reads messages; it never changes, delays or drops one. Downloads saved by the chat browser land in
     ``download_dir``; new files there are recorded after each browser step.
@@ -289,7 +310,12 @@ class RuntimeAuditor:
         try:
             method = message.get("method")
             params = message.get("params") or {}
-            if method == "mcpServer/elicitation/request" and "id" in message:
+            if method in APPROVAL_METHODS and "id" in message:
+                self.pending[json.dumps(message["id"])] = {
+                    "server": APPROVAL_METHODS[method], "task": self.task or params.get("threadId", ""),
+                    "message": params.get("command") or params.get("reason") or "", "cwd": params.get("cwd") or params.get("grantRoot") or "",
+                    "permissions": params.get("permissions") if method.endswith("permissions/requestApproval") else None}
+            elif method == "mcpServer/elicitation/request" and "id" in message:
                 self.pending[json.dumps(message["id"])] = {"server": params.get("serverName", ""), "message": params.get("message", ""),
                                                            "task": self.task or params.get("threadId", "")}
             elif method == "item/completed":
@@ -301,6 +327,21 @@ class RuntimeAuditor:
                            outcome=f"{item.get('status', '')} {_result_text(item)}".strip())
                     if server in BROWSER_SERVERS:
                         self._new_downloads(self.task or params.get("threadId", ""), report=tool in DOWNLOAD_TRIGGERS)
+                elif item.get("type") == "commandExecution":
+                    # The command text only (it may be scrubbed); its output is not kept, it can hold anything the command read.
+                    output = item.get("aggregatedOutput")
+                    record("desktop", "command", "command", task=self.task or params.get("threadId", ""),
+                           target=str(item.get("command") or "")[:MAX_COMMAND],
+                           detail={"cwd": item.get("cwd"), "exit_code": item.get("exitCode"), "ms": item.get("durationMs"),
+                                   "output_chars": len(output) if isinstance(output, str) else None},
+                           outcome=f"{item.get('status', '')} exit {item.get('exitCode')}".strip())
+                elif item.get("type") == "fileChange":
+                    changes = [c for c in item.get("changes") or [] if isinstance(c, dict)]
+                    kinds = [c.get("kind") if isinstance(c.get("kind"), str) else (c.get("kind") or {}).get("type", "") for c in changes[:20]]
+                    record("desktop", "file", "file_change", task=self.task or params.get("threadId", ""),
+                           target=f"path={changes[0].get('path', '')}" if changes else "",
+                           detail={"files": [c.get("path") for c in changes[:20]], "kinds": kinds, "count": len(changes)},
+                           outcome=str(item.get("status", "")))
         except Exception:  # noqa: BLE001 - the audit must never break the chat
             pass
 
@@ -311,9 +352,11 @@ class RuntimeAuditor:
             asked = self.pending.pop(json.dumps(message["id"]), None)
             if asked is None:
                 return
-            action = (message.get("result") or {}).get("action") or ("error" if message.get("error") else "")
-            record("desktop", "approval", "approved" if action == "accept" else "declined", task=asked["task"],
-                   target=asked["server"], detail={"asked": asked["message"]}, approval="owner")
+            result = message.get("result")
+            record("desktop", "approval", "approved" if _accepted(result) else "declined", task=asked["task"],
+                   target=asked["server"], approval="owner",
+                   detail={"asked": asked["message"], **({"cwd": asked["cwd"]} if asked.get("cwd") else {}),
+                           **({"permissions": asked["permissions"]} if asked.get("permissions") else {})})
         except Exception:  # noqa: BLE001
             pass
 

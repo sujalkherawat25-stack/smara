@@ -102,3 +102,41 @@ def test_runtime_hook_never_raises_on_odd_messages():
     for message in (None, [], {"method": "item/completed", "params": None}, {"id": 1}, {"id": 2, "result": None}):
         hook.from_runtime(message)
         hook.from_owner(message)
+
+
+def test_runtime_hook_records_commands_file_changes_and_their_approvals():
+    hook = audit.RuntimeAuditor(task="chat1")
+    hook.from_runtime({"id": 11, "method": "item/commandExecution/requestApproval",
+                       "params": {"threadId": "th1", "itemId": "c1", "command": "Remove-Item old.txt", "cwd": "C:/Work/shop"}})
+    hook.from_owner({"id": 11, "result": {"decision": "decline"}})
+    hook.from_runtime({"id": 12, "method": "item/fileChange/requestApproval", "params": {"threadId": "th1", "reason": "Update notes"}})
+    hook.from_owner({"id": 12, "result": {"decision": "accept"}})
+    hook.from_runtime({"id": 13, "method": "item/permissions/requestApproval",
+                       "params": {"threadId": "th1", "permissions": {"network": {"enabled": True}}}})
+    hook.from_owner({"id": 13, "result": {"permissions": {}, "scope": "turn"}})
+    hook.from_runtime({"method": "item/completed", "params": {"threadId": "th1", "item": {
+        "type": "commandExecution", "command": "curl -H 'Authorization: Bearer abcdefghijklmnop1234' https://example.test",
+        "cwd": "C:/Work/shop", "status": "completed", "exitCode": 0, "durationMs": 40,
+        "aggregatedOutput": "password=hunter2 and the rest of the file"}}})
+    hook.from_runtime({"method": "item/completed", "params": {"threadId": "th1", "item": {
+        "type": "fileChange", "status": "completed", "changes": [{"path": "notes.md", "kind": {"type": "update"}},
+                                                                {"path": "b.txt", "kind": {"type": "add"}}]}}})
+    rows = list(reversed(audit.entries()))
+    assert [(r["kind"], r["action"]) for r in rows] == [
+        ("approval", "declined"), ("approval", "approved"), ("approval", "declined"), ("command", "command"), ("file", "file_change")]
+    assert rows[0]["target"] == "command" and rows[0]["detail"]["asked"] == "Remove-Item old.txt" and rows[0]["task"] == "chat1"
+    assert rows[1]["target"] == "file change" and rows[2]["target"] == "permission" and rows[2]["detail"]["permissions"]
+    assert rows[3]["outcome"] == "completed exit 0" and rows[3]["detail"]["exit_code"] == 0
+    assert rows[4]["target"] == "path=notes.md" and rows[4]["detail"]["count"] == 2 and rows[4]["detail"]["kinds"] == ["update", "add"]
+    raw = " ".join(json.dumps(r) for r in rows)
+    assert "abcdefghijklmnop1234" not in raw and "hunter2" not in raw           # the command is scrubbed; its output is never kept
+    assert rows[3]["detail"]["output_chars"] > 0
+
+
+def test_an_accepted_command_in_any_shape_counts_as_approved():
+    hook = audit.RuntimeAuditor()
+    for index, answer in enumerate(({"decision": "acceptForSession"}, {"decision": {"acceptWithExecpolicyAmendment": {}}},
+                                    {"decision": "cancel"}, {})):
+        hook.from_runtime({"id": index, "method": "item/commandExecution/requestApproval", "params": {"command": "dir"}})
+        hook.from_owner({"id": index, "result": answer})
+    assert [r["action"] for r in reversed(audit.entries())] == ["approved", "approved", "declined", "declined"]

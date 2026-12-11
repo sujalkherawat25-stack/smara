@@ -17,6 +17,7 @@ const ACTION_WORDS: Record<string, string> = {
   computer_windows: "Listed app windows", computer_launch: "Started an app", computer_observe: "Looked at an app",
   computer_act: "Acted in an app", computer_act_confirmed: "Acted in an app (approved)", computer_open_url: "Opened a page",
   excel_live: "Worked in Excel", excel_save: "Saved an Excel file", tally_read: "Read from Tally",
+  command: "Ran a command", file_change: "Changed files",
   approved: "You approved", declined: "You declined",
 };
 

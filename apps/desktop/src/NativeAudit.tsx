@@ -57,6 +57,7 @@ export default function NativeAudit({ locked }: { locked: boolean }) {
       </select>
       <select aria-label="Kind" value={kind} onChange={event => setKind(event.target.value)}>
         <option value="all">Everything</option><option value="browser">Browser</option><option value="computer">Apps</option>
+        <option value="command">Commands</option><option value="file">Files</option>
         <option value="approval">Approvals</option><option value="tool">Other tools</option>
       </select>
       <input aria-label="Search the log" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)} />
