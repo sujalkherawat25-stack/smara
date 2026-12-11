@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { VOICE_LIMIT_S, afterStop, loadVoiceAuto, saveVoiceAuto, voiceHint, type VoiceStage } from "./voiceFlow";
 
 export const voiceRequest = <T,>(action: string, values: Record<string, unknown> = {}) =>
   invoke<T>("native_manage", { request: { operation: "voice", voice: { action, ...values } } });
@@ -60,15 +61,28 @@ export function ReadAloud({ text, disabled = false }: { text: string; disabled?:
   return <span className="voice-read"><button type="button" className="text-button" disabled={!playing && (disabled || !text.trim())} onClick={() => void speak()}>{playing ? "Stop audio" : "Read aloud"}</button>{error && <small role="alert">{error}</small>}</span>;
 }
 
-export default function NativeVoice({ disabled, onTranscript }: { disabled: boolean; onTranscript: (text: string) => void }) {
-  const [recording, setRecording] = useState(false), [sending, setSending] = useState(false), [clip, setClip] = useState<Blob | null>(null), [error, setError] = useState("");
-  const [language, setLanguage] = useState("unknown");
-  const recorder = useRef<MediaRecorder | null>(null), stream = useRef<MediaStream | null>(null), generation = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>();
-  const cancel = () => { generation.current++; clearTimeout(timer.current); if (recorder.current?.state === "recording") recorder.current.stop(); stream.current?.getTracks().forEach(track => track.stop()); stream.current = null; setRecording(false); setClip(null); setSending(false); };
-  useEffect(() => () => { generation.current++; clearTimeout(timer.current); if (recorder.current?.state === "recording") recorder.current.stop(); stream.current?.getTracks().forEach(track => track.stop()); }, []);
+const MicIcon = () => <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>;
+
+/** One mic button. Tap to talk, tap again to stop; the text lands in the message box for one more tap on Send. */
+export default function NativeVoice({ disabled, hidden = false, onTranscript, onAuto }: { disabled: boolean; hidden?: boolean; onTranscript: (text: string) => void; onAuto?: (on: boolean) => void }) {
+  const [stage, setStage] = useState<VoiceStage>("idle"), [clip, setClip] = useState<Blob | null>(null), [error, setError] = useState(""), [seconds, setSeconds] = useState(0);
+  const recorder = useRef<MediaRecorder | null>(null), stream = useRef<MediaStream | null>(null), generation = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(), ticker = useRef<ReturnType<typeof setInterval>>();
+  const release = () => { clearTimeout(timer.current); clearInterval(ticker.current); stream.current?.getTracks().forEach(track => track.stop()); stream.current = null; };
+  const cancel = () => { generation.current++; if (recorder.current?.state === "recording") recorder.current.stop(); recorder.current = null; release(); setStage("idle"); setClip(null); setError(""); setSeconds(0); };
+  useEffect(() => () => { generation.current++; if (recorder.current?.state === "recording") recorder.current.stop(); release(); }, []);
+  const transcribe = async (blob: Blob, run: number, remember = false) => {
+    if (remember) { saveVoiceAuto(window.localStorage, true); onAuto?.(true); }
+    setStage("working"); setError("");
+    try {
+      const bytes = new Uint8Array(await blob.arrayBuffer()); let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+      const result = await voiceRequest<{ transcript: string }>("transcribe", { audio: btoa(binary), mime: blob.type, language: "unknown" });
+      if (generation.current === run) { onTranscript(result.transcript); setClip(null); setStage("idle"); }
+    } catch (reason) { if (generation.current === run) { setError(String(reason)); setStage("error"); } }
+  };
   const record = async () => {
-    if (recording) { recorder.current?.stop(); return; }
-    const run = ++generation.current; setError(""); setClip(null);
+    if (stage === "recording") { recorder.current?.stop(); return; }
+    const run = ++generation.current; setError(""); setClip(null); setSeconds(0);
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("Microphone recording is unavailable in this window. Use smara voice transcribe for an audio file.");
       const media = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -79,30 +93,34 @@ export default function NativeVoice({ disabled, onTranscript }: { disabled: bool
       const instance = new MediaRecorder(media, { mimeType: mime, audioBitsPerSecond: 64000 }); recorder.current = instance;
       const parts: BlobPart[] = []; let size = 0;
       instance.ondataavailable = event => { size += event.data.size; parts.push(event.data); if (size > 2 * 1024 * 1024 && instance.state === "recording") instance.stop(); };
-      instance.onerror = () => { if (generation.current === run) { cancel(); setError("Microphone recording failed. Nothing was uploaded."); } };
-      instance.onstop = () => { clearTimeout(timer.current); media.getTracks().forEach(track => track.stop()); if (generation.current === run) { setRecording(false); if (size > 2 * 1024 * 1024) setError("Recording is too large. Record a shorter clip."); else setClip(new Blob(parts, { type: mime })); } };
-      instance.start(250); setRecording(true); timer.current = setTimeout(() => { if (instance.state === "recording") instance.stop(); }, 25000);
+      instance.onerror = () => { if (generation.current === run) { cancel(); setError("Microphone recording failed. Nothing was uploaded."); setStage("error"); } };
+      instance.onstop = () => {
+        release();
+        if (generation.current !== run) return;
+        const next = afterStop(loadVoiceAuto(window.localStorage), size > 2 * 1024 * 1024);
+        if (next === "too-large") { setStage("error"); setError("Recording is too large. Record a shorter clip."); return; }
+        const blob = new Blob(parts, { type: mime }); setClip(blob);
+        if (next === "transcribe") void transcribe(blob, run); else setStage("ask");
+      };
+      instance.start(250); setStage("recording");
+      ticker.current = setInterval(() => setSeconds(value => value + 1), 1000);
+      timer.current = setTimeout(() => { if (instance.state === "recording") instance.stop(); }, VOICE_LIMIT_S * 1000);
     } catch (reason) {
-      if (generation.current === run) {
-        clearTimeout(timer.current); stream.current?.getTracks().forEach(track => track.stop());
-        stream.current = null; recorder.current = null; setRecording(false); setError(String(reason));
-      }
+      if (generation.current === run) { release(); recorder.current = null; setStage("error"); setError(String(reason)); }
     }
   };
-  const transcribe = async () => {
-    if (!clip || sending) return;
-    const run = generation.current; setSending(true); setError("");
-    try {
-      const bytes = new Uint8Array(await clip.arrayBuffer()); let binary = "";
-      for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-      const result = await voiceRequest<{ transcript: string }>("transcribe", { audio: btoa(binary), mime: clip.type, language });
-      if (generation.current === run) { onTranscript(result.transcript); setClip(null); }
-    } catch (reason) { if (generation.current === run) setError(String(reason)); }
-    finally { if (generation.current === run) setSending(false); }
-  };
-  return <div className="voice-input"><button type="button" disabled={!recording && (disabled || sending)} onClick={() => void record()} aria-label={recording ? "Stop recording" : "Record voice"} title="Record locally, up to 25 seconds. Nothing is sent until you choose Transcribe.">{recording ? "■ Stop recording" : "Voice"}</button>
-    {recording && <small role="status">Recording locally · stops after 25 seconds</small>}
-    {clip && <div className="voice-review"><small>Transcription sends this clip to Sarvam. Review the text before sending your message.</small><select aria-label="Speech language" disabled={sending} value={language} onChange={event => setLanguage(event.target.value)}><option value="unknown">Detect language</option><option value="en-IN">English</option><option value="hi-IN">Hindi</option></select><button type="button" disabled={sending || disabled} onClick={() => void transcribe()}>{sending ? "Transcribing…" : "Transcribe with Sarvam"}</button><button type="button" onClick={cancel}>Discard</button></div>}
-    {error && <small role="alert">{error}</small>}
+  const run = generation.current;
+  return <div className="voice-input" data-stage={stage} hidden={hidden && stage === "idle"}>
+    <button type="button" className="mic-button" disabled={stage !== "recording" && (disabled || stage === "working" || stage === "ask")} onClick={() => void record()} aria-label={stage === "recording" ? "Stop and use this recording" : "Record voice"} title={stage === "recording" ? "Tap to stop" : "Tap to talk. Nothing is sent until you stop."}>{stage === "recording" ? <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></svg> : <MicIcon />}</button>
+    {(stage === "recording" || stage === "working") && <div className="voice-bar" role="status"><span className="voice-dot" aria-hidden="true" /><span className="voice-hint">{voiceHint(stage, seconds)}</span>{stage === "recording" && <button type="button" className="voice-cancel" aria-label="Cancel recording" onClick={cancel}>Cancel</button>}</div>}
+    {stage === "ask" && clip && <div className="voice-review" role="dialog" aria-label="Turn this recording into text">
+      <p>Your voice is turned into text by Sarvam, a speech service. The recording is sent only now, and you can read the text before sending your message.</p>
+      <div className="voice-review-actions">
+        <button type="button" className="primary-chip" disabled={disabled} onClick={() => void transcribe(clip, run)}>Transcribe with Sarvam</button>
+        <button type="button" disabled={disabled} onClick={() => void transcribe(clip, run, true)}>Transcribe, and don't ask again</button>
+        <button type="button" onClick={cancel}>Discard</button>
+      </div>
+    </div>}
+    {stage === "error" && <div className="voice-error" role="alert"><span>{error}</span>{clip && <button type="button" onClick={() => void transcribe(clip, run)}>Try again</button>}<button type="button" aria-label="Dismiss" onClick={cancel}>Dismiss</button></div>}
   </div>;
 }

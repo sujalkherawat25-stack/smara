@@ -21,13 +21,14 @@ import NativeGoals from "./NativeGoals";
 import NativeTaskBoard from "./NativeTaskBoard";
 import { commandWarning, uploadWarning } from "./askCard";
 import NativeApprovals from "./NativeApprovals";
-import { EMPTY_ROSTER, agentById, agentNameProblem, chatsForAgent, chatsNewestFirst, developerInstructionsFor, threadTime, agentTone, contactTime, type AgentRecord, type AgentRoster as RosterData } from "./agents";
+import { EMPTY_ROSTER, agentById, agentNameProblem, chatsForAgent, chatsNewestFirst, developerInstructionsFor, threadTime, agentTone, type AgentRecord, type AgentRoster as RosterData } from "./agents";
 import { groupTranscript } from "./toolCards";
 import { hostedStatus, type HelperSnapshot } from "./hostedStatus";
 import { invoke } from "@tauri-apps/api/core";
 import NativeSettings from "./NativeSettings";
 import { memoryShouldBeOn } from "./NativeMemorySettings";
 import NativeVoice from "./NativeVoice";
+import { loadVoiceAuto, saveVoiceAuto } from "./voiceFlow";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
 import NativeMarkdown from "./NativeMarkdown";
 import NativeFilePreview from "./NativeFilePreview";
@@ -52,6 +53,7 @@ import packageInfo from "../package.json";
 import "./native-shell.css";
 import "./native-design.css";
 import "./ui/shell.css";
+import "./ui/simple.css";
 
 type Item = ViewItem;
 type Approval = { id: number | string; method: string; params: Record<string, unknown> };
@@ -181,6 +183,15 @@ export default function NativeApp() {
   const [status, setStatus] = useState("Preparing project…");
   const [panel, setPanel] = useState<Pane | null>(null);
   const [morePanesOpen, setMorePanesOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 860);
+  const [voiceAuto, setVoiceAuto] = useState(() => loadVoiceAuto(typeof window === "undefined" ? undefined : window.localStorage));
+  useEffect(() => {
+    if (!morePanesOpen && !plusOpen) return;
+    const close = (event: MouseEvent) => { if (!(event.target as Element | null)?.closest?.(".tools-menu, .plus-menu")) { setMorePanesOpen(false); setPlusOpen(false); } };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [morePanesOpen, plusOpen]);
   const [projectOpen, setProjectOpen] = useState(false);
   // Earlier conversations of the open agent, shown above the current one as one history.
   const [earlier, setEarlier] = useState<Item[]>([]);
@@ -1406,10 +1417,10 @@ export default function NativeApp() {
     return <WelcomeSignIn onSignedIn={() => void afterSignIn()} onOwnKey={() => { setOwnKeyChosen(true); setSettingsTab("models"); setSettingsOpen(true); }} />;
   }
   return <div className="native-app">
-    <div className={`native-layout${settingsOpen ? " settings-mode" : ""}`}><aside>
+    <div className={`native-layout${settingsOpen ? " settings-mode" : ""}${railOpen ? "" : " rail-closed"}`}><aside>
       <div className="sidebar-top">
-        <input className="agent-search" type="search" aria-label="Search agents" placeholder="Search your team" value={agentQuery} onChange={event => setAgentQuery(event.target.value)} />
-        <button className="new-chat" disabled={navigationLocked} onClick={newConversation}>New chat</button>
+        <button className="new-chat" disabled={navigationLocked} onClick={() => { newConversation(); if (window.innerWidth <= 860) setRailOpen(false); }}>New chat</button>
+        {(roster.roster.length > 8 || !!agentQuery) && <input className="agent-search" type="search" aria-label="Search agents" placeholder="Search your team" value={agentQuery} onChange={event => setAgentQuery(event.target.value)} />}
       </div>
       <nav className="team-list" aria-label="Smara and your team">
         {[teamSplit.manager, ...teamSplit.employees].filter((agent): agent is AgentRecord => !!agent)
@@ -1421,15 +1432,15 @@ export default function NativeApp() {
           const state = selected && busy ? { tone: "working" as const, text: "Replying…" } : memberStatus(agent.id, teamGoals, latest ? threadLabel(latest) : "", manager ? "Ready" : agent.role);
           const fresh = freshIds.includes(agent.id);
           return <div className={`member${manager ? " member-manager" : ""}${fresh ? " member-new" : ""}`} key={agent.id}>
-            <button className="member-open" aria-current={selected ? "true" : undefined} disabled={navigationLocked} onClick={() => { setFreshIds(current => current.filter(id => id !== agent.id)); openAgent(agent.id); }}>
+            <button className="member-open" aria-current={selected ? "true" : undefined} disabled={navigationLocked} onClick={() => { setFreshIds(current => current.filter(id => id !== agent.id)); openAgent(agent.id); if (window.innerWidth <= 860) setRailOpen(false); }}>
               <span className="member-avatar" data-tone={manager ? "manager" : agentTone(agent)} aria-hidden="true">{manager ? "S" : initials(agent.name)}</span>
               <span className="member-text">
-                <span className="member-line"><span className="member-name">{agent.name}</span>{fresh && <span className="member-fresh">New</span>}{!manager && <span className="member-role">{agent.role}</span>}{latest && !manager && <time className="contact-time">{contactTime(threadTime(latest), Date.now())}</time>}</span>
+                <span className="member-line"><span className="member-name">{agent.name}</span>{fresh && <span className="member-fresh">New</span>}</span>
                 <span className="member-status" data-tone={state.tone}>{state.tone !== "idle" && <i aria-hidden="true" />}{state.text}</span>
               </span>
             </button>
             <button className="text-button member-edit" aria-label={`Edit ${agent.name}`} disabled={navigationLocked} onClick={() => editAgent(agent)}>Edit</button>
-            {manager && <div className="team-heading"><span>Team · {teamSplit.employees.length}</span><button className="text-button" disabled={navigationLocked} title="Tell Smara who you need; it sets the new employee up in chat" onClick={hireInChat}>+ Hire</button><button className="text-button" disabled={navigationLocked || teamSplit.employees.length === 0} title="Show an employee how a job is done in the browser" onClick={() => openPane("teach")}>Teach</button></div>}
+            {manager && <div className="team-heading"><span>Team</span><button className="text-button" disabled={navigationLocked} title="Tell Smara who you need; it sets the new employee up in chat" onClick={hireInChat}>+ Hire</button></div>}
           </div>;
         })}
         {!roster.roster.length && <p className="sidebar-empty">Your team appears here once Smara is ready.</p>}
@@ -1444,28 +1455,34 @@ export default function NativeApp() {
         </div>}
         <button className={`settings-button${settingsOpen ? " selected" : ""}`} disabled={navigationLocked} onClick={() => void toggleSettings()}>Settings</button>
       </div>
-    </aside><main>
+    </aside>{railOpen && <div className="rail-scrim" aria-hidden="true" onClick={() => setRailOpen(false)} />}<main>
       <UpdateBanner busy={navigationLocked} />
       <header className="native-topbar">
+        {!settingsOpen && <button className="rail-toggle" aria-label={railOpen ? "Hide the team list" : "Show the team list"} aria-expanded={railOpen} title={railOpen ? "Hide the team list" : "Show the team list"} onClick={() => setRailOpen(value => !value)}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg></button>}
         <div className="topbar-title">
           {!settingsOpen && currentAgent && <span className="avatar sm" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span>}
           <strong title={settingsOpen ? "Settings" : currentAgent?.name}>{settingsOpen ? "Settings" : currentAgent?.name || "Smara"}</strong>
-          {!settingsOpen && [currentAgent?.role, project?.label].filter(Boolean).length > 0 && <small>{[currentAgent?.role, project?.label].filter(Boolean).join(" · ")}</small>}
-          {!settingsOpen && currentAgent && <button className="text-button job-button" aria-expanded={jobOpen} onClick={() => setJobOpen(value => !value)}>{currentAgent.id === MANAGER_ID ? "How Smara works" : "Job & rules"}</button>}
+          {!settingsOpen && currentAgent?.role && currentAgent.id !== MANAGER_ID && <small>{currentAgent.role}</small>}
         </div>
         {!settingsOpen && <div className="topbar-status">
-          <button className="hosted-status" data-tone={hosted.tone} aria-pressed={panel === "hosted"} title="Open Hosted Smara" onClick={() => openPane("hosted")}><span className="status-dot" aria-hidden="true" />{hosted.label}</button>
+          <button className="hosted-status" data-tone={hosted.tone} aria-pressed={panel === "hosted"} aria-label={hosted.label} title={`${hosted.label}. Click for details.`} onClick={() => openPane("hosted")}><span className="status-dot" aria-hidden="true" /></button>
         </div>}
         {!settingsOpen && <div className="workspace-actions">
-          <button aria-pressed={panel === "inbox"} className={panel === "inbox" ? "selected" : ""} disabled={reviewBusy} onClick={() => openPane("inbox")}>Approvals{(panel === "inbox" ? inboxCount : approvals.length) > 0 ? <span className="count-badge">{panel === "inbox" ? inboxCount : approvals.length}</span> : null}</button>
-          <button aria-pressed={panel === "board"} className={panel === "board" ? "selected" : ""} disabled={reviewBusy} onClick={() => openPane("board")}>Task board</button>
-          <button aria-pressed={panel === "changes"} className={panel === "changes" ? "selected" : ""} disabled={reviewBusy || !workspace} onClick={() => setPanel(panel === "changes" ? null : "changes")}>Changes{turnDiff ? <span className="signal-dot" aria-hidden="true" /> : null}</button>
-          {(advanced || terminalActive) && <button aria-pressed={panel === "terminal"} className={panel === "terminal" ? "selected" : ""} disabled={reviewBusy || goalWorking} onClick={() => setPanel(panel === "terminal" ? null : "terminal")}>Terminal{terminalActive ? <span className="signal-dot" aria-hidden="true" /> : null}</button>}
           <div className="tools-menu">
-            <button aria-haspopup="menu" aria-expanded={morePanesOpen} onClick={() => setMorePanesOpen(!morePanesOpen)}>More</button>
-            {morePanesOpen && <div className="tools-menu-list" role="menu">
+            <button className={panel ? "selected" : ""} aria-haspopup="menu" aria-expanded={morePanesOpen} onClick={() => setMorePanesOpen(!morePanesOpen)}>More{(approvals.length > 0 || inboxCount > 0) ? <span className="count-badge" aria-label={`${panel === "inbox" ? inboxCount : approvals.length} waiting for you`}>{panel === "inbox" ? inboxCount : approvals.length}</span> : turnDiff || terminalActive ? <span className="signal-dot" aria-hidden="true" /> : null}</button>
+            {morePanesOpen && <div className="tools-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setMorePanesOpen(false); }}>
+              <button role="menuitem" aria-pressed={panel === "inbox"} disabled={reviewBusy} onClick={() => { setMorePanesOpen(false); openPane("inbox"); }}>Approvals{(panel === "inbox" ? inboxCount : approvals.length) > 0 ? <span className="count-badge">{panel === "inbox" ? inboxCount : approvals.length}</span> : null}</button>
+              <button role="menuitem" aria-pressed={panel === "board"} disabled={reviewBusy} onClick={() => { setMorePanesOpen(false); openPane("board"); }}>Task board</button>
+              <button role="menuitem" aria-pressed={panel === "changes"} disabled={reviewBusy || !workspace} onClick={() => { setMorePanesOpen(false); setPanel(panel === "changes" ? null : "changes"); }}>Changes{turnDiff ? <span className="signal-dot" aria-hidden="true" /> : null}</button>
+              {(advanced || terminalActive) && <button role="menuitem" aria-pressed={panel === "terminal"} disabled={reviewBusy || goalWorking} onClick={() => { setMorePanesOpen(false); setPanel(panel === "terminal" ? null : "terminal"); }}>Terminal{terminalActive ? <span className="signal-dot" aria-hidden="true" /> : null}</button>}
               {(["browser", "tasks", "files"] as Pane[]).map(tab => <button key={tab} role="menuitem" disabled={reviewBusy || !workspace} onClick={() => { setMorePanesOpen(false); openPane(tab); }}>{({ browser: "Browser", tasks: "Tasks", files: "Files" } as Record<string, string>)[tab]}{panel === tab ? <small className="menu-current">open</small> : null}</button>)}
+              <hr />
+              {currentAgent && <button role="menuitem" aria-expanded={jobOpen} onClick={() => { setMorePanesOpen(false); setJobOpen(value => !value); }}>{currentAgent.id === MANAGER_ID ? "How Smara works" : "Job & rules"}</button>}
+              <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach an employee</button>
+              <button role="menuitem" onClick={() => { setMorePanesOpen(false); openPane("hosted"); }}>{hosted.label}</button>
+              {voiceAuto && <button role="menuitem" onClick={() => { saveVoiceAuto(window.localStorage, false); setVoiceAuto(false); setMorePanesOpen(false); }}>Ask before sending voice notes</button>}
               {currentThread && <>
+                <hr />
                 <button role="menuitem" disabled={!!threadActionBusy || navigationLocked} onClick={() => { setMorePanesOpen(false); void renameChat(currentThread); }}>Rename conversation</button>
                 <button role="menuitem" disabled={!!threadActionBusy || navigationLocked} onClick={() => { setMorePanesOpen(false); void archiveChat(currentThread, false); }}>Archive conversation</button>
                 <button role="menuitem" className="danger-action" disabled={!!threadActionBusy || navigationLocked} onClick={() => { setMorePanesOpen(false); void deleteChat(currentThread); }}>Delete conversation</button>
@@ -1567,12 +1584,16 @@ export default function NativeApp() {
           }
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
         }} />
-        <div className="composer-toolbar"><div className="composer-context"><button type="button" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => setContextOpen(true)}>Attach</button><button type="button" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => pictureInputRef.current?.click()}>Picture</button><input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /><NativeVoice key={workspace + threadId} disabled={navigationLocked} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} /><small>{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
+        <div className="composer-toolbar"><div className="composer-context"><div className="plus-menu"><button type="button" className="plus-button" aria-haspopup="menu" aria-expanded={plusOpen} aria-label="Add to message" title="Add files or pictures" disabled={navigationLocked || !workspace} onClick={() => setPlusOpen(value => !value)}>+</button>
+          {plusOpen && <div className="plus-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setPlusOpen(false); }}><button type="button" role="menuitem" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => { setPlusOpen(false); setContextOpen(true); }}>Attach files</button><button type="button" role="menuitem" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => { setPlusOpen(false); pictureInputRef.current?.click(); }}>Add a picture</button></div>}
+          <input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /></div>
+          <select className="mode-picker chip" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy || modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+          {showModelPicker(advanced, profile, profiles) && <select className="chip" aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
+<small className="composer-note">{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
-          <select className="mode-picker" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy || modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
-          {showModelPicker(advanced, profile, profiles) && <select aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
           {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
-          {(!busy || draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || approvals.length > 0)}>Send</button>}
+          {(draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || approvals.length > 0)}>Send</button>}
+          <NativeVoice key={workspace + threadId} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || approvals.length > 0} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} onAuto={setVoiceAuto} />
         </div></div>
       </form>}<div className="composer-status">{approvals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
