@@ -8,7 +8,7 @@ import { ToolGroup } from "./ui/ToolCard";
 import NativeFiles from "./ui/NativeFiles";
 import HostedPanel from "./ui/HostedPanel";
 import WelcomeSignIn from "./ui/WelcomeSignIn";
-import { MODES, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
+import { MODES, engineModeRequest, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
 import UpdateBanner from "./ui/UpdateBanner";
 import BrowserHandoff from "./ui/BrowserHandoff";
 import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
@@ -124,6 +124,23 @@ export default function NativeApp() {
   /** Ask first / Normal / Plan only: applies from the next message; the ref lets incoming requests read it at once. */
   const [mode, setMode] = useState<PermissionMode>(() => loadMode(typeof window === "undefined" ? undefined : window.localStorage));
   const modeRef = useRef(mode); modeRef.current = mode;
+  /** The browser helper reads the mode from this PC, not from the window: the owner's choice counts only once it is saved there. */
+  const [modePending, setModePending] = useState(false);
+  const changeMode = async (next: PermissionMode) => {
+    setModePending(true);
+    try {
+      await invoke("native_manage", { request: engineModeRequest(next) });
+      setMode(next); saveMode(window.localStorage, next);
+    } catch (reason) { setError("The mode was not changed (Smara could not save it on this PC): " + String(reason)); }
+    finally { setModePending(false); }
+  };
+  useEffect(() => {
+    // The mode the window starts with goes to the browser helper too; until it is saved there, the helper asks about every step.
+    setModePending(true);
+    void invoke("native_manage", { request: engineModeRequest(modeRef.current) })
+      .catch(reason => setError("Smara could not save your mode on this PC, so website steps will ask first: " + String(reason)))
+      .finally(() => setModePending(false));
+  }, []);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -1552,7 +1569,7 @@ export default function NativeApp() {
         }} />
         <div className="composer-toolbar"><div className="composer-context"><button type="button" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => setContextOpen(true)}>Attach</button><button type="button" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => pictureInputRef.current?.click()}>Picture</button><input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /><NativeVoice key={workspace + threadId} disabled={navigationLocked} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} /><small>{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
-          <select className="mode-picker" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy} onChange={event => { const next = event.target.value as PermissionMode; setMode(next); saveMode(window.localStorage, next); }}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+          <select className="mode-picker" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy || modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           {showModelPicker(advanced, profile, profiles) && <select aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
           {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
           {(!busy || draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || approvals.length > 0)}>Send</button>}

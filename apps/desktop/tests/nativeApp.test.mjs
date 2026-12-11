@@ -9,8 +9,8 @@ const contact = (f, name) => f.nodes().find(node => node.type === "button" && no
 const openProjects = async (f) => { f.nodes().find(node => node.type === "button" && f.text(node).startsWith("Project:")).props.onClick(); await f.flush(); };
 
 function fixture({ olderChats = [], startupFailure = false, unknownTurn = false, sandboxReady = true, terminalPlatformSupported = true, projectOptions, backgroundGoal = false, agentRoster } = {}) {
-  const slots = [], calls = [], goalCalls = [], effects = [], timers = new Set();
-  let cursor = 0, dirty = true, tree, failResume = false, currentRpc;
+  const slots = [], calls = [], goalCalls = [], modeCalls = [], effects = [], timers = new Set();
+  let cursor = 0, dirty = true, tree, failResume = false, currentRpc, failMode = false;
   const setup = {
     preferences: { workspace: "C:/first", active_model: "one", projects: [{ workspace: "C:/first", label: "First" }, { workspace: "C:/second", label: "Second" }], search_provider: "tavily" },
     profiles: [{ id: "one", label: "Offline one", model: "offline-one" }, { id: "two", label: "Offline two", model: "offline-two" }], credentials: [], search: { configured: false },
@@ -154,6 +154,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (name === "@tauri-apps/api/core") return { invoke: async (command, args) => {
       if (command === "native_save_picture") { calls.push({ method: command, workspace: args.workspace, picture: args.picture }); return "Smara pictures/picture-1.png"; }
+      if (command === "native_manage" && args.request.action === "mode") { modeCalls.push(args.request); if (failMode) throw new Error("Synthetic mode failure"); return { mode: args.request.mode }; }
       return { built: true, windowsTerminalBuild: terminalPlatformSupported };
     } };
     if (name.endsWith("TranscriptItem")) return transcriptItem;
@@ -228,7 +229,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     nodes().find(node => node.type === "textarea").props.onChange({ target: { value: message, style: {}, scrollHeight: 100 } });
     await flush();
   };
-  return { calls, goalCalls, flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
+  return { calls, goalCalls, modeCalls, failModeSaves: value => { failMode = value; }, modePicker: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Mode"), flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
 }
 
 test("workers continue status polling after parent completion and have an explicit owning-runtime Stop", async () => {
@@ -670,3 +671,17 @@ test("a chat with a command still running is kept loaded", async () => {
   assert.deepEqual(released(f), []);
 });
 
+test("the chosen mode is saved on this PC for the browser helper: at start, and before the picker shows a new choice", async () => {
+  const f = fixture();
+  await f.flush();
+  const sent = () => JSON.parse(JSON.stringify(f.modeCalls));          // built inside the app's own context
+  assert.deepEqual(sent(), [{ operation: "browser_control", action: "mode", mode: "normal" }], "the mode the window starts with is sent once");
+  assert.equal(f.modePicker().props.value, "normal");
+  await f.modePicker().props.onChange({ target: { value: "plan" } }); await f.flush();
+  assert.deepEqual(sent().at(-1), { operation: "browser_control", action: "mode", mode: "plan" });
+  assert.equal(f.modePicker().props.value, "plan");
+  f.failModeSaves(true);
+  await f.modePicker().props.onChange({ target: { value: "ask" } }); await f.flush();
+  assert.equal(f.modePicker().props.value, "plan", "when the helper could not be told, the mode stays as it was");
+  assert.match(f.text(f.nodes().find(node => node.props?.role === "alert")), /The mode was not changed/);
+});
