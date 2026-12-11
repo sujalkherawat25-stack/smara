@@ -38,18 +38,15 @@ async def windows(request: Request):
     button = ('<p><a class="btn btn-primary" href="desktop/windows" download>Download for Windows</a></p>' if manifest(request.app) else
               "<p><strong>The Windows app is not ready to download yet.</strong> Please check again in a few days.</p>")
     return _doc(request, "Smara Desktop for Windows", """
-<p>Smara Desktop is an optional app that lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay
-on that PC, sync open bills from Tally. It is a <strong>beta</strong>, for <strong>Windows only</strong> (no Mac, Linux, phone or tablet app).</p>
+<p>Smara Desktop lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally.
+It is a <strong>beta</strong> and runs on <strong>Windows only</strong>.</p>
 """ + button + """
-<h2>How it works</h2>
-<ol><li>Download and install it. Anyone can download it, but it does nothing until you sign in.</li>
-<li>Open it and press Sign in. It shows a short code.</li>
-<li>Send <strong>login</strong> and that code to Smara on WhatsApp or Telegram, from the chat you already use, and answer YES when Smara asks.
-Nobody can sign in to your account without confirming in your own chat.</li></ol>
-<p>New to Smara? Message it on WhatsApp or Telegram first: the app signs in through that chat. Questions: <a href="mailto:""" + EMAIL + """">""" + EMAIL + """</a>.</p>
-<h2>Windows will warn you. Here is why.</h2>
-<p>The installer is <strong>not signed with a paid Windows certificate yet</strong>, so Windows SmartScreen shows a blue
-&ldquo;Windows protected your PC&rdquo; box. To continue, click <strong>More info</strong>, then <strong>Run anyway</strong>.
+<h2>What happens next</h2>
+<ol><li>Run the installer. If Windows shows a blue box, click <strong>More info</strong>, then <strong>Run anyway</strong>
+(the installer is not signed with a paid Windows certificate yet).</li>
+<li>Open Smara and press <strong>Sign in</strong>, then <strong>Open WhatsApp</strong> or <strong>Open Telegram</strong> and send the message it fills in.</li>
+<li>Tap <strong>Yes</strong> when Smara asks in the chat. The app signs in by itself. There is no password, and nobody can sign in to your account without that tap in your own chat.</li></ol>
+<p>New to Smara? Message it on WhatsApp or Telegram first: the app signs in through that chat. Questions: <a href="mailto:""" + EMAIL + """">""" + EMAIL + """</a>.
 The app checks every update against a signature built into it before installing one.</p>
 <h2>What it never has</h2>
 <p>The installer carries no password and no AI model key. The model key stays on Smara's server. The app asks before anything that sends,

@@ -48,7 +48,7 @@ def test_the_words_that_ask_for_the_app():
 def test_the_public_page_offers_the_download_and_says_signing_in_is_what_is_private(tmp_path):
     page = client(tmp_path, smara_wa_number="919000000001").get("/windows").text
     for must in ("Windows only", "beta", "WhatsApp or Telegram", 'href="desktop/windows"', "Download for Windows", "not signed", "More info", "Run anyway",
-                 "confirming in your own chat", "does nothing until you sign in"):
+                 "in your own chat", "Open WhatsApp", "Tap <strong>Yes</strong>"):
         assert must in page, must
     assert "invite-only" not in page and "?t=" not in page and "Smara Desktop_0.2.7" not in page
 
@@ -69,7 +69,7 @@ def test_the_chat_command_gives_the_public_page_and_the_sign_in_steps(tmp_path):
     import asyncio
     app = client(tmp_path).app
     reply = asyncio.run(desktop_download.reply_for(app, "any-tenant"))
-    assert "https://ai.example.com/smara/windows" in reply and "login" in reply and "YES" in reply and "?t=" not in reply
+    assert "https://ai.example.com/smara/windows" in reply and "Sign in" in reply and "tap Yes" in reply and "?t=" not in reply
     assert "not ready" in asyncio.run(desktop_download.reply_for(client(tmp_path / "x", release=None).app, "t"))
 
 

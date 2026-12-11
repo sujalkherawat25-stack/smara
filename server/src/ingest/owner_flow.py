@@ -111,6 +111,8 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
                                              channel=msg.channel)
         if action == "pref":
             return await _pref_button(app, tenant_id, ref)
+        if action in ("login_ok", "login_no"):          # the Yes / No under "Connect your PC?"
+            return await login.answer(app.state.pool, tenant_id, action == "login_ok") or "That sign-in was already handled or has expired."
         if action in ("pc_ok", "pc_no"):                # an approval the owner's own PC asked for while running their task
             from src.bridge import pc_tasks
             return await pc_tasks.answer_button(app, tenant_id, ref, action == "pc_ok")
@@ -132,7 +134,14 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         from src.config import pc_allowed as _pc_allowed
         if not _pc_allowed(getattr(app.state, "settings", None), tenant_id):
             return PC_LATER
-        return await login.ask(app.state.pool, tenant_id, login_code)
+        asked = await login.ask(app.state.pool, tenant_id, login_code)
+        if asked.startswith(login.ASKING):                  # one tap to answer: Yes connects, No cancels (typing YES / NO still works)
+            from src import tenants
+            tenant = await tenants.by_id(app.state.pool, tenant_id)
+            await send_to_owner(app, tenant, _buttons_card(tenant.owner_phone, asked, [("login_ok:1", "Yes, connect"), ("login_no:1", "No, cancel")]),
+                                kind="owner_text", reply_channel=msg.channel)
+            return None
+        return asked
     if msg.kind == "text" and cmd in ("yes", "haan", "ha", "no", "nahi") and await login.has_asked(app.state.pool, tenant_id):
         return await login.answer(app.state.pool, tenant_id, cmd in ("yes", "haan", "ha"))
     if msg.kind == "text" and (style := prefs.parse(msg.text)):
