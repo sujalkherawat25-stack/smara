@@ -730,7 +730,7 @@ test("the composer is one box: plus for files and pictures, quiet mode and model
   await f.plus();
   assert.ok(f.button("Add project files")); assert.ok(f.button("Add pictures"));
   const mode = f.modePicker();
-  assert.deepEqual(Array.from(mode.props.children, option => option.props.children), ["Ask first", "Normal", "Plan only"], "the three modes are unchanged");
+  assert.deepEqual(Array.from(mode.props.children, option => option.props.children), ["Ask every step", "Auto", "Look only"], "the three modes keep their ids and have plain names");
   assert.match(mode.props.className, /chip/);
   assert.equal(buttonsNamed(f, "Send message").length, 0, "nothing to send yet");
   const voice = f.nodes().find(node => node.props?.hidden === false && typeof node.props?.onTranscript === "function");
