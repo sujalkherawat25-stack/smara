@@ -339,8 +339,9 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
     # TOML rejects JSON's surrogate-pair escapes for non-BMP characters. Keep
     # Unicode literal so emoji/non-Latin workspace paths survive native parsing.
     argv = [part for key, value in settings.items() for part in ("-c", key + "=" + json.dumps(value, ensure_ascii=False))]
-    from .native_secret_paths import profile_flags
+    from .native_secret_paths import profile_flags, untrusted_project_flags
     argv += profile_flags(":read-only" if read_only else ":workspace", runtime_home=home.resolve())
+    argv += untrusted_project_flags(workspace.resolve())
     environment = dict(os.environ)
     environment["CODEX_HOME"] = str(home.resolve())
     # Never inherit an ambient opt-in from an unrelated runtime/test process.
