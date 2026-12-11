@@ -20,6 +20,7 @@ from src.bridge.device import BrowserRouter
 from src import health_watch
 from src.bridge.device_api import router as device_router
 from src.bridge.llm_proxy import router as desktop_llm_router
+from src.bridge.stt import router as desktop_stt_router
 from src.bridge.pc_send import router as pc_send_router
 from src.bridge.pc_tasks import router as pc_tasks_router
 from src.desktop_updates import router as desktop_updates_router
@@ -91,6 +92,7 @@ app = FastAPI(title="Smara", lifespan=lifespan, docs_url=None, redoc_url=None, o
 app.include_router(router)
 app.include_router(device_router)
 app.include_router(desktop_llm_router)
+app.include_router(desktop_stt_router)
 app.include_router(pc_tasks_router)
 app.include_router(pc_send_router)
 app.include_router(pay_router)
