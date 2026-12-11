@@ -2,10 +2,11 @@
  *  ask the owner in every mode: those approvals come from Smara's own tools, not from this choice. */
 export type PermissionMode = "ask" | "normal" | "plan";
 
+/** The ids stay "ask" / "normal" / "plan" (saved on this PC and read by the browser helper); only the words the owner sees changed. */
 export const MODES: { id: PermissionMode; label: string; note: string }[] = [
-  { id: "ask", label: "Ask first", note: "Smara asks before every command, file change or step on a website." },
-  { id: "normal", label: "Normal", note: "Smara works freely inside this project and on websites, and asks before anything that sends, pays, deletes or goes outside it." },
-  { id: "plan", label: "Plan only", note: "Smara only looks and suggests. Nothing on your PC or online is changed." },
+  { id: "ask", label: "Ask every step", note: "Smara asks before every command, file change and step on a website." },
+  { id: "normal", label: "Auto", note: "Smara browses, clicks and types for you and works freely in this project. It still asks first before anything that sends, pays, deletes, signs in, or uploads or downloads a file." },
+  { id: "plan", label: "Look only", note: "Smara only looks and suggests. Nothing on your PC or online is changed." },
 ];
 
 export const DEFAULT_MODE: PermissionMode = "normal";

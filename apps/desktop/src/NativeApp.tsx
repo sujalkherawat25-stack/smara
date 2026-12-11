@@ -123,7 +123,7 @@ export default function NativeApp() {
   /** Signed in to the Smara account on this PC (null until known). Someone new sees the welcome sign-in first. */
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [ownKeyChosen, setOwnKeyChosen] = useState(false);
-  /** Ask first / Normal / Plan only: applies from the next message; the ref lets incoming requests read it at once. */
+  /** Ask every step / Auto / Look only: applies from the next message; the ref lets incoming requests read it at once. */
   const [mode, setMode] = useState<PermissionMode>(() => loadMode(typeof window === "undefined" ? undefined : window.localStorage));
   const modeRef = useRef(mode); modeRef.current = mode;
   /** The browser helper reads the mode from this PC, not from the window: the owner's choice counts only once it is saved there. */
@@ -727,7 +727,7 @@ export default function NativeApp() {
       if (planDeclines(modeRef.current, message.method!, params)) {
         // Plan only: nothing is changed. The model is told No and carries on with its plan.
         void clientRef.current?.respond(message.id!, approvalResponse(message.method!, params, false)).catch(reason => setError(String(reason)));
-        setStatus("Plan only: Smara suggested a change and did not make it");
+        setStatus("Look only: Smara suggested a change and did not make it");
         return;
       }
       setSettingsOpen(false);
