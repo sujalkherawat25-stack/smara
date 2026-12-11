@@ -31,6 +31,28 @@ async def site_file(name: str) -> FileResponse:
     return site_pages.asset(name)
 
 
+@router.get("/windows", response_class=HTMLResponse)
+async def windows(request: Request):
+    """Smara Desktop for Windows: what it is and how an invited person gets it. The installer itself is never linked here."""
+    return _doc(request, "Smara Desktop for Windows", """
+<p>Smara Desktop is an optional app that lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay
+on that PC, sync open bills from Tally. It is in <strong>invite-only beta</strong>, for <strong>Windows only</strong> (no Mac, Linux, phone or tablet app).</p>
+<h2>How to get it</h2>
+<ol><li>Use Smara on WhatsApp or Telegram first. The download is only for people Smara already knows from chat.</li>
+<li>In that chat, send <strong>desktop</strong>. If you are in the beta, Smara replies with a private download link that works for 24 hours.</li>
+<li>Install it, open it and press Sign in. It shows a short code. Send <strong>login</strong> and that code in your chat, and answer YES when Smara asks.
+Nobody can sign in to your account without confirming in your own chat.</li></ol>
+<p>If you are not in the beta yet, tell Smara you would like to try it, or write to <a href="mailto:""" + EMAIL + """">""" + EMAIL + """</a>.
+There is no public download link on this page, on purpose.</p>
+<h2>Windows will warn you. Here is why.</h2>
+<p>The installer is <strong>not signed with a paid Windows certificate yet</strong>, so Windows SmartScreen shows a blue
+&ldquo;Windows protected your PC&rdquo; box. Only run it if you got it from your own link. To continue, click <strong>More info</strong>, then <strong>Run anyway</strong>.
+The app checks every update against a signature built into it before installing one.</p>
+<h2>What it never has</h2>
+<p>The installer carries no password and no AI model key. The model key stays on Smara's server. The app asks before anything that sends,
+pays, deletes or submits. See the <a href="privacy">privacy policy</a> for what is kept.</p>""")
+
+
 @router.get("/privacy", response_class=HTMLResponse)
 async def privacy(request: Request):
     return _doc(request, "Smara Privacy Policy", """
