@@ -69,6 +69,8 @@ async def test_bad_recordings_are_refused_before_anything_is_sent(env, monkeypat
         assert (await http.post("/bridge/stt", json={"audio": "###", "mime": "audio/webm"}, headers=h)).status_code == 400
         big = base64.b64encode(b"\x1aE\xdf\xa3" + b"x" * (stt.MAX_AUDIO + 10)).decode()
         assert (await http.post("/bridge/stt", json={"audio": big, "mime": "audio/webm"}, headers=h)).status_code == 413
+        huge = base64.b64encode(b"\x1aE\xdf\xa3" + b"x" * (stt.MAX_AUDIO * 2)).decode()          # far over: refused before it is even decoded
+        assert (await http.post("/bridge/stt", json={"audio": huge, "mime": "audio/webm"}, headers=h)).status_code == 413
     assert calls == [] and (await one(env.pool, "select count(*) n from desktop_voice_clips"))["n"] == 0
 
 
@@ -102,3 +104,12 @@ async def test_no_speech_key_on_the_server_means_voice_is_off(env, monkeypatch):
         token, _ = await owner_token(env, http)
         assert (await http.post("/bridge/stt", json=GOOD, headers={"Authorization": f"Bearer {token}"})).status_code == 503
     assert calls == []
+
+
+async def test_a_clip_of_exactly_two_megabytes_is_allowed(env, monkeypatch):
+    calls = fake(monkeypatch); with_key(env)
+    just = base64.b64encode(b"\x1aE\xdf\xa3" + b"x" * (stt.MAX_AUDIO - 4)).decode()
+    async with api(env) as http:
+        token, _ = await owner_token(env, http)
+        assert (await http.post("/bridge/stt", json={"audio": just, "mime": "audio/webm"}, headers={"Authorization": f"Bearer {token}"})).status_code == 200
+    assert len(calls) == 1

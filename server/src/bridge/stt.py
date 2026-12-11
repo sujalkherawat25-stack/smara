@@ -49,7 +49,9 @@ async def speech_to_text(request: Request, authorization: str | None = Header(de
         audio = base64.b64decode(body["audio"], validate=True)
     except (ValueError, KeyError, TypeError):
         return _error(400, "Send the recording as base64 with its type.")
-    if not audio or len(audio) > MAX_AUDIO or mime not in MAGIC or not MAGIC[mime](audio):
+    if len(audio) > MAX_AUDIO:                                   # too big is 413 whether the body or the decoded clip shows it
+        return _error(413, "That recording is too long. Record a shorter clip.")
+    if not audio or mime not in MAGIC or not MAGIC[mime](audio):
         return _error(400, "Send a WebM, Ogg or WAV recording up to 2 MB.")
     tid = str(owner["tenant_id"])
     busy = app.state.__dict__.setdefault("desktop_stt_busy", {})
