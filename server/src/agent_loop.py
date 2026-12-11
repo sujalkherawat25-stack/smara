@@ -498,11 +498,14 @@ LOOKUPS_PER_REQUEST = 3      # web helper jobs for one request: a fourth rarely 
 
 def enough_lookups(messages: list[dict]) -> dict | None:
     """The browse helper has already run LOOKUPS_PER_REQUEST jobs for the owner's latest request: answer with what they found."""
-    done = sum(1 for m in messages[_turn_start(messages) + 1:] for c in (m.get("tool_calls") or [])
-               if c["function"]["name"] == "browse")
-    if done <= LOOKUPS_PER_REQUEST:                  # this call is already in the list
+    turn = messages[_turn_start(messages) + 1:]
+    ids = {c["id"] for m in turn for c in (m.get("tool_calls") or []) if c["function"]["name"] == "browse" and c.get("id")}
+    # the jobs that really ran: their results are in the conversation. Counting the calls of one batch would refuse a batch of
+    # four before any of it ran, and then say three already had.
+    ran = sum(1 for m in turn if m["role"] == "tool" and m.get("tool_call_id") in ids and "lookups already ran" not in str(m.get("content") or ""))
+    if ran < LOOKUPS_PER_REQUEST:
         return None
-    return {"error": f"{LOOKUPS_PER_REQUEST} web lookups already ran for this request. Do not start another, and do not redo "
+    return {"error": f"{ran} web lookups ran for this request, the most one request gets. Do not start another, and do not redo "
                      "them page by page with browser_step. Answer now with what they found (each fact with its page), say "
                      "plainly what could not be found or which sites refused, and offer to look further if the owner wants."}
 
@@ -558,6 +561,20 @@ def still_progressing(messages: list[dict], window: int = STEP_GRACE) -> bool:
     return failed * 3 < max(len(results), 1) and repeated * 4 < len(calls) and not looping
 
 
+def _detail(name: str, args) -> str:
+    """A few words on what a browser or lookup step is about, for the progress note: the site, or the start of the question."""
+    if not isinstance(args, dict):
+        return ""
+    if name == "browser_step" and args.get("action") == "navigate" and args.get("url"):
+        host = re.sub(r"^(?:https?://)?(?:www\.|m\.)?", "", str(args["url"])).split("/")[0]
+        return host[:40]
+    if name == "browse" and args.get("goal"):
+        return " ".join(str(args["goal"]).split()[:7])[:60]
+    if name == "web_search" and args.get("query"):
+        return " ".join(str(args["query"]).split()[:7])[:60]
+    return ""
+
+
 def progress_text(activity: dict | None, language: str, n: int) -> str:
     """The n-th progress note (from 0): what is done and what is being done now, in the owner's language. With nothing to say
     about the work yet (no tool has run), the plain notes."""
@@ -567,6 +584,8 @@ def progress_text(activity: dict | None, language: str, n: int) -> str:
     activity = activity or {}
     done = list(dict.fromkeys(words[t][1] for t in activity.get("done", ()) if t in words))[-3:]
     now = words[activity["now"]][0] if activity.get("now") in words else ""
+    if now and activity.get("detail"):
+        now = f"{now}: {activity['detail']}"
     if not done and not now:
         return plain[min(n, len(plain) - 1)]
     parts = [opening] + ([done_fmt.format(", ".join(done))] if done else []) + [now_fmt.format(now or thinking), closing]
@@ -719,8 +738,8 @@ _VERIFIED_FROM = re.compile(r"\b(?:as\s+)?(?:verified|confirmed)\s+(?:from|on|wi
 def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
     """A custom document is checked before it is made: every section, rule and penalty in it must be in something read in this
     conversation (law_lookup, a page, a file; not search snippets). What it says about them is checked by contradicted_document.
-    Turned back twice with the list; the third try goes through with a closing note that names what is still unchecked and with
-    'verified from ...' claims taken out, so the file never says it was checked when it was not."""
+    Not turned back: the file is made at once with a closing note that names what is still unchecked and with 'verified from ...'
+    claims taken out, so it never says it was checked when it was not; the tool result tells the model what was marked."""
     if name != "make_document" or not isinstance(args, dict) or args.get("kind") != "custom":
         return None
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
@@ -731,19 +750,10 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
     if not (missing or (claims and not any(c["function"]["name"] in ("law_lookup", "browser_step", "browse")
                                                             for m in messages for c in (m.get("tool_calls") or [])))):
         return None
-    refused = sum(1 for m in turn if m["role"] == "tool" and _DOC_CHECK in str(m.get("content") or ""))
-    if refused < 2:
-        why = []
-        if missing:
-            why.append(f"not stated in anything you read (law_lookup, a page, a file; search results do not count): {', '.join(missing[:15])}. "
-                       "Call law_lookup or open the official page and read it; keep only what you read, and mark the rest "
-                       "'[confirm: Section ...]'")
-        if claims:
-            why.append("it says points were verified or confirmed: a document says that only for points taken from law_lookup or a page "
-                       "you read, and names the source; otherwise take it out")
-        return {"error": f"{_DOC_CHECK}. " + " | ".join(why) + ". Fix those lines and make the document again."}
+    # Never sent back: a bounce costs a round of research (22 minutes on 10 Dec 2026 for one audit programme) and the model
+    # can only mark or read. The file is made now with the unchecked points written into it, and the result tells the model.
     blocks = [dict(b) if isinstance(b, dict) else b for b in (args.get("blocks") or [])]
-    if missing:
+    if missing or claims:
         for b in blocks:
             if isinstance(b, dict) and isinstance(b.get("text"), str):
                 b["text"] = _VERIFIED_FROM.sub("(not verified)", b["text"])
@@ -752,6 +762,7 @@ def unchecked_document(messages: list[dict], name: str, args) -> dict | None:
         note.append("Not checked against the Act text: " + ", ".join(missing[:20]) + ".")
     if note:
         blocks.append({"type": "note", "text": "Check before use. " + " ".join(note)})
+        args["_unchecked"] = list(missing[:20])
     args["blocks"] = blocks
     return None
 
@@ -1153,9 +1164,11 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             args = json.loads(call["function"].get("arguments") or "{}")
         except ValueError:
             args = None
+        if name == "make_document" and isinstance(args, dict):
+            args = documents.tidy_args(args)
         row["messages"] = messages                    # the policy needs this turn's typing, not the saved copy
         activity = _ACTIVITY.get(str(row["id"])) or {"done": []}
-        activity["now"] = name                        # for the progress notes: what is being done right now
+        activity["now"], activity["detail"] = name, _detail(name, args)    # for the progress notes: what is being done right now
         ctx = _ctx(row, cid, getattr(app.state, "browsers", None))
         d = pre_tool_use(ctx, name, args, tools.TOOL_NAMES)
         if name in PC_DOES_IT and handed_to_pc(messages):
@@ -1176,6 +1189,11 @@ async def _process(app, row, messages: list, calls: list) -> bool:
                                       lambda pool, row, usage: _record_usage(pool, row, usage, "browse"), tools.TOOL_NAMES)
         elif d.verdict == "allow":
             result = await _execute(app, ctx, tenant, name, args)
+            if name == "make_document" and args.get("_unchecked") and isinstance(result, dict) and result.get("file_ref"):
+                result["not_checked"] = args["_unchecked"]      # written into the file as 'Check before use'; the owner is told too
+                result["next"] = (result.get("next", "") + " These points were NOT read from the Act or a page, so the file marks them "
+                                  "'Check before use': " + ", ".join(args["_unchecked"][:12]) + ". Send the file, say so in one line, and "
+                                  "offer to read them and make it again; do not spend more time on it unless the owner asks.").strip()
             if new := result.pop("_new_files", None):   # sandbox outputs become openable in this session
                 row["files"] = [*row["files"], *new]
                 async with app.state.pool.connection() as conn:

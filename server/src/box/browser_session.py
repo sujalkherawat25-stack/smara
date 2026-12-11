@@ -18,12 +18,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _host(url) -> str:
+    """The site of an address ('www.' and 'm.' dropped), or '' when there is none."""
+    import re
+    return re.sub(r"^(?:www\.|m\.)", "", (re.sub(r"^[a-z]+://", "", str(url or "").lower()).split("/")[0].split("?")[0].split(":")[0]))
+
+
 class BrowserSessions:
     # How many browsers run at once on this server (each a Chromium on its own virtual screen, about 300-500 MB). It was 3 for the
     # whole server, and every web search opens one of its own, so two chats browsing at once could be told "too many browser
     # sessions". BROWSER_MAX_SESSIONS sets it per server.
     DEFAULT_MAX = 6
     SLOT_WAIT_S = 30          # a chat that finds every browser busy waits this long for one before it is told to try again
+    SLOW_SITE_S = 600         # a site whose step timed out is not tried again in this chat for this long
     SPARE_AFTER_S = 120       # a browser untouched this long is closed to make room for a chat that is waiting
     # One step's limit. Opening a slow page can take 30 s + a 25 s second try + 20 s + settling: a 45 s limit cut such steps off
     # and closed the browser, and the chat's next steps then failed with "no open page" (4 + 3 times in 10 days, Dec 2026).
@@ -46,6 +53,7 @@ class BrowserSessions:
         self.max_sessions, self.idle_s, self.step_timeout_s = max_sessions, idle_s, step_timeout_s
         self.start_timeout_s = start_timeout_s
         self._starting = 0                       # workers being started now: they count against the cap too
+        self._slow: dict[tuple[str, str], float] = {}     # (chat, site) -> when a step on that site last timed out
 
     def page(self, sid: str) -> dict:
         return self._pages.get(sid, {})
@@ -79,6 +87,11 @@ class BrowserSessions:
         await self._reap()
         lock = self._locks.setdefault(sid, asyncio.Lock())
         async with lock:
+            host = _host(args.get("url")) if args.get("action") == "navigate" else ""
+            if host and time.monotonic() - self._slow.get((sid, host), -1e9) < self.SLOW_SITE_S:
+                # A site that just took the whole step limit will do it again: 10 Dec 2026, one site timed out six times, 100 s each.
+                return {"error": f"{host} did not answer a moment ago (the step ran out of time). Do not try it again: read the same thing "
+                                 "from another site, or answer with what you already have and say it could not be reached."}
             if not self.alive(sid):
                 if args.get("action") != "navigate":
                     return {"error": self.closed_note(sid)}
@@ -95,6 +108,11 @@ class BrowserSessions:
             try:
                 out = await asyncio.wait_for(asyncio.to_thread(self._exchange, proc, cmd), self.step_timeout_s)
             except asyncio.TimeoutError:
+                where = host or _host(self._last.get(sid))
+                if where:
+                    self._slow[(sid, where)] = time.monotonic()
+                    if len(self._slow) > 500:
+                        self._slow.pop(next(iter(self._slow)))
                 await self.close(sid)
                 return {"error": f"browser step timed out after {self.step_timeout_s}s, so this browser was closed. "
                                  + self.closed_note(sid, only_where=True)}

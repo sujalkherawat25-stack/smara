@@ -1,5 +1,6 @@
 """Thread A: owner messages are trusted. Buttons, sheet/bill uploads, digest requests, voice notes and files."""
 import asyncio
+import contextlib
 from src import clock
 import logging
 from dataclasses import replace
@@ -396,13 +397,25 @@ async def _agent(app, tenant_id: str, msg: InboundMessage) -> str | None:
         content = f"{content}\n[The owner attached a file: file_ref={ref}; caption: {msg.caption or '-'}]".strip()
     if not content:
         return None
-    if await attach_to_running(app, tenant_id, content, files):
-        return None
-    tenant = await tenants.by_id(app.state.pool, tenant_id)
-    await start_session(app, tenant=tenant, trust="TRUSTED", trigger="owner_message", content=content,
-                        files=files, channel=msg.channel, background=getattr(app.state, "agent_background", True),
-                        message_ref=msg.wamid)
+    # One at a time per person: two messages a second apart (a forwarded booking and the question about it) both found no run
+    # live, because the first run is marked live only after its instructions are built, and each started its own run and replied.
+    background = getattr(app.state, "agent_background", True)
+    # (The run goes to the background, so the lock is let go as soon as it is marked live. Where a run is awaited inline, as in
+    # tests that send a message from inside a run, holding it would block that message instead of letting it join the run.)
+    async with _start_lock(app, tenant_id) if background else contextlib.nullcontext():
+        if await attach_to_running(app, tenant_id, content, files):
+            return None
+        tenant = await tenants.by_id(app.state.pool, tenant_id)
+        await start_session(app, tenant=tenant, trust="TRUSTED", trigger="owner_message", content=content,
+                            files=files, channel=msg.channel, background=background, message_ref=msg.wamid)
     return None
+
+
+def _start_lock(app, tenant_id: str) -> asyncio.Lock:
+    locks = getattr(app.state, "start_locks", None)
+    if locks is None:
+        locks = app.state.start_locks = {}
+    return locks.setdefault(str(tenant_id), asyncio.Lock())
 
 
 _EXT = {"image": ".jpg", "video": ".mp4", "sticker": ".webp", "audio": ".ogg"}

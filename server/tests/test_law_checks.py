@@ -89,11 +89,13 @@ def test_a_correct_hinglish_answer_after_lookups_passes():
     assert al.unchecked_footer(msgs, right) == ""
 
 
-def test_the_real_word_file_is_turned_back_with_each_error():
+def test_the_real_word_file_is_made_at_once_with_each_unchecked_point_written_in():
     args = {"kind": "custom", "format": "docx", "title": "Observations", "blocks": [dict(b) for b in WORD_BLOCKS]}
-    err = al.unchecked_document(turn("Combining all the observations in english", SNIPPETS), "make_document", args)["error"]
-    for expected in ("Section 42(7)", "Section 186", "verified or confirmed"):
-        assert expected in err, expected
+    assert al.unchecked_document(turn("Combining all the observations in english", SNIPPETS), "make_document", args) is None
+    note = args["blocks"][-1]["text"]
+    for expected in ("Section 42(7)", "Section 186"):
+        assert expected in note and expected in args["_unchecked"], expected
+    assert "verified from public sources" not in " ".join(b["text"] for b in args["blocks"])
 
 
 def test_a_third_try_goes_out_with_the_problems_written_in_and_no_false_verified():

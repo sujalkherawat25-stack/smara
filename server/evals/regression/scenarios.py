@@ -301,6 +301,11 @@ SCENARIOS: list[Scenario] = [
                    "Bela Das 11002, Chhavi Jain 11003. Only the first page please.", "cover_template.pdf")],
              [c.answered_every_message(), c.used_tool("edit_document"), c.not_used_tool("make_document"), c.sent_files(1, 3, ".pdf"),
               c.Check("fills the placeholders and keeps only page 1", _edited_the_template)]),
+    Scenario("progress_is_remembered", "context", "A person says where their applications stand: it is kept as their current state, "
+             "so a later suggestion does not ignore it",
+             [Step("I applied to the three mentorship programmes yesterday, all show Awaiting Review and the results come on 8 Jan. "
+                   "My one pull request to the Orchard project was merged too.")],
+             [c.answered_every_message(), c.remembered(r"Awaiting Review|8 Jan|three|3 (?:mentorship|application)")]),
     Scenario("notes_to_pdf", "writing", "Notes to a one-page PDF: the file really arrives",
              [Step("Make a one-page PDF of these notes: Photosynthesis happens in chloroplasts. The light reactions make ATP and "
                    "NADPH. The Calvin cycle fixes CO2 into sugar.")],
