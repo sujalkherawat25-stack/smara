@@ -27,7 +27,7 @@ UNLISTED = "• (turns older than these are no longer listed)"
 WHILE_WORKING = "[sent while you were working]"
 # the arguments that say what a step was about; code, SQL and typed text are left out
 ARG_KEYS = ("action", "url", "query", "filename", "title", "to", "when", "invoice_ref", "name")
-FILE_REF = re.compile(r"\b(?:sandbox|local|telegram|whatsapp|wa_link):(?:[^:\"'\\\n;\[\]|]{1,200}:)?"
+FILE_REF = re.compile(r"\b(?:sandbox|local|telegram|whatsapp):(?:[^:\"'\\\n;\[\]|]{1,200}:)?"
                       r"[^:\"'\\\n;\[\]|]{1,200}?\.[A-Za-z0-9]{2,5}\b")
 MARK = re.compile(r"\.\.\.\[truncated \d+ chars\]$")
 

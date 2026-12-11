@@ -11,14 +11,12 @@ from src.bridge.outbox import stats as outbox_stats
 from src.config import load_settings
 from src.db import migrate, open_pool
 from src.ingest.connect import router as connect_router
-from src.ingest.wa_link_connect import router as wa_link_router
 from src.ingest.legal import router as legal_router
 from src.ingest.connect import token_for_number
 from src.ingest.telegram import TelegramClient
 from src.ingest.telegram import router as telegram_router
 from src.ingest.webhook import router
 from src.bridge.device import BrowserRouter
-from src.config import pc_allowed
 from src import health_watch
 from src.bridge.device_api import router as device_router
 from src.bridge.llm_proxy import router as desktop_llm_router
@@ -32,7 +30,6 @@ from src.agent_loop import meter as _meter
 from src.loop.pay import router as pay_router
 from src.loop.scheduler import run_forever
 from src.loop.whatsapp import WhatsAppClient
-from src.loop.wa_link import SidecarClient
 
 
 TELEGRAM_MENU = [("help", "What Smara can do"), ("style", "Reply language and length"), ("digest", "Today's summary"),
@@ -57,8 +54,6 @@ async def lifespan(app: FastAPI):
     app.state.continuum = ContinuumClient(s.continuum_url, s.continuum_api_key)
     app.state.wa = WhatsAppClient(s.wa_phone_number_id, s.wa_access_token,
                                   token_for=lambda n: token_for_number(app.state.pool, n))   # shops' own numbers
-    # the owner's own SIM through the Baileys sidecar (unofficial). Off unless WA_LINK_URL is set.
-    app.state.wa_link = SidecarClient(s.wa_link_url, s.wa_link_token) if s.wa_link_url and s.wa_link_token else None
     app.state.llm = LLM(s.llm_base_url, s.llm_api_key, s.llm_model, s.llm_reasoning_model,
                         agent_model=s.llm_agent_model, max_concurrency=s.llm_max_concurrency,
                         agent_rpm=s.llm_agent_rpm, fallback_model=s.llm_fallback_model,
@@ -66,7 +61,7 @@ async def lifespan(app: FastAPI):
                         api_keys=s.llm_keys(), reasoning_effort=s.llm_reasoning_effort)
     app.state.llm.meter = lambda t, sid, u: _meter(app.state.pool, t, sid, u)     # the JSON calls count too
     app.state.bg = set()
-    app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(), pc_allowed=lambda t: pc_allowed(s, t))   # cloud browser first; the owner's PC for sign-ins and blocked sites
+    app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions())   # Smara's own cloud browser; the owner's PC is reached only through run_on_pc
     app.state.sandbox = Sandbox(s.sandbox_jobs_dir, s.sandbox_mode)
     app.state.tg = TelegramClient(s.telegram_bot_token) if s.telegram_bot_token else None
     health_watch.install()                 # counts logged exceptions for the hourly ops report
@@ -80,8 +75,6 @@ async def lifespan(app: FastAPI):
         await app.state.tg.aclose()
     await app.state.llm.aclose()
     await app.state.wa.aclose()
-    if app.state.wa_link:
-        await app.state.wa_link.aclose()
     await app.state.continuum.aclose()
     await app.state.pool.close()
 
@@ -102,7 +95,6 @@ app.include_router(pc_tasks_router)
 app.include_router(pc_send_router)
 app.include_router(pay_router)
 app.include_router(connect_router)
-app.include_router(wa_link_router)
 app.include_router(legal_router)
 app.include_router(telegram_router)
 app.include_router(desktop_updates_router)
@@ -140,7 +132,6 @@ async def healthz(response: Response):
             "memory": {**prompt.memory_stats(), "pass": memory_pass.stats()},
             "claim_check": claim_check.stats(),
             "triage": triage.stats(),
-            "wa_link": await _wa_link_summary(),
             "channels": await _channels_summary(st)}
 
 
@@ -168,14 +159,7 @@ async def _channels_summary(st) -> dict:
         linked = (await (await conn.execute(
             "SELECT count(*) AS n FROM tenants WHERE telegram_chat_id IS NOT NULL")).fetchone())["n"]
     return {"telegram": {"bot": getattr(st, "tg", None) is not None, "owners_linked": linked},
-            "whatsapp_link": {"enabled": getattr(st, "wa_link", None) is not None},
             "whatsapp_official": {"configured": getattr(st, "wa", None) is not None}}
-
-
-async def _wa_link_summary() -> dict:
-    """Shops with their own SIM link, by state (counts only)."""
-    from src.loop import wa_link
-    return await wa_link.summary(app.state.pool)
 
 
 _probe = {"at": 0.0, "ok": None, "ms": None}

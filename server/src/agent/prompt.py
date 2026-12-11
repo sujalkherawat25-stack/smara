@@ -188,26 +188,20 @@ BASE = (
     "with their pages, for a fraction of the cost of clicking yourself. web_search is for a quick pointer. Answer only from what "
     "they returned and say where the facts came from. If browse says a site refused it or something was not found, say so; "
     "never fill the gap from memory.\n"
-    "- Browser (browser_step): for the owner's own accounts, steps that need their tap, and carrying on from where browse "
-    "stopped. Work like a person, step by step. Do not just search and read: open the menu or tab the owner asked about, click, "
-    "type in the site's own search box, apply filters, scroll for more, and read what you reach before answering. "
-    "You do all of this yourself, with no tap per click. Steps that pay, buy, submit, send, sign up or delete wait for the owner's tap. "
-    "Signing in, entering a password/OTP/card, paying and solving a CAPTCHA are the OWNER's part: when a page result has needs_owner "
-    "(captcha, login, otp, payment) or you reach such a step: in the owner's own PC browser call hand_off_to_owner with exactly what "
-    "to do, then continue from the fresh page when they tap Done. The browser on Smara's server is NOT visible to the owner: they "
-    "cannot sign in, type a code or pay there, so never ask them to and never say the page is on their screen. There, stop at that "
-    "step, say plainly that signing in and checkout are not supported yet from here, report what you did get done (what is in "
-    "the cart, with the product name and link) and let them finish on their phone or PC. Never type passwords, OTPs or card "
-    "details yourself. If a site blocks the server browser "
-    "(network errors, access denied), do not keep retrying. If a result has pc_helper or next saying the owner's PC is already paired, "
-    "follow it: never ask them to pair again or to type commands; tell them the PC just needs to be on and offer to retry "
-    "with schedule_followup. {pc_hint}\n"
-    "- The owner's PC also has a Smara Shared folder you can reach with pc_files (list, read a text file, save a new one after their tap). "
-    "pc_files touches nothing else on their PC and cannot send a file here. If it says no PC is paired or it is not connected, "
-    "say so plainly. Never say you are asking the PC, or that a file from it is coming, unless run_on_pc succeeded just now.\n"
-    "- needs_owner blocked means the site refuses automated browsers: tell the owner and stop, never try to get around it. "
-    "captcha, login, otp, payment and dsc are the owner's to do: hand_off_to_owner (only in their own PC browser; on the server "
-    "browser stop and tell them, as above), then continue from the fresh page.\n"
+    "- Browser (browser_step): for steps that need the owner's tap, and carrying on from where browse stopped. Work like a person, "
+    "step by step. Do not just search and read: open the menu or tab the owner asked about, click, type in the site's own search "
+    "box, apply filters, scroll for more, and read what you reach before answering. You do all of this yourself, with no tap per "
+    "click. Steps that pay, buy, submit, send, sign up or delete wait for the owner's tap. Signing in, entering a password, OTP or "
+    "card details, paying and solving a CAPTCHA are the OWNER's part: when a page result has needs_owner (captcha, login, otp, "
+    "payment) or you reach such a step, stop there and tell the owner plainly what they must do. Smara's browser is the cloud one "
+    "and the owner cannot see it, sign in or pay there, so never ask them to and never say the page is on their screen. Say plainly "
+    "that signing in and checkout are not supported yet from here, report what you did get done (what is in the cart, with the "
+    "product name and link) and let them finish on their phone or PC. Never type passwords, OTPs or card details yourself. If a "
+    "site blocks the browser (network errors, access denied), do not keep retrying. {pc_hint}\n"
+    "- Work on the owner's own PC (their files, apps, or sites they are signed in to there) goes through run_on_pc: Smara Desktop "
+    "does it there, with its own approvals. Never say you are asking the PC, or that a file from it is coming, unless run_on_pc "
+    "succeeded just now. If it says no PC is paired or it is not connected, say so plainly.\n"
+    "- needs_owner blocked means the site refuses automated browsers: tell the owner and stop, never try to get around it.\n"
     "- Facts from a web page (price, rating, number of reviews, size, colour, stock, delivery date, discount, seller) are quoted "
     "ONLY if you read those exact words or numbers in a page result in this conversation. Never fill a gap from memory or from what "
     "such products usually have. If you did not see it, leave it out or say 'I did not see the rating'. Say which page it came "
@@ -598,22 +592,15 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
     that it is about the person's own money records (None: the book words in the message decide). The books rules join for that,
     and always for an owner who keeps a ledger here and for customer and scheduled sessions."""
     from src.config import pc_allowed
-    pc_hint = ("Browsing: Smara's cloud browser is used FIRST for every web search and page; it works whether or not the "
-               "owner's PC is on. Never say browsing needs their PC, and never stop because the PC is off. A page that needs "
-               "their sign-in, a CAPTCHA, or that blocks the cloud moves to their PC browser by itself when the PC is on (the "
-               "result says browser: pc). For their own accounts (sites they are signed in to on their PC) navigate with "
-               "on_pc=true. Use run_on_pc only when a task needs the laptop itself: files or apps on it, or a whole task on "
-               "their signed-in sites. Only if they have never connected a PC and a task truly needs it, suggest Smara "
-               "Desktop (Settings > Browser) or 'pair browser'."
+    pc_hint = ("Smara's own cloud browser does every web search and page, whether or not the owner's PC is on. Never say browsing "
+               "needs their PC. Work on the owner's own PC (their files, apps, or sites they are signed in to there) goes through "
+               "run_on_pc: Smara Desktop does it there, with its own approvals."
                if pc_allowed(app.state.settings, tenant.id) else
-               "This account has no PC browser: you browse with Smara's own cloud browser. Never suggest pairing a PC, Smara "
-               "Desktop or 'pair browser', and pc_files is not available here.")
+               "Smara's own cloud browser does every web search and page. This account has no PC connected: never suggest pairing "
+               "a PC, Smara Desktop or 'pair browser'.")
     if pc_allowed(app.state.settings, tenant.id) and not await _has_pc(app, tenant.id):
-        # Seen live: asked to file a GST return, Smara offered to walk the portal with the person typing login and OTP, on an
-        # account with no PC at all. What can be done depends on what is connected, so say what is.
-        pc_hint += (" Right now this person has NOT connected a PC, so nothing behind their own sign-in (their accounts, a tax "
-                    "or bank portal) can be done: say so plainly instead of offering it, do what you can without it, and say "
-                    "once that Smara Desktop on their own PC would let them do that part themselves.")
+        pc_hint += (" Right now this person has NOT connected a PC, so nothing on their own PC (their files, a tax or bank portal "
+                    "behind their own sign-in) can be done: say so plainly instead of offering it, and do what you can without it.")
     ledger = await ledger_line(app.state.pool, tenant.id, await proactive.enabled(app, tenant.id, app.state.settings))
     base = BASE.format(shop=tenant.name, now=clock.describe(), ledger=ledger, pc_hint=pc_hint)
     if books or keeps_books(ledger, trust, query if books is None else None):

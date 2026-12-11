@@ -1,6 +1,6 @@
-"""Owner approvals from Smara Desktop: the same Approve / Approve + this site / Reject as the chat card.
+"""Owner approval endpoints for Smara Desktop. The endpoints stay because the released Desktop polls them, but no agent step is relayed to Desktop any more.
 
-Only for steps on the owner's PC (browser steps, the Smara Shared folder, hand-offs to the owner). Messages to customers
+Nothing the agent does on the owner's PC is approved here (that is run_on_pc, which Smara Desktop asks about in its own window). Messages to customers
 and ledger changes are answered in chat only. Authorised by an owner token that the owner mints from their own chat with
 'desktop approvals'. The browser helper's device token cannot approve (a compromised helper must not approve its own
 steps). First answer wins: the chat card and Desktop share one resume path, a second answer gets "already handled".
@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from src.bridge.device import ALPHABET
 
 PAIR_TTL = timedelta(hours=1)
-DESKTOP_TOOLS = ("browser_step", "pc_files", "hand_off_to_owner")
+DESKTOP_TOOLS: tuple[str, ...] = ()   # the agent no longer asks the owner's PC for steps: PC work is one task to Smara Desktop (run_on_pc)
 CHOICES = ("approve", "site", "reject")
 RATE_WINDOW_S, RATE_MAX = 600, 120        # decisions per token per 10 minutes: plenty for a person, a wall for a script
 _recent: dict[str, list[float]] = {}
@@ -71,12 +71,13 @@ async def revoke(pool, tenant_id: str) -> int:
 
 def _safe_args(name: str, args: dict) -> dict:
     """What Desktop may show next to the card: the step, never typed secrets (those steps are refused anyway)."""
-    keep = {"browser_step": ("action", "url", "ref", "text", "value"), "pc_files": ("action", "path"),
-            "hand_off_to_owner": ("reason",)}.get(name, ())
+    keep = ()
     return {k: str(args[k])[:300] for k in keep if args.get(k) not in (None, "")}
 
 
 async def pending(pool, tenant_id: str) -> list[dict]:
+    if not DESKTOP_TOOLS:
+        return []
     async with pool.connection() as conn:
         rows = await (await conn.execute(
             """SELECT id, pending, updated_at FROM agent_sessions
@@ -110,9 +111,7 @@ async def decide(app, tenant_id: str, sid: str, choice: str, *, background: bool
     name = (row["pending"] or {}).get("name")
     if name not in DESKTOP_TOOLS:
         return "not_here"
-    from src.agent_loop import grant_site, resume
-    if choice == "site" and name == "browser_step":
-        await grant_site(app, tenant_id, sid)
+    from src.agent_loop import resume
     ok = await resume(app, tenant_id, sid=sid, approved=choice != "reject", background=background)
     if not ok:
         return "already"

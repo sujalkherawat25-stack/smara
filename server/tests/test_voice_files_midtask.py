@@ -29,12 +29,10 @@ from src.ingest.importer import import_rows
 from src.ingest.media import MediaError, download_media, transcribe
 from src.ingest.payload import InboundMessage
 from src.ingest.sheet_mapper import SheetRow
-from src.loop.wa_link import SidecarClient, SidecarError
 
 URL = os.environ.get("TEST_DATABASE_URL")
 OWNER, DEBTOR = "919000000001", "919876543210"
 SARVAM_KEY = "test-sarvam-key-not-real"
-SIDECAR_TOKEN = "t" * 40
 SHOP = "0b65d7d2-acc1-4842-8c1a-6460b692982a"
 _ids = count(1)
 
@@ -147,7 +145,7 @@ async def env(tmp_path):
     settings = Settings(reminder_send_mode="smara", sarvam_api_key=SARVAM_KEY, owner_files_dir=str(files))
     app = SimpleNamespace(state=SimpleNamespace(pool=pool, settings=settings, wa=FakeWA(), tg=None, bg=set(),
                                                 continuum=FakeContinuum(), browsers=FakeBrowsers(), llm=ScriptLLM(),
-                                                agent_background=False, wa_link=None))
+                                                agent_background=False))
     yield SimpleNamespace(app=app, pool=pool, t=t, pid=str(pid), files=files)
     await pool.close()
 
@@ -212,26 +210,6 @@ async def test_speech_to_text_sends_the_key_in_a_header_and_returns_the_words():
     assert text == "  Ravi ka baaki kitna hai  "
     assert seen == {"key": SARVAM_KEY, "url": "https://stt.test/speech-to-text"}
     assert await transcribe("", b"OggS") == "", "with no key nothing is sent"
-
-
-async def test_the_app_fetches_a_held_file_from_the_sidecar_with_its_token():
-    ref = "0b65d7d2-acc1-4842-8c1a-6460b692982b"
-    seen = []
-
-    def handler(request: httpx.Request):
-        seen.append((request.method, request.url.path, request.headers.get("authorization")))
-        if request.url.path.endswith(f"/media/{ref}"):
-            return httpx.Response(200, content=b"PDF-BYTES")
-        return httpx.Response(404, json={"error": "no such file"})
-
-    link = SidecarClient("http://wa-link:8090", SIDECAR_TOKEN, transport=httpx.MockTransport(handler))
-    assert await link.media(SHOP, ref) == b"PDF-BYTES"
-    assert seen == [("GET", f"/sessions/{SHOP}/media/{ref}", f"Bearer {SIDECAR_TOKEN}")]
-    with pytest.raises(SidecarError):
-        await link.media(SHOP, "0b65d7d2-acc1-4842-8c1a-6460b692982c")          # the sidecar has no such file
-    with pytest.raises(SidecarError):
-        await link.media(SHOP, "../../secrets")                                  # refused before any request
-    assert len(seen) == 2, "the malformed reference made no request"
 
 
 def test_a_session_stays_live_while_any_run_of_it_is_still_working():
@@ -352,46 +330,6 @@ async def test_an_unknown_file_type_is_kept_and_described_never_run(env, monkeyp
     result = llm.last_tool_result(1)
     assert result["kind"] == "other" and "cannot be read directly" in result["note"]
     assert ref_in(llm.seen[0]).startswith("local:") and ref_in(llm.seen[0]).endswith(":setup.exe")
-
-
-async def test_a_file_on_the_shops_own_sim_is_fetched_from_the_sidecar_and_kept(env):
-    ref = "0b65d7d2-acc1-4842-8c1a-6460b692982b"
-    calls = []
-
-    def sidecar(request: httpx.Request):
-        calls.append((request.method, request.url.path))
-        if request.method == "GET" and request.url.path.endswith(f"/media/{ref}"):
-            return httpx.Response(200, content=b"sim,amount\nRavi,1000\n")
-        return httpx.Response(200, json={"message_id": "SIM-1"})          # the reply goes back out on the SIM
-    env.app.state.wa_link = SidecarClient("http://wa-link:8090", SIDECAR_TOKEN, transport=httpx.MockTransport(sidecar))
-    llm = env.app.state.llm = ScriptLLM(lambda m: call("read_attachment", file_ref=ref_in(m)), say("Read it."))
-    await dispatch(env.app, InboundMessage(wamid="sim-1", sender=OWNER, kind="document", media_id=ref, filename="sheet.csv",
-                                           mime="text/csv", size=30, channel="wa_link", link_tenant_id=env.t.id))
-    assert ("GET", f"/sessions/{env.t.id}/media/{ref}") in calls
-    assert llm.last_tool_result(1)["kind"] == "text"
-
-
-async def test_a_voice_note_on_the_shops_sim_is_transcribed_from_the_sidecar(env, monkeypatch):
-    ref = "0b65d7d2-acc1-4842-8c1a-6460b692982d"
-
-    def sidecar(request: httpx.Request):
-        if request.method == "GET":
-            return httpx.Response(200, content=b"OggS-sim-voice")
-        return httpx.Response(200, json={"message_id": "SIM-2"})
-
-    def stt(request: httpx.Request):
-        return httpx.Response(200, json={"transcript": "Ravi ko reminder bhejo"})
-
-    async def fake_transcribe(api_key, audio, mime="audio/ogg", client=None, url=None):
-        assert audio == b"OggS-sim-voice"
-        async with httpx.AsyncClient(transport=httpx.MockTransport(stt)) as c:
-            return await transcribe(api_key, audio, mime, client=c, url=url)
-    monkeypatch.setattr(owner_flow, "transcribe", fake_transcribe)
-    env.app.state.wa_link = SidecarClient("http://wa-link:8090", SIDECAR_TOKEN, transport=httpx.MockTransport(sidecar))
-    llm = env.app.state.llm = ScriptLLM(say("Noted."))
-    await dispatch(env.app, InboundMessage(wamid="sim-v", sender=OWNER, kind="audio", media_id=ref, channel="wa_link",
-                                           link_tenant_id=env.t.id))
-    assert [m for m in llm.seen[0] if m["role"] == "user"][-1]["content"] == "Ravi ko reminder bhejo"
 
 
 # ---------------------------------------------------------------- database: owner messages during a run

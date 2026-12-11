@@ -28,7 +28,7 @@ class RefusingWA:
 
 def _app(chat=99, tg=None, wa=None):
     settings = SimpleNamespace(ops_telegram_chat_id=chat, wa_owner_template="")
-    return SimpleNamespace(state=SimpleNamespace(settings=settings, tg=tg, wa=wa, wa_link=None, pool=None))
+    return SimpleNamespace(state=SimpleNamespace(settings=settings, tg=tg, wa=wa, pool=None))
 
 
 @pytest.fixture(autouse=True)

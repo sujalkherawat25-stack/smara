@@ -144,7 +144,7 @@ class Cloud:
 
 async def test_a_site_that_refused_is_not_opened_again_in_the_same_chat(monkeypatch):
     cloud = Cloud()
-    router = device.BrowserRouter(None, cloud, pc_allowed=lambda t: False)
+    router = device.BrowserRouter(None, cloud)
     first = await router.step("chat", {"action": "navigate", "url": "https://in.indeed.com/jobs?q=physio"})
     assert "blocked" in first["needs_owner"]
     again = await router.step("chat", {"action": "navigate", "url": "https://www.in.indeed.com/q-physio.html"})
@@ -203,7 +203,7 @@ class Pages(Cloud):
 
 async def test_a_page_full_of_content_with_a_captcha_box_on_a_form_is_not_a_wall():
     cloud = Pages(lambda url: {"title": "Jobs", "needs_owner": ["captcha"], "text": "Physiotherapist, Pune, Rs 45,000 " * 80})
-    router = device.BrowserRouter(None, cloud, pc_allowed=lambda t: False)
+    router = device.BrowserRouter(None, cloud)
     for _ in range(2):
         out = await router.step("chat", {"action": "navigate", "url": "https://jobs.example/list"})
     assert "error" not in out and len(cloud.opened) == 2
@@ -211,7 +211,7 @@ async def test_a_page_full_of_content_with_a_captcha_box_on_a_form_is_not_a_wall
 
 async def test_a_refused_connection_is_a_wall_only_the_second_time():
     cloud = Pages(lambda url: {"error": "the site refused this browser (net::ERR_CONNECTION_RESET)", "refused": True})
-    router = device.BrowserRouter(None, cloud, pc_allowed=lambda t: False)
+    router = device.BrowserRouter(None, cloud)
     for _ in range(3):
         out = await router.step("chat", {"action": "navigate", "url": "https://flaky.example/"})
     assert len(cloud.opened) == 2 and "earlier in this chat" in out["error"]

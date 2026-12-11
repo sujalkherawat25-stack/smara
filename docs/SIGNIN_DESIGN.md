@@ -3,7 +3,8 @@
 ## Today
 - Smara's server browser keeps a private profile per account (`/data/browser-profiles/<tenant_id>`) but the owner cannot see or use it.
   At a login, OTP, CAPTCHA or payment step Smara now stops, says so, and reports what it did get done.
-- On the owner's own PC browser, `hand_off_to_owner` already works: the owner signs in themselves, taps Done, Smara carries on.
+- Removed: the hosted agent used to hand a sign-in to the owner's PC browser (`hand_off_to_owner`). It no longer drives the owner's PC at all;
+  work on the PC goes through `run_on_pc` to Smara Desktop, which asks the owner in its own window. The owner signs in there themselves.
 
 ## The idea: "Connect a site" on a Smara web page
 The owner opens a one-time link Smara sends in chat (`/smara/connect/<token>`), picks a site, and sees **that account's own browser window live in the page**

@@ -25,8 +25,6 @@ OPEN_STATES = ("ACTIVE", "WAITING_OWNER_APPROVAL", "DISPATCHED", "DISPUTED", "SN
 async def _evidence(app, msg: InboundMessage) -> str:
     """Text, or the voice transcript / screenshot OCR appended to the raw placeholder."""
     text, s = msg.evidence_text, app.state.settings
-    if msg.channel == "wa_link":            # a customer on a shop's SIM: the bytes stay on the sidecar, as before
-        return text
     try:
         if msg.kind == "audio" and msg.media_id:
             audio, mime = await download_media(await media_token(app, msg.number_id), msg.media_id)
@@ -70,18 +68,9 @@ def opt_intent(text: str) -> str | None:
 
 
 async def _reply_text(app, msg: InboundMessage, text: str) -> None:
-    """Answer the customer on the channel they wrote on: the shop's own SIM, or the shared WhatsApp number.
+    """Answer the customer on the shared WhatsApp number.
     A STOP/START acknowledgement is a reply to their own message, so it is not a proactive send."""
-    if msg.channel != "wa_link":
-        await app.state.wa.send(text_message(msg.sender, text), number_id=msg.number_id or None)
-        return
-    from src.loop import wa_link
-    tenant = await tenants.by_id(app.state.pool, msg.link_tenant_id)
-    try:
-        if tenant is not None:
-            await wa_link.send_text(app, tenant, msg.sender, text, purpose=wa_link.REPLY, kind="customer_text")
-    except wa_link.SendBlocked as e:
-        log.warning("reply on the shop's SIM not sent: %s", e.reason)
+    await app.state.wa.send(text_message(msg.sender, text), number_id=msg.number_id or None)
 
 
 async def _handle_opt(app, msg: InboundMessage, intent: str, receiving) -> bool:
