@@ -29,6 +29,8 @@ def _inside(workspace, path):
     base = Path(workspace).resolve()
     resolved = Path(path).resolve() if Path(path).is_absolute() else (base / path).resolve()
     if not resolved.is_relative_to(base): raise ValueError("Excel paths must stay inside the project folder")
+    from .native_secret_paths import refuse_secret, refuse_stream_name
+    refuse_stream_name(path); refuse_secret(resolved)
     return resolved
 
 
