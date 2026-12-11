@@ -114,10 +114,10 @@ export default function NativeVoice({ disabled, hidden = false, onTranscript, on
     <button type="button" className="mic-button" disabled={stage !== "recording" && (disabled || stage === "working" || stage === "ask")} onClick={() => void record()} aria-label={stage === "recording" ? "Stop and use this recording" : "Record voice"} title={stage === "recording" ? "Tap to stop" : "Tap to talk. Nothing is sent until you stop."}>{stage === "recording" ? <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></svg> : <MicIcon />}</button>
     {(stage === "recording" || stage === "working") && <div className="voice-bar" role="status"><span className="voice-dot" aria-hidden="true" /><span className="voice-hint">{voiceHint(stage, seconds)}</span>{stage === "recording" && <button type="button" className="voice-cancel" aria-label="Cancel recording" onClick={cancel}>Cancel</button>}</div>}
     {stage === "ask" && clip && <div className="voice-review" role="dialog" aria-label="Turn this recording into text">
-      <p>Your voice is turned into text by Sarvam, a speech service. The recording is sent only now, and you can read the text before sending your message.</p>
+      <p>Your recording is sent only now, after you stopped. It goes to Smara and its speech service (Sarvam) to be turned into text, and is not kept. You can read the text before sending your message.</p>
       <div className="voice-review-actions">
-        <button type="button" className="primary-chip" disabled={disabled} onClick={() => void transcribe(clip, run)}>Transcribe with Sarvam</button>
-        <button type="button" disabled={disabled} onClick={() => void transcribe(clip, run, true)}>Transcribe, and don't ask again</button>
+        <button type="button" className="primary-chip" disabled={disabled} onClick={() => void transcribe(clip, run)}>Turn into text</button>
+        <button type="button" disabled={disabled} onClick={() => void transcribe(clip, run, true)}>Turn into text, and don't ask again</button>
         <button type="button" onClick={cancel}>Discard</button>
       </div>
     </div>}

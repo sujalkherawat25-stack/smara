@@ -53,13 +53,13 @@ test("packaged CSP permits local speech blobs but not remote media", () => {
 test("recording does not upload until explicit transcription and returns a draft only", async () => {
   const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   assert.equal(f.calls.length, 0); assert.equal(f.transcript(), "");
-  await f.button("Transcribe with Sarvam").props.onClick(); await f.flush();
+  await f.button("Turn into text").props.onClick(); await f.flush();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].operation, "voice"); assert.equal(f.transcript(), "Synthetic voice transcript");
 });
 test("discarding a local recording uploads nothing", async () => {
   const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   f.button("Discard").props.onClick(); await f.flush(); assert.equal(f.calls.length, 0);
-  assert.equal(f.button("Transcribe with Sarvam"), undefined);
+  assert.equal(f.button("Turn into text"), undefined);
 });
 test("unmount stops recording without publishing a clip or making a request", async () => {
   const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.close(); await f.flush();
@@ -89,7 +89,7 @@ test("one tap starts listening and shows a clock, a cancel and a stop; cancellin
 test("the first time Smara asks once; \"don't ask again\" is remembered and the next stop sends at once", async () => {
   const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   assert.equal(f.calls.length, 0, "nothing is sent before the owner agrees");
-  await f.button("Transcribe, and don't ask again").props.onClick(); await f.flush();
+  await f.button("Turn into text, and don't ask again").props.onClick(); await f.flush();
   assert.equal(f.calls.length, 1); assert.equal(f.saved.get("smara.voiceAutoTranscribe"), "1");
   await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   assert.equal(f.calls.length, 2, "tap to stop now sends it"); assert.equal(f.transcript(), "Synthetic voice transcript");
@@ -97,5 +97,5 @@ test("the first time Smara asks once; \"don't ask again\" is remembered and the 
 test("with the saved choice, stopping sends the clip without a review card", async () => {
   const f = fixture({ auto: true }); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].voice.language, "unknown", "language is detected, never a setting in the default flow");
-  assert.equal(f.button("Transcribe with Sarvam"), undefined);
+  assert.equal(f.button("Turn into text"), undefined);
 });
