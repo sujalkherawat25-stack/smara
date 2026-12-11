@@ -1,4 +1,4 @@
-"""Invite-only Windows download: the public page is honest and links no installer; bad links are refused plainly."""
+"""Windows download: the page links the current installer publicly; old one-time links and bad links are handled plainly."""
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -46,12 +46,32 @@ def test_the_words_that_ask_for_the_app():
         assert not desktop_download.is_command(word)
 
 
-def test_the_public_page_says_windows_only_invite_only_unsigned_and_links_no_installer(tmp_path):
+def test_the_public_page_offers_the_download_and_says_signing_in_is_what_is_private(tmp_path):
     page = client(tmp_path, smara_wa_number="919000000001").get("/windows").text
-    for must in ("Windows only", "invite-only", "WhatsApp or Telegram", "send <strong>desktop</strong>", "not signed", "More info", "Run anyway",
-                 "confirming in your own chat"):
+    for must in ("Windows only", "beta", "WhatsApp or Telegram", 'href="desktop/windows"', "Download for Windows", "not signed", "More info", "Run anyway",
+                 "confirming in your own chat", "does nothing until you sign in"):
         assert must in page, must
-    assert ".exe" not in page and "/desktop/download" not in page and "/desktop/get" not in page and "?t=" not in page
+    assert "invite-only" not in page and "?t=" not in page and "Smara Desktop_0.2.7" not in page
+
+
+def test_the_page_says_so_when_there_is_no_release_yet(tmp_path):
+    page = client(tmp_path, release=None).get("/windows").text
+    assert "not ready to download yet" in page and "Download for Windows" not in page
+
+
+def test_the_public_download_is_always_the_current_installer(tmp_path):
+    c = client(tmp_path)
+    got = c.get("/desktop/windows")
+    assert got.status_code == 200 and got.content == b"MZ installer" and "0.2.7_x64-setup.exe" in got.headers["content-disposition"]
+    assert client(tmp_path / "none", release=None).get("/desktop/windows").status_code == 404
+
+
+def test_the_chat_command_gives_the_public_page_and_the_sign_in_steps(tmp_path):
+    import asyncio
+    app = client(tmp_path).app
+    reply = asyncio.run(desktop_download.reply_for(app, "any-tenant"))
+    assert "https://ai.example.com/smara/windows" in reply and "login" in reply and "YES" in reply and "?t=" not in reply
+    assert "not ready" in asyncio.run(desktop_download.reply_for(client(tmp_path / "x", release=None).app, "t"))
 
 
 def test_the_home_page_points_to_that_page_and_not_to_a_file(tmp_path):

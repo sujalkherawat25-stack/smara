@@ -1,9 +1,7 @@
-"""Invite-only download of Smara Desktop (Windows).
+"""Smara Desktop (Windows) download.
 
-The installer is not linked on any public page. A person Smara already knows (a shop in the database, reached from their own
-WhatsApp or Telegram chat) writes "desktop" and gets a one-time link. The link opens a plain page with one button; the button
-(a POST, so a chat app's link preview cannot use it up) streams the current installer from the releases folder that the app's own
-updater also uses (src/desktop_updates.py).
+The installer is public (see /windows and /desktop/windows); signing in is what is private. Writing "desktop" in chat gets the page's address.
+Links already given out (24 hours, a few downloads, only a hash stored) keep working below until they expire; no new ones are made.
 
 A link: 24 hours, at most MAX_USES downloads (a broken download can be retried), only its hash is stored, at most
 MAX_LINKS_PER_DAY per person. A link that is unknown, expired or used up gets one plain page that does not say which of those it is.
@@ -34,8 +32,6 @@ COMMANDS = frozenset({"desktop", "download desktop", "desktop download", "smara 
 _bad: list[float] = []
 
 NOT_READY = "The Windows app is not ready to download yet. Please ask again in a few days."
-NOT_OPEN = ("Smara Desktop is only open to people who have been invited to the beta. It is not open to your account yet. "
-            "Write to us and we will let you know when it is.")
 UNSIGNED = ("Windows may show a blue warning (\"Windows protected your PC\") because the installer is not signed with a paid "
             "Windows certificate yet. If you downloaded it from the link above, click More info, then Run anyway.")
 
@@ -74,20 +70,13 @@ async def new_link(pool, settings, tenant_id: str) -> str | None:
 
 
 async def reply_for(app, tenant_id: str) -> str:
-    """What the chat answers to "desktop": the link plus the plain truth about the installer, or why there is none."""
-    from src.config import pc_allowed
-    s = app.state.settings
-    if not pc_allowed(s, tenant_id):
-        return NOT_OPEN
+    """What the chat answers to "desktop": the public download address and how to sign in, or that there is no release yet."""
     if manifest(app) is None:
         return NOT_READY
-    link = await new_link(app.state.pool, s, tenant_id)
-    if link is None:
-        return f"You already asked for {MAX_LINKS_PER_DAY} download links today. Please use the latest one, or ask again tomorrow."
-    return ("Here is your one-time link to download Smara Desktop for Windows (it works for 24 hours, and for a few downloads):\n"
-            f"{link}\n\n{UNSIGNED}\n\n"
+    base = app.state.settings.public_base_url.rstrip("/")
+    return (f"Download Smara Desktop for Windows: {base}/windows\n\n{UNSIGNED}\n\n"
             "After installing, open it and press Sign in. It shows a short code: send me \"login\" followed by that code from this "
-            "chat, and answer YES when I ask. Nobody can sign in to your account without that. Do not share the link.")
+            "chat, and answer YES when I ask. Nobody can sign in to your account without that.")
 
 
 PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
