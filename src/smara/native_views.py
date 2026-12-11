@@ -108,7 +108,7 @@ def _browser(tool: str, args: dict) -> str:
         found = (view.get("elements") or {}).get(str(ref or "").strip().strip("[]"))
         return _thing(found[0], found[1]) if found else "a control Smara cannot name"
 
-    if tool == "browser_act":
+    if tool in {"browser_act", "browser_act_confirmed"}:
         action, value = str(args.get("action") or ""), str(args.get("value") or "")
         if action == "fill":
             return f"Type “{value[:400]}” into {named(args.get('ref'))} {where}."

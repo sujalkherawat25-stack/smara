@@ -31,6 +31,11 @@ test("Plan only says No to every change request but still lets the owner answer 
   assert.equal(modes.planDeclines("plan", "item/tool/requestUserInput", {}), false);
 });
 
+test("the browser helper is told the mode as a plain request, one of the three names", () => {
+  for (const mode of ["ask", "normal", "plan"]) assert.deepEqual(JSON.parse(JSON.stringify(modes.engineModeRequest(mode))), { operation: "browser_control", action: "mode", mode });
+  assert.ok(modes.MODES.every(item => item.note.length > 20));
+});
+
 test("the saved mode survives a restart; anything unreadable falls back to Normal", () => {
   const store = new Map();
   const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };

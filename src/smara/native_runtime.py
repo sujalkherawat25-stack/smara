@@ -239,7 +239,7 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
                                             (home / "playwright-profile").resolve(), find_browser("auto")))
     elif browser_origins:
         # Smara's own browser tools, on the same engine as the hosted agent.
-        from .native_browser import configured_origins, LOOK_ONLY, TOOLS as browser_tools
+        from .native_browser import configured_origins, approval_mode as browser_approval, TOOLS as browser_tools
         configured_origins(browser_origins)
         browser_args = (["--native-browser"] if getattr(sys, "frozen", False) else ["-m", "smara.native_browser"])
         browser_args += ["--workspace", str(workspace.resolve())]
@@ -261,7 +261,9 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         if not getattr(sys, "frozen", False):
             settings["mcp_servers.smara_browser.env.PYTHONPATH"] = str((source_root() / "src").resolve())
         for entry in browser_tools:
-            settings[f'mcp_servers.smara_browser.tools.{entry["name"]}.approval_mode'] = "approve" if entry["name"] in LOOK_ONLY else "prompt"
+            settings[f'mcp_servers.smara_browser.tools.{entry["name"]}.approval_mode'] = browser_approval(entry["name"])
+        if task_id:     # a background task's steps are filed under it in the activity log, as its app steps are
+            settings["mcp_servers.smara_browser.env.SMARA_TASK_ID"] = task_id[:80]
     # The team tools (Smara the manager, hiring, standing rules, handing out jobs) in every chat. Changes to the
     # team always ask the owner first (approval mode "prompt"); reading the team and delegating do not.
     from .native_team import TOOLS as team_tools, approval_mode as team_approval

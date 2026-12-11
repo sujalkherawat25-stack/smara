@@ -33,6 +33,10 @@ def test_real_dom_actions_pagination_stale_and_auth_denial(tmp_path, monkeypatch
     # Dependency injection confines the real browser to the owned HTTP fixture.
     # Production exposes no private-network override or fixture CLI flag.
     monkeypatch.setattr("smara.native_browser._is_public_http_url", lambda url: url.startswith(base + "/") or url == base)
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state" / "desktop.json"))
+    monkeypatch.setenv("SMARA_AUDIT_DIR", str(tmp_path / "audit"))
+    from smara.native_browser_control import set_mode
+    set_mode("normal")                                                                  # the owner's mode; with none saved every step asks
     browser = NativeBrowser(tmp_path, [base])
     try:
         first = browser.call("browser_open", {"url": base + "/"})
@@ -52,10 +56,11 @@ def test_real_dom_actions_pagination_stale_and_auth_denial(tmp_path, monkeypatch
         assert "actual synthetic edit" in third["text"]
         kinds = {ref: (browser.engine.attribute(browser.session, third["observation_id"], ref, "type") or "").lower()
                  for ref, entry in third["elements"].items() if entry["role"] in {"textbox", "file"}}
-        for input_type in ("password", "file"):
+        for input_type, why in (("password", "password box"), ("file", "file chooser")):
             ref = next(ref for ref, kind in kinds.items() if kind == input_type)
-            with pytest.raises(ValueError, match="authentication"):
-                browser.call("browser_act", {"observation_id": third["observation_id"], "ref": ref, "action": "fill", "value": "never sent"})
+            for tool in ("browser_act", "browser_act_confirmed"):
+                with pytest.raises(ValueError, match=why):
+                    browser.call(tool, {"observation_id": third["observation_id"], "ref": ref, "action": "fill", "value": "never sent"})
         with pytest.raises(ValueError, match="origins"):
             browser.call("browser_open", {"url": "http://127.0.0.1:1/"})
         assert not posts and not browser.allow_writes

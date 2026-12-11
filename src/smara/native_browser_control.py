@@ -11,6 +11,32 @@ from .native_goals import workspace_key
 DEFAULTS = {"visible": True, "transfers": False, "max_actions": 80, "seconds": 900}
 
 
+MODES = ("ask", "normal", "plan")
+
+
+def mode_path():
+    return state_path().parent / "permission-mode.json"
+
+
+def current_mode():
+    """The mode the owner chose in the app (Ask first, Normal or Plan only), read fresh by the browser helper on every step.
+
+    The app writes it whenever the owner changes it. A missing, unreadable or unknown value counts as "ask": the helper
+    then sends every step through the confirmed tool, which always asks, so a lost file can only make it more careful."""
+    try:
+        value = read_object(mode_path()).get("mode")
+    except (OSError, RuntimeError, ValueError):
+        return "ask"
+    return value if value in MODES else "ask"
+
+
+def set_mode(value):
+    if value not in MODES:
+        raise ValueError("Choose Ask first, Normal or Plan only")
+    write_object(mode_path(), {"mode": value, "updated": time.time()})
+    return value
+
+
 def options(workspace):
     from .native_management import settings_path
     return {**DEFAULTS, **read_object(settings_path()).get("browser", {}).get(workspace_key(workspace), {})}
@@ -77,6 +103,10 @@ def clear_browser_data():
 
 
 def manage(request):
+    if request.get("action") == "mode":
+        # Not about one project: the mode applies to every chat in this window. The app asks for it with no "mode" to read it.
+        if set(request) - {"operation", "action", "mode"}: raise ValueError("Invalid mode request")
+        return {"mode": set_mode(request["mode"]) if "mode" in request else current_mode()}
     from .native_management import preferences, management_lock, settings_path
     workspace = request.get("workspace", "")
     if not any(workspace_key(p["workspace"]) == workspace_key(workspace) for p in preferences()["projects"]):
