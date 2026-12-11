@@ -226,6 +226,8 @@ class NativeGoalSession:
         except RuntimeError as exc:
             raise _tag_file_failure(exc, "native_runtime_missing") from None
         workspace = Path(spec["workspace"])
+        # A task the owner sent from their phone, or a job it handed over: its answers come through the server.
+        self.phone_task = any(((store.get(g) or {}).get("spec") or {}).get("from_phone") for g in store.lineage(goal["id"]))
         if not workspace.is_dir():
             raise _tag_file_failure(FileNotFoundError("Project workspace is unavailable"), "workspace_missing")
         if not executable.is_file():
@@ -234,7 +236,7 @@ class NativeGoalSession:
             tools_enabled=spec["tools_enabled"], search_enabled=not spec["tools_enabled"],
             workers_enabled=spec["workers_enabled"], browser_origins=spec["browser_origins"],
             computer=bool(spec.get("use_apps")), agent_label=task_label(spec), task_id=goal["id"],
-            read_only=spec.get("sandbox") != "workspace-write")
+            read_only=spec.get("sandbox") != "workspace-write", phone_task=self.phone_task)
         options = options + unneeded_tool_options(spec)
         # Every tool call and approval of this task goes to the owner's activity log, under the task's id.
         from .agent_audit import RuntimeAuditor
@@ -613,7 +615,7 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                 phase = "initialize_native_protocol"
                 session.rpc("initialize", {"clientInfo": {"name": "smara_goal_supervisor", "version": "1"}, "capabilities": None})
                 session.send({"method": "initialized"})
-                params = {"cwd": goal["spec"]["workspace"], "approvalPolicy": "on-request",
+                params = {"cwd": goal["spec"]["workspace"], **({} if getattr(session, "phone_task", False) else {"approvalPolicy": "on-request"}),
                           # No "sandbox" here: it would replace the launch profile that keeps key folders out of reach.
                           "developerInstructions": goal_instructions(goal["spec"], CHECKPOINT_INSTRUCTIONS)}
                 if goal.get("session_id"):

@@ -136,6 +136,10 @@ def goal_spec(value):
     if type(use_apps) is not bool:
         raise ValueError("Using apps must be true or false")
     result["use_apps"] = use_apps
+    from_phone = value.get("from_phone", False)       # set by Smara when the owner sent the task from their phone, never by the model
+    if type(from_phone) is not bool:
+        raise ValueError("From phone must be true or false")
+    result["from_phone"] = from_phone
     count = value.get("min_sources", 2)
     if type(count) is not int or not 1 <= count <= 20:
         raise ValueError("Minimum sources must be 1..20")

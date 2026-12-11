@@ -254,7 +254,7 @@ class HostedConnector:
         to_phone = phone_files.instruction(phone_files.outbox(config["workspace"], identity))
         try:
             operate({**config, "action": "create", "identity": identity, "task_kind": "general", "sandbox": "workspace-write",
-                     "use_apps": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,
+                     "use_apps": True, "from_phone": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,
                      "objective": f"{task}\n\n(Sent by the owner from their phone. Do it on this PC by yourself. If a site needs "
                                   "a login, use browser_login (the owner's saved login for that site). If it asks for a one-time "
                                   "code, ask the owner with ONE question that says 'OTP' and then use browser_fill_code; never "
