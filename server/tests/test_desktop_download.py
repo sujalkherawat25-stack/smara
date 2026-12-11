@@ -56,7 +56,7 @@ def test_the_public_page_says_windows_only_invite_only_unsigned_and_links_no_ins
 
 def test_the_home_page_points_to_that_page_and_not_to_a_file(tmp_path):
     page = client(tmp_path).get("/").text
-    assert 'href="windows"' in page and ".exe" not in page and "desktop/download" not in page
+    assert 'href="/smara/windows"' in page and ".exe" not in page and "desktop/download" not in page
 
 
 def test_an_unknown_link_gets_one_plain_page_whether_it_looks_real_or_not(tmp_path):
