@@ -152,6 +152,8 @@ def inspect_workspace_pdf(workspace, path, *, start_page=1, max_pages=4):
     if not isinstance(path, str) or Path(path).suffix.lower() != ".pdf":
         raise DocumentError("Select one PDF inside the workspace.")
     root = Path(workspace).resolve(strict=True)
+    from .native_secret_paths import refuse_stream_name
+    refuse_stream_name(path, DocumentError)
     target = (root / path).resolve(strict=True)
     if not target.is_relative_to(root) or any(p.lower() in {".git", ".smara", ".codex", ".aws", ".ssh"} for p in target.relative_to(root).parts):
         raise DocumentError("PDF path must remain inside the workspace, outside internal state folders.")
