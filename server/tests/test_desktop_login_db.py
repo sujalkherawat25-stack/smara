@@ -17,9 +17,14 @@ def api(env):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bridge.test")
 
 
-async def say_to_smara(env, text):
-    await dispatch(env.app, owner(f"dl-{next(_ids)}", text))
-    return env.app.state.wa.sent[-1]["text"]["body"]
+def last_words(env):
+    sent = env.app.state.wa.sent[-1]
+    return sent["interactive"]["body"]["text"] if sent.get("type") == "interactive" else sent["text"]["body"]
+
+
+async def say_to_smara(env, text, button=None):
+    await dispatch(env.app, owner(f"dl-{next(_ids)}", text, button=button))
+    return last_words(env)
 
 
 def test_parse_code():
@@ -37,9 +42,11 @@ async def test_sign_in_needs_the_owners_chat_and_a_yes_and_pays_out_tokens_once(
         assert start["message"] == f"login {code}"
         assert (await http.post("/bridge/login/poll", json={"device_secret": secret})).json() == {"status": "pending"}
         asked = await say_to_smara(env, f"login {code.lower()}")
-        assert "Shop PC" in asked and code in asked and "YES" in asked
+        assert "Shop PC" in asked and code in asked and "Tap Yes" in asked
+        buttons = [b["reply"]["id"] for b in env.app.state.wa.sent[-1]["interactive"]["action"]["buttons"]]
+        assert buttons == ["login_ok:1", "login_no:1"]            # one tap answers it
         assert (await http.post("/bridge/login/poll", json={"device_secret": secret})).json() == {"status": "asked"}
-        done = await say_to_smara(env, "yes")
+        done = await say_to_smara(env, "", button="login_ok:1")
         assert "Connected" in done
         got = (await http.post("/bridge/login/poll", json={"device_secret": secret})).json()
         assert got["status"] == "approved" and got["owner_token"].startswith("sma_") and got["device_token"] and got["shop"]
@@ -58,7 +65,8 @@ async def test_no_is_final_a_wrong_code_does_nothing_and_a_stray_yes_is_not_swal
         start = (await http.post("/bridge/login/start", json={"name": "Other PC"})).json()
         assert "wrong" in (await say_to_smara(env, "login ZZZZ-9999")).lower()
         await say_to_smara(env, f"login {start['code']}")
-        assert "Cancelled" in await say_to_smara(env, "no")
+        assert "Cancelled" in await say_to_smara(env, "", button="login_no:1")
+        assert "already handled" in await say_to_smara(env, "", button="login_ok:1")      # a second tap finds nothing waiting
         assert (await http.post("/bridge/login/poll", json={"device_secret": start["device_secret"]})).json() == {"status": "denied"}
         assert (await http.post("/bridge/login/poll", json={"device_secret": "sdl_nope-nope-nope"})).json() == {"status": "expired"}
         # nothing is waiting any more: "yes" goes to the normal assistant path, not the sign-in
@@ -100,3 +108,10 @@ async def test_start_is_rate_limited(env):
         codes = [(await http.post("/bridge/login/start", json={})).status_code for _ in range(22)]
         assert codes[:20] == [200] * 20 and codes[20] == 429
         login._starts.clear()
+
+
+async def test_typing_yes_still_works_for_a_chat_that_shows_no_buttons(env):
+    async with api(env) as http:
+        start = (await http.post("/bridge/login/start", json={"name": "Typed PC"})).json()
+        await say_to_smara(env, f"login {start['code']}")
+        assert "Connected" in await say_to_smara(env, "yes")
