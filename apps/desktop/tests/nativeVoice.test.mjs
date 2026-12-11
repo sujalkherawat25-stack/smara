@@ -6,7 +6,11 @@ import ts from "typescript";
 
 const source = readFileSync(new URL("../src/NativeVoice.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
-function fixture({ readAloud = false, failRecorder = false, playbackError = false } = {}) {
+const flowCode = ts.transpileModule(readFileSync(new URL("../src/voiceFlow.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const flowModule = { exports: {} }; vm.runInNewContext(flowCode, { module: flowModule, exports: flowModule.exports });
+function fixture({ readAloud = false, failRecorder = false, playbackError = false, auto = false } = {}) {
+  const saved = new Map(auto ? [["smara.voiceAutoTranscribe", "1"]] : []);
+  const storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) };
   const slots = [], effects = [], calls = []; let cursor = 0, dirty = true, tree, cleanup;
   let stoppedTracks = 0;
   const hooks = {
@@ -27,13 +31,13 @@ function fixture({ readAloud = false, failRecorder = false, playbackError = fals
     play() { return playbackError ? Promise.reject(new Error("Synthetic playback failure")) : Promise.resolve(); }
     pause() {}
   }
-  const require = name => name === "react" ? hooks : name === "react/jsx-runtime" ? { jsx, jsxs: jsx } : { invoke: async (_name, { request }) => { calls.push(request); return { transcript: "Synthetic voice transcript", audio: btoa("synthetic audio") }; } };
-  vm.runInNewContext(code, { module, exports: module.exports, require, navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() { stoppedTracks++; } }] }) } }, MediaRecorder: Recorder, Audio, URL: { createObjectURL: () => "blob:synthetic", revokeObjectURL() {} }, Blob, Uint8Array, btoa, atob, window: { confirm: () => readAloud }, setTimeout: () => 1, clearTimeout() {} });
+  const require = name => name === "react" ? hooks : name === "react/jsx-runtime" ? { jsx, jsxs: jsx } : name === "./voiceFlow" ? flowModule.exports : { invoke: async (_name, { request }) => { calls.push(request); return { transcript: "Synthetic voice transcript", audio: btoa("synthetic audio") }; } };
+  vm.runInNewContext(code, { module, exports: module.exports, require, setInterval: () => 0, clearInterval() {}, navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() { stoppedTracks++; } }] }) } }, MediaRecorder: Recorder, Audio, URL: { createObjectURL: () => "blob:synthetic", revokeObjectURL() {} }, Blob, Uint8Array, btoa, atob, window: { confirm: () => readAloud, localStorage: storage }, setTimeout: () => 1, clearTimeout() {} });
   let transcript = "";
   const flush = async () => { for (let i = 0; i < 25; i++) { if (dirty) { dirty = false; cursor = 0; tree = readAloud ? module.exports.ReadAloud({ text: "Synthetic sentence. ".repeat(200) }) : module.exports.default({ disabled: false, onTranscript: text => { transcript = text; } }); while (effects.length) cleanup = effects.shift()(); } await Promise.resolve(); } };
   const nodes = () => { const result = []; function walk(n) { if (Array.isArray(n)) n.forEach(walk); else if (n && typeof n === "object") { result.push(n); walk(n.props.children); } } walk(tree); return result; };
-  const button = label => nodes().find(n => n.type === "button" && n.props.children === label);
-  return { module, calls, flush, button, nodes, close: () => cleanup(), transcript: () => transcript, stop: () => instance.stop(), stoppedTracks: () => stoppedTracks };
+  const button = label => nodes().find(n => n.type === "button" && (n.props.children === label || n.props["aria-label"] === label));
+  return { saved, module, calls, flush, button, nodes, close: () => cleanup(), transcript: () => transcript, stop: () => instance.stop(), stoppedTracks: () => stoppedTracks };
 }
 
 test("long read-aloud text is chunked without splitting surrogate pairs", () => {
@@ -47,27 +51,51 @@ test("packaged CSP permits local speech blobs but not remote media", () => {
   assert.equal(directive, "media-src 'self' blob:");
 });
 test("recording does not upload until explicit transcription and returns a draft only", async () => {
-  const f = fixture(); await f.flush(); await f.button("Voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
+  const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   assert.equal(f.calls.length, 0); assert.equal(f.transcript(), "");
   await f.button("Transcribe with Sarvam").props.onClick(); await f.flush();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].operation, "voice"); assert.equal(f.transcript(), "Synthetic voice transcript");
 });
 test("discarding a local recording uploads nothing", async () => {
-  const f = fixture(); await f.flush(); await f.button("Voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
+  const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   f.button("Discard").props.onClick(); await f.flush(); assert.equal(f.calls.length, 0);
   assert.equal(f.button("Transcribe with Sarvam"), undefined);
 });
 test("unmount stops recording without publishing a clip or making a request", async () => {
-  const f = fixture(); await f.flush(); await f.button("Voice").props.onClick(); await f.flush(); f.close(); await f.flush();
+  const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.close(); await f.flush();
   assert.equal(f.calls.length, 0); assert.equal(f.transcript(), "");
 });
 test("recording setup failures release the microphone without uploading", async () => {
-  const f = fixture({ failRecorder: true }); await f.flush(); f.button("Voice").props.onClick(); await f.flush();
+  const f = fixture({ failRecorder: true }); await f.flush(); f.button("Record voice").props.onClick(); await f.flush();
   assert.equal(f.stoppedTracks(), 1); assert.equal(f.calls.length, 0);
-  assert(f.nodes().some(n => n.props.role === "alert" && String(n.props.children).includes("Synthetic recorder failure")));
+  assert(f.nodes().some(n => n.props.role === "alert" && JSON.stringify(n.props.children).includes("Synthetic recorder failure")));
 });
 test("playback failures remain visible and stop further speech requests", async () => {
   const f = fixture({ readAloud: true, playbackError: true }); await f.flush(); f.button("Read aloud").props.onClick(); await f.flush();
   assert.equal(f.calls.length, 1); assert(f.button("Read aloud"));
   assert(f.nodes().some(n => n.props.role === "alert" && String(n.props.children).includes("Synthetic playback failure")));
+});
+
+test("one tap starts listening and shows a clock, a cancel and a stop; cancelling uploads nothing", async () => {
+  const f = fixture(); await f.flush();
+  assert.equal(f.nodes().some(n => n.props.className === "voice-bar"), false, "no extra panel before talking");
+  await f.button("Record voice").props.onClick(); await f.flush();
+  assert.ok(f.nodes().some(n => n.props.className === "voice-bar"), "the small recording bar shows");
+  assert.ok(f.button("Stop and use this recording"), "the same big button now stops");
+  f.button("Cancel recording").props.onClick(); await f.flush();
+  assert.equal(f.calls.length, 0); assert.equal(f.nodes().some(n => n.props.className === "voice-bar"), false);
+  assert.equal(f.stoppedTracks(), 1, "the microphone is released");
+});
+test("the first time Smara asks once; \"don't ask again\" is remembered and the next stop sends at once", async () => {
+  const f = fixture(); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
+  assert.equal(f.calls.length, 0, "nothing is sent before the owner agrees");
+  await f.button("Transcribe, and don't ask again").props.onClick(); await f.flush();
+  assert.equal(f.calls.length, 1); assert.equal(f.saved.get("smara.voiceAutoTranscribe"), "1");
+  await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
+  assert.equal(f.calls.length, 2, "tap to stop now sends it"); assert.equal(f.transcript(), "Synthetic voice transcript");
+});
+test("with the saved choice, stopping sends the clip without a review card", async () => {
+  const f = fixture({ auto: true }); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
+  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].voice.language, "unknown", "language is detected, never a setting in the default flow");
+  assert.equal(f.button("Transcribe with Sarvam"), undefined);
 });
