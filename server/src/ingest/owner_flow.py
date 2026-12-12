@@ -80,6 +80,11 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         said = msg.text or (f"[{msg.kind}: {msg.filename or msg.kind}] {msg.caption}".strip() if msg.media_id else "")
         await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said,
                              kind="voice" if spoken_note else ("file" if msg.media_id else "text"), ref=msg.wamid)
+    if msg.kind == "text" and not msg.button_id and getattr(app.state, "pool", None) is not None:
+        from src.bridge import pc_tasks           # "stop" / "deny" typed while a task is on the PC: that task stops now
+        reply, go_on = await pc_tasks.typed_stop(app, tenant_id, msg.text)
+        if not go_on:
+            return reply
     if msg.button_id and msg.button_id.startswith("role:") and msg.button_id[5:] in identity.ROLE_TAPS             and getattr(app.state, "pool", None) is not None:
         # a tap on the welcome's "Student / I have a job / I run a business": saved as who they are, then it is their own words
         # (as if they had typed it) and goes on to the agent like any message, so the first tap is answered, not just noted

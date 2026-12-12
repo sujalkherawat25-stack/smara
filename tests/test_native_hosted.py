@@ -237,3 +237,28 @@ def test_the_packaged_app_runs_the_browser_helper_without_python(tmp_path):
                           "--browser-bridge", "status"], capture_output=True, text=True, timeout=60,
                          env={**os.environ, "PYTHONPATH": str(src), "SMARA_BRIDGE_HOME": str(tmp_path / "bridge")})
     assert out.returncode == 0 and "Not paired." in out.stdout
+
+
+def test_a_browsing_task_gets_its_full_step_count_before_asking(tmp_path, monkeypatch):
+    """Measured: phone browsing steps were about 170-190 KB each, so the old byte budget asked 'keep working?' after 28 of
+    its 40 steps."""
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+    for _ in range(native_hosted.STEPS):
+        store.reserve(goal, 190_000)
+
+
+def test_stop_from_the_chat_stops_the_task_and_its_jobs_on_this_pc(tmp_path, monkeypatch):
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+    goal_id = goal["id"]
+    server.answers = [{"task_id": "t-1", "request_id": "cancel:t-1", "kind": "approval", "answer": "deny"}]
+    conn.apply_answers()
+    assert store.get(goal_id)["state"] in ("stopped", "paused", "failed")
+    result = server.sent("/t-1/result")
+    assert result and result[0]["state"] == "failed" and "you stopped it from your phone" in result[0]["summary"]
+    server.answers = [{"task_id": "t-1", "request_id": "cancel:t-1", "kind": "approval", "answer": "deny"}]
+    conn.apply_answers()                                          # a repeat is ignored: the task is no longer this PC's
+    assert len(server.sent("/t-1/result")) == 1

@@ -32,12 +32,14 @@ CREDS_RETRY_S = 5
 DONE = {"ready_for_review": "done", "completed": "done", "blocked": "failed", "stopped": "failed", "paused": "failed",
         "failed": "failed"}
 CODE_WORDS = re.compile(r"\b(otp|one[- ]time|verification code|code|pin)\b", re.I)
-# A phone task's work allowance. The goal budget counts request BYTES (a conservative upper bound: one desktop model step is
-# about 100 KB, roughly 25-30k real tokens), so a step is budgeted at 120 KB. When it runs out, the owner is asked on the
-# phone whether to keep going (EXTRA more steps each time, at most EXTENSIONS times) instead of the task just stopping.
-STEPS, STEP_BYTES, CYCLES = 40, 120_000, 8
-EXTRA, EXTENSIONS = 20, 2
+# A phone task's work allowance. The goal budget counts request BYTES (a conservative upper bound). A browsing step carries
+# the page, so real phone tasks measured about 170-190 KB a step: at 120 KB a step the "40 steps" ran out after 28, and the
+# owner was asked "keep working?" every few minutes. A step is now budgeted at 200 KB, so the step count is what limits. When
+# it runs out, the owner is asked on the phone whether to keep going (EXTRA more steps each time, at most EXTENSIONS times).
+STEPS, STEP_BYTES, CYCLES = 50, 200_000, 8
+EXTRA, EXTENSIONS = 25, 2
 BUDGET = "budget:"
+CANCEL = "cancel:"               # the server's answer when the owner stopped the task from the chat
 FILES = "files:"                 # the owner's Send / Don't send for the files a finished task offered
 UPLOAD_S = 180
 ASK_CHARS = 960                  # an Allow/Deny card holds about 1,000 characters
@@ -375,6 +377,16 @@ class HostedConnector:
                                "max_cycles": max(spec.get("max_cycles", CYCLES), goal.get("cycles", 0)) + 2})
         self.store.action({"action": "resume", "id": goal_id})
 
+    def cancel(self, task_id: str, goal_id: str) -> None:
+        """The owner said stop in the chat: the task and every job it handed over stop now, on this PC too. The server has
+        already told the owner, so the closing report is only bookkeeping (it is not sent to the chat again)."""
+        self.pause_unfinished_jobs(goal_id)
+        try:
+            self.store.action({"action": "stop", "id": goal_id})
+        except ValueError:
+            pass                                       # already ended
+        self.finish(task_id, goal_id, "stopped", {}, stopped="you stopped it from your phone")
+
     def give_up(self, task_id: str, goal_id: str, reason: str) -> None:
         """No more work for this task. An employee's job just stops, and the task that handed it over reports that."""
         if not ((self.store.get(goal_id) or {}).get("spec") or {}).get("parent"):
@@ -573,6 +585,9 @@ class HostedConnector:
                 continue
             root_id = reverse.get(a["task_id"])
             if not root_id:
+                continue
+            if str(a.get("request_id") or "").startswith(CANCEL):    # the owner stopped the whole task from the chat
+                self.cancel(a["task_id"], root_id)
                 continue
             # The answer may belong to a job the phone task handed over; it must be one of this task's own.
             request_id = str(a.get("request_id") or "")
