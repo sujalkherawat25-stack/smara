@@ -85,3 +85,35 @@ def test_the_update_feed_and_download_listing_never_show_the_folder(tmp_path):
     assert c.get("/desktop/download/latest.json").status_code == 404
     feed = c.get("/desktop/update/windows/x86_64/0.0.1").json()
     assert set(feed) <= {"version", "notes", "pub_date", "url", "signature"}
+
+
+def test_the_one_line_install_script_names_the_current_installer_and_its_fingerprint(tmp_path):
+    import hashlib
+    c = client(tmp_path)
+    got = c.get("/desktop/install.ps1")
+    assert got.status_code == 200 and got.headers["content-type"].startswith("text/plain")
+    body = got.text
+    assert "$sha256 = '" + hashlib.sha256(b"MZ installer").hexdigest() + "'" in body
+    assert "$url = 'https://ai.example.com/smara/desktop/windows'" in body and "0.2.7" in body
+    assert "Get-FileHash" in body and "throw" in body and "SMARA_INSTALL_CHECK_ONLY" in body
+    assert "{base}" not in body and "{sha}" not in body and "{version}" not in body
+    assert client(tmp_path / "none", release=None).get("/desktop/install.ps1").status_code == 404
+
+
+def test_the_fingerprint_follows_a_replaced_installer(tmp_path):
+    c = client(tmp_path)
+    first = c.get("/desktop/install.ps1").text
+    (tmp_path / RELEASE["file"]).write_bytes(b"MZ a newer installer")
+    assert c.get("/desktop/install.ps1").text != first
+
+
+def test_the_page_shows_the_one_line_with_the_real_address(tmp_path):
+    page = client(tmp_path).get("/windows").text
+    assert "irm https://ai.example.com/smara/desktop/install.ps1 | iex" in page and 'href="desktop/install.ps1"' in page
+    assert "Download for Windows" in page
+
+
+def test_the_chat_word_gives_the_one_line_too(tmp_path):
+    import asyncio
+    reply = asyncio.run(desktop_download.reply_for(client(tmp_path).app, "t"))
+    assert "irm https://ai.example.com/smara/desktop/install.ps1 | iex" in reply
