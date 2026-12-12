@@ -34,14 +34,19 @@ async def site_file(name: str) -> FileResponse:
 @router.get("/windows", response_class=HTMLResponse)
 async def windows(request: Request):
     """Smara Desktop for Windows: what it is, the public download, and how it signs in. The app does nothing until it is signed in."""
-    from src.desktop_updates import manifest
+    from src.desktop_updates import DEFAULT_BASE, manifest
+    base = (getattr(request.app.state.settings, "public_base_url", "") or DEFAULT_BASE).rstrip("/")
     button = ('<p><a class="btn btn-primary" href="desktop/windows" download>Download for Windows</a></p>' if manifest(request.app) else
               "<p><strong>The Windows app is not ready to download yet.</strong> Please check again in a few days.</p>")
     return _doc(request, "Smara Desktop for Windows", """
 <p>Smara Desktop lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally.
 It is a <strong>beta</strong> and runs on <strong>Windows only</strong>.</p>
 """ + button + """
-<h2>What happens next</h2>
+<h2>Easiest: one line, no Windows warning</h2>
+<p>Open <strong>PowerShell</strong> (Start menu, type PowerShell), paste this line and press Enter. It downloads the installer, checks its fingerprint and opens the normal installer.
+Windows shows no blue box, because nothing was downloaded through a browser. You can <a href="desktop/install.ps1">read the script</a> first.</p>
+<pre><code>irm """ + base + """/desktop/install.ps1 | iex</code></pre>
+<h2>Or use the button, and click through the warning</h2>
 <ol><li>Run the installer. If Windows shows a blue box, click <strong>More info</strong>, then <strong>Run anyway</strong>
 (the installer is not signed with a paid Windows certificate yet).</li>
 <li>Open Smara and press <strong>Sign in</strong>, then <strong>Open WhatsApp</strong> or <strong>Open Telegram</strong> and send the message it fills in.</li>
