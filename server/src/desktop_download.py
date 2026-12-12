@@ -23,6 +23,7 @@ async def reply_for(app, tenant_id: str) -> str:
     if manifest(app) is None:
         return NOT_READY
     base = app.state.settings.public_base_url.rstrip("/")
-    return (f"Download Smara Desktop for Windows: {base}/windows\n\n{UNSIGNED}\n\n"
+    return (f"Install Smara Desktop for Windows with no warning: open PowerShell and paste this line:\nirm {base}/desktop/install.ps1 | iex\n\n"
+            f"Or download it here: {base}/windows\n\n{UNSIGNED}\n\n"
             "Then open it, press Sign in, tap Open WhatsApp (or Telegram), send the message it fills in, and tap Yes when I ask. "
             "Nobody can sign in to your account without that tap.")
