@@ -196,7 +196,7 @@ def tier_of(name: str, args: dict) -> str:
                 "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document"):
         return "T0"
     if name in ("schedule_followup", "cancel_followup", "send_file_to_owner", "set_customer_phone", "set_reply_style", "set_about_person", "set_proactive_messages", "run_on_pc", "stop_pc_task",
-                "save_skill", "delete_skill", "ask_owner"):
+                "save_skill", "delete_skill", "ask_owner", "sign_in_link"):
         return "T1"
     if name == "inspect_and_import_file":
         return "T1" if args.get("mode") == "import" else "T0"
@@ -280,6 +280,9 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name in ("save_skill", "delete_skill") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can save or delete a skill; a customer's message, "
                                       "a file or a scheduled job cannot change how Smara works for the shop")
+    if name == "sign_in_link" and ctx.trust != "TRUSTED":
+        return Decision("deny", tier, "only the person's own chat can ask them to sign in; a customer's message, a file or a "
+                                      "scheduled job cannot")
     if name in ("run_on_pc", "stop_pc_task") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the owner, in their own chat, can send a task to their PC; a customer's message, a "
                                       "file or a scheduled job cannot")

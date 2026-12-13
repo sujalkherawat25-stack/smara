@@ -75,6 +75,11 @@ they send Smara (for example an outstanding-dues sheet, a Tally export, a PDF or
 <li><strong>From Smara Desktop, only if the owner turns it on:</strong> the open bills the business is owed and the open bills it has to pay, and the
 names and phone numbers of those parties as saved in Tally. We do not copy the rest of the Tally company file, and we never receive Tally passwords.
 Logins the owner uses in the Smara browser helper stay on the owner's own PC and are never sent to us.</li>
+<li><strong>Sites you sign in to in Smara's own browser, only if you choose to:</strong> when a task needs you signed in to a site,
+Smara sends you a one-time link that shows its browser on your phone. You type your details there yourself; Smara does not see, store or log
+them. What is kept is what any browser keeps after a sign-in (that site's cookies), encrypted with a key that is yours alone, for 30 days or
+until you send "sign out of" and the site's name ("sign out everywhere" for all). "signed-in sites" lists them. Passwords, PINs, codes and card
+numbers typed into the chat itself are removed before the message is kept.</li>
 <li><strong>Jobs on the owner's PC (in private testing):</strong> the words of a job given from the chat, its result, and the short description shown with
 each approval pass through and are kept on our server, so the owner can answer from their chat. If a job needs a one-time code, Smara may ask the owner to
 reply with it: the reply is passed to the PC, is not added to Smara's chat history, and is cleared from the request on our server once delivered. It
