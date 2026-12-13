@@ -78,6 +78,15 @@ async def _more_came(pool, tenant_id: str, wait: float | None = None) -> bool:
     return row is not None
 
 
+async def _last_smara_line(pool, tenant_id: str) -> str:
+    """Smara's latest message to the owner in the last half hour ('' if none)."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT content FROM chat_messages WHERE tenant_id = %s AND role = 'smara' AND created_at > now() - interval '30 minutes' "
+            "ORDER BY created_at DESC LIMIT 1", (tenant_id,))).fetchone()
+    return row["content"] if row else ""
+
+
 ROLE_TAP_WINDOW_S = 60
 
 
@@ -115,6 +124,13 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         from src.bridge import pc_tasks           # a one-time code the PC asked for: straight to the PC, never logged
         if (sent := await pc_tasks.capture_otp(app, tenant_id, msg.text)):
             return sent
+    if msg.kind == "text" and not msg.button_id and msg.text:      # a password, PIN, code or card pasted here is never kept
+        from src.ingest import secrets_in_chat
+        clean, kinds = secrets_in_chat.hide(msg.text, keep_password=secrets_in_chat.asked_for_file_password(
+            await _last_smara_line(app.state.pool, tenant_id)) if getattr(app.state, "pool", None) is not None else False)
+        if kinds:
+            log.info("hid %s from an owner message", ", ".join(kinds))
+            msg = replace(msg, text=clean + secrets_in_chat.note(kinds))
     if not msg.button_id and getattr(app.state, "pool", None) is not None:   # what the owner said joins the log (taps do not)
         said = msg.text or (f"[{msg.kind}: {msg.filename or msg.kind}] {msg.caption}".strip() if msg.media_id else "")
         await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said,

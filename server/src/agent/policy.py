@@ -125,6 +125,24 @@ def typed_into_form(ctx) -> bool:
     return not ctx.last_fill_url or ctx.last_fill_url == ctx.url
 
 
+# Controls that only choose or move to something on the page: a list option, a tab, another box, a date in a calendar.
+PICKS = ("option ", "radio ", "checkbox ", "tab ", "menuitemradio ", "listitem ", "gridcell ", "cell ", "treeitem ",
+         "textbox ", "searchbox ", "combobox ", "spinbutton ")
+DATE_CONTROL = re.compile(r"\b(date|calendar|check.?in|check.?out|depart|return|travel date|day)\b", re.I)
+
+
+def picks_suggestion(args: dict, ctx) -> bool:
+    """Clicking one of the suggestions a box offers for what was just typed (typing "Hyderabad", then "HYD Hyderabad
+    Shamshabad Rajiv Gandhi" on a travel site, 13 Dec 2026), or opening a date box: it chooses, it sends nothing."""
+    words = target_words(args, ctx)
+    if not words or words.startswith("button ") and not DATE_CONTROL.search(words):
+        return False
+    typed = " ".join((ctx.last_fill_value or "").split()).lower()
+    if typed and 2 <= len(typed) <= 60 and typed in words.lower():
+        return True
+    return bool(DATE_CONTROL.search(words)) and not words.startswith("link ")
+
+
 def server_looks_around(args: dict, ctx) -> bool:
     """Smara's own server browser has none of the owner's sign-ins. Links, menus, filters, searching and filling boxes
     run without asking: nothing leaves until a button or Enter sends it. These still wait for the owner: anything worded as
@@ -146,7 +164,7 @@ def server_looks_around(args: dict, ctx) -> bool:
     pushes = action == "click" or (action == "press" and str(args.get("value", "")).strip().lower() in ("", "space"))
     # Picking a suggestion, ticking a filter or switching a tab chooses something on the page; it sends nothing.
     looks_up = action == "click" and (bool(SEARCH_BUTTON.match(target_words(args, ctx))) or
-                                      target_words(args, ctx).startswith(("option ", "radio ", "checkbox ", "tab ", "menuitemradio ")))
+                                      target_words(args, ctx).startswith(PICKS) or picks_suggestion(args, ctx))
     return not (pushes and typed_into_form(ctx) and not looks_up)
 
 

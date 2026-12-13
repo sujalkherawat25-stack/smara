@@ -412,3 +412,15 @@ async def test_the_public_pages_match_how_smara_is_used_and_how_long_backups_las
         privacy = (await http.get("/privacy")).text
     assert "Open WhatsApp" in deletion and "about two months" in deletion
     assert "on WhatsApp" in privacy and "web search engines" in privacy and "about two months" in privacy
+
+
+# ---------------------------------------------------------------- secrets pasted in chat
+
+async def test_a_password_or_code_pasted_in_chat_never_reaches_the_log_or_the_agent(env):
+    llm = env.app.state.llm = ScriptLLM(say("I did not keep it."))
+    await dispatch(env.app, typed("wsec1", "my gmail password is Zx9#mango and otp 482913"))
+    saved = [r["content"] for r in await (await sql(env, "select content from chat_messages where tenant_id = %s", env.t.id)).fetchall()]
+    seen = str(llm.seen)
+    for secret in ("Zx9#mango", "482913"):
+        assert not any(secret in s for s in saved) and secret not in seen
+    assert any("[password hidden]" in s for s in saved)

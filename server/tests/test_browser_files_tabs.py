@@ -150,3 +150,15 @@ def test_a_cookie_banners_reject_button_needs_no_tap_but_accept_does():
         assert not server_looks_around({"action": "click", "ref": "4"}, ctx) or trust == "TRUSTED"
     system = SessionCtx(id="s", tenant_id="t", trust="SYSTEM", controls=page, page="x")
     assert not server_looks_around({"action": "click", "ref": "4"}, system)
+
+
+def test_picking_a_suggestion_or_a_date_after_typing_needs_no_tap_but_booking_does():
+    from src.agent.policy import SessionCtx, sensitive_step, server_looks_around
+    page = ('[1] textbox "Leaving from"\n[2] clickable "HYD Hyderabad Shamshabad Rajiv Gandhi"\n[3] textbox "Departure Date inputbox"\n'
+            '[4] button "Book now"\n[5] button "Send"\n[6] clickable "Some other place"')
+    ctx = SessionCtx(id="s", tenant_id="t", trust="TRUSTED", controls=page, page="example.travel flights", url="u", last_fill="1",
+                     last_fill_value="Hyderabad", last_fill_box='textbox "Hometown"', last_fill_url="u")
+    free = lambda ref: server_looks_around({"action": "click", "ref": ref}, ctx) and not sensitive_step({"action": "click", "ref": ref}, ctx)
+    assert free("2") and free("3")
+    assert not free("4") and not free("5")
+    assert not free("6")             # a control that is not a suggestion for what was typed still asks after typing
