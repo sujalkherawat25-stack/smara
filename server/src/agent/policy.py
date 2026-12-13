@@ -83,6 +83,14 @@ SEARCH_BUTTON = re.compile(r'^(button|link|clickable|submit)? ?"\s*(search|searc
                            r'filter|done|khojen|khoje|dhoondhein)\s*"', re.I)
 
 
+# A cookie banner's privacy-keeping answer: it shares nothing and agrees to nothing, so it never waits for the owner. 13 Dec: a
+# scheduled run sent "May I press “Reject all Cookies”?" and stood still until the owner tapped Yes. "Accept" still asks.
+COOKIE_REFUSE = re.compile(r'^(button|link|clickable)? ?"\s*(reject all|reject all cookies|reject cookies|reject|decline|'
+                           r'decline all|decline cookies|deny|deny all|refuse all|only necessary|only necessary cookies|'
+                           r'only essential cookies|necessary only|necessary cookies only|essential cookies only|'
+                           r'use necessary cookies only|use essential cookies only|allow necessary only|continue without accepting)\s*"', re.I)
+
+
 def control(controls: str, ref) -> str:
     """'button "Add to cart"' for a ref, from the page listing the agent acted on ('' if it is not there)."""
     m = re.search(r"^\s*\[" + re.escape(str(ref).strip().strip("[]")) + r"\] (.+)$", controls or "", re.M)
@@ -131,7 +139,7 @@ def server_looks_around(args: dict, ctx) -> bool:
             return False
     elif sensitive_step(args, ctx) or submits_typed_text(args, ctx):
         return False
-    if is_link:
+    if is_link or (action == "click" and COOKIE_REFUSE.match(target_words(args, ctx))):
         return True
     if ctx.trust != "TRUSTED" or SENSITIVE_PAGE.search(ctx.page):
         return False

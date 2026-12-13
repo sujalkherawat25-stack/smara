@@ -138,3 +138,15 @@ def test_tabs_are_free_and_so_is_closing_one():
     assert pre_tool_use(ctx(page="https://news.example/"), "browser_step", {"action": "close_tab", "value": "2"}, KNOWN).verdict == "allow"
     assert pre_tool_use(ctx(), "browser_step", {"action": "close_tab"}, KNOWN).verdict == "allow"
     assert pre_tool_use(ctx(), "browser_step", {"action": "evaluate"}, KNOWN).verdict == "deny"
+
+
+def test_a_cookie_banners_reject_button_needs_no_tap_but_accept_does():
+    from src.agent.policy import SessionCtx, server_looks_around
+    page = '[3] button "Reject all Cookies"\n[4] button "Accept all cookies"\n[5] button "Necessary cookies only"'
+    for trust in ("TRUSTED", "SYSTEM"):           # a scheduled run too: 13 Dec it stood still on this card
+        ctx = SessionCtx(id="s", tenant_id="t", trust=trust, controls=page, page="example.edu department")
+        assert server_looks_around({"action": "click", "ref": "3"}, ctx)
+        assert server_looks_around({"action": "click", "ref": "5"}, ctx)
+        assert not server_looks_around({"action": "click", "ref": "4"}, ctx) or trust == "TRUSTED"
+    system = SessionCtx(id="s", tenant_id="t", trust="SYSTEM", controls=page, page="x")
+    assert not server_looks_around({"action": "click", "ref": "4"}, system)

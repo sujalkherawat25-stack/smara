@@ -287,11 +287,24 @@ def flagged_figures(messages: list[dict], reply: str, found: dict) -> list[dict]
     return out
 
 
+# Words that put an action in the past ("bhej di thi", "already sent", "this morning"): such a line speaks of an earlier send.
+_PAST = re.compile(r"\b(?:thi|tha|already|earlier|this morning|yesterday|subah|pehle hi|had (?:been )?sent|was sent|were sent|went out)\b", re.I)
+_SENT_LINE = re.compile(r"\] You: ")
+
+
+def said_done_earlier(text: str, messages: list[dict]) -> bool:
+    """True when a flagged 'not done' line speaks of an earlier action and the earlier chat shows Smara did send things: the
+    checking model sometimes misses a scheduled send (13 Dec: "Aaj ki news subah 8:30 par bhej di thi" got a "not done yet"
+    warning under it, though the news had gone out at 8:32). Worse to warn wrongly in the person's own message than to stay quiet."""
+    return bool(_PAST.search(text or "")) and any(_SENT_LINE.search(line) for line in earlier_chat(messages))
+
+
 def footer(messages: list[dict], reply: str, flagged: list[dict], undone: list[dict]) -> str:
     """After the note, what is still unbacked is said in the message itself, in the reply's own words: figures flagged before that the
     reply still gives and nothing in the chat backs yet, and actions the second look still found not done."""
     unfound = unfound_figures(messages, reply)
     still = [i["text"] for i in flagged if any(n in unfound for n in i["figures"])]
+    undone = [i for i in undone if not said_done_earlier(i["text"], messages)]
     if not (still or undone):
         return ""
     hinglish = bool(_HINGLISH.search(reply or ""))

@@ -346,9 +346,28 @@ def test_shared_contacts_places_and_template_buttons_are_read_as_words():
     assert parse_messages(webhook({"type": "unsupported"}))[0].text == ""
 
 
-async def test_a_message_smara_cannot_open_gets_an_answer_not_silence(env):
+async def test_a_message_smara_cannot_open_gets_an_answer_not_silence(env, monkeypatch):
+    import asyncio
+    from src.ingest import owner_flow
+    monkeypatch.setattr(owner_flow, "ALBUM_WAIT_S", 0)
+    env.app.state.bg = set()
     await dispatch(env.app, InboundMessage(wamid="l1", sender=OWNER, kind="unsupported"))
+    await asyncio.gather(*env.app.state.bg)
     assert "can't open that kind of message" in bodies(env)[-1]
+
+
+async def test_an_unreadable_part_of_a_photo_album_gets_no_cant_open_note(env, monkeypatch):
+    import asyncio
+    from src import chatlog
+    from src.ingest import owner_flow
+    monkeypatch.setattr(owner_flow, "ALBUM_WAIT_S", 0)
+    env.app.state.bg = set()
+    before = len(bodies(env))
+    owner = await tenants.by_owner_phone(env.app.state.pool, OWNER)
+    await chatlog.record(env.app.state.pool, str(owner.id), "whatsapp", "owner", "[image: image] make a table", kind="file")
+    await dispatch(env.app, InboundMessage(wamid="l2", sender=OWNER, kind="unsupported"))
+    await asyncio.gather(*env.app.state.bg)
+    assert not any("can't open" in b for b in bodies(env)[before:])
 
 
 # ---------------------------------------------------------------- answering well
