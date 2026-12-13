@@ -35,14 +35,27 @@ def site_pattern(site: str):
     return re.compile(r"(^|\.)" + re.escape(site.lstrip(".").lower()) + r"$")
 
 
+async def _banner(page, shown: bool) -> None:
+    """Hide Smara's own "working on this page / Stop" bar while the person drives: it would cover the site's page and their
+    taps. Shown again when they hand the browser back."""
+    try:
+        await page.evaluate("s => { const b = document.getElementById('smara-agent-banner'); if (b) b.style.display = s ? '' : 'none'; }",
+                            shown)
+    except Exception:
+        pass
+
+
 async def person(page, cmd: dict) -> dict:
     """The person's own hands on the page (the sign-in page). Returns no text from the page: only a picture goes back."""
     action = cmd["action"]
+    page = engine.current(page)                                   # a site that opened its sign-in in a new tab: that tab
     if action == "person_view":
         size = PHONE if cmd.get("phone") else DESK
         if page.viewport_size != size:
             await page.set_viewport_size(size)
+        await _banner(page, shown=not cmd.get("phone"))
         return {"ok": True}
+    await _banner(page, shown=False)                              # Smara's "working on this page" bar is not the person's
     if action == "person_shot":
         shot = await page.screenshot(type="jpeg", quality=60, timeout=10000)
         return {"jpeg": base64.b64encode(shot).decode(), "url": page.url, "size": page.viewport_size}
