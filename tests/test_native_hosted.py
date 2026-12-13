@@ -296,3 +296,62 @@ def test_the_worker_is_the_link_it_writes_status_respects_pause_and_keeps_the_nu
     nh.link_status(online=False, signed_out=True, signed_out_for=nh.token_tag("t"))
     from smara import hosted_login
     assert hosted_login._refused_by_server("t")                              # a refused token is not used again
+
+
+def test_after_the_last_extension_it_writes_up_what_it_found_before_stopping(tmp_path, monkeypatch):
+    """13 Dec 2026: a phone task ended after its extensions with nothing sent. Now it gets one short write-up round."""
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+
+    def run_out(goal):
+        store.finish(store.get(goal["id"]) | {"lease": goal["lease"]}, {"summary": "Cycle interrupted before the final checkpoint."},
+                     "paused", "Cumulative goal inference budget reached; extend its limits before resuming")
+        conn.relay()
+
+    run_out(goal)
+    for _ in range(native_hosted.EXTENSIONS):          # the owner allows every extension
+        ask = server.sent("/t-1/ask")[-1]
+        server.answers = [{"task_id": "t-1", "request_id": ask["request_id"], "kind": "approval", "answer": "allow"}]
+        conn.apply_answers()
+        run_out(store.claim())
+    asks = len(server.sent("/t-1/ask"))
+    again = store.get(goal["id"])
+    assert again["state"] == "queued" and not server.sent("/t-1/result")    # not stopped: it is writing up
+    assert any(native_hosted.WRAP_UP == f["text"] for f in store.feedback(goal["id"]))
+    final = store.claim()
+    store.finish(store.get(goal["id"]) | {"lease": final["lease"]}, {"summary": "PVR Vega City: Rs 450, 7:10 PM"},
+                 "paused", "Cumulative goal inference budget reached")
+    conn.relay()
+    assert len(server.sent("/t-1/ask")) == asks                               # no further "keep going" question
+    result = server.sent("/t-1/result")[0]
+    assert result["state"] == "failed" and "PVR Vega City: Rs 450" in result["summary"]
+
+
+def test_near_the_ceiling_it_writes_up_instead_of_asking_for_more_it_cannot_get(tmp_path, monkeypatch):
+    """13 Dec 2026: big browsing steps reached the 20 MB ceiling after one extension; a second "keep going" could not work."""
+    from smara.native_budget import BudgetLimitError
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+
+    def spend_and_run_out(goal):
+        try:
+            while True:
+                store.reserve(goal, 380_000)          # large browsing steps
+        except BudgetLimitError:
+            pass
+        store.finish(store.get(goal["id"]) | {"lease": goal["lease"]}, {"summary": "Cycle interrupted before the final checkpoint."},
+                     "paused", "Cumulative goal inference budget reached; extend its limits before resuming")
+        conn.relay()
+
+    spend_and_run_out(goal)
+    first = server.sent("/t-1/ask")
+    assert len(first) == 1                                                   # one "keep going?" while there is room
+    server.answers = [{"task_id": "t-1", "request_id": first[0]["request_id"], "kind": "approval", "answer": "allow"}]
+    conn.apply_answers()
+    assert store.get(goal["id"])["spec"]["max_token_estimate"] <= native_hosted.TOKEN_CAP - native_hosted.WRAP_BYTES
+    spend_and_run_out(store.claim())
+    assert len(server.sent("/t-1/ask")) == 1                                 # no second question it could not honour
+    assert store.get(goal["id"])["state"] == "queued" and not server.sent("/t-1/result")
+    assert store.get(goal["id"])["spec"]["max_token_estimate"] <= native_hosted.TOKEN_CAP
