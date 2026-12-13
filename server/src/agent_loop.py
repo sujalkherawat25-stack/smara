@@ -22,7 +22,8 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
-from src.box import signin_link
+from src.accounts import google as google_account
+from src.box import browser_codes, signin_link
 from src.agent import actions, bookkeeping, calc, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, due_run, prompt, triage
 from src.agent.context import compact
@@ -149,7 +150,7 @@ CONTINUE_WITHIN = timedelta(minutes=30)
 EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memory": tools.resolve_continuum_memory,
              "write_continuum_evidence": tools.write_continuum_evidence,
              "search_chat_history": tools.search_chat_history,
-             "inspect_and_import_file": actions.inspect_and_import_file, "read_attachment": reader.read_attachment, "make_document": documents.make_document, "load_skill": skills.load_skill, "save_skill": skills.save_skill, "sign_in_link": signin_link.sign_in_link, "delete_skill": skills.delete_skill,"run_python": actions.run_python,
+             "inspect_and_import_file": actions.inspect_and_import_file, "read_attachment": reader.read_attachment, "make_document": documents.make_document, "load_skill": skills.load_skill, "save_skill": skills.save_skill, "sign_in_link": signin_link.sign_in_link, "ask_for_code": browser_codes.ask_for_code, "connect_account": google_account.connect_account, "google_calendar": google_account.google_calendar, "gmail": google_account.gmail, "delete_skill": skills.delete_skill,"run_python": actions.run_python,
              "get_current_time": extras.get_current_time, "schedule_followup": extras.schedule_followup,
              "list_followups": extras.list_followups, "list_my_files": extras.list_my_files, "cancel_followup": extras.cancel_followup,
              "calculate": calc.calculate, "check_gstin": extras.check_gstin, "build_payment_request": extras.build_payment_request,

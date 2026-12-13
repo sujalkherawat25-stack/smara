@@ -89,6 +89,9 @@ class Settings:
     ops_dashboard_token: str = ""
     # Public https origin of this server; enables tappable pay links in reminders
     public_base_url: str = ""
+    # Google OAuth client (Google Cloud console, "Web application"). Empty = "Connect Google" is off.
+    google_client_id: str = ""
+    google_client_secret: str = ""
     # OpenAI-compatible chat endpoint; fast model by default, reasoning model on escalation
     llm_base_url: str = ""
     llm_api_key: str = ""
@@ -175,6 +178,8 @@ def load_settings() -> Settings:
         smara_wa_number=normalize_phone(env.get("SMARA_WA_NUMBER", "")),
         ops_dashboard_token=env.get("OPS_DASHBOARD_TOKEN", ""),
         public_base_url=env.get("PUBLIC_BASE_URL", ""),
+        google_client_id=env.get("GOOGLE_CLIENT_ID", "").strip(),
+        google_client_secret=env.get("GOOGLE_CLIENT_SECRET", "").strip(),
         llm_base_url=env.get("LLM_BASE_URL", ""),
         llm_api_key=env.get("LLM_API_KEY", ""),
         llm_api_keys=env.get("LLM_API_KEYS", ""),
