@@ -626,6 +626,52 @@ class HostedConnector:
         return len(got) - len(waiting)
 
 
+OVERVIEW_EVERY_S = 60
+
+
+def link_status(**fields) -> None:
+    """status.json in the sign-in folder: what Smara Desktop shows as "Hosted: connected / offline / paused", and the server's
+    refusal of a token (read by hosted_login). This worker is the PC's only link to hosted Smara, so it writes it; the old
+    browser helper no longer runs. Never holds the token."""
+    from .hosted_login import _home
+    path = _home() / "status.json"
+    try:
+        cur = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        cur = {}
+    cur.update(fields)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cur), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def paused_by_owner() -> bool:
+    """The owner pressed Pause in Smara Desktop: no new phone task starts until Resume (answers and results still flow)."""
+    from .hosted_login import _home
+    return (_home() / "paused").exists()
+
+
+def token_tag(token: str) -> str:
+    import hashlib
+    return hashlib.sha256(str(token).encode()).hexdigest()[:16]
+
+
+def refresh_overview(connector, last: float) -> float:
+    """The account's numbers Smara Desktop shows, at most once a minute; a failure keeps the last copy."""
+    if time.time() - last < OVERVIEW_EVERY_S:
+        return last
+    from .hosted_login import _home
+    try:
+        reply = connector.http.get(connector.server + "/bridge/overview", headers=connector.headers, timeout=10)
+        if reply.status_code == 200:
+            (_home() / "overview.json").write_text(json.dumps({**reply.json(), "fetched_at": time.time()}), encoding="utf-8")
+    except (httpx.HTTPError, ValueError, OSError):
+        pass
+    return time.time()
+
+
 def run_connector(store, stop) -> None:
     """Started by the background worker. Waits quietly while the PC is not signed in."""
     while not stop.is_set():
@@ -637,14 +683,21 @@ def run_connector(store, stop) -> None:
         try:
             with httpx.Client(timeout=httpx.Timeout(POLL_S + 15, connect=10), follow_redirects=False) as http:
                 connector = HostedConnector(store, http, server, token)
+                overview_at = 0.0
                 while not stop.is_set() and credentials() == creds:
                     connector.relay()
                     connector.apply_answers()
                     connector.send_files()
-                    connector.pick_up(wait=5)
+                    if paused_by_owner():           # answers above still reach the server, which keeps the PC shown as on
+                        stop.wait(5)
+                    else:
+                        connector.pick_up(wait=5)
+                    overview_at = refresh_overview(connector, overview_at)
+                    link_status(online=True, last_poll_at=time.time(), signed_out=False, link="desktop")
                     with store.connect() as db:
                         store.set_meta(db, "hosted_health", {"status": "connected", "last_poll": time.time()})
         except PermissionError:
+            link_status(online=False, signed_out=True, signed_out_for=token_tag(token))
             with store.connect() as db:
                 store.set_meta(db, "hosted_health", {"status": "signed_out", "detail": "Sign in to Smara in Smara Desktop."})
             stop.wait(30)

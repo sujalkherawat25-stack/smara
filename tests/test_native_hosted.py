@@ -262,3 +262,37 @@ def test_stop_from_the_chat_stops_the_task_and_its_jobs_on_this_pc(tmp_path, mon
     server.answers = [{"task_id": "t-1", "request_id": "cancel:t-1", "kind": "approval", "answer": "deny"}]
     conn.apply_answers()                                          # a repeat is ignored: the task is no longer this PC's
     assert len(server.sent("/t-1/result")) == 1
+
+
+def test_the_worker_is_the_link_it_writes_status_respects_pause_and_keeps_the_numbers(tmp_path, monkeypatch):
+    """13 Dec 2026: the old browser helper is retired; the phone-task worker writes what Desktop shows."""
+    import json as _json
+    from smara import native_hosted as nh
+    monkeypatch.setenv("SMARA_BRIDGE_HOME", str(tmp_path))
+    nh.link_status(online=True, last_poll_at=5.0, signed_out=False)
+    nh.link_status(last_poll_at=9.0)
+    saved = _json.loads((tmp_path / "status.json").read_text(encoding="utf-8"))
+    assert saved == {"online": True, "last_poll_at": 9.0, "signed_out": False} and "token" not in saved
+    assert not nh.paused_by_owner()
+    (tmp_path / "paused").write_text("paused")
+    assert nh.paused_by_owner()
+
+    class Reply:
+        status_code = 200
+        def json(self):
+            return {"dues": 3}
+
+    class Http:
+        calls = 0
+        def get(self, url, headers=None, timeout=None):
+            Http.calls += 1
+            assert url.endswith("/bridge/overview") and headers["Authorization"] == "Bearer t"
+            return Reply()
+
+    conn = type("C", (), {"http": Http(), "server": "https://x", "headers": {"Authorization": "Bearer t"}})()
+    at = nh.refresh_overview(conn, 0.0)
+    assert _json.loads((tmp_path / "overview.json").read_text(encoding="utf-8"))["dues"] == 3
+    assert nh.refresh_overview(conn, at) == at and Http.calls == 1          # at most once a minute
+    nh.link_status(online=False, signed_out=True, signed_out_for=nh.token_tag("t"))
+    from smara import hosted_login
+    assert hosted_login._refused_by_server("t")                              # a refused token is not used again
