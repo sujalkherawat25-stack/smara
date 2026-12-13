@@ -601,6 +601,12 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
     if pc_allowed(app.state.settings, tenant.id) and not await _has_pc(app, tenant.id):
         pc_hint += (" Right now this person has NOT connected a PC, so nothing on their own PC (their files, a tax or bank portal "
                     "behind their own sign-in) can be done: say so plainly instead of offering it, and do what you can without it.")
+    if trust == "TRUSTED" and pc_allowed(app.state.settings, tenant.id):
+        try:
+            from src.bridge import pc_tasks
+            pc_hint += await pc_tasks.open_tasks_note(app.state.pool, tenant.id)
+        except Exception:
+            log.info("could not list the PC tasks of %s", tenant.id)
     ledger = await ledger_line(app.state.pool, tenant.id, await proactive.enabled(app, tenant.id, app.state.settings))
     base = BASE.format(shop=tenant.name, now=clock.describe(), ledger=ledger, pc_hint=pc_hint)
     if books or keeps_books(ledger, trust, query if books is None else None):
