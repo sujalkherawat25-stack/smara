@@ -1,4 +1,6 @@
-//! Smara Browser Bridge, driven by Desktop.
+//! Smara Browser Bridge, driven by Desktop. Since 13 Dec 2026 the helper is retired: Desktop's phone-task worker is the PC's only
+//! link to hosted Smara, and opening Desktop removes the helper's startup entry and self-repair task (see `retire_helper`).
+//! The commands below still read the shared sign-in folder and run the helper's own `pair` / `unpair` / `uninstall-startup`.
 //!
 //! The helper (`smara_bridge.py`, bundled unchanged) is a detached background program that starts with Windows,
 //! restarts itself after crashes and keeps its pairing in `~/.smara-bridge/config.json`. That file is the single source
@@ -10,6 +12,9 @@ use std::process::{Command, Stdio};
 
 const DEFAULT_SERVER: &str = "https://ai.syntarus.com/smara";
 const RUN_VALUE: &str = "Smara Browser Bridge";
+const WATCHDOG_TASK: &str = "Smara Helper Watchdog";
+/// The worker writes status.json after every round with the server (about every 5 s); this recent counts as connected.
+const LIVE_WINDOW_S: f64 = 120.0;
 const LOG_LINES: usize = 80;
 
 fn home() -> PathBuf {
@@ -69,11 +74,6 @@ fn helper_command() -> Result<Command, String> {
     let mut command = python();
     command.arg(script);
     Ok(command)
-}
-/// What the Windows startup entry must contain to be the current helper.
-fn startup_target() -> Option<PathBuf> {
-    if bundled_helper().is_some() { return std::env::current_exe().ok(); }
-    bridge_script()
 }
 fn python() -> Command {
     let mut command = if let Some(p) = std::env::var_os("SMARA_BRIDGE_PYTHON") { Command::new(p) }
@@ -166,19 +166,22 @@ fn startup_command() -> Option<String> {
 pub fn parse_run_value(output: &str) -> Option<String> {
     output.lines().find_map(|line| line.split_once("REG_SZ").map(|(_, data)| data.trim().to_owned())).filter(|v| !v.is_empty())
 }
-/// True when the startup entry already launches this exact script (case-insensitive, slashes normalised).
-pub fn startup_uses(command: &str, script: &std::path::Path) -> bool {
-    let norm = |t: &str| t.replace('/', "\\").to_ascii_lowercase();
-    norm(command).contains(&norm(&script.to_string_lossy()))
-}
 fn startup_registered() -> bool { startup_command().is_some() || !cfg!(windows) }
+/// True when the phone-task worker talked to the server in the last two minutes (status.json `last_poll_at`).
+fn link_fresh() -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    std::fs::read_to_string(home().join("status.json")).ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["last_poll_at"].as_f64())
+        .map(|last| now - last <= LIVE_WINDOW_S).unwrap_or(false)
+}
 fn snapshot() -> Value {
     let config = read_config();
     let paired = config.as_ref().map(|c| c.2).unwrap_or(false);
     let log = std::fs::read_to_string(home().join("bridge.log")).map(|t| tail_lines(&t, LOG_LINES)).unwrap_or_default();
     json!({
         "paired": paired, "server": config.as_ref().map(|c| c.0.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_SERVER.into()),
-        "shop": config.as_ref().map(|c| c.1.clone()).unwrap_or_default(), "running": paired && helper_pid().is_some(),
+        "shop": config.as_ref().map(|c| c.1.clone()).unwrap_or_default(), "running": paired && link_fresh(),
         "startup": startup_registered(), "log": log, "paused": home().join("paused").exists(),
         "status": std::fs::read_to_string(home().join("status.json")).map(|t| parse_status(&t)).unwrap_or(Value::Null),
         "overview": if paired { std::fs::read_to_string(home().join("overview.json")).map(|t| parse_overview(&t)).unwrap_or(Value::Null) } else { Value::Null },
@@ -205,16 +208,24 @@ fn components() -> Value {
         "chrome": found(&[r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"]),
         "edge": found(&[r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"]) }})
 }
-/// Start the helper if this PC is paired and it is not running; make it start with Windows. Safe to call repeatedly.
-fn ensure_inner() -> Result<(), String> {
-    if !snapshot()["paired"].as_bool().unwrap_or(false) { return Ok(()); }
-    // One canonical copy: the startup entry must launch the bundled helper, so a reboot never brings back an older one.
-    let current = startup_target().map(|target| startup_command().map(|command| startup_uses(&command, &target)
-        && (bundled_helper().is_none() || command.contains("--browser-bridge"))).unwrap_or(false)).unwrap_or(true);
-    if !current { helper(&["stop"]).ok(); helper(&["install-startup"])?; }   // an old (Python) helper is replaced by the bundled one
-    else if helper_pid().is_none() { helper(&["ensure"])?; }
+/// The PC's one link to hosted Smara is Smara Desktop's phone-task worker (`native_hosted.py`). The old browser helper no longer
+/// gets work (the server stopped sending it jobs), so it must not start with Windows or keep a browser driver running when
+/// Smara is closed: its startup entry (often an old Python one), its 5-minute self-repair task and the process itself go.
+/// Safe to call repeatedly; nothing is done when none of them is there. Sign-in (config.json) is kept.
+fn retire_helper() -> Result<(), String> {
+    if startup_command().is_some() || helper_pid().is_some() || watchdog_present() {
+        helper(&["uninstall-startup"])?;          // removes the entry and the task, then stops the helper and its driver
+    }
     Ok(())
 }
+fn watchdog_present() -> bool {
+    if !cfg!(windows) { return false; }
+    let mut command = Command::new("schtasks");
+    command.args(["/Query", "/TN", WATCHDOG_TASK]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    hide(&mut command);
+    command.status().map(|s| s.success()).unwrap_or(false)
+}
+fn ensure_inner() -> Result<(), String> { retire_helper() }
 /// Called once when Desktop opens. Failure is silent: the Browser tab explains what is missing.
 pub fn ensure_on_startup() { std::thread::spawn(|| { let _ = ensure_inner(); }); }
 
@@ -254,7 +265,7 @@ pub async fn bridge_pair(server: String, code: String) -> Result<Value, String> 
         let name = format!("{} (Smara Desktop)", std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()));
         let (ok, message) = helper(&["pair", "--server", &server, "--code", &code, "--name", &name])?;
         if !ok { return Err(message.trim_start_matches("Pairing failed:").trim().to_owned()); }
-        helper(&["install-startup"])?;            // one token store (config.json), starts now and with Windows
+        retire_helper()?;                         // the phone-task worker picks the new sign-in up; no helper is started
         std::thread::sleep(std::time::Duration::from_millis(1500));
         Ok(snapshot())
     }).await.map_err(|e| e.to_string())?
@@ -318,12 +329,9 @@ mod tests {
         assert!(parse_status("garbage").is_null());
     }
     #[test]
-    fn startup_entry_is_compared_with_the_bundled_script() {
-        let out = "\nHKEY_CURRENT_USER\\Software\\X\\Run\n    Smara Browser Bridge    REG_SZ    \"C:\\Python314\\pythonw.exe\" \"C:\\Users\\sujal\\smara\\bridge\\smara_bridge.py\" \"run\"\n";
-        let cmd = parse_run_value(out).unwrap();
-        assert!(startup_uses(&cmd, std::path::Path::new(r"C:\Users\sujal\smara\bridge\smara_bridge.py")));
-        assert!(!startup_uses(&cmd, std::path::Path::new(r"C:\Users\sujal\AppData\Local\Smara Desktop\resources\browser\smara_bridge.py")));
-        assert!(startup_uses(&cmd.to_uppercase(), std::path::Path::new("c:/users/sujal/smara/bridge/smara_bridge.py")));
+    fn startup_entry_is_read_from_reg_output() {
+        let out = "\nHKEY_CURRENT_USER\\Software\\X\\Run\n    Smara Browser Bridge    REG_SZ    \"C:\\Python\\pythonw.exe\" \"C:\\x\\smara_bridge.py\" \"run\"\n";
+        assert_eq!(parse_run_value(out).unwrap(), "\"C:\\Python\\pythonw.exe\" \"C:\\x\\smara_bridge.py\" \"run\"");
         assert_eq!(parse_run_value("ERROR: not found"), None);
     }
     #[test]
