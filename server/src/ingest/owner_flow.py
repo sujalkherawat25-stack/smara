@@ -333,6 +333,10 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         if msg.channel == "whatsapp" and not getattr(app.state.settings, "wa_owner_template", ""):
             reply += " WhatsApp par ye tabhi pahunchta hai jab aapne pichhle 24 ghante me mujhe kuch likha ho."
         return reply
+    if msg.kind == "text" and len(cmd) <= 60:      # 'signed-in sites', 'sign out of swiggy', 'sign out everywhere'
+        from src.box import signin_link
+        if (said := await signin_link.command(app, tenant_id, msg.text)):
+            return said
     if cmd == "digest":                    # the full summary on demand: built from the ledger, no model
         digest = await build_digest(app.state.pool, tenant_id, clock.today())
         return digest

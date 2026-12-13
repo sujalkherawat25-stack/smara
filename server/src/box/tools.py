@@ -90,7 +90,7 @@ def context_options(headless: bool) -> dict:
 
 
 @asynccontextmanager
-async def browser_page(tenant_id: str | None = None):
+async def browser_page(tenant_id: str | None = None, storage_state: dict | None = None):
     # BROWSER_CDP_URL points the server at a hosted remote browser (a provider's real browsers and network). The same
     # SSRF route guard applies either way. Empty = run Chromium on this server: headed on a virtual screen when Xvfb is
     # installed, with the shop's own persistent profile when BROWSER_PROFILE_ROOT is set; else headless and fresh.
@@ -104,7 +104,9 @@ async def browser_page(tenant_id: str | None = None):
                 browser = await p.chromium.connect_over_cdp(cdp)
                 ctx = await browser.new_context(viewport=VIEWPORT, locale=LOCALE, timezone_id=TIMEZONE)
             else:
-                profile = profile_dir(tenant_id)
+                # With saved sign-ins (storage_state given, encrypted in the vault), nothing of the person's is kept on disk:
+                # a fresh browser starts from what was saved. The plain profile folder is only used without them.
+                profile = profile_dir(tenant_id) if storage_state is None else None
                 if profile is not None:
                     try:                               # one browser per profile at a time; a second chat gets a fresh one
                         ctx = await p.chromium.launch_persistent_context(str(profile), **launch_options(headless), **context_options(headless))
@@ -112,7 +114,9 @@ async def browser_page(tenant_id: str | None = None):
                         ctx = None
                 if ctx is None:
                     browser = await p.chromium.launch(**launch_options(headless))
-                    ctx = await browser.new_context(**context_options(headless))
+                    state = {"cookies": list(storage_state.get("cookies") or []), "origins": list(storage_state.get("origins") or [])} \
+                        if storage_state else None
+                    ctx = await browser.new_context(**context_options(headless), **({"storage_state": state} if state else {}))
 
             async def guard(route):  # subrequests too: no pivoting into private networks
                 if host_blocked(urlparse(route.request.url).hostname or ""):

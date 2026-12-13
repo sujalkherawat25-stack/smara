@@ -22,9 +22,11 @@ from src.bridge.device_api import router as device_router
 from src.bridge.llm_proxy import router as desktop_llm_router
 from src.bridge.stt import router as desktop_stt_router
 from src.bridge.pc_send import router as pc_send_router
+from src.box.signin_link import router as signin_router
 from src.bridge.pc_tasks import router as pc_tasks_router
 from src.desktop_updates import router as desktop_updates_router
 from src.box.browser_session import BrowserSessions
+from src.box.saved_sites import SavedSites
 from src.box.sandbox import Sandbox
 from src.loop.llm import LLM
 from src.agent_loop import meter as _meter
@@ -62,7 +64,8 @@ async def lifespan(app: FastAPI):
                         api_keys=s.llm_keys(), reasoning_effort=s.llm_reasoning_effort)
     app.state.llm.meter = lambda t, sid, u: _meter(app.state.pool, t, sid, u)     # the JSON calls count too
     app.state.bg = set()
-    app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions())   # Smara's own cloud browser; the owner's PC is reached only through run_on_pc
+    # Saved sign-ins are kept encrypted in the vault; without a vault key the browser keeps nothing of the person's.
+    app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(store=SavedSites(app.state.pool) if _vault_ready() else None))   # Smara's own cloud browser; the owner's PC is reached only through run_on_pc
     app.state.sandbox = Sandbox(s.sandbox_jobs_dir, s.sandbox_mode)
     app.state.tg = TelegramClient(s.telegram_bot_token) if s.telegram_bot_token else None
     health_watch.install()                 # counts logged exceptions for the hourly ops report
@@ -95,6 +98,7 @@ app.include_router(desktop_llm_router)
 app.include_router(desktop_stt_router)
 app.include_router(pc_tasks_router)
 app.include_router(pc_send_router)
+app.include_router(signin_router)
 app.include_router(pay_router)
 app.include_router(connect_router)
 app.include_router(legal_router)

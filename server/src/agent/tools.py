@@ -170,6 +170,11 @@ TOOLS = [
          "title": _S, "subtitle": _S, "blocks": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
     _fn("load_skill", "Load detailed step-by-step instructions for a kind of task (the list of skills is in your instructions). "
         "Load the matching skill BEFORE starting that task, then follow it.", {"name": _S}, ["name"]),
+    _fn("sign_in_link", "The task needs the person signed in to a site (its sign-in, OTP or CAPTCHA page is open in your browser, "
+        "or the site asks them to log in to go on). Sends them a one-time link that opens your browser on their phone; they sign "
+        "in themselves (you never see or type their details) and tap Done. Open the site's sign-in page first. After calling it "
+        "STOP: say nothing more and do not use the browser; a message tells you when they are done. Not for paying.",
+        {"why": {"type": "string", "description": "a few words: what you will do once they are signed in"}}, []),
     _fn("save_skill", "Save a way of working that WORKED for this person, so next time the same task is done straight away. "
         "Call it only when they agree or ask ('remember how you did this', 'skill bana lo', 'yaad rakho ye tareeka'), after a "
         "task that succeeded. Write it in "

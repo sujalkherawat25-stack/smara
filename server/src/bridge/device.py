@@ -192,6 +192,13 @@ class BrowserRouter:
         self._note_wall(sid, args, out)
         return {**out, "browser": "cloud"} if isinstance(out, dict) else out
 
+    def cleared(self, sid: str, site: str) -> None:
+        """The person got past that site's check themselves (sign-in link): the chat may open it again."""
+        walls = self._walls.get(sid, {})
+        for known in list(walls):
+            if known == site or known.endswith("." + site):
+                walls.pop(known, None)
+
     async def close(self, sid: str) -> None:
         await self.server.close(sid)
 
