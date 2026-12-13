@@ -26,7 +26,8 @@ def test_a_button_named_like_an_outward_step_asks(label):
     assert code == "critical" and "browser_act_confirmed" in text and label.lower().split()[0].strip("-") in text.lower()
 
 
-@pytest.mark.parametrize("label", ["Search", "Find", "About us", "Reviews", "Next page", "Add to cart", "Show more", "Colour: red", "Filters", "Menu", "Open", "Details"])
+@pytest.mark.parametrize("label", ["Search", "Find", "About us", "Reviews", "Next page", "Add to cart", "Show more", "Colour: red", "Filters", "Menu", "Open", "Details",
+                                   "Language & format", "Date format", "Format"])
 def test_ordinary_controls_run_without_asking(label):
     assert check("click", label, button(type="button")) is None
     assert check("click", label, facts(tag="a", type="", role="link")) is None
@@ -125,3 +126,9 @@ def test_hosts_and_sites():
     assert site_of("api.shop.test") == site_of("www.shop.test") == "shop.test"
     assert site_of("shop.co.in") == "shop.co.in" and site_of("www.shop.co.in") == "shop.co.in"
     assert site_of("127.0.0.1") == "127.0.0.1" and site_of("localhost") == "localhost"
+
+
+def test_formatting_a_disk_on_a_page_still_asks():
+    code, _ = check("click", "Format drive", button(type="button"))
+    assert code == "critical"
+    assert check("click", "Format SD card and send", button(type="button"))[0] == "critical"
