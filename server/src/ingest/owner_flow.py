@@ -124,6 +124,9 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         from src.bridge import pc_tasks           # a one-time code the PC asked for: straight to the PC, never logged
         if (sent := await pc_tasks.capture_otp(app, tenant_id, msg.text)):
             return sent
+        from src.box import browser_codes         # the code a site sent for a sign-in Smara is doing: typed into that page
+        if (sent := await browser_codes.capture(app, tenant_id, msg.text)):
+            return sent
     if msg.kind == "text" and not msg.button_id and msg.text:      # a password, PIN, code or card pasted here is never kept
         from src.ingest import secrets_in_chat
         clean, kinds = secrets_in_chat.hide(msg.text, keep_password=secrets_in_chat.asked_for_file_password(
@@ -336,6 +339,9 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
     if msg.kind == "text" and len(cmd) <= 60:      # 'signed-in sites', 'sign out of swiggy', 'sign out everywhere'
         from src.box import signin_link
         if (said := await signin_link.command(app, tenant_id, msg.text)):
+            return said
+        from src.accounts import google as google_account     # 'connected accounts', 'disconnect google'
+        if (said := await google_account.command(app, tenant_id, msg.text)):
             return said
     if cmd == "digest":                    # the full summary on demand: built from the ledger, no model
         digest = await build_digest(app.state.pool, tenant_id, clock.today())

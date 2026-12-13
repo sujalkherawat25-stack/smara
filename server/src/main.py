@@ -10,6 +10,7 @@ from src.bridge.continuum import ContinuumClient
 from src.bridge.outbox import stats as outbox_stats
 from src.config import load_settings
 from src.db import migrate, open_pool
+from src.accounts.google import router as google_router
 from src.ingest.connect import router as connect_router
 from src.ingest.legal import router as legal_router
 from src.ingest.connect import token_for_number
@@ -99,6 +100,7 @@ app.include_router(desktop_stt_router)
 app.include_router(pc_tasks_router)
 app.include_router(pc_send_router)
 app.include_router(signin_router)
+app.include_router(google_router)
 app.include_router(pay_router)
 app.include_router(connect_router)
 app.include_router(legal_router)

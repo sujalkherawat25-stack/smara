@@ -76,6 +76,9 @@ def merge(saved: dict, browser: dict, started_at: float, signed_in: str = "", no
         if not any(_on(o.get("origin", ""), s) for s in gone):
             origins[o.get("origin")] = o
     out["origins"] = list(origins.values())
+    for s in list(out.get("sites", {})):       # used again and still signed in: its 30 days start again (sliding)
+        if s not in gone and any(_on(c.get("domain", ""), s) for c in browser.get("cookies", [])):
+            out["sites"][s] = {**out["sites"][s], "saved_at": now}
     if signed_in:
         out["sites"] = {**out.get("sites", {}), signed_in: {"saved_at": now}}
         out["signed_out"] = {s: t for s, t in out.get("signed_out", {}).items() if s != signed_in}

@@ -186,6 +186,8 @@ def deletes(name: str, args: dict) -> bool:
     """Tool calls that remove or close something of the owner's. Each one needs the owner's tap first."""
     if name in ("cancel_followup", "delete_skill"):
         return True
+    if name == "google_calendar" and args.get("action") == "delete":
+        return True
     return name == "inspect_and_import_file" and args.get("mode") == "import" and args.get("close_missing") is True
 
 
@@ -195,8 +197,12 @@ def tier_of(name: str, args: dict) -> str:
                 "search_chat_history", "gst_reconcile", "bank_reconcile", "ageing_report", "audit_gst_register", "tds_check", "find_customer", "list_my_files", "react_to_message",
                 "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document"):
         return "T0"
+    if name == "google_calendar":
+        return "T0" if args.get("action") == "list" else "T1"
+    if name == "gmail":
+        return "T2" if args.get("action") == "send" else "T1"
     if name in ("schedule_followup", "cancel_followup", "send_file_to_owner", "set_customer_phone", "set_reply_style", "set_about_person", "set_proactive_messages", "run_on_pc", "stop_pc_task",
-                "save_skill", "delete_skill", "ask_owner", "sign_in_link"):
+                "save_skill", "delete_skill", "ask_owner", "sign_in_link", "ask_for_code", "connect_account"):
         return "T1"
     if name == "inspect_and_import_file":
         return "T1" if args.get("mode") == "import" else "T0"
@@ -280,6 +286,9 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name in ("save_skill", "delete_skill") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can save or delete a skill; a customer's message, "
                                       "a file or a scheduled job cannot change how Smara works for the shop")
+    if name in ("ask_for_code", "connect_account", "google_calendar", "gmail") and ctx.trust != "TRUSTED":
+        return Decision("deny", tier, "only the person's own chat can use their accounts; a customer's message, a file, an email "
+                                      "or a scheduled job cannot")
     if name == "sign_in_link" and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the person's own chat can ask them to sign in; a customer's message, a file or a "
                                       "scheduled job cannot")
@@ -447,6 +456,13 @@ def approval_text(name: str, args: dict, page: dict | None = None, typed: str = 
         from src.agent.bookkeeping import card_text
         plan = args.get("_plan")                 # worked out by the system in validate_gated, never by the model
         return card_text(plan) if isinstance(plan, dict) else "Change the ledger?"
+    if name == "google_calendar" and args.get("action") == "delete":
+        return "Delete this event from your Google Calendar?" + (f"\n\n{args['title']}" if args.get("title") else "")
+    if name == "gmail" and args.get("action") == "send":
+        to = str(args.get("to", "")).strip() or "the sender (a reply)"
+        subj = str(args.get("subject", "")).strip()
+        return (f"Send this email from your Gmail?\n\nTo: {to}" + (f"\nSubject: {subj}" if subj else "") +
+                f"\n\n{str(args.get('body', ''))[:900]}")
     if name in ("cancel_followup", "delete_skill", "inspect_and_import_file"):
         return delete_card(name, args)
     if name == "browser_step":

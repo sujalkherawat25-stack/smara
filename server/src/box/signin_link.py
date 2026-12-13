@@ -46,10 +46,14 @@ async def sign_in_link(app, ctx, args: dict) -> dict:
     server = _server(app)
     if ctx.trust != "TRUSTED":
         return {"error": "only the person's own chat can send a sign-in link"}
-    if not server or not server.alive(ctx.id):
-        return {"error": "no open page: open the site's sign-in page first (navigate), then call this"}
+    if (not server or not server.alive(ctx.id)) and not args.get("url"):
+        return {"error": "no open page: give url (the site's sign-in page), or navigate there first"}
     if not getattr(server, "store", None):
         return {"error": "signing in through Smara's browser is not available on this server"}
+    if args.get("url"):                         # the site's sign-in page, opened here so the link always shows that site
+        out = await app.state.browsers.step(ctx.id, {"action": "navigate", "url": str(args["url"])}, tenant_id=ctx.tenant_id)
+        if out.get("error"):
+            return {"error": f"could not open {args['url']}: {out['error']}"}
     url = (server.page(ctx.id) or {}).get("url", "")
     site = site_of(url)
     if not site:
@@ -57,12 +61,14 @@ async def sign_in_link(app, ctx, args: dict) -> dict:
     tenant = await tenants.by_id(app.state.pool, ctx.tenant_id)
     token = secrets.token_urlsafe(24)
     async with app.state.pool.connection() as conn:
-        await conn.execute("UPDATE signin_links SET ended_at = now(), outcome = 'replaced' WHERE tenant_id = %s AND ended_at IS NULL",
-                           (ctx.tenant_id,))
+        old = await (await conn.execute("UPDATE signin_links SET ended_at = now(), outcome = 'replaced' WHERE tenant_id = %s "
+                                        "AND ended_at IS NULL RETURNING chat_id", (ctx.tenant_id,))).fetchall()
         await conn.execute("INSERT INTO signin_links (tenant_id, token_hash, chat_id, site, expires_at) VALUES (%s, %s, %s, %s, %s)",
                            (ctx.tenant_id, _hash(token), ctx.id, site,
                             datetime.now(timezone.utc) + timedelta(minutes=LINK_MINUTES)))
-    server.hold(ctx.id, LINK_MINUTES * 60 + 60)
+    for r in old:                               # an earlier link's browser is free again
+        server.release(r["chat_id"])
+    # The browser is not held yet: the agent may go on (another site, a web lookup) until the person taps Open on the link.
     link = f"{app.state.settings.public_base_url.rstrip('/')}/signin/{token}"
     why = " ".join(str(args.get("why", "")).split())[:200]
     text = (f"To carry on{(' (' + why + ')') if why else ''}, please sign in to {site} yourself:\n{link}\n\n"
@@ -71,8 +77,8 @@ async def sign_in_link(app, ctx, args: dict) -> dict:
             f"The link works once, for {LINK_MINUTES} minutes.")
     await send_to_owner(app, tenant, text_message(tenant.owner_phone, text), kind="owner_text", requested=True)
     return {"sent": True, "site": site,
-            "note": "The person has the link. STOP now: do not use the browser and do not repeat the link. Say nothing more this "
-                    "turn. When they finish, you get a message and carry on from the signed-in page."}
+            "note": "The person has the link. Do not repeat it, and leave this site's page as it is; say nothing more about it "
+                    "this turn. When they finish, you get a message and carry on from the signed-in page."}
 
 
 async def _link(app, token: str, request: Request | None, claim: bool = False):

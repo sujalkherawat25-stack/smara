@@ -58,7 +58,7 @@ async def test_the_person_signs_in_on_their_phone_and_the_agent_carries_on(env, 
     await env.app.state.signin_ready
     ctx = SimpleNamespace(trust="TRUSTED", id="chat-1", tenant_id=str(env.t.id))
     out = await signin_link.sign_in_link(env.app, ctx, {"why": "to order lunch"})
-    assert out["sent"] and out["site"] == "swiggy.com" and server.held["chat-1"] > 900
+    assert out["sent"] and out["site"] == "swiggy.com" and "chat-1" not in server.held       # not locked until Open
     body = env.app.state.wa.sent[-1]["text"]["body"]
     assert "swiggy.com" in body and "/signin/" in body and "does not see or keep" in body
     token = body.split("/signin/")[1].split()[0]
@@ -69,7 +69,7 @@ async def test_the_person_signs_in_on_their_phone_and_the_agent_carries_on(env, 
         page = await phone.get(f"/signin/{token}")
         assert page.status_code == 200 and "Open" in page.text                     # the preview did not use the link up
         assert (await phone.post(f"/signin/{token}/open")).json()["ok"]            # the person's tap takes it
-        assert server.steps[-1] == {"action": "person_view", "phone": True}
+        assert server.steps[-1] == {"action": "person_view", "phone": True} and server.held["chat-1"] > 900
         assert (await other.get(f"/signin/{token}")).status_code == 410            # bound to the first phone
         assert (await other.post(f"/signin/{token}/open")).status_code == 410
         assert (await phone.get(f"/signin/{token}")).status_code == 200            # a reload on the same phone still works
