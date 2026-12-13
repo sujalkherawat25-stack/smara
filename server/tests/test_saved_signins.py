@@ -169,3 +169,21 @@ async def test_signed_in_sites_and_sign_out_from_the_chat():
     assert "not signed in to any" in await signin_link.command(app, "t1", "my logins")
     assert await signin_link.command(app, "t1", "sign out of my account please") is None
     assert await signin_link.command(app, "t1", "what is the weather") is None
+
+
+async def test_the_browser_guard_follows_names_to_where_they_point(monkeypatch):
+    """A name that points into a private network (localtest.me, 169.254.169.254.nip.io) is blocked like the address itself."""
+    import asyncio
+    from src.box import guard
+    guard._RESOLVED.clear()
+    answers = {"metadata.example": "169.254.169.254", "loop.example": "127.0.0.1", "shop.example": "93.184.216.34"}
+
+    async def fake_getaddrinfo(host, port):
+        if host not in answers:
+            raise OSError("no such name")
+        return [(None, None, None, None, (answers[host], port))]
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", fake_getaddrinfo)
+    assert await guard.resolves_private("metadata.example") and await guard.resolves_private("loop.example")
+    assert await guard.resolves_private("169.254.169.254") and await guard.resolves_private("localhost")
+    assert not await guard.resolves_private("shop.example") and not await guard.resolves_private("8.8.8.8")
+    assert not await guard.resolves_private("unknown.example")       # the browser reports an unknown name itself

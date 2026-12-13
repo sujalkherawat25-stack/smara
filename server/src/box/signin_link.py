@@ -129,18 +129,44 @@ GONE = ("<!DOCTYPE html><meta name=viewport content='width=device-width,initial-
         f"{LINK_MINUTES} minutes. Ask Smara in the chat for a new one.</p>")
 
 
+async def _unclaimed(app, token: str):
+    """The open link for this token if no phone has taken it yet."""
+    async with app.state.pool.connection() as conn:
+        return await (await conn.execute(
+            "SELECT * FROM signin_links WHERE token_hash = %s AND ended_at IS NULL AND expires_at > now() AND device_hash IS NULL",
+            (_hash(token),))).fetchone()
+
+
 @router.get("/signin/{token}", response_class=HTMLResponse)
 async def signin_page(token: str, request: Request):
+    """Only shows the page. A visit does not take the link: chat apps and link scanners open links to make a preview, and
+    would use it up before the person taps it. The person's tap on "Open" takes it (signin_open)."""
+    app = request.app
+    row, _ = await _link(app, token, request)
+    start = row is None
+    if start:
+        row = await _unclaimed(app, token)
+    if row is None:
+        return HTMLResponse(GONE, status_code=410, headers=_NO_STORE)
+    if not _server(app).alive(row["chat_id"]):
+        return HTMLResponse(GONE.replace("This link has ended", "Smara's browser has closed"), status_code=410, headers=_NO_STORE)
+    page = PAGE.replace("{SITE}", row["site"]).replace("{START}", "true" if start else "false")
+    return HTMLResponse(page, headers={**_NO_STORE, "X-Robots-Tag": "noindex, nofollow"})
+
+
+@router.post("/signin/{token}/open")
+async def signin_open(token: str, request: Request):
+    """The person tapped Open: this phone takes the link (no other phone can use it after), and the browser turns phone-sized."""
     app = request.app
     row, device = await _link(app, token, request, claim=True)
     if row is None:
-        return HTMLResponse(GONE, status_code=410, headers=_NO_STORE)
+        return JSONResponse({"error": "ended"}, status_code=410)
     server = _server(app)
     if not server.alive(row["chat_id"]):
-        return HTMLResponse(GONE.replace("This link has ended", "Smara's browser has closed"), status_code=410, headers=_NO_STORE)
+        return JSONResponse({"error": "closed"}, status_code=410)
     server.hold(row["chat_id"], LINK_MINUTES * 60 + 60)
     await server.step(row["chat_id"], {"action": "person_view", "phone": True}, by_person=True)
-    resp = HTMLResponse(PAGE.replace("{SITE}", row["site"]).replace("{TOKEN}", token), headers=_NO_STORE)
+    resp = JSONResponse({"ok": True}, headers=_NO_STORE)
     if device:
         resp.set_cookie(COOKIE, device, max_age=LINK_MINUTES * 60 + 300, httponly=True, secure=True, samesite="strict")
     return resp
@@ -218,19 +244,22 @@ PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 @media (prefers-color-scheme:dark){:root{--bg:#151412;--ink:#eeeae4;--muted:#a49d92;--line:#35312b;--accent:#5cc79f}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{padding:10px 12px;border-bottom:1px solid var(--line)}h1{font-size:16px;margin:0}header p{margin:2px 0 0;color:var(--muted);font-size:13px}
-#view{display:block;width:100%;max-width:430px;margin:0 auto;border-bottom:1px solid var(--line);touch-action:manipulation;background:#fff}
+#view{display:block;max-width:100%;max-height:calc(100vh - 270px);max-height:calc(100dvh - 270px);width:auto;height:auto;margin:0 auto;border:1px solid var(--line);touch-action:manipulation;background:#fff}
+#start{max-width:430px;margin:24px auto;padding:0 16px}#start p{color:var(--muted)}body:not(.on) .live{display:none!important}body.on #start{display:none}
 .bar{display:flex;gap:6px;padding:8px 10px;max-width:430px;margin:0 auto;flex-wrap:wrap}
 input{flex:1;min-width:0;font:16px system-ui;padding:9px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink)}
 button{font:15px system-ui;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--ink)}
 button.main{background:var(--accent);border-color:var(--accent);color:#fff;flex:1}#msg{color:var(--muted);font-size:13px;padding:0 12px;max-width:430px;margin:0 auto}
 </style></head><body>
 <header><h1>Sign in to {SITE}</h1><p>Smara's browser, live. Tap a box on the picture, then type below. Smara does not see what you type.</p></header>
-<img id="view" alt="The page in Smara's browser">
-<div class="bar"><input id="t" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Tap a box above, then type here">
+<div id="start"><p>Smara's browser is waiting on the {SITE} sign-in page. Tap Open to see it here and sign in yourself.
+This link works on this phone only, once.</p><div class="bar"><button class="main" id="open">Open</button></div></div>
+<img id="view" class="live" alt="The page in Smara's browser">
+<div class="bar live"><input id="t" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Tap a box above, then type here">
 <button id="send">Type</button></div>
-<div class="bar"><button data-k="Enter">Enter</button><button data-k="Backspace">&#9003;</button><button data-k="Tab">Tab</button>
+<div class="bar live"><button data-k="Enter">Enter</button><button data-k="Backspace">&#9003;</button><button data-k="Tab">Tab</button>
 <button id="up">&#9650;</button><button id="down">&#9660;</button></div>
-<div class="bar"><button class="main" id="done">Done, I'm signed in</button><button id="cancel">Cancel</button></div>
+<div class="bar live"><button class="main" id="done">Done, I'm signed in</button><button id="cancel">Cancel</button></div>
 <p id="msg"></p>
 <script>
 const base=location.pathname.replace(/\\/$/,''),img=document.getElementById('view'),msg=document.getElementById('msg');let live=true,busy=false;
@@ -247,7 +276,9 @@ document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>act({do:'key',key
 document.getElementById('up').onclick=()=>act({do:'scroll',dy:-500});document.getElementById('down').onclick=()=>act({do:'scroll',dy:500});
 document.getElementById('done').onclick=async()=>{const r=await fetch(base+'/done',{method:'POST'});end(r.ok?'Done. Smara is carrying on; you can go back to the chat.':'This link has ended.')};
 document.getElementById('cancel').onclick=async()=>{await fetch(base+'/cancel',{method:'POST'});end('Cancelled. Nothing was saved.')};
-shot();setInterval(()=>{if(!busy)shot()},1200);
+function go(){document.body.classList.add('on');shot();setInterval(()=>{if(!busy)shot()},1200)}
+document.getElementById('open').onclick=async()=>{const r=await fetch(base+'/open',{method:'POST'});if(r.ok)go();else end('This link has ended, or was opened on another phone. Ask Smara in the chat for a new one.')};
+if(!{START})go();
 </script></body></html>"""
 
 
