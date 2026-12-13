@@ -181,7 +181,7 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
         if msg_id:       # WhatsApp can still refuse it later. A note keeps its words, so it can be sent again; cards are rebuilt
             await record(pool, msg_id, tenant_id=tenant.id, kind=kind, to_phone=tenant.owner_phone,
                          obligation_id=obligation_id, adjustment_id=adjustment_id, agent_session_id=agent_session_id,
-                         payload=out if kind == "owner_note" else None)
+                         payload=out if kind in ("owner_note", "owner_text") else None)   # kept so a refused reply can go again
     return "whatsapp"
 
 
@@ -253,15 +253,18 @@ async def nudge(app, tenant) -> None:
                             number_id=None)
 
 
-async def resend_undelivered(app, tenant, channel: str) -> int:
-    """Owner is reachable again: re-send held or failed cards that still need a decision."""
+async def resend_undelivered(app, tenant, channel: str, only: list[str] | None = None, kinds: tuple = ()) -> int:
+    """Owner is reachable again: re-send held or failed cards that still need a decision, and replies WhatsApp refused
+    (their words are kept). `only`: just these messages (one probe while WhatsApp may still be refusing)."""
     pool = app.state.pool
     async with pool.connection() as conn:
         cur = await conn.execute(
             """UPDATE outbound_messages SET status = 'resent', updated_at = now()
-                WHERE tenant_id = %s AND status IN ('held', 'failed') AND kind = ANY(%s)
+                WHERE tenant_id = %s AND kind = ANY(%s) AND (%s::text[] IS NULL OR msg_id = ANY(%s::text[]))
+                  AND (status = 'held' OR (status = 'failed' AND (kind <> 'owner_text' OR
+                       (payload IS NOT NULL AND created_at > now() - interval '48 hours'))))
             RETURNING msg_id, kind, obligation_id, adjustment_id, agent_session_id, payload, error_code, created_at""",
-            (tenant.id, list(CARD_KINDS)))
+            (tenant.id, list(kinds or (*CARD_KINDS, "owner_text")), only, only))
         rows = sorted(await cur.fetchall(), key=lambda r: r["created_at"])
     sent = 0
     for i, r in enumerate(rows):
@@ -294,7 +297,8 @@ LATE_AFTER = timedelta(hours=1)
 
 def _marked_late(payload: dict, r: dict) -> dict:
     """A note WhatsApp refused earlier says when it was meant to arrive, so a reminder is not read as being for now."""
-    if r["kind"] != "owner_note" or not r["error_code"] or payload.get("type") != "text" \
+    if r["kind"] not in ("owner_note", "owner_text") or not r["error_code"] or payload.get("type") != "text" \
+            or str(payload["text"].get("body", "")).startswith("(Late:") \
             or datetime.now(timezone.utc) - r["created_at"] < LATE_AFTER:
         return payload
     when = r["created_at"].astimezone(clock.IST).strftime("%d %b, %I:%M %p IST")
@@ -306,7 +310,7 @@ async def _rebuild(app, tenant, r: dict) -> dict | None:
     from src.loop.reminders import draft_reminder, reminder_card
     from src.loop.upi import rupees
 
-    if r["kind"] == "owner_note":
+    if r["kind"] in ("owner_note", "owner_text"):
         return r["payload"]
     async with app.state.pool.connection() as conn:
         if r["kind"] == "owner_agent_card":

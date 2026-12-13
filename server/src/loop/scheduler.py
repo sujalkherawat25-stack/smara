@@ -37,6 +37,11 @@ async def tick(app, now: datetime) -> int:
         await health_watch.report_due(app, now)
     except Exception:
         log.warning("health report pass failed")
+    try:                                  # replies WhatsApp refused go again (they were answers, so not held at night)
+        from src.loop import redeliver
+        await redeliver.retry_pass(app, now)
+    except Exception:
+        log.exception("refused-reply retry pass failed")
     if clock.is_quiet(app.state.settings, now):
         # Nothing proactive at night: no check-ins, digests, held cards or customer messages. The reminders the owner asked
         # for are not proactive: they still run at their time (run_due holds every other task while it is quiet).

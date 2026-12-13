@@ -131,7 +131,8 @@ async def healthz(response: Response):
         ops = await (await conn.execute(
             """SELECT (SELECT count(*) FROM agent_tasks WHERE status = 'PENDING') tasks_pending,
                       (SELECT count(*) FROM outbound_messages WHERE status = 'held') cards_held,
-                      (SELECT count(*) FROM agent_sessions WHERE status = 'FAILED' AND updated_at > now() - interval '1 hour') failed_sessions_1h""")).fetchone()
+                      (SELECT count(*) FROM agent_sessions WHERE status = 'FAILED' AND updated_at > now() - interval '1 hour') failed_sessions_1h,
+                      (SELECT count(*) FROM outbound_messages WHERE status = 'failed' AND updated_at > now() - interval '1 hour') wa_refused_1h""")).fetchone()
     return {"ok": ok, "db": True, "outbox": ob, "sandbox": sandbox_ok, "continuum": await _continuum_probe(),
             "ops": {**ops, "quiet_hours_now": clock.is_quiet(st.settings)},
             "agent_model": st.llm.agent_model if getattr(st, "llm", None) and st.llm.enabled else None,
