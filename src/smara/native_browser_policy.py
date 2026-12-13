@@ -68,13 +68,21 @@ def sensitive(facts: dict) -> bool:
     return bool(IDENTITY_WORDS.search(words.lower()))
 
 
+# Words of the app list (native_computer.CRITICAL) that on a web page name a harmless view setting, not an outward step:
+# "format" there means formatting a disk, but a page's "Language & format" or "Date format" only changes how it shows
+# (13 Dec 2026: a phone task stopped for the owner's tap on "Language & format" on a cinema site).
+PAGE_HARMLESS = re.compile(r"^format$", re.I)
+DISK_WORDS = re.compile(r"\b(disk|drive|partition|volume|memory card|sd card|usb)\b", re.I)
+
+
 def critical_label(label: str, facts: dict) -> str:
     """The first send/pay/delete/submit-like word on the control: its visible name, or (for a button) its title, name or id."""
     named = [label]
     named += [facts.get("words") or ""]
     for text in named:
-        found = CRITICAL.search(_words(text))
-        if found:
+        for found in CRITICAL.finditer(_words(text)):
+            if PAGE_HARMLESS.match(found.group(0)) and not DISK_WORDS.search(text):
+                continue
             return found.group(0)
     return ""
 

@@ -36,8 +36,14 @@ CODE_WORDS = re.compile(r"\b(otp|one[- ]time|verification code|code|pin)\b", re.
 # the page, so real phone tasks measured about 170-190 KB a step: at 120 KB a step the "40 steps" ran out after 28, and the
 # owner was asked "keep working?" every few minutes. A step is now budgeted at 200 KB, so the step count is what limits. When
 # it runs out, the owner is asked on the phone whether to keep going (EXTRA more steps each time, at most EXTENSIONS times).
-STEPS, STEP_BYTES, CYCLES = 50, 200_000, 8
+STEPS, STEP_BYTES, CYCLES = 50, 240_000, 8      # 13 Dec: browsing steps grow to ~280 KB each as the page history grows
 EXTRA, EXTENSIONS = 25, 2
+WRAP_STEPS = 10           # after the last extension: a few steps to write up what it found, no more browsing
+TOKEN_CAP = 20_000_000    # the goal store's ceiling on a goal's total model input (native_goals.goal_spec); never extend past it
+WRAP_BYTES = 2_500_000    # kept free under the ceiling for the write-up
+WRAP_UP = ("Your work allowance is used up. Do not open, click or search anything more. Write your final answer NOW from "
+           "what you have already found: the actual results (names, prices, times, numbers), one per line, and say plainly "
+           "what you could not check. Then give your final checkpoint with that answer as the summary.")
 BUDGET = "budget:"
 CANCEL = "cancel:"               # the server's answer when the owner stopped the task from the chat
 FILES = "files:"                 # the owner's Send / Don't send for the files a finished task offered
@@ -348,7 +354,9 @@ class HostedConnector:
                 asked[goal_id] = n + 1
                 self.store.set_meta(db, "hosted_extensions", asked)
         goal = self.store.get(goal_id) or {}
-        if n >= EXTENSIONS:
+        if n >= EXTENSIONS or TOKEN_CAP - goal.get("token_estimate", 0) < WRAP_BYTES + EXTRA * STEP_BYTES // 2:
+            if self.wrap_up(goal_id, goal):
+                return                                 # it writes up what it found; the result reaches the phone as usual
             self.give_up(task_id, goal_id, f"it used all its work ({goal.get('requests', 0)} model steps) without finishing")
             return
         text = (f"keep working on this task. It has used its work allowance ({goal.get('requests', 0)} model steps) and is "
@@ -358,6 +366,29 @@ class HostedConnector:
             block = f"\n\n{SO_FAR}\n{so_far}"
             text += block if len(text) + len(block) <= ASK_CHARS else block[:ASK_CHARS - len(text) - 30] + "... (Deny sends it all)"
         self.post(f"/bridge/tasks/{task_id}/ask", {"request_id": f"{BUDGET}{goal_id}:{n + 1}", "summary": self.card(goal_id, text)})
+
+    def wrap_up(self, goal_id: str, goal: dict) -> bool:
+        """Once, when the last extension is used up: tell the task to stop working and answer with what it has, and give it
+        a few steps for that. 13 Dec 2026: a cinema search ended after 71 steps with nothing sent, though it had found halls
+        and prices. False when it already had its wrap-up (then it stops)."""
+        with self.store.connect() as db:
+            wrapped = self.store.meta(db, "hosted_wrapped", [])
+            if goal_id in wrapped:
+                return False
+            self.store.set_meta(db, "hosted_wrapped", (wrapped + [goal_id])[-200:])
+        spec = goal.get("spec") or {}
+        if TOKEN_CAP - goal.get("token_estimate", 0) < 300_000:
+            return False                               # not even one more model step fits
+        try:
+            self.store.action({"action": "feedback", "id": goal_id, "text": WRAP_UP, "feedback_id": f"wrap-{goal_id}"})
+            self.store.action({"action": "extend", "id": goal_id,
+                               "max_requests": max(spec.get("max_requests", STEPS), goal.get("requests", 0)) + WRAP_STEPS,
+                               "max_token_estimate": min(TOKEN_CAP, goal.get("token_estimate", 0) + WRAP_BYTES),
+                               "max_cycles": max(spec.get("max_cycles", CYCLES), goal.get("cycles", 0)) + 1})
+            self.store.action({"action": "resume", "id": goal_id})
+        except ValueError:
+            return False
+        return True
 
     def more(self, goal_id: str, allow: bool, task_id: str) -> None:
         if not allow:
@@ -373,7 +404,7 @@ class HostedConnector:
         if not room:                                   # on a retry the limits may already be extended
             self.store.action({"action": "extend", "id": goal_id,
                                "max_requests": max(spec.get("max_requests", STEPS), goal.get("requests", 0)) + EXTRA,
-                               "max_token_estimate": max(spec.get("max_token_estimate", 0), goal.get("token_estimate", 0)) + EXTRA * STEP_BYTES,
+                               "max_token_estimate": min(TOKEN_CAP - WRAP_BYTES, max(spec.get("max_token_estimate", 0), goal.get("token_estimate", 0)) + EXTRA * STEP_BYTES),
                                "max_cycles": max(spec.get("max_cycles", CYCLES), goal.get("cycles", 0)) + 2})
         self.store.action({"action": "resume", "id": goal_id})
 
