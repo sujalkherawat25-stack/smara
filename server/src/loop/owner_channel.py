@@ -82,6 +82,22 @@ def wa_to_telegram(payload: dict, chat_id: int) -> dict:
 PART_GAP_S = 0.35        # between the parts of one long answer: keeps them in order and under Telegram's per-chat pace
 
 
+CHOICE_PREFIX = "opt:"
+
+
+def choice_list(part: dict, options: list[str]) -> dict:
+    """A question's answers as a WhatsApp list to tap. 12 Dec: three numbered options were answered "Yes", and Smara had to guess
+    which one. A tap sends the option itself (its words ride in the row id), read back as the owner's own words."""
+    from src.loop.wa_format import CARD_CHARS
+    body = part["text"]["body"]
+    if len(body) > CARD_CHARS:
+        return part
+    rows = [{"id": (CHOICE_PREFIX + o)[:200], "title": f"Option {o.split('.', 1)[0].strip()}"[:24] if o[:1].isdigit() else o[:24],
+             "description": (o.split(".", 1)[1].strip() if o[:1].isdigit() and "." in o else o)[:72]} for o in options[:10]]
+    return {"messaging_product": "whatsapp", "to": part.get("to"), "type": "interactive", "interactive": {
+        "type": "list", "body": {"text": body}, "action": {"button": "Choose", "sections": [{"title": "Answers", "rows": rows}]}}}
+
+
 def parts_of(payload: dict) -> list[dict]:
     """A long message as several chat-sized messages, in order. Text is cut at paragraph breaks; a card with buttons keeps
     its buttons on the last part, whose text fits the card limit. A short message (the usual case) is returned as it is."""
@@ -155,6 +171,8 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
                          agent_session_id=agent_session_id, payload=payload if kind == "owner_note" else None)
         await nudge(app, tenant)
         return "held"
+    if options and parts and parts[-1].get("type") == "text":   # WhatsApp: the choices as a tap list, not numbers to type back
+        parts[-1] = choice_list(parts[-1], options)
     for i, part in enumerate(parts):   # owners hear from Smara's own number, never from their shop's
         if i:
             await asyncio.sleep(PART_GAP_S)

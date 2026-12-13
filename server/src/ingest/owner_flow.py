@@ -25,7 +25,7 @@ from src.loop import review
 from src.loop.digest import build_digest
 from src.loop import checkin
 from src.loop.reminders import decide_reminder
-from src.loop.owner_channel import send_to_owner
+from src.loop.owner_channel import CHOICE_PREFIX, send_to_owner
 from src.loop.whatsapp import text_message
 from src.loop.llm import METER_FOR
 from src.tenants import Tenant
@@ -54,9 +54,46 @@ DEFAULT_MIME = {"image": "image/jpeg", "audio": "audio/ogg", "video": "video/mp4
 
 async def handle_owner(app, tenant: Tenant, msg: InboundMessage) -> None:
     METER_FOR.set((str(tenant.id), None))          # reading a bill or voice note here counts against this account
+    if msg.kind in UNREADABLE_KINDS and not msg.text and msg.size <= owner_files.MAX_BYTES:
+        task = asyncio.create_task(_cant_open_unless_more(app, tenant, msg))   # waits a few seconds; WhatsApp is not kept waiting
+        getattr(app.state, "bg", set()).add(task)
+        return
     reply = await _route(app, tenant.id, msg)
     if reply:
         await send_to_owner(app, tenant, text_message(tenant.owner_phone, reply), kind="owner_text",
+                            reply_channel=msg.channel, number_id=msg.number_id or None)
+
+
+ALBUM_WAIT_S = 8      # WhatsApp sends a photo album as separate photos plus a part it cannot pass on, all within a few seconds
+
+
+async def _more_came(pool, tenant_id: str, wait: float | None = None) -> bool:
+    """True when the owner sent something else around the unreadable part: a photo album (12 Dec: five photos with a caption)
+    came with an unreadable part, and "I can't open that kind of message" went out although the photos were read and answered."""
+    await asyncio.sleep(ALBUM_WAIT_S if wait is None else wait)
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT 1 FROM chat_messages WHERE tenant_id = %s AND role = 'owner' AND created_at > now() - make_interval(secs => %s) LIMIT 1",
+            (tenant_id, 2 * ALBUM_WAIT_S + 5))).fetchone()
+    return row is not None
+
+
+ROLE_TAP_WINDOW_S = 60
+
+
+async def _role_tapped_just_now(pool, tenant_id: str) -> bool:
+    """True when another of the welcome's role buttons was tapped in the last minute: its answer is already on the way."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT 1 FROM chat_messages WHERE tenant_id = %s AND role = 'owner' AND content = ANY(%s) "
+            "AND created_at > now() - make_interval(secs => %s) LIMIT 1",
+            (tenant_id, list(identity.ROLE_TAPS.values()), ROLE_TAP_WINDOW_S))).fetchone()
+    return row is not None
+
+
+async def _cant_open_unless_more(app, tenant: Tenant, msg: InboundMessage) -> None:
+    if not await _more_came(app.state.pool, str(tenant.id)):
+        await send_to_owner(app, tenant, text_message(tenant.owner_phone, CANT_OPEN), kind="owner_text",
                             reply_channel=msg.channel, number_id=msg.number_id or None)
 
 
@@ -72,6 +109,8 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
             return reply
         msg = replace(msg, kind="text", text=spoken)
         spoken_note = True
+    if msg.button_id and msg.button_id.startswith(CHOICE_PREFIX):     # a tap on a question's answer list: their own words
+        msg = replace(msg, kind="text", text=msg.button_id[len(CHOICE_PREFIX):], button_id=None)
     if msg.kind == "text" and not msg.button_id and getattr(app.state, "pool", None) is not None:
         from src.bridge import pc_tasks           # a one-time code the PC asked for: straight to the PC, never logged
         if (sent := await pc_tasks.capture_otp(app, tenant_id, msg.text)):
@@ -89,8 +128,11 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         # a tap on the welcome's "Student / I have a job / I run a business": saved as who they are, then it is their own words
         # (as if they had typed it) and goes on to the agent like any message, so the first tap is answered, not just noted
         said = identity.ROLE_TAPS[msg.button_id[5:]]
+        second = await _role_tapped_just_now(app.state.pool, tenant_id)
         await prefs.put_person(app.state.pool, tenant_id, role=msg.button_id[5:], confirmed=True)
         await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said, kind="text", ref=msg.wamid)
+        if second:      # 12 Dec: both "I have a job" and "I run a business" tapped in one second got two welcomes; the first answers
+            return None
         msg = replace(msg, kind="text", text=said, button_id=None)
     if msg.button_id and ":" in msg.button_id:
         action, ref = msg.button_id.split(":", 1)

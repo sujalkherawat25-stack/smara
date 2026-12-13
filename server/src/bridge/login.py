@@ -21,6 +21,9 @@ POLL_S = 3
 MAX_OPEN = 300                      # unanswered logins at any moment: a wall against a script, plenty for real owners
 _starts: dict[str, list[float]] = {}
 CODE_RE = re.compile(r"^(?:login|log in|sign in|signin|connect pc)[ _:]*([a-z0-9]{4})-?([a-z0-9]{4})$")
+# The code alone, as the PC shows it (11 Dec: a tester pasted the code alone three times and was told to use the app). The dash is
+# required, only the code's own letters count, and it needs a digit or capitals as the PC shows it, so "best-deal" is not a code.
+BARE_CODE_RE = re.compile(r"^([a-hj-np-z2-9]{4})-([a-hj-np-z2-9]{4})$")
 
 
 def _hash(value: str) -> str:
@@ -34,7 +37,9 @@ def _code() -> str:
 
 def parse_code(text: str) -> str | None:
     """'login ABCD-EFGH', 'login_abcdefgh' (Telegram link) -> 'ABCD-EFGH'; anything else None."""
-    m = CODE_RE.match(" ".join(text.strip().lower().split()))
+    words = " ".join(text.strip().lower().split())
+    bare = text.strip()
+    m = CODE_RE.match(words) or (BARE_CODE_RE.match(words) if any(c.isdigit() for c in bare) or bare.isupper() else None)
     return f"{m.group(1)}-{m.group(2)}".upper() if m else None
 
 

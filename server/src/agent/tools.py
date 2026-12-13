@@ -204,7 +204,8 @@ TOOLS = [
         "page: never invent selectors. Some sites draw buttons as plain boxes that have no ref: if you can see a button's "
         "words in the page text but not in the list, act on it with text = its exact words instead of ref. Actions: navigate "
         "(url), read, text (the whole page text, for reading long pages; it reads an article behind a popup, chat box or "
-        "cookie banner too, so to read, never click those away: a click can wait for the owner's tap), click (ref or text), hover (ref or text, opens "
+        "cookie banner too, so to read, never click those away; if a banner is in the way, its Reject / Necessary only button "
+        "needs no tap, Accept does), click (ref or text), hover (ref or text, opens "
         "menus), fill (ref + value), select (ref + value), press (value = key, e.g. Enter; ref optional), scroll (value "
         "down/up/top/bottom, or ref/text to bring it into view), back, wait (value ms), tabs (list the open tabs), tab (value = "
         "tab number: carry on in that tab), close_tab (value = tab number, or the current one). Most steps run on their own; paying, placing orders, sending, deleting and signing in wait for the owner's tap. OTP, card details and CAPTCHA are the owner's to do: say so plainly and stop, because they cannot sign in or pay in Smara's browser. For anything on the owner's own PC, use run_on_pc.",

@@ -32,6 +32,9 @@ def test_parse_code():
     assert login.parse_code("Login ABCDEFGH") == "ABCD-EFGH"
     assert login.parse_code("login_abcd-efgh") == "ABCD-EFGH"
     assert login.parse_code("sign in 2345-6789") == "2345-6789"
+    assert login.parse_code("7kqm-r4tw") == "7KQM-R4TW" and login.parse_code(" 5HPX-2NBC ") == "5HPX-2NBC"   # the code alone
+    assert login.parse_code("abcdefgh") is None and login.parse_code("2026-1210") is None and login.parse_code("best-deal") is None
+    assert login.parse_code("BEST-DEAL") == "BEST-DEAL"
     assert login.parse_code("login") is None and login.parse_code("what is my login abcd-efgh") is None
 
 

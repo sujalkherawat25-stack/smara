@@ -601,6 +601,11 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
     if pc_allowed(app.state.settings, tenant.id) and not await _has_pc(app, tenant.id):
         pc_hint += (" Right now this person has NOT connected a PC, so nothing on their own PC (their files, a tax or bank portal "
                     "behind their own sign-in) can be done: say so plainly instead of offering it, and do what you can without it.")
+    if pc_allowed(app.state.settings, tenant.id):          # 11 Dec: Smara told a tester there was no public download link
+        site = app.state.settings.public_base_url.rstrip("/")
+        pc_hint += (f" Smara Desktop (Windows) is public: download page {site}/windows (the person can also write 'desktop' for "
+                    "the steps). Windows may show a blue warning for a new app: More info, then Run anyway. To connect it they "
+                    "press Sign in in the app and send the code it shows (for example 'login ABCD-EFGH') here, then tap Yes.")
     if trust == "TRUSTED" and pc_allowed(app.state.settings, tenant.id):
         try:
             from src.bridge import pc_tasks
