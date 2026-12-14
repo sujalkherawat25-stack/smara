@@ -6,7 +6,7 @@ A Store copy runs inside a package, so a few things behave differently from the 
 
 ## 0. Install
 - [ ] Install from the Store page (not a downloaded file). The app opens from the Start menu as **Smara**.
-- [ ] Settings shows the version that was submitted (0.2.43 or later) and no "Update available" button anywhere. The in-app updater must stay off: the program runs from `...\WindowsApps\`, and `native_store_install` turns the updater off there.
+- [ ] Settings shows the version that was submitted (0.2.44 or later) and no "Update available" button anywhere. The in-app updater must stay off: the program runs from `...\WindowsApps\`, and `native_store_install` turns the updater off there.
 
 ## 0b. The name (since 0.2.44 the direct installer is also called Smara)
 The direct installer used to be called "Smara Desktop", so the two could be told apart in Start and Apps. Both are now "Smara". See `docs/RENAME_TO_SMARA.md`.
