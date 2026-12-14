@@ -27,6 +27,25 @@ EXPIRE_HOURS = 6          # a task the PC never picked up is dropped after this 
 POLL_S = 20
 OTP = re.compile(r"^\s*(\d{4,8})\s*$")
 ASK_FRESH_MINUTES = 15    # an OTP question older than this no longer captures the owner's next number
+ASK_EXPIRE_HOURS = 2      # a task waiting this long on an unanswered Allow/Deny stops (the owner is told), so it never hangs
+OPEN = ("queued", "running", "waiting")
+CANCEL = "cancel:"        # request_id of the answer that tells the PC to stop the whole task (older PCs ignore it safely)
+# A short typed "stop" / "deny" / "cancel" (English and Hinglish) while a task is on the PC stops that task. Only the whole
+# message counts, so "stop the reminder for Ravi" or "don't stop" never matches.
+STOP_WORDS = re.compile(
+    r"^\s*(?:(?:ok(?:ay)?|bro|please|pls|plz|no|nahi|nhi)[\s,]+)*(?:i\s+)?"
+    r"(?:stop|cancel|deny|abort|halt|ruko|ruk\s*jao|rok\s*do|roko|band\s*karo|bas\s*karo|mat\s*karo|chhodo|chodo)"
+    r"(?:[\s,]+(?:it|this|that|now|niw|nw|right\s+now|the\s+task|task|this\s+task|that\s+task|pc\s+task|the\s+pc\s+task|"
+    r"on\s+(?:the\s+|my\s+)?(?:pc|laptop)|please|pls|plz|bro|abhi|isko|ise|use|everything|all|it\s+all))*\s*[.!]*\s*$", re.I)
+
+
+def clip(text: str, n: int) -> str:
+    """At most n characters, cut at a word and marked, so a quoted task never ends mid-word."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= n:
+        return text
+    cut = text[:n - 1].rsplit(" ", 1)[0].rstrip(",.;:-")
+    return (cut or text[:n - 1]) + "…"
 
 
 class Started(BaseModel):
@@ -126,6 +145,133 @@ async def capture_otp(app, tenant_id: str, text: str) -> str | None:
     return "Code sent to your PC." if row else None
 
 
+async def open_tasks(pool, tenant_id: str) -> list[dict]:
+    """Tasks on the owner's PC that have not ended, oldest first, each with the Allow/Deny it is waiting on (if any)."""
+    async with pool.connection() as conn:
+        return await (await conn.execute(
+            """SELECT t.id, t.task, t.status, t.created_at,
+                      (SELECT a.summary FROM pc_task_asks a WHERE a.task_id = t.id AND a.answered_at IS NULL
+                         AND a.kind IN ('approval', 'otp') ORDER BY a.created_at DESC LIMIT 1) AS asking,
+                      (SELECT min(a.created_at) FROM pc_task_asks a WHERE a.task_id = t.id AND a.answered_at IS NULL
+                         AND a.kind IN ('approval', 'otp')) AS asking_since
+                 FROM pc_tasks t WHERE t.tenant_id = %s AND t.status IN ('queued', 'running', 'waiting')
+                ORDER BY t.created_at""", (tenant_id,))).fetchall()
+
+
+async def _stop(pool, tenant_id: str, task_ids: list, status: str, why: str) -> list[dict]:
+    """End these tasks here and tell their PC: every open question is answered Deny, and a cancel answer asks a PC that
+    knows it to stop the whole task now. A PC that does not know it gets Deny to each further step it asks (see ask), so it
+    stops at the latest when its work allowance runs out. Its late result is not sent to the owner (see result)."""
+    if not task_ids:
+        return []
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            rows = await (await conn.execute(
+                """UPDATE pc_tasks SET status = %s, result = %s, updated_at = now()
+                    WHERE tenant_id = %s AND id = ANY(%s::uuid[]) AND status IN ('queued', 'running', 'waiting')
+                RETURNING id, task""", (status, why, tenant_id, [str(t) for t in task_ids]))).fetchall()
+            for r in rows:
+                await conn.execute(
+                    """UPDATE pc_task_asks SET answer = CASE WHEN kind = 'approval' THEN 'deny' ELSE NULL END, answered_at = now()
+                        WHERE task_id = %s AND answered_at IS NULL AND kind IN ('approval', 'otp')""", (r["id"],))
+                await conn.execute(
+                    """INSERT INTO pc_task_asks (tenant_id, task_id, request_id, kind, summary, answer, answered_at)
+                       VALUES (%s, %s, %s, 'approval', %s, 'deny', now()) ON CONFLICT (task_id, request_id) DO NOTHING""",
+                    (tenant_id, r["id"], f"{CANCEL}{r['id']}", why[:200]))
+    return rows
+
+
+async def stop_open(app, tenant_id: str, why: str = "stopped from the chat") -> list[str]:
+    """The owner asked to stop: every task on their PC that has not ended. Returns the tasks stopped."""
+    tasks = await open_tasks(app.state.pool, tenant_id)
+    stopped = await _stop(app.state.pool, tenant_id, [t["id"] for t in tasks], "cancelled", why)
+    return [r["task"] for r in stopped]
+
+
+def stop_reply(stopped: list[str]) -> str:
+    if len(stopped) == 1:
+        return f"Stopped on your PC: \"{clip(stopped[0], 120)}\". Nothing more will be done or asked for it."
+    return (f"Stopped {len(stopped)} tasks on your PC:\n" + "\n".join(f"• {clip(t, 100)}" for t in stopped)
+            + "\nNothing more will be done or asked for them.")
+
+
+async def hosted_run_active(pool, tenant_id: str) -> bool:
+    """Whether Smara is working on a reply in this chat right now (so a 'stop' is for that run too)."""
+    async with pool.connection() as conn:
+        return await (await conn.execute(
+            """SELECT 1 FROM agent_sessions WHERE tenant_id = %s AND status = 'RUNNING'
+                  AND updated_at > now() - interval '30 minutes' LIMIT 1""", (tenant_id,))).fetchone() is not None
+
+
+async def typed_stop(app, tenant_id: str, text: str) -> tuple[str | None, bool]:
+    """A typed 'stop' / 'deny' / 'cancel' while a task is on the owner's PC: that task stops at once. Returns the reply and
+    whether the message must still go on to the agent (Smara is also working on a reply here, and the 'stop' is for that too).
+    (None, True) when it is not such a message or nothing is on the PC."""
+    if not STOP_WORDS.match(text or ""):
+        return None, True
+    stopped = await stop_open(app, tenant_id)
+    if not stopped:
+        return None, True
+    reply = stop_reply(stopped)
+    if await hosted_run_active(app.state.pool, tenant_id):
+        await _say(app, tenant_id, reply)
+        return None, True
+    return reply, False
+
+
+async def stop_pc_task(app, ctx, args: dict) -> dict:
+    """Agent tool: stop the task(s) running on the owner's PC."""
+    stopped = await stop_open(app, ctx.tenant_id)
+    if not stopped:
+        return {"stopped": [], "note": "Nothing is running on the owner's PC."}
+    return {"stopped": [clip(t, 160) for t in stopped],
+            "note": "Stopped. Their PC will do nothing more for it and asks nothing more. Say so in one line."}
+
+
+async def open_tasks_note(pool, tenant_id: str) -> str:
+    """For the agent's instructions: what is on the owner's PC right now, so it neither does the same work a second time
+    nor loses track of a task the owner has to answer."""
+    tasks = await open_tasks(pool, tenant_id)
+    if not tasks:
+        return ""
+    lines = []
+    for t in tasks:
+        state = {"queued": "waiting for the PC to pick it up", "running": "running on the PC"}.get(t["status"], "running")
+        if t["asking"]:
+            state = f"waiting for the owner's answer to: \"{clip(t['asking'], 160)}\""
+        lines.append(f"- \"{clip(t['task'], 200)}\" (sent {clock_ago(t['created_at'])}; {state})")
+    return ("\nTasks on the owner's PC right now (Smara Desktop is doing them; approvals and the result come to this chat):\n"
+            + "\n".join(lines) +
+            "\nDo not do the same job here as well: the owner would get two results. If they ask about it, say it is on their PC. "
+            "If they want it stopped, or want you to do it here instead, call stop_pc_task first. A typed Allow is not an "
+            "answer to the PC: tell them to tap Allow or Deny on the card.\n")
+
+
+def clock_ago(when) -> str:
+    from datetime import datetime, timezone
+    minutes = int((datetime.now(timezone.utc) - when).total_seconds() // 60)
+    if minutes < 2:
+        return "just now"
+    if minutes < 120:
+        return f"{minutes} minutes ago"
+    return f"{minutes // 60} hours ago"
+
+
+async def expire_unanswered(app, tenant_id: str) -> None:
+    """A task waiting more than ASK_EXPIRE_HOURS on an Allow/Deny or a code the owner never gave stops, and the owner is told
+    once, instead of it hanging (and holding its programs on the PC) for ever."""
+    async with app.state.pool.connection() as conn:
+        late = await (await conn.execute(
+            """SELECT DISTINCT t.id FROM pc_tasks t JOIN pc_task_asks a ON a.task_id = t.id
+                WHERE t.tenant_id = %s AND t.status = 'waiting' AND a.answered_at IS NULL AND a.kind IN ('approval', 'otp')
+                  AND a.created_at < now() - make_interval(hours => %s)""", (tenant_id, ASK_EXPIRE_HOURS))).fetchall()
+    stopped = await _stop(app.state.pool, tenant_id, [r["id"] for r in late], "expired",
+                          f"no answer for {ASK_EXPIRE_HOURS} hours")
+    for r in stopped:
+        await _say(app, tenant_id, f"Your PC stopped \"{clip(r['task'], 120)}\": it waited {ASK_EXPIRE_HOURS} hours for your "
+                                   "answer. Ask again when you can answer its questions.")
+
+
 # ------------------------------------------------------------------ the PC's side (device token)
 
 async def _device(request: Request, authorization: str | None) -> dict:
@@ -186,6 +332,10 @@ async def next_task(request: Request, authorization: str | None = Header(default
     app, tid = request.app, str(dev["tenant_id"])
     _worker_polls(app)[tid] = time.monotonic()
     _file_senders(app)[tid] = files == 1
+    try:
+        await expire_unanswered(app, tid)
+    except Exception:
+        log.warning("could not end the unanswered PC tasks of %s", tid[:8])
     deadline = asyncio.get_running_loop().time() + max(0, min(wait, POLL_S))
     while True:
         got = await _claim(app.state.pool, tid)
@@ -221,7 +371,15 @@ async def started(task_id: str, body: Started, request: Request, authorization: 
 async def ask(task_id: str, body: Ask, request: Request, authorization: str | None = Header(default=None)):
     dev = await _device(request, authorization)
     app, tid = request.app, str(dev["tenant_id"])
-    await _task(app.state.pool, tid, task_id)
+    task = await _task(app.state.pool, tid, task_id)
+    if task["status"] not in OPEN:
+        # The owner stopped it (or it ended): every further step is denied here, and nobody is asked in the chat.
+        async with app.state.pool.connection() as conn:
+            await conn.execute(
+                """INSERT INTO pc_task_asks (tenant_id, task_id, request_id, kind, summary, answer, answered_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, now()) ON CONFLICT (task_id, request_id) DO NOTHING""",
+                (tid, task_id, body.request_id, body.kind, body.summary, "deny" if body.kind == "approval" else None))
+        return {"ok": True, "stopped": True}
     async with app.state.pool.connection() as conn:
         row = await (await conn.execute(
             """INSERT INTO pc_task_asks (tenant_id, task_id, request_id, kind, summary) VALUES (%s, %s, %s, %s, %s)
@@ -279,6 +437,6 @@ async def result(task_id: str, body: Result, request: Request, authorization: st
                            (body.state, body.summary[:6000], task_id))
         await conn.execute("UPDATE pc_task_asks SET answered_at = now() WHERE task_id::text = %s AND answered_at IS NULL", (task_id,))
     head = "Done on your PC" if body.state == "done" else "Your PC could not finish this"
-    await _say(app, tid, f"{head}: \"{row['task'][:120]}\"\n\n{body.summary[:3500] or '(no details)'}")
+    await _say(app, tid, f"{head}: \"{clip(row['task'], 120)}\"\n\n{body.summary[:3500] or '(no details)'}")
     asked = bool(body.files) and body.state == "done" and await pc_send.offer(app, tid, task_id, body.files)
     return {"ok": True, "files_offered": asked}

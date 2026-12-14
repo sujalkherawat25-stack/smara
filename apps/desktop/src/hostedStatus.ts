@@ -1,6 +1,6 @@
 /**
- * The hosted-Smara chip and panel text, from the browser helper's snapshot (browser_bridge.rs `snapshot`).
- * `running` only means the helper process is alive. The helper keeps `online` true after its first successful
+ * The hosted-Smara chip and panel text, from browser_bridge.rs `snapshot`, which reads the status the phone-task worker writes.
+ * `running` means the worker reached the server in the last two minutes. `online` stays true after a successful
  * poll and never clears it, so "connected" also needs a recent `last_poll_at` (status.json, epoch seconds).
  */
 import type { ShopOverview } from "./shopOverview";

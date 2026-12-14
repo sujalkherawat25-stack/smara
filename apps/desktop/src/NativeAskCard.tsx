@@ -48,7 +48,7 @@ export default function NativeAskCard({ request, waiting, relevant, agentName, o
     {view.detail && <><button type="button" className="text-button ask-toggle" aria-expanded={showDetail} onClick={() => setShowDetail(value => !value)}>{showDetail ? "Hide details" : "Show details"}</button>
       {showDetail && <pre className="ask-detail">{view.detail}</pre>}</>}
     <div className="ask-actions">
-      {canAnswer ? <><button className="primary" autoFocus onClick={() => onDecide(true)}>Allow</button><button onClick={() => onDecide(false)}>Don't allow</button></>
+      {canAnswer ? <><button className="primary" autoFocus onClick={() => onDecide(true)}>{view.allow ?? "Allow"}</button><button onClick={() => onDecide(false)}>{view.deny ?? "Don't allow"}</button></>
         : <><p>This kind of request can't be approved from Smara Desktop.</p><button onClick={() => onDecide(false)}>Decline</button></>}
     </div>
   </section>;

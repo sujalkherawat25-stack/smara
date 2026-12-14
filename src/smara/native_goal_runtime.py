@@ -43,7 +43,8 @@ def task_label(spec):
 def goal_instructions(spec, base):
     agent = assigned_agent(spec)
     if not agent:
-        return base
+        return base + ("\n\nYou are a helper for Smara on one part of a bigger job. Do only this part; do not hand work to anyone else. "
+                       + REPORT_NOTE if spec.get("plan") else "")
     from .native_skills import brief
     return (base + f"\n\nYou are {agent['name']}, the shop's {agent.get('role') or 'assistant'}. "
             + str(agent.get("instructions") or "")[:4000] + "\n\n" + brief(agent["id"]) + "\n\n" + REPORT_NOTE)
@@ -179,6 +180,9 @@ def unneeded_tool_options(spec) -> list[str]:
     """Engine options that leave the team tools out of an ordinary phone task (every tool's description is sent with every
     step). The saved-skill tools in the same server stay."""
     objective = str(spec.get("objective") or "")
+    if spec.get("plan"):        # a part of a split job does its part: it cannot split the job again or hire anyone
+        from .native_team import TOOLS as team_tools
+        return ["-c", "mcp_servers.smara_team.disabled_tools=" + json.dumps([t["name"] for t in team_tools if t["name"].startswith("team_") or t["name"] == "job_plan"])]
     if spec.get("agent_id") or PHONE_MARK not in objective:
         return []
     asked = objective.split(PHONE_MARK)[0]
@@ -226,6 +230,8 @@ class NativeGoalSession:
         except RuntimeError as exc:
             raise _tag_file_failure(exc, "native_runtime_missing") from None
         workspace = Path(spec["workspace"])
+        # A task the owner sent from their phone, or a job it handed over: its answers come through the server.
+        self.phone_task = any(((store.get(g) or {}).get("spec") or {}).get("from_phone") for g in store.lineage(goal["id"]))
         if not workspace.is_dir():
             raise _tag_file_failure(FileNotFoundError("Project workspace is unavailable"), "workspace_missing")
         if not executable.is_file():
@@ -234,7 +240,7 @@ class NativeGoalSession:
             tools_enabled=spec["tools_enabled"], search_enabled=not spec["tools_enabled"],
             workers_enabled=spec["workers_enabled"], browser_origins=spec["browser_origins"],
             computer=bool(spec.get("use_apps")), agent_label=task_label(spec), task_id=goal["id"],
-            read_only=spec.get("sandbox") != "workspace-write")
+            read_only=spec.get("sandbox") != "workspace-write", phone_task=self.phone_task)
         options = options + unneeded_tool_options(spec)
         # Every tool call and approval of this task goes to the owner's activity log, under the task's id.
         from .agent_audit import RuntimeAuditor
@@ -613,7 +619,7 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                 phase = "initialize_native_protocol"
                 session.rpc("initialize", {"clientInfo": {"name": "smara_goal_supervisor", "version": "1"}, "capabilities": None})
                 session.send({"method": "initialized"})
-                params = {"cwd": goal["spec"]["workspace"], "approvalPolicy": "on-request",
+                params = {"cwd": goal["spec"]["workspace"], **({} if getattr(session, "phone_task", False) else {"approvalPolicy": "on-request"}),
                           # No "sandbox" here: it would replace the launch profile that keeps key folders out of reach.
                           "developerInstructions": goal_instructions(goal["spec"], CHECKPOINT_INSTRUCTIONS)}
                 if goal.get("session_id"):

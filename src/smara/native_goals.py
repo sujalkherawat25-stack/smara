@@ -128,6 +128,19 @@ def goal_spec(value):
         if not isinstance(parent, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parent):
             raise ValueError("A handed-over job names the task it came from by its task id")
         result["parent"] = parent
+    plan = value.get("plan", "")      # one job split into parts: Smara sets these, never the model
+    if plan:
+        if not isinstance(plan, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", plan):
+            raise ValueError("A part of a plan names its plan by id")
+        result["plan"] = plan
+        for field in ("plan_title", "part_title"):
+            text = value.get(field, "")
+            if not isinstance(text, str) or len(text) > 160:
+                raise ValueError("Plan and part titles are short text")
+            result[field] = " ".join(text.split())
+        if type(value.get("answer", False)) is not bool:
+            raise ValueError("Answer must be true or false")
+        result["answer"] = value.get("answer", False)
     agent = value.get("agent_id", "")
     if not isinstance(agent, str) or (agent and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", agent)):
         raise ValueError("Choose one of your agents")
@@ -136,6 +149,10 @@ def goal_spec(value):
     if type(use_apps) is not bool:
         raise ValueError("Using apps must be true or false")
     result["use_apps"] = use_apps
+    from_phone = value.get("from_phone", False)       # set by Smara when the owner sent the task from their phone, never by the model
+    if type(from_phone) is not bool:
+        raise ValueError("From phone must be true or false")
+    result["from_phone"] = from_phone
     count = value.get("min_sources", 2)
     if type(count) is not int or not 1 <= count <= 20:
         raise ValueError("Minimum sources must be 1..20")
@@ -609,6 +626,10 @@ class GoalStore:
                     state, detail = "blocked", "Two cycles produced no new recorded progress; add feedback before resuming"
             elif not checkpoint:
                 checkpoint = row["checkpoint"]
+            if failure and state == "blocked" and row["spec"].get("plan") and not self.meta(db, "retried:" + goal["id"]):
+                # One part of a bigger job hit a problem: try it once more before the owner is asked anything.
+                self.set_meta(db, "retried:" + goal["id"], True)
+                state, detail = "queued", "That part hit a problem, so it is being tried once more"
             for feedback_id in feedback_ids:
                 db.execute("UPDATE goal_feedback SET consumed=1 WHERE id=? AND goal_id=?", (feedback_id, goal["id"]))
             if state == "ready_for_review" and db.execute("SELECT 1 FROM goal_feedback WHERE goal_id=? AND consumed=0 LIMIT 1", (goal["id"],)).fetchone():
@@ -648,6 +669,19 @@ class GoalStore:
             db.execute("UPDATE goal_requests SET state='expired' WHERE state IN ('pending','answered')")
             # Telegram sends accepted before a crash have uncertain delivery.
             db.execute("UPDATE telegram_outbox SET state='unknown' WHERE state='sending'")
+
+    def stop_plan(self, plan):
+        """One Stop for a whole job: every part that has not finished is stopped."""
+        if not isinstance(plan, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", plan):
+            raise ValueError("Say which job to stop")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("SELECT id FROM goals WHERE json_extract(spec,'$.plan')=? AND state NOT IN ('completed','stopped')", (plan,)).fetchall()
+            now = time.time()
+            for row in rows:
+                db.execute("UPDATE goals SET state='stopped',detail='Stopped by user',updated=? WHERE id=?", (now, row["id"]))
+                self.event(db, row["id"], "stopped", {"summary": "Stopped by user"})
+            return len(rows)
 
     def max_parallel(self):
         with self.connect() as db:
@@ -715,6 +749,8 @@ def operate(request, *, store=None):
                 "parallel_limit": MAX_PARALLEL, "input": input_holder()}
     if action == "get":
         return store.get(request.get("id"))
+    if action == "stop_plan":
+        return {"stopped": store.stop_plan(request.get("plan"))}
     if action == "set_parallel":
         return {"max_parallel": store.set_max_parallel(request.get("max_parallel"))}
     if action in {"delete", "dismiss", "clear"}:

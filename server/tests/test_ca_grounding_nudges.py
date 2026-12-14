@@ -106,9 +106,9 @@ def test_reading_a_page_does_not_need_closing_its_popup():
     assert "behind a popup" in desc and "never click those away" in desc
 
 
-def _article(controls='[214] button "Show more"', on_device=False):
+def _article(controls='[214] button "Show more"'):
     from src.agent.policy import SessionCtx
-    return SessionCtx(id="s", tenant_id="t", trust="TRUSTED", on_device=on_device, host="taxguru.in", controls=controls,
+    return SessionCtx(id="s", tenant_id="t", trust="TRUSTED", host="taxguru.in", controls=controls,
                       page="https://taxguru.in/company-law/form-msme-1-filing.html form msme-1: filing, due dates, penalty & payment compliance",
                       url="https://taxguru.in/company-law/form-msme-1-filing.html")
 
@@ -127,5 +127,4 @@ def test_a_click_on_an_article_that_reads_like_a_payment_page_is_turned_back_onc
 def test_outward_clicks_and_the_owners_own_browser_still_go_straight_to_the_owner():
     msgs = turn("Yes please", "web_search")
     assert al.click_to_read(msgs, "browser_step", {"action": "click", "ref": 9}, _article('[9] button "Pay now"')) is None
-    assert al.click_to_read(msgs, "browser_step", {"action": "click", "ref": 214}, _article(on_device=True)) is None
     assert al.click_to_read(msgs, "browser_step", {"action": "fill", "ref": 214, "value": "x"}, _article()) is None

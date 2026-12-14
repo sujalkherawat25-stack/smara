@@ -271,3 +271,16 @@ def test_the_period_of_the_owners_own_data_is_not_a_date_the_law_sets():
     memory = "Under 194H the rate went down to 2% from 1 Oct 2024."
     caught = lc.ungrounded(turn("rate?", sheet), memory)
     assert len(caught) == 1 and "1 Oct 2024" in caught[0]["shown"] and "2%" in caught[0]["shown"]
+
+
+def test_a_send_from_earlier_today_gets_no_not_done_warning():
+    from src.agent import claim_check
+    system = {"role": "system", "content": "Recent chat:\n[13 Dec 08:33 WhatsApp] You: [sent file: daily_news_13dec.pdf] Aaj ka news\n"}
+    msgs = [system, {"role": "user", "content": "Thanks"}]
+    reply = "Welcome! Aaj ki news subah 8:30 par bhej di thi."
+    undone = [{"text": "Aaj ki news subah 8:30 par bhej di thi", "why": "no receipt"}]
+    assert claim_check.footer(msgs, reply, [], undone) == ""
+    # a promise of something new is still flagged, and so is a past claim when Smara never sent anything earlier
+    assert "Not done yet" in claim_check.footer(msgs, "I set a reminder for 9.", [], [{"text": "I set a reminder for 9", "why": ""}])
+    bare = [{"role": "system", "content": "Recent chat:\n[13 Dec 08:33 WhatsApp] Owner: hi\n"}, {"role": "user", "content": "Thanks"}]
+    assert "Not done yet" in claim_check.footer(bare, "I already sent it.", [], [{"text": "I already sent it", "why": ""}])

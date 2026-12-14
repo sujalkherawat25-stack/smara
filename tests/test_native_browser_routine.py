@@ -1,0 +1,301 @@
+"""Routine browser steps run without asking; outward ones go through browser_act_confirmed; the owner's mode decides.
+
+Real Chromium on a made-up shop page served from this test. Nothing leaves this PC.
+"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from smara import agent_audit, native_views
+from smara.native_browser import NativeBrowser, approval_mode, TOOLS
+from smara.native_browser_control import current_mode, manage, mode_path, set_mode
+
+SHOP = """<!doctype html><title>Corner Shop</title>
+<h1>Corner Shop</h1>
+<form method="get" action="/search"><input type="search" name="q" aria-label="Search the shop"><button type="submit">Find</button></form>
+<a href="/about">About us</a> <a href="/account/exit">Sign out</a>
+<button role="tab" onclick="document.querySelector('#panel').textContent='reviews shown'">Reviews</button><div id="panel">no reviews yet</div>
+<label><input type="checkbox" id="gift"> Gift wrap</label> <label><input type="checkbox" id="mail"> Email me offers</label>
+<select aria-label="Colour"><option>Red</option><option>Blue</option></select>
+<input aria-label="Notes" id="notes"><textarea aria-label="Your message" id="message"></textarea>
+<input type="password" aria-label="Your password"><input name="otp" aria-label="One-time code">
+<input autocomplete="cc-number" aria-label="Card number"><input aria-label="PAN number"><input type="file" aria-label="Choose a file">
+<form method="post" action="/contact"><input name="note" aria-label="Order note"><button type="submit">Save my note</button></form>
+<button id="send" onclick="fetch('/api/send',{method:'POST',body:'hi'})">Send message</button>
+<button id="quiet" onclick="fetch('/api/save',{method:'POST',body:'x'}).catch(()=>{document.querySelector('#panel').textContent='save failed'})">Quietly save</button>
+<button id="ping" onclick="navigator.sendBeacon('/track','x')">Show details</button>
+"""
+
+
+@pytest.fixture(scope="module")
+def shop():
+    posts = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args): pass
+        def do_GET(self):
+            path = urlsplit(self.path)
+            body = SHOP if path.path == "/" else f"<!doctype html><title>{path.path}</title><p>page {path.path} {json.dumps(parse_qs(path.query))}</p>"
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body.encode())
+        def do_POST(self):
+            posts.append(self.path); self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(b"<!doctype html><title>sent</title><p>received</p>")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield {"base": f"http://127.0.0.1:{server.server_port}", "posts": posts}
+    server.shutdown(); server.server_close()
+
+
+@pytest.fixture(scope="module")
+def browser(shop, tmp_path_factory):
+    """One real browser for the whole file (starting Chromium is the slow part); each test starts from the same clean state."""
+    home = tmp_path_factory.mktemp("state")
+    patch = pytest.MonkeyPatch()
+    patch.setenv("SMARA_DESKTOP_STATE", str(home / "desktop.json"))
+    patch.setenv("SMARA_AUDIT_DIR", str(home / "audit"))
+    patch.setenv("SMARA_BRIDGE_HOME", str(home / "bridge"))
+    patch.setattr("smara.native_browser._is_public_http_url", lambda url: url.startswith(shop["base"] + "/") or url == shop["base"])
+    instance = NativeBrowser(home, [shop["base"]], {"max_actions": 500})
+    instance.shop = shop
+    yield instance
+    instance.engine.shutdown()
+    patch.undo()
+
+
+@pytest.fixture(autouse=True)
+def clean_start(request, shop):
+    if "browser" not in request.fixturenames:
+        yield
+        return
+    instance = request.getfixturevalue("browser")
+    shop["posts"].clear()
+    set_mode("normal")
+    agent_audit.delete(None)
+    instance.blocked_writes = []
+    instance.allow_writes = False
+    yield
+
+
+def open_shop(browser):
+    return browser.call("browser_open", {"url": browser.shop["base"] + "/"})
+
+
+def ref(page, label, role=None):
+    return next(key for key, item in page["elements"].items() if item["name"] == label and (role is None or item["role"] == role))
+
+
+def act(browser, page, label, action="click", value=None, tool="browser_act", role=None):
+    arguments = {"observation_id": page["observation_id"], "ref": ref(page, label, role), "action": action}
+    if value is not None:
+        arguments["value"] = value
+    return browser.call(tool, arguments)
+
+
+def test_the_two_tools_and_who_asks_for_each():
+    names = [entry["name"] for entry in TOOLS]
+    assert "browser_act" in names and "browser_act_confirmed" in names
+    assert approval_mode("browser_act") == "approve" and approval_mode("browser_act_confirmed") == "prompt"
+    for name in ("browser_login", "browser_fill_code", "browser_upload", "browser_download"):
+        assert approval_mode(name) == "prompt"
+    for name in ("browser_open", "browser_observe", "browser_scroll", "browser_close", "browser_handoff"):
+        assert approval_mode(name) == "approve"
+    shapes = {entry["name"]: entry["inputSchema"] for entry in TOOLS}
+    assert shapes["browser_act"] == shapes["browser_act_confirmed"]
+    assert "browser_act_confirmed" in next(entry for entry in TOOLS if entry["name"] == "browser_act")["description"]
+
+
+def test_routine_steps_run_without_asking_and_nothing_is_sent(browser):
+    page = open_shop(browser)
+    act(browser, page, "Reviews")                                                         # a tab
+    page = browser.observe()
+    assert "reviews shown" in page["text"]
+    page = act(browser, browser.observe(), "Email me offers", "check", role="checkbox")   # a tick box, even one that says "Email"
+    page = act(browser, page, "Colour", "select", "Blue")                                 # a list
+    page = act(browser, page, "Notes", "fill", "Ring the bell")                           # an ordinary text box
+    page = act(browser, page, "Search the shop", "fill", "red scarf")                     # a plain GET search form
+    page = act(browser, page, "Find", "click")
+    assert "/search" in page["url"] and "red scarf" in page["text"]
+    page = browser.call("browser_open", {"url": browser.shop["base"] + "/"})
+    page = act(browser, page, "About us", "click")                                        # a link
+    assert page["url"].endswith("/about")
+    assert browser.shop["posts"] == []
+
+
+def test_a_step_that_sends_is_refused_and_the_confirmed_tool_does_it(browser):
+    page = open_shop(browser)
+    for label, role in (("Send message", "button"), ("Sign out", "link")):
+        with pytest.raises(ValueError, match="browser_act_confirmed"):
+            act(browser, page, label, role=role)
+    assert browser.shop["posts"] == []
+    # a form that posts: the button's words are harmless, the form is what sends
+    with pytest.raises(ValueError, match=r"form that sends what was entered to 127.0.0.1 \(POST\)"):
+        act(browser, page, "Save my note")
+    assert browser.shop["posts"] == []
+    done = act(browser, page, "Save my note", tool="browser_act_confirmed")               # the owner said yes
+    assert browser.shop["posts"] == ["/contact"] and done["title"] == "sent"
+    assert not browser.allow_writes
+
+
+def test_secret_card_file_and_line_break_steps_are_refused(browser):
+    page = open_shop(browser)
+    with pytest.raises(ValueError, match="browser_login"):
+        act(browser, page, "Your password", "fill", "hunter2")
+    with pytest.raises(ValueError, match="browser_fill_code"):
+        act(browser, page, "One-time code", "fill", "123456")
+    with pytest.raises(ValueError, match="never types into"):
+        act(browser, page, "Card number", "fill", "4111 1111 1111 1111")
+    with pytest.raises(ValueError, match="browser_act_confirmed"):
+        act(browser, page, "Card number", "click")
+    with pytest.raises(ValueError, match="PAN|Smara never types"):
+        act(browser, page, "PAN number", "fill", "ABCDE1234F")
+    with pytest.raises(ValueError, match="file chooser"):
+        act(browser, page, "Choose a file", "click")
+    with pytest.raises(ValueError, match="card number"):
+        act(browser, page, "Notes", "fill", "4111 1111 1111 1111")                         # a card number in an ordinary box
+    with pytest.raises(ValueError, match="line break"):
+        act(browser, page, "Your message", "fill", "line one\nline two")
+    # the confirmed tool still never drives a password or a file box
+    for label in ("Your password", "Choose a file"):
+        with pytest.raises(ValueError, match="browser_login|browser_upload"):
+            act(browser, page, label, "fill", "x", tool="browser_act_confirmed")
+    assert browser.shop["posts"] == []
+
+
+def test_a_page_that_sends_on_its_own_is_stopped_and_told_to_use_the_confirmed_tool(browser):
+    page = open_shop(browser)
+    result = act(browser, page, "Quietly save")                                           # a plain-looking button whose script posts
+    assert browser.shop["posts"] == []
+    assert result["stopped_before_sending"] is True
+    assert "127.0.0.1" in result["message"] and "browser_act_confirmed" in result["message"] and "Nothing was sent" in result["message"]
+    assert result["observation_id"] != page["observation_id"]                              # a fresh page to carry on from
+    again = act(browser, open_shop(browser), "Quietly save", tool="browser_act_confirmed")
+    assert browser.shop["posts"] == ["/api/save"] and "stopped_before_sending" not in again
+
+
+def test_a_beacon_is_dropped_without_a_question(browser):
+    page = open_shop(browser)
+    result = act(browser, page, "Show details")                                            # sendBeacon is a POST, stopped, not worth a question
+    assert "stopped_before_sending" not in result and browser.shop["posts"] == []
+
+
+def test_third_party_background_posts_are_not_reported_but_same_site_and_form_posts_are(browser):
+    class Request:
+        def __init__(self, url, kind, method="POST"): self.url, self.resource_type, self.method = url, kind, method
+    browser.page_site = "shop.test"
+    for request in (Request("https://stats.example.org/collect", "xhr"), Request("https://shop.test/pixel", "ping"), Request("https://api.shop.test/x", "image")):
+        browser.note_blocked_write(request)
+    assert browser.blocked_writes == []
+    browser.note_blocked_write(Request("https://api.shop.test/cart", "fetch"))
+    browser.note_blocked_write(Request("https://pay.example.org/charge", "document"))
+    assert [item["host"] for item in browser.blocked_writes] == ["api.shop.test", "pay.example.org"]
+
+
+def test_modes_are_read_on_every_step_and_can_change_in_the_middle_of_a_chat(browser):
+    page = open_shop(browser)
+    set_mode("ask")                                                                         # Ask first: every step goes through the card
+    with pytest.raises(ValueError, match="Ask first"):
+        act(browser, page, "Notes", "fill", "one")
+    page = act(browser, page, "Notes", "fill", "one", tool="browser_act_confirmed")
+    set_mode("plan")                                                                        # Plan only: nothing at all
+    for tool in ("browser_act", "browser_act_confirmed"):
+        with pytest.raises(ValueError, match="Plan only"):
+            act(browser, page, "Notes", "fill", "two", tool=tool)
+    for name, extra in (("browser_upload", {"path": "a.txt"}), ("browser_download", {}), ("browser_fill_code", {"code": "1234"})):
+        with pytest.raises(ValueError, match="Plan only"):
+            browser.call(name, {"observation_id": page["observation_id"], "ref": ref(page, "Notes"), **extra})
+    assert browser.observe()["title"] == "Corner Shop"                                      # looking still works
+    set_mode("normal")                                                                      # and back
+    act(browser, browser.observe(), "Notes", "fill", "three")
+
+
+def test_a_missing_or_broken_mode_file_means_every_step_asks(browser):
+    page = open_shop(browser)
+    mode_path().unlink()
+    assert current_mode() == "ask"
+    with pytest.raises(ValueError, match="Ask first"):
+        act(browser, page, "Notes", "fill", "x")
+    mode_path().write_text("not json", encoding="utf-8")
+    assert current_mode() == "ask"
+    mode_path().write_text(json.dumps({"mode": "anything"}), encoding="utf-8")
+    assert current_mode() == "ask"
+
+
+def test_every_step_is_in_the_activity_log_with_the_control_and_the_site(browser):
+    page = open_shop(browser)
+    page = act(browser, page, "Notes", "fill", "Ring the bell")
+    with pytest.raises(ValueError):
+        act(browser, page, "Send message")
+    act(browser, page, "Save my note", tool="browser_act_confirmed")
+    set_mode("plan")
+    with pytest.raises(ValueError):
+        act(browser, open_shop(browser), "Notes", "fill", "two")
+    rows = [row for row in agent_audit.entries(limit=50) if row["kind"] == "browser"]
+    done = next(row for row in rows if row["action"] == "browser_act" and row["detail"]["action"] == "fill" and row["outcome"] == "done")
+    assert done["approval"] == "auto" and done["target"] == "127.0.0.1 · textbox “Notes”" and done["detail"]["host"] == "127.0.0.1"
+    assert done["detail"]["label"] == "Notes" and done["detail"]["value"] == "Ring the bell" and done["detail"]["mode"] == "normal"
+    refused = next(row for row in rows if row["detail"].get("refused") == "critical")
+    assert refused["target"].startswith("127.0.0.1") and "Send message" in refused["target"] and "browser_act_confirmed" in refused["outcome"]
+    asked = next(row for row in rows if row["action"] == "browser_act_confirmed" and row["outcome"] != "")
+    assert asked["approval"] == "asked" and "Save my note" in asked["target"]
+    planned = next(row for row in rows if "Plan only" in row["outcome"])
+    assert planned["detail"]["mode"] == "plan"
+
+
+def test_a_typed_secret_is_never_written_to_the_log(browser):
+    page = open_shop(browser)
+    for label, value in (("Your password", "hunter2"), ("Notes", "4111 1111 1111 1111")):
+        with pytest.raises(ValueError):
+            act(browser, page, label, "fill", value)
+    text = json.dumps(agent_audit.entries(limit=50))
+    assert "hunter2" not in text and "4111 1111 1111 1111" not in text
+
+
+def test_the_runtime_hook_does_not_repeat_the_steps_the_browser_logs_itself(browser, tmp_path):
+    hook = agent_audit.RuntimeAuditor(task="t1")
+    def completed(tool, arguments):
+        return {"method": "item/completed", "params": {"threadId": "t1", "item": {"type": "mcpToolCall", "server": "smara_browser", "tool": tool,
+                                                                                  "arguments": arguments, "status": "completed", "durationMs": 5}}}
+    hook.from_runtime(completed("browser_act", {"ref": "3"}))
+    hook.from_runtime(completed("browser_act_confirmed", {"ref": "3"}))
+    assert agent_audit.entries(limit=10) == []
+    hook.from_runtime(completed("browser_open", {"url": "https://shop.test/"}))              # every other browser step is still recorded
+    assert [row["action"] for row in agent_audit.entries(limit=10)] == ["browser_open"]
+
+
+def test_the_approval_card_names_the_control_and_the_site(browser):
+    page = open_shop(browser)
+    card = lambda tool, **a: native_views.describe("smara_browser", tool, {"observation_id": page["observation_id"], **a})
+    assert card("browser_act_confirmed", ref=ref(page, "Send message"), action="click") == "Click the “Send message” button on 127.0.0.1 (“Corner Shop”)."
+    assert card("browser_act_confirmed", ref=ref(page, "Notes"), action="fill", value="Hi").startswith("Type “Hi” into the “Notes” box on 127.0.0.1")
+
+
+def test_the_app_can_set_and_read_the_mode_without_a_project(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "desktop.json"))
+    assert manage({"operation": "browser_control", "action": "mode"}) == {"mode": "ask"}              # nothing saved yet
+    assert manage({"operation": "browser_control", "action": "mode", "mode": "plan"}) == {"mode": "plan"}
+    assert manage({"operation": "browser_control", "action": "mode"}) == {"mode": "plan"}
+    for bad in ({"mode": "everything"}, {"mode": "normal", "workspace": "C:/x"}):
+        with pytest.raises(ValueError):
+            manage({"operation": "browser_control", "action": "mode", **bad})
+    assert current_mode() == "plan"
+
+
+def test_the_mode_request_works_through_the_same_entry_the_app_uses(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "desktop.json"))
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "PYTHONIOENCODING": "utf-8"}
+    def ask(request):
+        done = subprocess.run([sys.executable, "-m", "smara.native_management", "--native-manage"], input=json.dumps(request), text=True,
+                              capture_output=True, timeout=120, env=env)
+        return json.loads(done.stdout)
+    assert ask({"operation": "browser_control", "action": "mode", "mode": "plan"}) == {"result": {"mode": "plan"}}
+    assert current_mode() == "plan"                                     # the helper reads what the app's request saved
+    assert "error" in ask({"operation": "browser_control", "action": "mode", "mode": "everything"})
+    assert current_mode() == "plan"

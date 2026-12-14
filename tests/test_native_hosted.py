@@ -48,6 +48,7 @@ def test_a_phone_task_runs_as_a_goal_and_its_approval_and_result_go_back(tmp_pat
     goal_id = started[0]["goal_id"]
     goal = store.claim()
     assert goal["id"] == goal_id and "GST return" in goal["spec"]["objective"] and goal["spec"]["sandbox"] == "workspace-write"
+    assert goal["spec"]["from_phone"] is True               # the engine then refuses to lift the sandbox for this task, whatever the server answers
 
     request_id = store.pending(goal, {"id": 15, "method": "item/commandExecution/requestApproval", "params": {"command": ["dir", "C:\\Reports"]}})
     conn.relay()
@@ -236,3 +237,121 @@ def test_the_packaged_app_runs_the_browser_helper_without_python(tmp_path):
                           "--browser-bridge", "status"], capture_output=True, text=True, timeout=60,
                          env={**os.environ, "PYTHONPATH": str(src), "SMARA_BRIDGE_HOME": str(tmp_path / "bridge")})
     assert out.returncode == 0 and "Not paired." in out.stdout
+
+
+def test_a_browsing_task_gets_its_full_step_count_before_asking(tmp_path, monkeypatch):
+    """Measured: phone browsing steps were about 170-190 KB each, so the old byte budget asked 'keep working?' after 28 of
+    its 40 steps."""
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+    for _ in range(native_hosted.STEPS):
+        store.reserve(goal, 190_000)
+
+
+def test_stop_from_the_chat_stops_the_task_and_its_jobs_on_this_pc(tmp_path, monkeypatch):
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+    goal_id = goal["id"]
+    server.answers = [{"task_id": "t-1", "request_id": "cancel:t-1", "kind": "approval", "answer": "deny"}]
+    conn.apply_answers()
+    assert store.get(goal_id)["state"] in ("stopped", "paused", "failed")
+    result = server.sent("/t-1/result")
+    assert result and result[0]["state"] == "failed" and "you stopped it from your phone" in result[0]["summary"]
+    server.answers = [{"task_id": "t-1", "request_id": "cancel:t-1", "kind": "approval", "answer": "deny"}]
+    conn.apply_answers()                                          # a repeat is ignored: the task is no longer this PC's
+    assert len(server.sent("/t-1/result")) == 1
+
+
+def test_the_worker_is_the_link_it_writes_status_respects_pause_and_keeps_the_numbers(tmp_path, monkeypatch):
+    """13 Dec 2026: the old browser helper is retired; the phone-task worker writes what Desktop shows."""
+    import json as _json
+    from smara import native_hosted as nh
+    monkeypatch.setenv("SMARA_BRIDGE_HOME", str(tmp_path))
+    nh.link_status(online=True, last_poll_at=5.0, signed_out=False)
+    nh.link_status(last_poll_at=9.0)
+    saved = _json.loads((tmp_path / "status.json").read_text(encoding="utf-8"))
+    assert saved == {"online": True, "last_poll_at": 9.0, "signed_out": False} and "token" not in saved
+    assert not nh.paused_by_owner()
+    (tmp_path / "paused").write_text("paused")
+    assert nh.paused_by_owner()
+
+    class Reply:
+        status_code = 200
+        def json(self):
+            return {"dues": 3}
+
+    class Http:
+        calls = 0
+        def get(self, url, headers=None, timeout=None):
+            Http.calls += 1
+            assert url.endswith("/bridge/overview") and headers["Authorization"] == "Bearer t"
+            return Reply()
+
+    conn = type("C", (), {"http": Http(), "server": "https://x", "headers": {"Authorization": "Bearer t"}})()
+    at = nh.refresh_overview(conn, 0.0)
+    assert _json.loads((tmp_path / "overview.json").read_text(encoding="utf-8"))["dues"] == 3
+    assert nh.refresh_overview(conn, at) == at and Http.calls == 1          # at most once a minute
+    nh.link_status(online=False, signed_out=True, signed_out_for=nh.token_tag("t"))
+    from smara import hosted_login
+    assert hosted_login._refused_by_server("t")                              # a refused token is not used again
+
+
+def test_after_the_last_extension_it_writes_up_what_it_found_before_stopping(tmp_path, monkeypatch):
+    """13 Dec 2026: a phone task ended after its extensions with nothing sent. Now it gets one short write-up round."""
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+
+    def run_out(goal):
+        store.finish(store.get(goal["id"]) | {"lease": goal["lease"]}, {"summary": "Cycle interrupted before the final checkpoint."},
+                     "paused", "Cumulative goal inference budget reached; extend its limits before resuming")
+        conn.relay()
+
+    run_out(goal)
+    for _ in range(native_hosted.EXTENSIONS):          # the owner allows every extension
+        ask = server.sent("/t-1/ask")[-1]
+        server.answers = [{"task_id": "t-1", "request_id": ask["request_id"], "kind": "approval", "answer": "allow"}]
+        conn.apply_answers()
+        run_out(store.claim())
+    asks = len(server.sent("/t-1/ask"))
+    again = store.get(goal["id"])
+    assert again["state"] == "queued" and not server.sent("/t-1/result")    # not stopped: it is writing up
+    assert any(native_hosted.WRAP_UP == f["text"] for f in store.feedback(goal["id"]))
+    final = store.claim()
+    store.finish(store.get(goal["id"]) | {"lease": final["lease"]}, {"summary": "PVR Vega City: Rs 450, 7:10 PM"},
+                 "paused", "Cumulative goal inference budget reached")
+    conn.relay()
+    assert len(server.sent("/t-1/ask")) == asks                               # no further "keep going" question
+    result = server.sent("/t-1/result")[0]
+    assert result["state"] == "failed" and "PVR Vega City: Rs 450" in result["summary"]
+
+
+def test_near_the_ceiling_it_writes_up_instead_of_asking_for_more_it_cannot_get(tmp_path, monkeypatch):
+    """13 Dec 2026: big browsing steps reached the 20 MB ceiling after one extension; a second "keep going" could not work."""
+    from smara.native_budget import BudgetLimitError
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+
+    def spend_and_run_out(goal):
+        try:
+            while True:
+                store.reserve(goal, 380_000)          # large browsing steps
+        except BudgetLimitError:
+            pass
+        store.finish(store.get(goal["id"]) | {"lease": goal["lease"]}, {"summary": "Cycle interrupted before the final checkpoint."},
+                     "paused", "Cumulative goal inference budget reached; extend its limits before resuming")
+        conn.relay()
+
+    spend_and_run_out(goal)
+    first = server.sent("/t-1/ask")
+    assert len(first) == 1                                                   # one "keep going?" while there is room
+    server.answers = [{"task_id": "t-1", "request_id": first[0]["request_id"], "kind": "approval", "answer": "allow"}]
+    conn.apply_answers()
+    assert store.get(goal["id"])["spec"]["max_token_estimate"] <= native_hosted.TOKEN_CAP - native_hosted.WRAP_BYTES
+    spend_and_run_out(store.claim())
+    assert len(server.sent("/t-1/ask")) == 1                                 # no second question it could not honour
+    assert store.get(goal["id"])["state"] == "queued" and not server.sent("/t-1/result")
+    assert store.get(goal["id"])["spec"]["max_token_estimate"] <= native_hosted.TOKEN_CAP

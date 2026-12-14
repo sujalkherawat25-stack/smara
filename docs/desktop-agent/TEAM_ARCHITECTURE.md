@@ -204,6 +204,22 @@ and the Python side both drop it), query strings (they can hold tokens), and unt
 input). Typed values go through the secret scrubber. Start and stop are audited. The recorder refuses local and
 private addresses, and does not start while another recording is alive or the agents' browser is open.
 
+## Skills that learn, and plans without hiring (Desktop 0.2.42)
+
+- **Code picks the skill.** At send time the app asks `skills_match` (stem overlap on name, "use when" and inputs). A match is added to the
+  message as a hidden `<smara-skill>` block, shown to the owner as a chip, "Using your skill: <name>". Uses are counted when it is handed over,
+  successes when the turn finishes. A correction saved under the same name bumps the version and keeps the counts.
+- **Offer after a real job.** When an answer follows four or more steps, one tap, "Save how I did this", sends a fixed message; the model answers
+  with `skill_save`, which is the normal approval card. "What Smara has learned" (More menu) lists every learned skill with a Forget button.
+- **`job_plan`.** For three or more separate deliverables with no fitting employee. The approval card is the plan card ("Go" / "Not now"). Each part
+  becomes a read-only goal with no agent (nothing is hired, the roster is untouched); parts with `after` wait for earlier parts; a final "Put it
+  together" part writes the one answer. A failed part is retried once, then shown as a plain question. One **Stop everything** stops the whole plan.
+  Parts cannot hand work on (all `team_*` tools and `job_plan` are off for them).
+- **Measured with the real model** (GLM 5.3, made-up shop files, isolated state): the three-deliverables request produced all three files with no plan
+  (the model did them itself, so the manager text now asks for a plan only at three or more deliverables); the explicit "plan this as separate parts"
+  request called `job_plan` with a, b and c-after-a-and-b and raised the plan card; a monthly summary was saved as a skill from the steps really run,
+  the matched block was followed in a new chat (correct November numbers, no extra `skill_read`), and a spoken correction updated the same skill to version 2.
+
 ## Not done yet
 
 - **Push-style triggers.** Watches poll; nothing wakes the PC when mail arrives.

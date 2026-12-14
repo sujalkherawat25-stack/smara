@@ -230,10 +230,12 @@ BROWSER_SERVERS = {"playwright", "smara_browser"}
 COMPUTER_SERVERS = {"smara_computer"}
 # Servers that write their own, richer entries (window, screenshot): the stream hook does not repeat them.
 SELF_AUDITED = {"smara_computer"}
+# Single tools that write their own entry, with the control's name and the site (the browser's routine and confirmed steps).
+SELF_AUDITED_TOOLS = {("smara_browser", "browser_act"), ("smara_browser", "browser_act_confirmed")}
 # Steps that can start a download (all of them ask the owner first). Screenshots and snapshots the browser tool
 # writes to the same folder are its own output files, not downloads.
 DOWNLOAD_TRIGGERS = {"browser_click", "browser_press_key", "browser_type", "browser_fill_form", "browser_select_option",
-                     "browser_drop", "browser_navigate", "browser_act", "browser_download"}
+                     "browser_drop", "browser_navigate", "browser_act", "browser_act_confirmed", "browser_download"}
 NOT_DOWNLOADS = {".yml", ".yaml", ".md", ".log"}
 
 
@@ -296,9 +298,10 @@ class RuntimeAuditor:
                 item = params.get("item") or {}
                 if item.get("type") == "mcpToolCall" and str(item.get("server", "")) not in SELF_AUDITED:
                     server, tool = str(item.get("server", "")), str(item.get("tool", ""))
-                    record("desktop", kind_of(server), tool, task=self.task or params.get("threadId", ""), target=_target(item.get("arguments")),
-                           detail={"server": server, "arguments": item.get("arguments"), "ms": item.get("durationMs")},
-                           outcome=f"{item.get('status', '')} {_result_text(item)}".strip())
+                    if (server, tool) not in SELF_AUDITED_TOOLS:
+                        record("desktop", kind_of(server), tool, task=self.task or params.get("threadId", ""), target=_target(item.get("arguments")),
+                               detail={"server": server, "arguments": item.get("arguments"), "ms": item.get("durationMs")},
+                               outcome=f"{item.get('status', '')} {_result_text(item)}".strip())
                     if server in BROWSER_SERVERS:
                         self._new_downloads(self.task or params.get("threadId", ""), report=tool in DOWNLOAD_TRIGGERS)
         except Exception:  # noqa: BLE001 - the audit must never break the chat

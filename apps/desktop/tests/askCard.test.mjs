@@ -137,3 +137,22 @@ test("a command approval on the PC leads with what the command can do", () => {
   assert.match(view.detail, /rm notes\.txt/);
   assert.equal(commandWarning({ method: "item/fileChange/requestApproval", params: {} }), "");
 });
+
+test("a plan card lists each part with what it waits for, the time, and asks Go or Not now", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "Allow the smara_team MCP server to run tool \"job_plan\"?", _meta: { tool_name: "job_plan",
+    tool_params: { title: "October books", minutes: 12, parts: [
+      { id: "a", title: "Read October sales", task: "t" }, { id: "b", title: "Read October purchases", task: "t" },
+      { id: "c", title: "Work out the tax", task: "t", after: ["a", "b"] }] } } } });
+  assert.equal(view.title, "I'll do “October books” in 3 parts, about 12 minutes. Go?");
+  assert.equal(view.summary, "1. Read October sales\n2. Read October purchases\n3. Work out the tax (after Read October sales and Read October purchases)");
+  assert.equal(view.allow, "Go"); assert.equal(view.deny, "Not now"); assert.equal(view.risky, false);
+  assert.match(view.detail, /2 parts start together/); assert.match(view.detail, /still asks you first/);
+});
+
+test("saving a skill says Save it, and no engine words reach the owner on the plan card", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { message: "Allow the smara_team MCP server to run tool \"skill_save\"?", _meta: { tool_name: "skill_save",
+    tool_params: { employee: "smara", name: "Monthly GST summary", when_to_use: "When asked", steps: ["Read the file"] } } } });
+  assert.equal(view.allow, "Save it"); assert.equal(view.deny, "Not now");
+  const plan = askView({ method: "mcpServer/elicitation/request", params: { message: "Allow the smara_team MCP server to run tool \"job_plan\"?", _meta: { tool_name: "job_plan", tool_params: { title: "x", parts: [{ id: "a", title: "One", task: "t" }, { id: "b", title: "Two", task: "t" }] } } } });
+  assert.doesNotMatch(plan.title + plan.summary + plan.detail, /\b(MCP|token|thread|sandbox|goal)\b/i);
+});

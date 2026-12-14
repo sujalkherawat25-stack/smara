@@ -21,6 +21,36 @@ from typing import Any
 from . import smara_bridge as mb
 
 
+# Facts about one control, in the shape smara_bridge.secret_field() reads (type, ac, name, label, frame, framed) plus what a
+# step on it could do: is it a button, which form does it belong to and how does that form send (get, post or dialog).
+CONTROL_FACTS_JS = """e => {
+  const lower = s => String(s || '').toLowerCase();
+  const attr = n => e.getAttribute(n) || '';
+  const tag = lower(e.tagName);
+  const type = lower(e.type || attr('type'));
+  const role = lower(attr('role')).split(' ')[0];
+  const form = e.form || e.closest('form');
+  let method = '', formAction = '';
+  if (form) {
+    const own = lower(attr('formmethod')) || lower(form.getAttribute('method'));
+    method = own === 'post' || own === 'dialog' ? own : 'get';
+    try { formAction = new URL(attr('formaction') || form.getAttribute('action') || '', document.baseURI).href; } catch (_) { formAction = ''; }
+  }
+  const named = [attr('aria-label'), attr('title'), attr('name'), attr('data-testid'), (tag === 'button' || tag === 'input') ? e.id : '',
+                 tag === 'input' && /^(button|submit|reset|image)$/.test(type) ? e.value : ''].join(' ');
+  return {
+    tag, type, role, method, formAction, inForm: !!form,
+    ac: lower(e.autocomplete || attr('autocomplete')),
+    name: lower([attr('name'), e.id, e.placeholder, attr('aria-label')].join(' ')),
+    label: [...(e.labels || [])].map(l => l.innerText).join(' ').toLowerCase(),
+    frame: lower(location.href), framed: window !== window.top,
+    editable: !!e.isContentEditable,
+    button: tag === 'button' || role === 'button' || (tag === 'input' && /^(button|submit|reset|image)$/.test(type)),
+    words: named.slice(0, 300),
+  };
+}"""
+
+
 class BrowserUnavailable(RuntimeError):
     pass
 
@@ -350,6 +380,16 @@ class ManagedBrowser:
         self._bound(session, observation_id)
         locator, _ = await self._locate(session, ref)
         return await locator.get_attribute(name)
+
+    def inspect(self, session_id: str, observation_id: str, ref: str) -> dict:
+        """What the element itself says it is (kind, type, autocomplete, form and its method), read from the page, for the policy."""
+        return self._call(self._inspect(session_id, observation_id, ref))
+
+    async def _inspect(self, session_id: str, observation_id: str, ref: str) -> dict:
+        session = self.sessions[session_id]
+        self._bound(session, observation_id)
+        locator, _ = await self._locate(session, ref)
+        return await locator.evaluate(CONTROL_FACTS_JS, timeout=10000)
 
     def upload(self, session_id: str, observation_id: str, ref: str, path: Path) -> dict:
         return self._call(self._upload(session_id, observation_id, ref, path))

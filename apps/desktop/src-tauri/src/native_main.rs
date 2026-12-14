@@ -371,6 +371,12 @@ fn resolve_local_secret(name: &str) -> Result<String, String> {
     if secret.is_empty() { return Err("Model credential is missing or unreadable. Update it in Settings → Models".into()); }
     Ok(secret.to_owned())
 }
+/// True when this copy was installed from the Microsoft Store (a packaged app lives under ...\WindowsApps\). The Store updates
+/// those copies itself, so the app's own updater stays quiet.
+#[tauri::command]
+fn native_store_install() -> bool {
+    std::env::current_exe().map(|path| path.to_string_lossy().to_ascii_lowercase().contains("\\windowsapps\\")).unwrap_or(false)
+}
 #[tauri::command]
 fn native_open_url(url: String) -> Result<(), String> {
     let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid link")?;
@@ -408,7 +414,7 @@ fn main() {
         // Updates come from Smara's server and install only if signed with Smara's update key (public key in tauri.conf).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_review, native_open_url, native_preview_file, native_open_workspace_file, native_project_files, native_save_picture, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components, control_bar::computer_bar_state, control_bar::computer_bar_pause, control_bar::computer_bar_stop])
+        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_review, native_open_url, native_store_install, native_preview_file, native_open_workspace_file, native_project_files, native_save_picture, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components, control_bar::computer_bar_state, control_bar::computer_bar_pause, control_bar::computer_bar_stop])
         .setup(|app| {
             browser_bridge::ensure_on_startup();
             keep_background_worker();

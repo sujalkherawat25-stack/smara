@@ -21,8 +21,6 @@ from dataclasses import dataclass, field
 UNTRUSTED_ALLOWED = frozenset({"write_continuum_evidence", "propose_ledger_adjustment"})
 BROWSER_READ = frozenset({"navigate", "read", "text", "scroll", "back", "wait", "hover", "tabs", "tab"})
 BROWSER_ACT = frozenset({"click", "fill", "press", "select", "close_tab"})
-# Moving a file between the owner's PC and a website: always the owner's tap, on their own PC browser only.
-BROWSER_FILES = frozenset({"download", "upload"})
 
 
 # The emoji Telegram allows as a reaction, cut down to the ones that suit a business chat.
@@ -39,7 +37,6 @@ class SessionCtx:
     call_id: str = ""
     grants: tuple[str, ...] = ()    # sites the owner let this session act on without a tap per click
     host: str = ""                 # the site the browser is on right now
-    on_device: bool = False         # the browser is the owner's own PC, in front of them with a Stop button
     page: str = ""                 # lower-case url + title of the current page
     last_fill: str = ""            # ref of the last box the agent typed into in this conversation
     last_fill_value: str = ""      # and what it typed there
@@ -86,6 +83,14 @@ SEARCH_BUTTON = re.compile(r'^(button|link|clickable|submit)? ?"\s*(search|searc
                            r'filter|done|khojen|khoje|dhoondhein)\s*"', re.I)
 
 
+# A cookie banner's privacy-keeping answer: it shares nothing and agrees to nothing, so it never waits for the owner. 13 Dec: a
+# scheduled run sent "May I press “Reject all Cookies”?" and stood still until the owner tapped Yes. "Accept" still asks.
+COOKIE_REFUSE = re.compile(r'^(button|link|clickable)? ?"\s*(reject all|reject all cookies|reject cookies|reject|decline|'
+                           r'decline all|decline cookies|deny|deny all|refuse all|only necessary|only necessary cookies|'
+                           r'only essential cookies|necessary only|necessary cookies only|essential cookies only|'
+                           r'use necessary cookies only|use essential cookies only|allow necessary only|continue without accepting)\s*"', re.I)
+
+
 def control(controls: str, ref) -> str:
     """'button "Add to cart"' for a ref, from the page listing the agent acted on ('' if it is not there)."""
     m = re.search(r"^\s*\[" + re.escape(str(ref).strip().strip("[]")) + r"\] (.+)$", controls or "", re.M)
@@ -120,12 +125,30 @@ def typed_into_form(ctx) -> bool:
     return not ctx.last_fill_url or ctx.last_fill_url == ctx.url
 
 
+# Controls that only choose or move to something on the page: a list option, a tab, another box, a date in a calendar.
+PICKS = ("option ", "radio ", "checkbox ", "tab ", "menuitemradio ", "listitem ", "gridcell ", "cell ", "treeitem ",
+         "textbox ", "searchbox ", "combobox ", "spinbutton ")
+DATE_CONTROL = re.compile(r"\b(date|calendar|check.?in|check.?out|depart|return|travel date|day)\b", re.I)
+
+
+def picks_suggestion(args: dict, ctx) -> bool:
+    """Clicking one of the suggestions a box offers for what was just typed (typing "Hyderabad", then "HYD Hyderabad
+    Shamshabad Rajiv Gandhi" on a travel site, 13 Dec 2026), or opening a date box: it chooses, it sends nothing."""
+    words = target_words(args, ctx)
+    if not words or words.startswith("button ") and not DATE_CONTROL.search(words):
+        return False
+    typed = " ".join((ctx.last_fill_value or "").split()).lower()
+    if typed and 2 <= len(typed) <= 60 and typed in words.lower():
+        return True
+    return bool(DATE_CONTROL.search(words)) and not words.startswith("link ")
+
+
 def server_looks_around(args: dict, ctx) -> bool:
     """Smara's own server browser has none of the owner's sign-ins. Links, menus, filters, searching and filling boxes
     run without asking: nothing leaves until a button or Enter sends it. These still wait for the owner: anything worded as
     paying, buying, sending, deleting, booking or signing up; sending what was typed; and sign-in and payment pages (where
     only plain links are free). A scheduled job may only follow plain links."""
-    if ctx.on_device or ctx.trust not in ("TRUSTED", "SYSTEM"):
+    if ctx.trust not in ("TRUSTED", "SYSTEM"):
         return False
     action = args.get("action")
     is_link = action == "click" and control(ctx.controls, args.get("ref", "")).startswith("link ")
@@ -134,14 +157,14 @@ def server_looks_around(args: dict, ctx) -> bool:
             return False
     elif sensitive_step(args, ctx) or submits_typed_text(args, ctx):
         return False
-    if is_link:
+    if is_link or (action == "click" and COOKIE_REFUSE.match(target_words(args, ctx))):
         return True
     if ctx.trust != "TRUSTED" or SENSITIVE_PAGE.search(ctx.page):
         return False
     pushes = action == "click" or (action == "press" and str(args.get("value", "")).strip().lower() in ("", "space"))
     # Picking a suggestion, ticking a filter or switching a tab chooses something on the page; it sends nothing.
     looks_up = action == "click" and (bool(SEARCH_BUTTON.match(target_words(args, ctx))) or
-                                      target_words(args, ctx).startswith(("option ", "radio ", "checkbox ", "tab ", "menuitemradio ")))
+                                      target_words(args, ctx).startswith(PICKS) or picks_suggestion(args, ctx))
     return not (pushes and typed_into_form(ctx) and not looks_up)
 
 
@@ -163,6 +186,8 @@ def deletes(name: str, args: dict) -> bool:
     """Tool calls that remove or close something of the owner's. Each one needs the owner's tap first."""
     if name in ("cancel_followup", "delete_skill"):
         return True
+    if name == "google_calendar" and args.get("action") == "delete":
+        return True
     return name == "inspect_and_import_file" and args.get("mode") == "import" and args.get("close_missing") is True
 
 
@@ -172,21 +197,21 @@ def tier_of(name: str, args: dict) -> str:
                 "search_chat_history", "gst_reconcile", "bank_reconcile", "ageing_report", "audit_gst_register", "tds_check", "find_customer", "list_my_files", "react_to_message",
                 "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document"):
         return "T0"
-    if name in ("schedule_followup", "cancel_followup", "send_file_to_owner", "set_customer_phone", "set_reply_style", "set_about_person", "set_proactive_messages", "run_on_pc",
-                "save_skill", "delete_skill", "ask_owner"):
+    if name == "google_calendar":
+        return "T0" if args.get("action") == "list" else "T1"
+    if name == "gmail":
+        return "T2" if args.get("action") == "send" else "T1"
+    if name in ("schedule_followup", "cancel_followup", "send_file_to_owner", "set_customer_phone", "set_reply_style", "set_about_person", "set_proactive_messages", "run_on_pc", "stop_pc_task",
+                "save_skill", "delete_skill", "ask_owner", "sign_in_link", "ask_for_code", "connect_account"):
         return "T1"
     if name == "inspect_and_import_file":
         return "T1" if args.get("mode") == "import" else "T0"
     if name == "write_continuum_evidence":
         return "T1"
-    if name == "hand_off_to_owner":
-        return "T2"
     if name == "browser_step":
         return "T0" if args.get("action") in BROWSER_READ else "T2"
     if name == "send_whatsapp_message":
         return "T1" if args.get("to") == "owner" else "T2"
-    if name == "pc_files":
-        return "T2" if args.get("action") == "write" else "T0"
     if name in ("propose_ledger_adjustment", "record_sale", "record_payment"):
         return "T3"
     return "?"
@@ -223,29 +248,12 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
                                           "evidence or propose an adjustment for the owner to review")
         if args.get("party_id", ctx.party_id) != ctx.party_id:
             return Decision("deny", tier, "a counterparty session may only touch its own party")
-    if name == "browser_step" and args.get("action") not in BROWSER_READ | BROWSER_ACT | BROWSER_FILES:
+    if name == "browser_step" and args.get("action") not in BROWSER_READ | BROWSER_ACT:
         return Decision("deny", tier, "unsupported browser action")
     if name == "browser_step" and args.get("action") == "navigate" and filing_portal(args.get("url")):
         return Decision("deny", tier, "Smara never signs in to or files on a government portal (GST, income tax, TDS, PF, MCA): the login, "
                                       "OTP and digital signature are the owner's or their CA's. Tell the owner that plainly in one or two "
                                       "lines and offer what you CAN do: work out the figures, check the data and prepare the files for them to file.")
-    if name == "browser_step" and args.get("action") in BROWSER_FILES:
-        if ctx.trust != "TRUSTED":
-            return Decision("deny", tier, "only a conversation with the owner can move files to or from a website")
-        if not ctx.on_device:
-            return Decision("deny", tier, "downloads and uploads work only in the owner's own PC browser (Smara Desktop), "
-                                          "not in Smara's server browser. Tell the owner plainly.")
-        if args.get("action") == "upload" and not str(args.get("value") or "").strip():
-            return Decision("deny", tier, "upload needs value = the file's path inside the Smara Shared folder on the PC "
-                                          "(see pc_files list)")
-        # Never on its own and never covered by a site grant: a download brings a file onto the PC, an upload sends one out.
-        page = {"page": ctx.controls, "url": f"https://{ctx.host}/" if ctx.host else ""}
-        return Decision("approve", tier, card=approval_text(name, args, page))
-    if name == "pc_files":
-        if ctx.trust != "TRUSTED":
-            return Decision("deny", tier, "only a conversation with the owner can reach the files on their PC")
-        if args.get("action") not in ("list", "read", "write"):
-            return Decision("deny", tier, "action must be list, read or write")
     if name == "read_attachment" and not can_open(args.get("file_ref"), ctx):
         return Decision("deny", tier, "only files attached to this conversation can be opened")
     if name == "inspect_and_import_file":
@@ -278,7 +286,13 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name in ("save_skill", "delete_skill") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can save or delete a skill; a customer's message, "
                                       "a file or a scheduled job cannot change how Smara works for the shop")
-    if name == "run_on_pc" and ctx.trust != "TRUSTED":
+    if name in ("ask_for_code", "connect_account", "google_calendar", "gmail") and ctx.trust != "TRUSTED":
+        return Decision("deny", tier, "only the person's own chat can use their accounts; a customer's message, a file, an email "
+                                      "or a scheduled job cannot")
+    if name == "sign_in_link" and ctx.trust != "TRUSTED":
+        return Decision("deny", tier, "only the person's own chat can ask them to sign in; a customer's message, a file or a "
+                                      "scheduled job cannot")
+    if name in ("run_on_pc", "stop_pc_task") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the owner, in their own chat, can send a task to their PC; a customer's message, a "
                                       "file or a scheduled job cannot")
     if name == "set_proactive_messages" and ctx.trust != "TRUSTED":
@@ -292,14 +306,6 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name == "set_customer_phone" and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the owner can give a customer's number; a customer's message or a scheduled job "
                                       "cannot change who a message is sent to")
-    if name == "hand_off_to_owner" and ctx.trust != "TRUSTED":
-        return Decision("deny", tier, "only a conversation with the owner can hand a step to them")
-    if name == "hand_off_to_owner" and not ctx.on_device:
-        return Decision("deny", tier, "the browser you are using runs on Smara's server: the owner cannot see it or type into it, so "
-                                      "they cannot sign in, enter a code or pay there. Do not ask them to. Stop, tell them plainly "
-                                      "that signing in and checkout are not supported yet from here (only on their own PC browser, "
-                                      "once paired), say what you did get done (for example what is in the cart, with the product "
-                                      "name and link) and that they can finish that last step themselves on their phone or PC")
     if deletes(name, args):
         # Removing something the owner has (a reminder, a saved skill, open invoices) always waits for their tap, even when
         # they asked for it in words: the card shows exactly what goes, worked out by the system, not by the model.
@@ -309,11 +315,8 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name == "browser_step" and server_looks_around(args, ctx):
         return Decision("allow", "T2s", "looking around in Smara's server browser")
     if name == "browser_step" and ctx.trust == "TRUSTED" and not sensitive_step(args, ctx) and not submits_typed_text(args, ctx):
-        # On the owner's own PC (visible, with a Stop button) the agent acts freely, except on pages where the owner must
-        # act (sign-in, payment, one-time codes). Elsewhere the owner approves, or has allowed the site for a while.
+        # The owner approves a step that changes something, unless they allowed this site for a while.
         on_page = bool(SENSITIVE_PAGE.search(ctx.page))
-        if ctx.on_device and not on_page:
-            return Decision("allow", "T2a", "autonomous on the owner's own browser")
         if ctx.host and ctx.host in ctx.grants and not on_page:
             return Decision("allow", "T2g", "the owner allowed this site for this task")
     return Decision("approve", tier, card=approval_text(name, args, {"page": ctx.controls}))
@@ -453,24 +456,15 @@ def approval_text(name: str, args: dict, page: dict | None = None, typed: str = 
         from src.agent.bookkeeping import card_text
         plan = args.get("_plan")                 # worked out by the system in validate_gated, never by the model
         return card_text(plan) if isinstance(plan, dict) else "Change the ledger?"
+    if name == "google_calendar" and args.get("action") == "delete":
+        return "Delete this event from your Google Calendar?" + (f"\n\n{args['title']}" if args.get("title") else "")
+    if name == "gmail" and args.get("action") == "send":
+        to = str(args.get("to", "")).strip() or "the sender (a reply)"
+        subj = str(args.get("subject", "")).strip()
+        return (f"Send this email from your Gmail?\n\nTo: {to}" + (f"\nSubject: {subj}" if subj else "") +
+                f"\n\n{str(args.get('body', ''))[:900]}")
     if name in ("cancel_followup", "delete_skill", "inspect_and_import_file"):
         return delete_card(name, args)
-    if name == "pc_files":
-        return (f"Save this file on your PC (Smara Shared folder)?\n\n{str(args.get('path') or '')[:120]}"
-                f"{' (replaces the existing file)' if args.get('overwrite') else ''}\n\n\"{str(args.get('text') or '')[:400]}\"")
-    if name == "hand_off_to_owner":
-        return f"Your turn in the browser: {str(args.get('reason', ''))[:600]}\n\nDo it yourself, then tap Done and I will carry on."
-    if name == "browser_step" and args.get("action") in BROWSER_FILES:     # only ever on the owner's own PC
-        act, val, site = args.get("action"), str(args.get("value") or ""), _site(page)
-        line = control((page or {}).get("page", ""), args["ref"]) if args.get("ref") not in (None, "") else ""
-        if not line and args.get("text"):
-            line = f'clickable "{args["text"]}"'
-        what = _described(line) if line else _target(str(args.get("selector") or ""))
-        if act == "download":
-            return (f"Smara wants to DOWNLOAD a file from {site} by clicking {what}.\n\nIt will be saved in the Smara "
-                    f"Shared folder on your PC (Downloads). Programs and scripts are refused.\n\nApprove?")
-        return (f"Smara wants to UPLOAD your file “{val[:120]}” (Smara Shared folder on your PC) to {site}, into "
-                f"{what}.\n\nThis sends the file to that website.\n\nApprove?")
     if name == "browser_step":
         return browser_question(args, page or {}, typed, language)
     return f"Allow {name}?"

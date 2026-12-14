@@ -249,7 +249,7 @@ async def main(a) -> int:
     settings = Settings(quiet_start_hour=0, quiet_end_hour=0, signup_mode="invite", owner_files_dir=a.files_dir,
                         brave_search_api_key="regression-fake")
     from types import SimpleNamespace
-    app = SimpleNamespace(state=SimpleNamespace(pool=pool, settings=settings, wa=wa, tg=None, wa_link=None, bg=set(),
+    app = SimpleNamespace(state=SimpleNamespace(pool=pool, settings=settings, wa=wa, tg=None, bg=set(),
                                                 continuum=fakes.Memory(), browsers=None, llm=llm, agent_background=False,
                                                 sandbox=Sandbox(a.jobs or "/tmp/regression-jobs", a.sandbox)))
     runner = Runner(app, wa, model_info)

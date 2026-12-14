@@ -88,15 +88,6 @@ def test_upload_takes_only_a_file_from_the_shared_folder(shared, tmp_path):
     drive(steps)
 
 
-def test_files_never_move_in_the_server_browser(monkeypatch):
-    monkeypatch.setattr(mb, "FILES_ALLOWED", False)
-    async def steps(page):
-        for action in ("download", "upload"):
-            out = await mb.handle(page, {"action": action, "ref": 1, "value": "x.pdf"})
-            assert "only in the owner's own PC browser" in out["error"]
-    drive(steps)
-
-
 def test_tabs_list_switch_and_close():
     async def steps(page):
         r = await mb.handle(page, {"action": "read"})
@@ -135,28 +126,39 @@ KNOWN = frozenset({"browser_step"})
 
 
 def ctx(**kw):
-    base = dict(id="s", tenant_id="t", trust="TRUSTED", on_device=True, host="bank.example", page="https://bank.example/statements",
+    base = dict(id="s", tenant_id="t", trust="TRUSTED", host="bank.example", page="https://bank.example/statements",
                 controls='[4] link "Download statement"\n[7] button "Attach invoice"')
     base.update(kw)
     return SessionCtx(**base)
 
 
-def test_download_and_upload_always_wait_for_the_owner_even_with_a_site_grant():
-    d = pre_tool_use(ctx(grants=("bank.example",)), "browser_step", {"action": "download", "ref": 4}, KNOWN)
-    assert d.verdict == "approve" and "DOWNLOAD" in d.card and "Download statement" in d.card
-    u = pre_tool_use(ctx(), "browser_step", {"action": "upload", "ref": 7, "value": "invoice.pdf"}, KNOWN)
-    assert u.verdict == "approve" and "UPLOAD" in u.card and "invoice.pdf" in u.card
-
-
-def test_files_are_refused_off_device_for_counterparties_and_without_a_path():
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "download", "ref": 4}, KNOWN).verdict == "deny"
-    assert pre_tool_use(ctx(trust="UNTRUSTED", party_id="p"), "browser_step", {"action": "download", "ref": 4}, KNOWN).verdict == "deny"
-    assert pre_tool_use(ctx(), "browser_step", {"action": "upload", "ref": 7}, KNOWN).verdict == "deny"
-
-
 def test_tabs_are_free_and_so_is_closing_one():
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "tabs"}, KNOWN).verdict == "allow"
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "tab", "value": "2"}, KNOWN).verdict == "allow"
+    assert pre_tool_use(ctx(), "browser_step", {"action": "tabs"}, KNOWN).verdict == "allow"
+    assert pre_tool_use(ctx(), "browser_step", {"action": "tab", "value": "2"}, KNOWN).verdict == "allow"
     assert pre_tool_use(ctx(page="https://news.example/"), "browser_step", {"action": "close_tab", "value": "2"}, KNOWN).verdict == "allow"
-    assert pre_tool_use(ctx(on_device=False), "browser_step", {"action": "close_tab"}, KNOWN).verdict == "allow"
+    assert pre_tool_use(ctx(), "browser_step", {"action": "close_tab"}, KNOWN).verdict == "allow"
     assert pre_tool_use(ctx(), "browser_step", {"action": "evaluate"}, KNOWN).verdict == "deny"
+
+
+def test_a_cookie_banners_reject_button_needs_no_tap_but_accept_does():
+    from src.agent.policy import SessionCtx, server_looks_around
+    page = '[3] button "Reject all Cookies"\n[4] button "Accept all cookies"\n[5] button "Necessary cookies only"'
+    for trust in ("TRUSTED", "SYSTEM"):           # a scheduled run too: 13 Dec it stood still on this card
+        ctx = SessionCtx(id="s", tenant_id="t", trust=trust, controls=page, page="example.edu department")
+        assert server_looks_around({"action": "click", "ref": "3"}, ctx)
+        assert server_looks_around({"action": "click", "ref": "5"}, ctx)
+        assert not server_looks_around({"action": "click", "ref": "4"}, ctx) or trust == "TRUSTED"
+    system = SessionCtx(id="s", tenant_id="t", trust="SYSTEM", controls=page, page="x")
+    assert not server_looks_around({"action": "click", "ref": "4"}, system)
+
+
+def test_picking_a_suggestion_or_a_date_after_typing_needs_no_tap_but_booking_does():
+    from src.agent.policy import SessionCtx, sensitive_step, server_looks_around
+    page = ('[1] textbox "Leaving from"\n[2] clickable "HYD Hyderabad Shamshabad Rajiv Gandhi"\n[3] textbox "Departure Date inputbox"\n'
+            '[4] button "Book now"\n[5] button "Send"\n[6] clickable "Some other place"')
+    ctx = SessionCtx(id="s", tenant_id="t", trust="TRUSTED", controls=page, page="example.travel flights", url="u", last_fill="1",
+                     last_fill_value="Hyderabad", last_fill_box='textbox "Hometown"', last_fill_url="u")
+    free = lambda ref: server_looks_around({"action": "click", "ref": ref}, ctx) and not sensitive_step({"action": "click", "ref": ref}, ctx)
+    assert free("2") and free("3")
+    assert not free("4") and not free("5")
+    assert not free("6")             # a control that is not a suggestion for what was typed still asks after typing

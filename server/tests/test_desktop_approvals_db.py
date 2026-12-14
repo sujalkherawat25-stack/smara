@@ -1,4 +1,4 @@
-"""Smara Desktop approvals: an owner token from the owner's own chat answers PC approvals; first answer wins."""
+"""Smara Desktop approval endpoints: pairing and tokens work, but no agent step is relayed to Desktop any more."""
 import httpx
 from fastapi import FastAPI
 from test_agent_db import ScriptLLM, call, env, one, owner, say  # noqa: F401
@@ -52,20 +52,14 @@ async def test_pairing_is_single_use_stored_hashed_and_the_device_token_cannot_a
         assert (await http.get("/bridge/approvals")).status_code == 401
 
 
-async def test_desktop_sees_the_same_card_and_approving_runs_the_step(env):
+async def test_a_waiting_browser_step_is_not_listed_or_answerable_from_desktop(env):
     async with api(env) as http:
         token, _ = await owner_token(env, http)
         h = {"Authorization": f"Bearer {token}"}
         sid = await waiting_browser_step(env)
-        listed = (await http.get("/bridge/approvals", headers=h)).json()["approvals"]
-        assert [a["id"] for a in listed] == [sid] and listed[0]["tool"] == "browser_step" and listed[0]["site_choice"] is False
-        assert "Submit" in listed[0]["card"] and listed[0]["step"]["action"] == "click"
-        r = await http.post(f"/bridge/approvals/{sid}", json={"choice": "approve"}, headers=h)
-        assert r.status_code == 200, r.text
-        assert [s["action"] for s in env.app.state.browsers.steps] == ["navigate", "click"]
-        assert (await http.post(f"/bridge/approvals/{sid}", json={"choice": "reject"}, headers=h)).status_code == 409
-        logged = await one(env.pool, "select channel, content from chat_messages where kind = 'owner_desktop_decision'")
-        assert logged["channel"] == "desktop" and logged["content"].startswith("[Approved in Smara Desktop]")
+        assert (await http.get("/bridge/approvals", headers=h)).json()["approvals"] == []
+        assert (await http.post(f"/bridge/approvals/{sid}", json={"choice": "approve"}, headers=h)).status_code == 403
+        assert (await one(env.pool, "select status from agent_sessions where id::text = %s", sid))["status"] == "WAITING_APPROVAL"
 
 
 async def test_chat_first_then_desktop_is_already_handled_and_reject_works(env):
@@ -79,14 +73,14 @@ async def test_chat_first_then_desktop_is_already_handled_and_reject_works(env):
         assert (await http.get("/bridge/approvals", headers=h)).json()["approvals"] == []
 
 
-async def test_site_choice_grants_the_site_like_the_chat_button(env):
+async def test_a_site_grant_cannot_be_made_from_desktop(env):
     async with api(env) as http:
         token, _ = await owner_token(env, http)
         sid = await waiting_browser_step(env)
         r = await http.post(f"/bridge/approvals/{sid}", json={"choice": "site"}, headers={"Authorization": f"Bearer {token}"})
-        assert r.status_code == 200
+        assert r.status_code == 403
         grants = (await one(env.pool, "select grants from agent_sessions where id::text = %s", sid))["grants"]
-        assert grants and grants[0]["host"] == "example.com"
+        assert not grants
 
 
 async def test_chat_only_approvals_are_not_listed_or_answerable(env):

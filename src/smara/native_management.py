@@ -181,7 +181,7 @@ def manage(request):
         from .native_memory import status as memory_status
         return {"search": search_status(protected_only=True), "memory": memory_status(workspace),
                 "network_probes": 0, "detail": "Local configuration and sync receipts only; not a live connectivity test"}
-    if operation == "agents" and request.get("action") in {"skills", "forget_skill"}:
+    if operation == "agents" and request.get("action") in {"skills", "forget_skill", "skills_learned", "skills_match", "skill_success"}:
         from .native_skills import manage as skills
         return skills(request)
     if operation == "agents" and request.get("action") == "list":

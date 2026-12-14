@@ -17,7 +17,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from src.bridge.pc_tasks import _device, _owner, _say, _task, worker_online
-from src.loop.owner_channel import effective_reply, pick_channel, send_document_to_owner, send_to_owner, uses_link
+from src.loop.owner_channel import effective_reply, pick_channel, send_document_to_owner, send_to_owner
 from src.loop.whatsapp import text_message
 
 log = logging.getLogger(__name__)
@@ -206,7 +206,7 @@ async def upload(task_id: str, index: int, request: Request, authorization: str 
     if tenant is None:
         raise HTTPException(status_code=404, detail="this shop no longer exists")
     reply = effective_reply(None)
-    if (mime.startswith("image/") and len(data) > WHATSAPP_PHOTO_MAX and not uses_link(app, tenant, reply)
+    if (mime.startswith("image/") and len(data) > WHATSAPP_PHOTO_MAX
             and pick_channel(app, tenant, datetime.now(timezone.utc), reply) != "telegram"):
         await _set_state(pool, row["id"], index, "failed")
         await _say(app, tid, _could_not(name, "WhatsApp takes photos only up to 5 MB"))
