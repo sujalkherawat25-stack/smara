@@ -359,9 +359,10 @@ class HostedConnector:
                 return                                 # it writes up what it found; the result reaches the phone as usual
             self.give_up(task_id, goal_id, f"it used all its work ({goal.get('requests', 0)} model steps) without finishing")
             return
-        text = (f"keep working on this task. It has used its work allowance ({goal.get('requests', 0)} model steps) and is "
-                f"not finished yet. Allow gives it {EXTRA} more steps; Deny stops it here.")
-        so_far = str((goal.get("checkpoint") or {}).get("last_answer") or "").strip()
+        text = ("Keep going? It has worked on this for a while, is not finished, and has written down what it found so far. "
+                "Allow carries on from those notes; Deny stops it here and sends what it has.")
+        checkpoint = goal.get("checkpoint") or {}
+        so_far = str(checkpoint.get("last_answer") or (checkpoint.get("summary") if checkpoint.get("notes") else "") or "").strip()
         if so_far:
             block = f"\n\n{SO_FAR}\n{so_far}"
             text += block if len(text) + len(block) <= ASK_CHARS else block[:ASK_CHARS - len(text) - 30] + "... (Deny sends it all)"

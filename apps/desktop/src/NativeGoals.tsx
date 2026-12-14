@@ -3,6 +3,7 @@ import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
 import { supportsApproval } from "./nativeView";
 import { commandWarning, uploadWarning } from "./askCard";
 import NativeMarkdown from "./NativeMarkdown";
+import { keepGoingText } from "./taskBoardView";
 
 export default function NativeGoals({ workspace, profile, locked, onClose, onPreview }: {
   workspace: string; profile: string; locked: boolean; onClose: () => void; onPreview: (path: string) => void;
@@ -58,7 +59,7 @@ export default function NativeGoals({ workspace, profile, locked, onClose, onPre
     {error && <p className="native-error" role="alert">{error}</p>}
     <div className="goals-service"><span>{list.service.running ? "Background work is running" : "Background work is stopped"}</span><button disabled={pending} onClick={() => void act(list.service.running ? "stop_service" : "start_service")}>{list.service.running ? "Stop background work" : "Start background work"}</button><small>The laptop must stay awake and online. Pending goals survive restarting Smara.</small></div>
     <div className="goals-layout"><aside className="goals-list"><button disabled={locked || pending || !profile || !workspace} onClick={() => { creationReceipt.current = crypto.randomUUID().replaceAll("-", ""); setLimits({ max_cycles: 8, max_requests: 30, max_token_estimate: 500000 }); setCreating(true); setError(""); }}>New goal</button>
-      {list.goals.map(item => <button key={item.id} className={selected === item.id && !creating ? "selected" : ""} onClick={() => { selection.current = item.id; setSelected(item.id); setGoal(item); setLimits({ max_cycles: item.spec.max_cycles, max_requests: item.spec.max_requests, max_token_estimate: item.spec.max_token_estimate }); setCreating(false); void refresh(); }}><strong>{item.spec.objective}</strong><small>{goalLabel(item.state)} · {item.id.slice(0, 8)}</small></button>)}
+      {list.goals.map(item => <button key={item.id} className={selected === item.id && !creating ? "selected" : ""} onClick={() => { selection.current = item.id; setSelected(item.id); setGoal(item); setCreating(false); void refresh(); }}><strong>{item.spec.objective}</strong><small>{goalLabel(item.state)} · {item.id.slice(0, 8)}</small></button>)}
       {!list.goals.length && <p>No goals in this project yet.</p>}
     </aside><div className="goal-detail">
       {creating ? <form className="settings-form" onSubmit={event => { event.preventDefault(); void act("create", { identity: creationReceipt.current, objective, success_criteria: criteria, task_kind: taskKind, workspace, profile_id: profile, sandbox: editing ? "workspace-write" : "read-only", ...limits }); }}>
@@ -82,7 +83,7 @@ export default function NativeGoals({ workspace, profile, locked, onClose, onPre
         {!!goal.checkpoint.evidence?.length && <><h4>Evidence</h4><ul>{goal.checkpoint.evidence.map((entry, index) => <li key={index}><NativeMarkdown text={entry} /></li>)}</ul></>}
         {!!goal.checkpoint.outputs?.length && <><h4>Outputs</h4>{goal.checkpoint.outputs.map(path => <button key={path} onClick={() => onPreview(path)}>{path}</button>)}</>}
         {!["completed", "stopped"].includes(goal.state) && <form className="settings-form" onSubmit={event => { event.preventDefault(); void act("feedback", { id: goal.id, text: feedback }).then(saved => { if (saved) setFeedback(""); }); }}><label>Feedback<textarea required value={feedback} onChange={event => setFeedback(event.target.value)} placeholder="Correct the direction or add missing information…" /></label><button disabled={pending || !feedback.trim()}>Save feedback</button></form>}
-        {!["completed", "stopped"].includes(goal.state) && !goal.lease && <details><summary>Extend work limits</summary><form className="settings-form" onSubmit={event => { event.preventDefault(); void act("extend", { id: goal.id, ...limits }); }}><small>These are cumulative limits, including work already used.</small>{Object.entries(limits).map(([key, value]) => <label key={key}>{key.replaceAll("_", " ")}<input type="number" min="1" value={value} onChange={event => setLimits(current => ({ ...current, [key]: Number(event.target.value) }))} /></label>)}<button disabled={pending}>Save limits</button></form></details>}
+        {!goal.lease && goal.state === "paused" && goal.needs_more && <div className="task-keepgoing"><p style={{ whiteSpace: "pre-line" }}>{keepGoingText(goal)}</p><button className="primary" disabled={pending} onClick={() => void act("keep_going", { id: goal.id })}>Keep going</button></div>}
         <details><summary>Recent activity</summary>{goal.events?.map(event => <p key={event.seq}>{event.body.summary || event.kind}{event.body.failure && <small> Failure stage: {event.body.failure.stage.replaceAll("_", " ")} · {event.body.failure.error_type}{event.body.failure.context ? ` · ${event.body.failure.context.replaceAll("_", " ")}` : ""}</small>}</p>)}</details>
         {goal.session_id && <small>Saved native conversation: {goal.session_id}</small>}
       </> : <p>Select a goal or create one for this project.</p>}

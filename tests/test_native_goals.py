@@ -417,7 +417,7 @@ def test_rejected_token_reservation_requires_an_explicit_budget_increase(tmp_pat
     store.finish(goal, None, "blocked", "Provider reservation rejected")
     assert store.get(identity)["state"] == "paused"
     assert store.get(identity)["requests"] == 0
-    with pytest.raises(ValueError, match="Extend"):
+    with pytest.raises(ValueError, match="Keep going"):
         store.action({"action": "resume", "id": identity})
     store.action({"action": "extend", "id": identity, "max_token_estimate": 6000})
     store.action({"action": "resume", "id": identity})

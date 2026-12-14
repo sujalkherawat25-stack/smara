@@ -115,13 +115,17 @@ def turn_failure(turn):
     return error
 
 
-def checkpoint_needed(store, goal_id, root_thread_id, request_thread_id):
+def checkpoint_needed(store, goal_id, root_thread_id, request_thread_id, last_estimate=0):
+    """True when this model step must be the write-up: the next step would leave no room to record what was found.
+
+    It is judged BEFORE the allowance runs out (by requests, and by the size of what each step sends), so the notes are
+    written while there is still room, saved as the checkpoint, and the next round starts from them."""
     if not root_thread_id or request_thread_id != root_thread_id:
         return False
     current = store.get(goal_id)
-    needed = current["spec"]["max_requests"] - current["requests"] <= 1
+    needed = current["spec"]["max_requests"] - current["requests"] <= 1 or store.low_on_room(current, last_estimate)
     if needed:
-        store.progress(current, "Final allowed request: recording observed progress without new tool actions")
+        store.progress(current, "Nearly out of its work allowance: writing up what it found so far, with no new actions")
     return needed
 
 
@@ -205,6 +209,7 @@ class GoalBudget:
     """Reserve provider requests before sending; reservations survive a crash."""
     def __init__(self, client, store, goal):
         self.client, self.store, self.goal = client, store, goal
+        self.last = 0          # what the previous step reserved; the next one is about as large, a little more
 
     def stream(self, *args, **kwargs):
         from .native_budget import output_payload, reservation_estimate
@@ -213,6 +218,7 @@ class GoalBudget:
         # never a claim about actual token counts or INR billing.
         estimate = reservation_estimate(payload)
         self.store.reserve(self.goal, estimate)
+        self.last = estimate
         return self.client.stream(*args, **{**kwargs, "json": payload})
 
     def close(self):
@@ -392,6 +398,11 @@ class NativeGoalSession:
             stream.close()
 
 
+FRESH_AFTER_NOTES = True
+NOTES_NOTE = ("Your last round stopped to write up what it found, and that write-up is in saved_checkpoint: summary = what you "
+              "found, evidence = the pages you already read, next_step = what is left. Start from it. Do not open the pages "
+              "listed in evidence again; only look up what is still missing, and keep what you found in your next write-up.")
+
 CHECKPOINT_INSTRUCTIONS = """You are Smara pursuing a persistent user goal. Use the native tools and permissions.
 At the beginning inspect saved progress and user feedback. Continue from the actual state;
 an interrupted action may already have happened, so inspect before repeating it. Work on one
@@ -542,6 +553,13 @@ def checkpoint_from(text, workspace, task_kind="general"):
     return value
 
 
+def _target(item):
+    """The page a finished read opened, so a round that stopped without a write-up still tells the next one what was read."""
+    arguments = item.get("arguments")
+    url = arguments.get("url") if isinstance(arguments, dict) else None
+    return f" {item.get('tool', '')} {url[:200]}".rstrip() if isinstance(url, str) and url.startswith("http") else ""
+
+
 def partial_checkpoint(session, goal, elapsed_seconds):
     """Record native observations after interruption; no model call or tool replay."""
     prior_turns = list(getattr(session, "observed_prior_transcript", {}).get("turns", []))
@@ -576,7 +594,7 @@ def partial_checkpoint(session, goal, elapsed_seconds):
     checkpoint = {"decision": "continue", "summary": "Cycle interrupted before the final checkpoint. Recorded completed native steps are retained; the full goal is not verified.",
         "next_step": "Inspect saved state and these observations before resuming; do not repeat completed actions.",
         "plan": goal["checkpoint"].get("plan", []),
-        "completed_steps": [f"Observed {item['type']} · {item.get('status', 'unknown')}" for item in items if item.get("type")][-100:],
+        "completed_steps": [f"Observed {item['type']}{_target(item)} · {item.get('status', 'unknown')}" for item in items if item.get("type")][-100:],
         "evidence": ["Completed native tool/command records retained in the saved session"], "outputs": outputs,
         "claims": goal["checkpoint"].get("claims", []),
         "coverage": goal["checkpoint"].get("coverage", []), "partial": True}
@@ -612,19 +630,25 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
             # hidden four-minute child/ten-minute parent cutoff.
             adapter.research_guard.worker_seconds = goal["spec"]["cycle_seconds"]
             adapter.research_guard.shared_seconds = goal["spec"]["cycle_seconds"]
-            adapter.client = GoalBudget(provider_guard(adapter.client) if provider_guard else adapter.client, store, goal)
+            budget = GoalBudget(provider_guard(adapter.client) if provider_guard else adapter.client, store, goal)
+            adapter.client = budget
+            wrote_up = []         # set when a step was turned into the write-up because the allowance was nearly used
             phase = "start_native_session"
             session = session_factory(adapter, goal, store)
             try:
+                # After a write-up the next round starts from the notes, not from the whole earlier conversation: every step
+                # re-sends that conversation, and it was the weight that used the allowance up.
+                notes = bool(goal["checkpoint"].get("notes")) and goal["spec"].get("task_kind", "general") == "general" and FRESH_AFTER_NOTES
+                resume_id = None if notes else goal.get("session_id")
                 phase = "initialize_native_protocol"
                 session.rpc("initialize", {"clientInfo": {"name": "smara_goal_supervisor", "version": "1"}, "capabilities": None})
                 session.send({"method": "initialized"})
                 params = {"cwd": goal["spec"]["workspace"], **({} if getattr(session, "phone_task", False) else {"approvalPolicy": "on-request"}),
                           # No "sandbox" here: it would replace the launch profile that keeps key folders out of reach.
                           "developerInstructions": goal_instructions(goal["spec"], CHECKPOINT_INSTRUCTIONS)}
-                if goal.get("session_id"):
+                if resume_id:
                     phase = "resume_saved_session"
-                    params["threadId"] = goal["session_id"]
+                    params["threadId"] = resume_id
                     thread = session.rpc("thread/resume", params)["thread"]
                     if any(turn.get("status") == "inProgress" for turn in thread.get("turns", [])):
                         raise RuntimeError("Saved session is still active; inspect it in Desktop")
@@ -636,10 +660,13 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                 def checkpoint_required(request_thread_id):
                     if checkpoint_only and request_thread_id == thread["id"]:
                         return True
-                    return checkpoint_needed(store, goal["id"], thread["id"], request_thread_id)
+                    needed = checkpoint_needed(store, goal["id"], thread["id"], request_thread_id, budget.last)
+                    if needed:
+                        wrote_up.append(True)
+                    return needed
                 adapter.checkpoint_required = checkpoint_required
                 observed_prior = None
-                if goal.get("session_id"):
+                if resume_id:
                     # Re-read authoritative native records before asking the
                     # model to continue. An older verifier's missing-evidence
                     # report must not cause completed actions to be repeated.
@@ -649,7 +676,7 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                     from .native_outcomes import review
                     observed_prior = review(goal["spec"], goal["checkpoint"], prior, cycle_turn_ids=[], since=goal.get("created"))
                 prompt = json.dumps({"objective": goal["spec"]["objective"], "success_criteria": goal["spec"]["success_criteria"],
-                    "saved_checkpoint": goal["checkpoint"], "feedback": [item["text"] for item in feedback],
+                    "saved_checkpoint": goal["checkpoint"], **({"start_here": NOTES_NOTE} if goal["checkpoint"].get("notes") else {}), "feedback": [item["text"] for item in feedback],
                     "observed_prior_outcome": observed_prior,
                     "cycle": goal["cycles"], "max_cycles": goal["spec"]["max_cycles"],
                     "requests_remaining": goal["spec"]["max_requests"] - goal["requests"],
@@ -716,7 +743,11 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
             names = ", ".join(dict.fromkeys(employee_name(job["spec"]) for job in handed))
             store.finish(goal, checkpoint, "queued", f"Waiting for {names} to report", [item["id"] for item in feedback], waiting=True)
         else:
-            store.finish(goal, checkpoint, state, checkpoint["summary"], [item["id"] for item in feedback])
+            # A write-up that is not an answer (decision "continue") is saved as notes; the job waits for "Keep going".
+            wrote_notes = bool(wrote_up) and state == "queued"
+            if wrote_notes:
+                checkpoint["notes"] = True
+            store.finish(goal, checkpoint, state, checkpoint["summary"], [item["id"] for item in feedback], allowance=wrote_notes)
     except InterruptedError:
         store.finish(goal, partial_checkpoint(session, goal, time.monotonic() - started), "paused", "Supervisor stopped; resume explicitly")
     except Exception as exc:

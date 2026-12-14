@@ -208,6 +208,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
       if (action === "list") return { goals: goalRecord ? [goalRecord] : [], current_goal: goalRecord, service: { running: !!goalRecord } };
       return { id: values.id ?? goalRecord?.id };
     } };
+    if (name === "./taskBoardView") return { keepGoingText: () => "Keep going?" };
     if (name.endsWith("NativeMarkdown")) return { default: () => null, __esModule: true };
     if (name.endsWith("NativeFilePreview")) return { default: () => null, __esModule: true };
     if (name.endsWith("NativeContextPicker")) return { default: ContextPicker, __esModule: true };

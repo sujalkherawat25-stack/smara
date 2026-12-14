@@ -97,7 +97,7 @@ def test_a_phone_task_that_runs_out_of_work_asks_the_owner_and_carries_on(tmp_pa
                  "paused", "Cumulative goal inference budget reached; extend its limits before resuming")
     conn.relay()
     ask = server.sent("/t-1/ask")
-    assert len(ask) == 1 and ask[0]["request_id"].startswith("budget:") and "keep working" in ask[0]["summary"]
+    assert len(ask) == 1 and ask[0]["request_id"].startswith("budget:") and "Keep going?" in ask[0]["summary"]
     assert not server.sent("/t-1/result")                                       # not reported as failed
 
     server.answers = [{"task_id": "t-1", "request_id": ask[0]["request_id"], "kind": "approval", "answer": "allow"}]

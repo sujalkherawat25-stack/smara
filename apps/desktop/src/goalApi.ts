@@ -3,9 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 export type GoalState = "queued" | "running" | "awaiting_approval" | "paused" | "blocked" | "ready_for_review" | "completed" | "stopped";
 export type Goal = {
   id: string; state: GoalState; session_id: string | null; lease: string | null; updated: number;
-  cycles: number; requests: number; token_estimate: number; detail: string;
+  cycles: number; requests: number; token_estimate: number; detail: string; needs_more?: boolean;
   spec: { objective: string; success_criteria: string; workspace: string; profile_id: string; sandbox: string; origin_thread_id?: string; task_kind?: string; agent_id?: string; use_apps?: boolean; plan?: string; plan_title?: string; part_title?: string; answer?: boolean; after?: string[]; max_cycles: number; max_requests: number; max_token_estimate: number };
-  checkpoint: { summary?: string; next_step?: string; plan?: string[]; completed_steps?: string[]; evidence?: string[]; outputs?: string[]; outcome?: { passed: boolean; elapsed_seconds: number; checks: { name: string; passed: boolean; detail: string }[]; sources: { url: string }[]; failed_pages: string[]; claims: { claim: string; url: string; quote: string; quote_found: boolean }[];
+  checkpoint: { notes?: boolean; summary?: string; next_step?: string; plan?: string[]; completed_steps?: string[]; evidence?: string[]; outputs?: string[]; outcome?: { passed: boolean; elapsed_seconds: number; checks: { name: string; passed: boolean; detail: string }[]; sources: { url: string }[]; failed_pages: string[]; claims: { claim: string; url: string; quote: string; quote_found: boolean }[];
     metrics?: { citation_support: number | null; evidence_coverage: number | null };
     coverage?: { id: string; description: string; evidence_present: boolean }[];
     tests?: { command: string; passed: boolean; failure_excerpt?: string }[];

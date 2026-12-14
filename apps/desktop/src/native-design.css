@@ -222,6 +222,9 @@ html.control-bar-window, html.control-bar-window body { background: transparent;
 .task-step { margin: 0; color: var(--text-soft); font-size: 12px; }
 .task-approval { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .task-approval p { margin: 0; width: 100%; overflow-wrap: anywhere; }
+.task-keepgoing { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.task-keepgoing p, .goal-keepgoing { margin: 0; width: 100%; overflow-wrap: anywhere; }
+.task-keepgoing button { padding: 3px 10px; font-size: 12px; }
 .task-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .task-actions button, .task-approval button { padding: 3px 10px; font-size: 12px; }
 .task-actions button.link { background: none; border: 0; color: var(--focus); cursor: pointer; padding: 3px 0; }

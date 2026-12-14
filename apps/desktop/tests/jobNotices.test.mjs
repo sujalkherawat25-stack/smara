@@ -46,3 +46,8 @@ test("a long summary is shortened to one line and a job without a summary falls 
 test("a job that appears already finished (never seen working) is not announced", () => {
   assert.deepEqual(plain(jobNotices({}, [goal("new", "completed")], name).notices), []);
 });
+
+test("a job that stopped only for its work allowance says it waits for the Keep going tap", () => {
+  const out = jobNotices({ a: "running" }, [goal("a", "paused", { detail: "Taking a break", needs_more: true })], name);
+  assert.deepEqual(plain(out.notices.map(n => n.text)), ["Kiran's job is waiting for you to tap Keep going"]);
+});
