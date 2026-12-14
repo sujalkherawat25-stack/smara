@@ -1,4 +1,4 @@
-# Smara Desktop in the Microsoft Store
+# Smara in the Microsoft Store
 
 Goal: one-click install with no blue "Windows protected your PC" box, like Hermes Desktop. Nothing here has been done in a Store account: no account was created and nothing was paid. This is what the code now supports and what only the owner can do.
 
@@ -14,7 +14,7 @@ A package that the Store publishes is signed by Microsoft when it is published (
 1. **Partner Center developer account** (https://partner.microsoft.com/dashboard/registration, Windows and Xbox / Microsoft Store). Pick **Individual** unless a registered company is wanted.
    - Fee: Microsoft announced in Sep 2025 that individual registration is free in many countries, but some sign-up paths and regions still showed about USD 19 once. Confirm on the page you reach from India.
    - India eligibility and exact identity checks (government ID, a selfie, a payment method for verification): **not confirmed from what I could read**. The registration page says whether India is a supported country.
-2. **Reserve the app name** "Smara Desktop" in Partner Center (the name must be free).
+2. **Reserve the app name** "Smara" in Partner Center (the name must be free).
 3. From **Product identity** copy three values: Package/Identity/Name, Package/Identity/Publisher (starts with `CN=`), and Publisher display name.
 4. **Build the package** on this PC (after installing Desktop 0.2.xx normally, or from a release build):
    `.\scripts\build-store-msix.ps1 -IdentityName "<name>" -Publisher "CN=<id>" -PublisherDisplayName "<name>" -Version 0.2.xx -SourceDir "$env:LOCALAPPDATA\Smara Desktop"`
@@ -33,6 +33,14 @@ Windows will not install an unsigned `.msix`. Sign a copy with a throw-away loca
 - The first full pack **failed**: `makeappx` stopped with `0x8007007b` because python-docx ships an unzipped template folder holding a file literally named `[Content_Types].xml`, a name MSIX reserves. The script now drops that folder (only the zipped `default.docx` is used at run time) and stops with a clear message if the reserved name ever appears again. After the fix the pack succeeds: about 200 MB, 1,200 files.
 - The in-app updater is already off in a Store copy (`native_store_install` in `native_main.rs`: the program runs from `...\WindowsApps\`).
 - **Not done:** the Windows App Certification Kit (`appcert.exe`) and a trial install. Both need the package signed with a throw-away certificate trusted on the PC, which changes the PC's certificate store, so it is left for the owner on a clean Windows account.
+
+## What the submission form asks for
+- **Product name:** Smara (the manifest shows "Smara" as the display name; the identity values come from Partner Center and are kept outside this repo).
+- **Restricted capability `runFullTrust`:** "Smara is a Win32 desktop program packaged as MSIX. It runs a local browser helper and works in the folders the user chooses, so it needs runFullTrust. It asks before anything that sends, pays or deletes."
+- **Privacy policy URL:** https://ai.syntarus.com/privacy
+- **Screenshots:** at least one 1366x768 or larger PNG; the UI preview (`npm run preview:ui`) renders the chat, plan card and "What Smara has learned" page from sample data.
+- **Age rating, category (Productivity), price (free), markets, system requirements (Windows 10 1809 or later, x64):** answered in the form.
+- **Certification notes for the tester:** the app opens on a welcome screen that asks the person to sign in to Smara (a tap-to-approve link sent to their own chat) or to add their own AI service. A tester needs one of the two, so the owner must give the Store testers a working way in (a test sign-in or a key) in this box; this is an owner decision and is not settled yet.
 
 ## After it is live
 Point the website download button at the Store link (`ms-windows-store://pdp/?productid=<id>` or the web link) and keep the direct installer as a second link for people without the Store.
