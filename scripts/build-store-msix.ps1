@@ -33,6 +33,11 @@ New-Item -ItemType Directory $stage, "$stage\Assets" | Out-Null
 try {
   # The program files only: not the uninstaller (the Store removes the app) and nothing from the owner's data folders.
   Get-ChildItem $SourceDir -Force | Where-Object { $_.Name -notin @("uninstall.exe") } | Copy-Item -Destination $stage -Recurse -Force
+  # python-docx ships an unzipped copy of its template whose file is literally named [Content_Types].xml. MSIX reserves that name
+  # and makeappx refuses the whole package (0x8007007b). Only default.docx (the zipped copy) is used at run time, so drop the folder.
+  Get-ChildItem $stage -Recurse -Force -Directory -Filter "default-docx-template" | Remove-Item -Recurse -Force
+  $reserved = Get-ChildItem $stage -Recurse -Force -File | Where-Object { $_.Name -eq "[Content_Types].xml" }
+  if ($reserved) { throw "Reserved file name [Content_Types].xml inside the package: " + $reserved[0].FullName }
 
   Add-Type -AssemblyName System.Drawing
   $icon = [Drawing.Image]::FromFile((Join-Path $root "apps\desktop\src-tauri\icons\icon.png"))

@@ -40,9 +40,21 @@ const threads = [
   { id: "t-tally", name: "Who owes the most this month", preview: "Who owes the most this month", updatedAt: nowSeconds() - 3600 },
   { id: "t-stock", name: "Stock vs Tally sheet", preview: "Stock vs Tally sheet", updatedAt: nowSeconds() - 86400 },
   { id: "t-dues", name: "Reminder for Sharma Traders", preview: "Reminder for Sharma Traders", updatedAt: nowSeconds() - 7200 },
+  { id: "t-plan", name: "October books, three parts", preview: "October books, three parts", updatedAt: nowSeconds() - 600 },
+  { id: "t-offer", name: "October sales summary", preview: "October sales summary", updatedAt: nowSeconds() - 300 },
 ];
 
-const turnsFor = (id: string) => id === "t-stock" ? [{
+const planResult = { content: [{ type: "text", text: JSON.stringify({ plan_id: "plan-demo", title: "October books", parts: 4 }) }] };
+const cmd = (n: number, command: string) => ({ id: `o${n}`, type: "commandExecution", command, cwd: WORKSPACE, status: "completed", exitCode: 0, durationMs: 900, aggregatedOutput: "ok" });
+const turnsFor = (id: string) => id === "t-plan" ? [{ id: "turn-p", status: "completed", items: [
+  { id: "pu", type: "userMessage", content: [{ type: "text", text: "Do my October books: total sales, total purchases, and tell me the difference." }] },
+  { id: "pj", type: "mcpToolCall", server: "smara_team", tool: "job_plan", status: "completed", arguments: {}, result: planResult },
+  { id: "pa", type: "agentMessage", text: "I have started the plan. You can follow each part below." },
+] }] : id === "t-offer" ? [{ id: "turn-o", status: "completed", items: [
+  { id: "ou", type: "userMessage", content: [{ type: "text", text: "Summarise sales_oct.csv by category into summary_oct.md." }] },
+  cmd(1, "Get-Content sales_oct.csv"), cmd(2, "Group-Object category"), cmd(3, "Set-Content summary_oct.md"), cmd(4, "Get-Content summary_oct.md"),
+  { id: "oa", type: "agentMessage", text: "Done. **Grand total: 3,300** (Grocery 2,000, Dairy 1,000, Snacks 300)." },
+] }] : id === "t-stock" ? [{
   id: "turn-3", status: "completed",
   items: [
     { id: "u3", type: "userMessage", content: [{ type: "text", text: "Compare the stock sheet with the Tally export." }] },
@@ -117,6 +129,11 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
           steps_text: ["Open the shop inbox in the owner's browser", "List mail since yesterday 6 pm", "Mark GST, bank and supplier mail as important",
             "Draft replies for the important ones in the owner's tone", "Report: important mail, drafts ready, anything needing the owner"],
           checks: ["Nothing was sent", "Every draft names who it is for"], output: "A short report in chat", never: ["Send, delete or archive mail"], updated: nowSeconds() - 7200 }] : [] } as T;
+      if (request.operation === "agents" && request.action === "skills_learned") return { learned: [
+        { agent_id: "smara", agent_name: "Smara", name: "Monthly GST summary", when: "Every month, or when the owner asks for the GST summary", steps: ["Open the sales and purchase files", "Total each by GST rate", "Write the summary sheet", "Tell the owner the amount to pay"], version: 2, uses: 6, successes: 5, updated: nowSeconds() - 3600, last_used: nowSeconds() - 600 },
+        { agent_id: "meera", agent_name: "Meera", name: "Morning inbox triage", when: "Every morning", steps: ["Read mail", "Mark important", "Draft replies"], version: 1, uses: 14, successes: 14, updated: nowSeconds() - 86400, last_used: nowSeconds() - 7200 }] } as T;
+      if (request.operation === "agents" && request.action === "skills_match") return { match: null } as T;
+      if (request.operation === "agents" && request.action === "skill_success") return {} as T;
       if (request.operation === "agents" && request.action === "list") {
         // Preview: Smara "hires" Zoya a moment after the app opens, so the live sidebar refresh and the New badge show.
         listCalls += 1;
@@ -182,6 +199,11 @@ const sampleGoal = (id: string, state: string, objective: string, agent: string,
   checkpoint: { summary: "Read the October purchase register (212 invoices).", next_step: "Open the GSTR-2B download page." },
   spec: { objective, success_criteria: "A sheet of mismatches", workspace: "C:/Users/owner/Documents/Sharma Traders", profile_id: "glm", sandbox: "read-only",
     agent_id: agent, use_apps: agent === "kiran", max_cycles: 8, max_requests: 30, max_token_estimate: 500000 } });
+const planGoal = (id: string, state: string, title: string, after: string[], answer = false) => { const g = sampleGoal(id, state, title, "", state === "running" ? "Reading the file" : ""); g.spec = { ...g.spec, plan: "plan-demo", plan_title: "October books", part_title: title, answer, after } as typeof g.spec; return g; };
+const planGoals = [
+  planGoal("p1", "completed", "Total October sales", []), planGoal("p2", "running", "Total October purchases", []),
+  planGoal("p3", "queued", "Work out the difference", ["p1", "p2"]), planGoal("p4", "queued", "Put it together", ["p3"], true),
+];
 const sampleGoals = [
   sampleGoal("t1", "awaiting_approval", "Download the GSTR-2B for October from the GST portal and compare it with the purchase register", "scout", "Finished browser click"),
   sampleGoal("t2", "running", "Post the day book totals from Tally into the monthly Excel summary", "kiran", "Started computer act"),
@@ -199,7 +221,7 @@ function goalsPreview(goal: Record<string, unknown>) {
   // Preview only: the third time the board is read, Kiran's running job finishes, so the "finished" note can be seen.
   goalListCalls += 1;
   const goals = goalListCalls >= 3 ? sampleGoals.map(item => item.state === "running" ? { ...item, state: "ready_for_review", lease: null, checkpoint: { ...item.checkpoint, summary: "Posted the day book totals: Rs 4,52,300 sales for October." } } : item) : sampleGoals;
-  return { goals, service: { running: true }, max_parallel: 3, parallel_limit: 4,
+  return { goals: [...goals, ...planGoals], service: { running: true }, max_parallel: 3, parallel_limit: 4,
     input: { holder: "h", label: "Kiran: Post the day book totals", task: "t2", pid: 1, until: Date.now() / 1000 + 15 } };
 }
 
