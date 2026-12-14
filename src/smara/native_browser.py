@@ -17,9 +17,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, unquote_plus, urlsplit
 import uuid
 
 from .managed_browser import ManagedBrowser, StaleObservation
@@ -104,6 +105,13 @@ for entry in TOOLS:
     entry["annotations"].update(readOnlyHint=entry["name"] in {"browser_observe", "browser_text_page", "browser_snapshot", "browser_tabs"}, idempotentHint=False, openWorldHint=True)
 
 
+# Plainly logging or measuring (never a question) and plainly changing (always a send), judged on the request's path.
+TELEMETRY = re.compile(r"(^|/)(log|logs|logging|gen_204|generate_204|collect|batchlog|jserror|csi|ping|beacon|analytics|stats|metrics|"
+                       r"measure|rum|telemetry|pixel|track|tracking|events?/log)(/|$|\?)|/(log|jserror|csi)\b", re.I)
+CHANGING_ADDRESS = re.compile(r"(delete|remove|erase|destroy|send|submit|publish|post(?![a-z])|share|invite|pay(?![a-z])|payment|purchase|buy|checkout|"
+                              r"order|transfer|withdraw|insert|create|update|save|patch|upload|forward|reply|subscribe|book(?![a-z])|confirm)", re.I)
+
+
 class NativeBrowser:
     def __init__(self, workspace, origins, options=None, control=None):
         self.origins = configured_origins(origins)
@@ -128,6 +136,7 @@ class NativeBrowser:
         self.download_allowed = False
         self.blocked_writes = []   # what the page tried to send while a routine step ran (see route)
         self.page_site = ""
+        self.typed = []            # text the model typed into pages in this chat: a request carrying it is a send (see judge_request)
 
     def allowed(self, url):
         try:
@@ -142,17 +151,67 @@ class NativeBrowser:
             if request.method in {"GET", "HEAD"} or self.allow_writes or human:
                 await route.continue_()
                 return
-            self.note_blocked_write(request)
+            verdict = self.judge_request(request)
+            if verdict == "background":
+                await route.continue_()
+                return
+            if verdict == "send":
+                self.note_blocked_write(request)
         await route.abort("blockedbyclient")
 
-    def note_blocked_write(self, request):
-        """Keep what a page tried to send while no step was confirmed, so a routine step can say so. A form sent to another page, or a
-        background request to the same site, is a send; a third party's beacon (analytics) is dropped and not worth a question."""
+    def judge_request(self, request):
+        """What a request the page made on its own is, while no step has been confirmed: "background", "send" or "drop".
+
+        Web apps (Calendar, Gmail, Docs) talk to their own servers on almost every click: logging, "which date is open", sync.
+        Treating each of those as the click "sending" made every click ask the owner. A request now counts as a send when ANY of
+        these is true, and otherwise it is background and goes through:
+          * it is a form being submitted (a page load by POST), or uses PUT, PATCH or DELETE;
+          * it carries text the model typed into this page (a saved event, a message, a filled form), found in the body or the
+            address in plain, URL-encoded or JSON-escaped form; a body that is compressed or binary cannot be read, so while
+            anything has been typed it counts as carrying it;
+          * the address names a changing action (delete, remove, send, submit, create, insert, update, save, pay, order...);
+        and it is dropped without a question when it goes to another site (the page's analytics and ads) or is plainly logging.
+        What is left is a read the site made through POST (Google's own APIs read that way) or a ping with nothing in it. A real
+        submit cannot pass as that: it is either labelled (native_browser_policy refuses the step first), or carries what was
+        typed, or is a form, or names its action. The residual case is an unlabelled control that changes something with no typed
+        text and no action word in its address; that is what the owner's activity log records every step for."""
         try:
             host = host_of(request.url)
-            if request.resource_type == "document" or (request.resource_type in {"xhr", "fetch"} and site_of(host) == self.page_site):
-                if len(self.blocked_writes) < 20:
-                    self.blocked_writes.append({"method": request.method, "host": host})
+            if request.resource_type == "document" or request.method in {"PUT", "PATCH", "DELETE"}:
+                return "send"
+            if site_of(host) != self.page_site:
+                return "drop"
+            where = urlsplit(request.url)
+            if TELEMETRY.search(where.path):
+                return "drop"
+            if CHANGING_ADDRESS.search(unquote_plus(where.path + "?" + where.query)):
+                return "send"
+            return "send" if self.carries_typed(request) else "background"
+        except Exception:  # noqa: BLE001 - when in doubt it is a send, which is what happened before this rule
+            return "send"
+
+    def carries_typed(self, request):
+        """True when the request holds text the model typed, in plain, URL-encoded or JSON-escaped form. A compressed body cannot be
+        read, so while anything has been typed it counts as carrying it."""
+        if not self.typed:
+            return False
+        headers = {str(key).lower(): str(value).lower() for key, value in (request.headers or {}).items()}
+        if headers.get("content-encoding", "identity") not in {"", "identity"}:
+            return True
+        raw = request.post_data_buffer or b""
+        text = raw.decode("utf-8", "ignore") + " " + urlsplit(request.url).query
+        seen = (text + " " + unquote_plus(text)).lower()
+        for item in self.typed:
+            for form in {item, json.dumps(item)[1:-1], quote(item), quote_plus(item)}:
+                if form.lower() in seen:
+                    return True
+        return False
+
+    def note_blocked_write(self, request):
+        """Keep what a page tried to send while no step was confirmed, so a routine step can say so."""
+        try:
+            if len(self.blocked_writes) < 20:
+                self.blocked_writes.append({"method": request.method, "host": host_of(request.url)})
         except Exception:  # noqa: BLE001 - noting must never change what is blocked
             pass
 
@@ -221,6 +280,7 @@ class NativeBrowser:
         if name == "browser_open":
             if not self.allowed(arguments["url"]):
                 raise ValueError("URL is outside approved public origins")
+            self.typed = []   # a new page: what was typed on the last one is not in play here
             if not self.session:
                 if self.deadline is not None and not self.closed_by_agent:
                     raise ValueError("Browser was closed; reconnect explicitly")
@@ -329,6 +389,9 @@ class NativeBrowser:
             raise ValueError(found[1])
         if action in {"fill", "select"}:
             note["value"] = str(value or "")[:200]
+            typed = " ".join(str(value or "").split())
+            if len(typed) >= 2 and typed not in self.typed:
+                self.typed = (self.typed + [typed])[-30:]
         self.blocked_writes = []
         self.page_site = site_of(note["host"])
         self.allow_writes = confirmed  # Writes only during a step the owner approved; a routine step cannot send anything.

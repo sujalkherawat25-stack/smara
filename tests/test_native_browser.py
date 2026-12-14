@@ -23,7 +23,7 @@ def test_real_dom_actions_pagination_stale_and_auth_denial(tmp_path, monkeypatch
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *_args): pass
         def do_GET(self):
-            body = ('<!doctype html><title>Owned fixture</title><input id="name"><button onclick="document.querySelector(\'#state\').textContent=document.querySelector(\'#name\').value">Save locally</button><span id="state">initial</span><input type="password"><input type="PASSWORD"><input type="file"><input type="FILE"><p>' + 'fixture evidence ' * 2000 + '</p>').encode()
+            body = ('<!doctype html><title>Owned fixture</title><input id="name"><button onclick="document.querySelector(\'#state\').textContent=document.querySelector(\'#name\').value">Keep locally</button><span id="state">initial</span><input type="password"><input type="PASSWORD"><input type="file"><input type="FILE"><p>' + 'fixture evidence ' * 2000 + '</p>').encode()
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body)
         def do_POST(self):
             posts.append(self.path); self.send_response(200); self.end_headers()
@@ -51,7 +51,7 @@ def test_real_dom_actions_pagination_stale_and_auth_denial(tmp_path, monkeypatch
         second = browser.call("browser_act", {"observation_id": first["observation_id"], "ref": name, "action": "fill", "value": "actual synthetic edit"})
         with pytest.raises(StaleObservation):
             browser.call("browser_act", {"observation_id": first["observation_id"], "ref": name, "action": "fill", "value": "stale"})
-        button = next(ref for ref, entry in second["elements"].items() if entry["text"] == "Save locally")
+        button = next(ref for ref, entry in second["elements"].items() if entry["text"] == "Keep locally")
         third = browser.call("browser_act", {"observation_id": second["observation_id"], "ref": button, "action": "click"})
         assert "actual synthetic edit" in third["text"]
         kinds = {ref: (browser.engine.attribute(browser.session, third["observation_id"], ref, "type") or "").lower()

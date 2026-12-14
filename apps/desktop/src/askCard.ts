@@ -190,6 +190,15 @@ export function askView(request: { method: string; params: Record<string, unknow
     return { kind: server === "smara_computer" ? "computer" : "browser", title: server === "smara_computer" ? "Let Smara do this on your PC?" : "Let Smara do this in the browser?",
       summary: plain, detail: message, risky: sends || RISKY.test(plain) };
   }
+  if (server === "smara_computer" || server === "smara_browser") {
+    // The page or window was no longer on file when the card was made: say what the step does from its own arguments, never the tool's name.
+    const browser = server === "smara_browser";
+    const action = str(params.action), value = str(params.value).slice(0, 200), ref = str(params.ref);
+    const verb = action === "fill" ? `Type “${value}” into` : action === "select" ? `Choose “${value}” in` : action === "check" ? "Tick" : "Click";
+    const where = browser ? "on a web page in Smara's browser" : "on your PC";
+    return { kind: browser ? "browser" : "computer", title: browser ? "Let Smara do this in the browser?" : "Let Smara do this on your PC?",
+      summary: `${verb} ${ref ? `control number ${ref}` : "a control"} ${where}. Smara can no longer show which one it was; if you are unsure, say No.`, detail: "", risky: RISKY.test(value) };
+  }
   const parsed = parseToolMessage(message);
   if (isConnectorServer(server)) {
     const tool = str(meta.tool_name) || parsed?.tool || "";
