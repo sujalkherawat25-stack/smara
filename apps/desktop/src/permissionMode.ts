@@ -2,10 +2,11 @@
  *  ask the owner in every mode: those approvals come from Smara's own tools, not from this choice. */
 export type PermissionMode = "ask" | "normal" | "plan";
 
+/** The ids stay "ask" / "normal" / "plan" (saved on this PC and read by the browser helper); only the words the owner sees changed. */
 export const MODES: { id: PermissionMode; label: string; note: string }[] = [
-  { id: "ask", label: "Ask first", note: "Smara asks before every command or file change." },
-  { id: "normal", label: "Normal", note: "Smara works freely inside this project and asks for anything outside it." },
-  { id: "plan", label: "Plan only", note: "Smara only looks and suggests. Nothing on your PC or online is changed." },
+  { id: "ask", label: "Ask every step", note: "Smara asks before every command, file change and step on a website." },
+  { id: "normal", label: "Auto", note: "Smara browses, clicks and types for you and works freely in this project. It still asks first before anything that sends, pays, deletes, signs in, or uploads or downloads a file." },
+  { id: "plan", label: "Look only", note: "Smara only looks and suggests. Nothing on your PC or online is changed." },
 ];
 
 export const DEFAULT_MODE: PermissionMode = "normal";
@@ -29,6 +30,13 @@ export function turnOverrides(mode: PermissionMode): { approvalPolicy: "untruste
   if (mode === "ask") return { approvalPolicy: "untrusted", sandboxPolicy: { type: "workspaceWrite" } };
   if (mode === "plan") return { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } };
   return { approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } };
+}
+
+/** What the browser helper is told when the mode changes. It reads the mode before every step (a chat can last hours),
+ *  so Normal lets it click and type on a page by itself (anything that sends, pays, deletes or submits still shows the owner a
+ *  card), Ask first shows a card for every step, and Plan only refuses every step. */
+export function engineModeRequest(mode: PermissionMode): { operation: "browser_control"; action: "mode"; mode: PermissionMode } {
+  return { operation: "browser_control", action: "mode", mode };
 }
 
 const ACTION_APPROVALS = new Set(["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"]);

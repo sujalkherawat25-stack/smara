@@ -11,7 +11,8 @@ from urllib.parse import quote_plus, urlparse
 
 from playwright.async_api import async_playwright
 
-from src.box.guard import check_url, host_blocked, validate_plan
+from src.box.egress_proxy import EgressProxy
+from src.box.guard import check_url, resolves_private, validate_plan
 
 # Only for the headless fallback, which would otherwise announce "HeadlessChrome". A real headed browser keeps its own.
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36"
@@ -77,8 +78,11 @@ def profile_dir(tenant_id: str | None) -> Path | None:
     return path
 
 
-def launch_options(headless: bool) -> dict:
+def launch_options(headless: bool, proxy: dict | None = None) -> dict:
     opts = {"headless": headless, "args": ["--lang=en-IN", "--window-size=1366,900"]}
+    if proxy:                                          # every request leaves through the egress proxy; WebRTC may not go around it
+        opts["proxy"] = proxy
+        opts["args"] += ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
     return opts
 
 
@@ -90,7 +94,7 @@ def context_options(headless: bool) -> dict:
 
 
 @asynccontextmanager
-async def browser_page(tenant_id: str | None = None):
+async def browser_page(tenant_id: str | None = None, storage_state: dict | None = None):
     # BROWSER_CDP_URL points the server at a hosted remote browser (a provider's real browsers and network). The same
     # SSRF route guard applies either way. Empty = run Chromium on this server: headed on a virtual screen when Xvfb is
     # installed, with the shop's own persistent profile when BROWSER_PROFILE_ROOT is set; else headless and fresh.
@@ -98,24 +102,32 @@ async def browser_page(tenant_id: str | None = None):
     display = None if cdp else start_virtual_display()
     headless = not cdp and not os.environ.get("DISPLAY")
     browser = ctx = None
+    egress = None if cdp else EgressProxy()            # Chromium on this server reaches public addresses only
     try:
+        if egress is not None:
+            await egress.__aenter__()
+        proxy = egress.chromium if egress is not None else None
         async with async_playwright() as p:
             if cdp:
                 browser = await p.chromium.connect_over_cdp(cdp)
                 ctx = await browser.new_context(viewport=VIEWPORT, locale=LOCALE, timezone_id=TIMEZONE)
             else:
-                profile = profile_dir(tenant_id)
+                # With saved sign-ins (storage_state given, encrypted in the vault), nothing of the person's is kept on disk:
+                # a fresh browser starts from what was saved. The plain profile folder is only used without them.
+                profile = profile_dir(tenant_id) if storage_state is None else None
                 if profile is not None:
                     try:                               # one browser per profile at a time; a second chat gets a fresh one
-                        ctx = await p.chromium.launch_persistent_context(str(profile), **launch_options(headless), **context_options(headless))
+                        ctx = await p.chromium.launch_persistent_context(str(profile), **launch_options(headless, proxy), **context_options(headless))
                     except Exception:
                         ctx = None
                 if ctx is None:
-                    browser = await p.chromium.launch(**launch_options(headless))
-                    ctx = await browser.new_context(**context_options(headless))
+                    browser = await p.chromium.launch(**launch_options(headless, proxy))
+                    state = {"cookies": list(storage_state.get("cookies") or []), "origins": list(storage_state.get("origins") or [])} \
+                        if storage_state else None
+                    ctx = await browser.new_context(**context_options(headless), **({"storage_state": state} if state else {}))
 
-            async def guard(route):  # subrequests too: no pivoting into private networks
-                if host_blocked(urlparse(route.request.url).hostname or ""):
+            async def guard(route):  # a second check on what the page asks for (redirect hops only the egress proxy sees)
+                if await resolves_private(urlparse(route.request.url).hostname or ""):
                     await route.abort()
                 else:
                     await route.continue_()
@@ -131,6 +143,8 @@ async def browser_page(tenant_id: str | None = None):
                 else:
                     await ctx.close()
     finally:
+        if egress is not None:
+            await egress.__aexit__()
         if display is not None:
             display.kill()
             display.wait()

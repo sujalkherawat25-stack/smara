@@ -8,9 +8,9 @@ import ts from "typescript";
 const contact = (f, name) => f.nodes().find(node => node.type === "button" && node.props.className === "member-open" && f.text(node).includes(name));
 const openProjects = async (f) => { f.nodes().find(node => node.type === "button" && f.text(node).startsWith("Project:")).props.onClick(); await f.flush(); };
 
-function fixture({ olderChats = [], startupFailure = false, unknownTurn = false, sandboxReady = true, terminalPlatformSupported = true, projectOptions, backgroundGoal = false, agentRoster } = {}) {
-  const slots = [], calls = [], goalCalls = [], effects = [], timers = new Set();
-  let cursor = 0, dirty = true, tree, failResume = false, currentRpc;
+function fixture({ olderChats = [], startupFailure = false, unknownTurn = false, sandboxReady = true, terminalPlatformSupported = true, projectOptions, backgroundGoal = false, agentRoster, skillMatch = null } = {}) {
+  const slots = [], calls = [], goalCalls = [], modeCalls = [], manageCalls = [], effects = [], timers = new Set();
+  let cursor = 0, dirty = true, tree, failResume = false, currentRpc, failMode = false;
   const setup = {
     preferences: { workspace: "C:/first", active_model: "one", projects: [{ workspace: "C:/first", label: "First" }, { workspace: "C:/second", label: "Second" }], search_provider: "tavily" },
     profiles: [{ id: "one", label: "Offline one", model: "offline-one" }, { id: "two", label: "Offline two", model: "offline-two" }], credentials: [], search: { configured: false },
@@ -50,7 +50,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     const module = { exports: {} };
     const source = readFileSync(new URL(path, import.meta.url), "utf8");
     const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
-    vm.runInNewContext(code, { module, exports: module.exports, require, console, requestAnimationFrame: callback => { callback(); return 0; }, setTimeout: callback => { timers.add(callback); return callback; }, clearTimeout: timer => timers.delete(timer), setInterval: callback => { timers.add(callback); return callback; }, clearInterval: timer => timers.delete(timer), crypto: { randomUUID: () => "fixture-terminal-id" }, TextEncoder, TextDecoder, Uint8Array, btoa, atob, window: { addEventListener() {}, removeEventListener() {} }, navigator: { clipboard: { writeText: async () => {} } } });
+    vm.runInNewContext(code, { module, exports: module.exports, require, console, requestAnimationFrame: callback => { callback(); return 0; }, setTimeout: callback => { timers.add(callback); return callback; }, clearTimeout: timer => timers.delete(timer), setInterval: callback => { timers.add(callback); return callback; }, clearInterval: timer => timers.delete(timer), crypto: { randomUUID: () => "fixture-terminal-id" }, TextEncoder, TextDecoder, Uint8Array, btoa, atob, window: { innerWidth: 1280, addEventListener() {}, removeEventListener() {} }, navigator: { clipboard: { writeText: async () => {} } } });
     return module.exports;
   };
   class RpcOutcomeUnknown extends Error {}
@@ -104,6 +104,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   const picturesModule = evaluate("../src/pictures.ts", () => assert.fail("Picture helpers must have no side-effect imports"));
   picturesModule.preparePicture = async () => "data:image/png;base64,AA";     // the real one draws on a canvas
   const viewModeModule = evaluate("../src/viewMode.ts", () => assert.fail("View mode must have no side-effect imports"));
+  const voiceFlowModule = evaluate("../src/voiceFlow.ts", () => assert.fail("Voice flow must have no side-effect imports"));
   const toolCard = evaluate("../src/ui/ToolCard.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -111,6 +112,9 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("toolCards")) return toolCardsModule;
     assert.fail(`Unexpected import ${name}`);
   });
+  const learningModule = evaluate("../src/learning.ts", name => assert.fail(`Unexpected import ${name}`));
+  const galleryModule = evaluate("../src/gallery.ts", name => assert.fail(`Unexpected import ${name}`));
+  const plainErrorModule = evaluate("../src/plainError.ts", name => assert.fail(`Unexpected import ${name}`));
   const transcriptItem = evaluate("../src/TranscriptItem.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -120,11 +124,16 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/ToolCard")) return toolCard;
     if (name.endsWith("transcriptWindow")) return transcriptWindow;
     if (name.endsWith("ui/MessagePictures")) return { MessagePictures: Pictures };
+    if (name.endsWith("ui/PlanProgress")) return { default: () => null, __esModule: true };
+    if (name.endsWith("/learning")) return learningModule;
     assert.fail(`Unexpected import ${name}`);
   });
   const jobNoticesModule = evaluate("../src/jobNotices.ts", name => assert.fail(`Unexpected import ${name}`));
   const emptyChat = evaluate("../src/ui/EmptyChat.tsx", name => {
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
+    if (name === "react") return hooks;
+    if (name.endsWith("/gallery")) return galleryModule;
+    if (name.endsWith(".css")) return {};
     assert.fail(`Unexpected import ${name}`);
   });
   const rosterComponent = evaluate("../src/ui/AgentRoster.tsx", name => {
@@ -154,11 +163,14 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (name === "@tauri-apps/api/core") return { invoke: async (command, args) => {
       if (command === "native_save_picture") { calls.push({ method: command, workspace: args.workspace, picture: args.picture }); return "Smara pictures/picture-1.png"; }
+      if (command === "native_manage" && (args.request.action === "skills_match" || args.request.action === "skill_success")) { manageCalls.push(args.request); return args.request.action === "skills_match" ? { match: skillMatch } : { ok: true }; }
+      if (command === "native_manage" && args.request.action === "mode") { modeCalls.push(args.request); if (failMode) throw new Error("Synthetic mode failure"); return { mode: args.request.mode }; }
       return { built: true, windowsTerminalBuild: terminalPlatformSupported };
     } };
     if (name.endsWith("TranscriptItem")) return transcriptItem;
     if (name === "./pictures") return picturesModule;
     if (name === "./viewMode") return viewModeModule;
+    if (name === "./voiceFlow") return voiceFlowModule;
     if (name.endsWith("ui/AgentRoster")) return rosterComponent;
     if (name.endsWith("ui/EmptyChat")) return emptyChat;
     if (name.endsWith("jobNotices")) return jobNoticesModule;
@@ -187,6 +199,9 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name === "./askCard") return askCardModule;
     if (name.endsWith("/team")) return teamModule;
     if (name.endsWith("ui/JobPanel")) return { default: () => null, __esModule: true };
+    if (name.endsWith("ui/LearnedPanel")) return { default: () => null, __esModule: true };
+    if (name === "./learning") return learningModule;
+    if (name === "./plainError") return plainErrorModule;
     if (name.endsWith("NativeVoice")) return { default: () => null, ReadAloud: () => null, __esModule: true };
     if (name.endsWith("goalApi")) return { ...goal, goalRequest: async (action, values = {}) => {
       goalCalls.push({ action, values: JSON.parse(JSON.stringify(values)) });
@@ -225,10 +240,12 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     assert.equal(dirty, false, "State failed to settle");
   };
   const enter = async message => {
-    nodes().find(node => node.type === "textarea").props.onChange({ target: { value: message, style: {}, scrollHeight: 100 } });
+    nodes().find(node => node.type === "textarea" && node.props["aria-label"] === "Message Smara").props.onChange({ target: { value: message, style: {}, scrollHeight: 100 } });
     await flush();
   };
-  return { calls, goalCalls, flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
+  const more = async () => { button("More").props.onClick(); await flush(); };
+  const plus = async () => { button("Add to message").props.onClick(); await flush(); };
+  return { more, plus, calls, goalCalls, modeCalls, manageCalls, failModeSaves: value => { failMode = value; }, modePicker: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Mode"), flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
 }
 
 test("workers continue status polling after parent completion and have an explicit owning-runtime Stop", async () => {
@@ -308,7 +325,7 @@ test("an active background goal blocks a new foreground turn", async () => {
 });
 
 test("an active goal cannot be dismissed from chat while it owns its worker lease", async () => {
-  const f = fixture({ backgroundGoal: true }); await f.flush();
+  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.enter("Another task");
   assert.equal(f.nodes().some(node => node.props?.["aria-label"] === "Dismiss goal"), false);
   assert.equal(f.button("Send message").props.disabled, true);
   assert.equal(f.goalCalls.some(call => call.action === "delete"), false);
@@ -341,16 +358,16 @@ test("coding goals get workspace-scoped write access while research goals stay r
 test("Changes is readable during work but writes and navigation remain locked", async () => {
   const f = fixture(); await f.flush(); await f.enter("Synthetic task");
   f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
-  await f.flush(); f.button("Changes").props.onClick(); await f.flush();
+  await f.flush(); await f.more(); f.button("Changes").props.onClick(); await f.flush();
   assert.equal(f.changes().locked, true);
   assert.equal(f.button("New chat").props.disabled, true);
   f.emit({ method: "turn/diff/updated", params: { threadId: "new", diff: "synthetic diff" } });
-  await f.flush(); assert.ok(f.button("Changes"));
+  await f.flush(); await f.more(); assert.ok(f.button("Changes"));
   assert.ok(f.nodes().some(node => node.props?.className === "signal-dot"), "the Changes button shows a dot while there are changes");
 });
 
 test("a user Git action synchronously blocks sending or changing project", async () => {
-  const f = fixture(); await f.flush(); f.button("Changes").props.onClick(); await f.flush();
+  const f = fixture(); await f.flush(); await f.more(); f.button("Changes").props.onClick(); await f.flush();
   f.changes().onBusyChange(true);
   await f.enter("Keep this draft");
   f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
@@ -372,7 +389,7 @@ test("startup prepares a project without sending a turn; browsing any public sit
   assert.equal(f.calls.some(call => call.method === "turn/start"), false);
   assert.equal(f.nodes().some(node => node.type === "button" && ["Connect", "Disconnect", "Manage settings"].includes(node.props.children)), false);
   assert.ok(f.model());
-  assert.ok(f.button("Add project files"));
+  await f.plus(); assert.ok(f.button("Add project files"));
 });
 
 test("saved project choices are restored without leaking to another project", async () => {
@@ -389,7 +406,7 @@ test("saved project choices are restored without leaking to another project", as
 
 test("project files send references, not eager file contents, and clear only after acceptance", async () => {
   const f = fixture(); await f.flush();
-  f.button("Add project files").props.onClick(); await f.flush();
+  await f.plus(); f.button("Add project files").props.onClick(); await f.flush();
   f.contextPicker().onAttach([{ name: "report.pdf", path: "reports/report.pdf", directory: false, size: 42 }]);
   f.contextPicker().onClose(); await f.flush();
   await f.enter("Summarize this file");
@@ -405,7 +422,7 @@ test("project files send references, not eager file contents, and clear only aft
 
 test("uncertain send preserves file context and project switches preserve separate drafts", async () => {
   const f = fixture({ unknownTurn: true }); await f.flush();
-  f.button("Add project files").props.onClick(); await f.flush();
+  await f.plus(); f.button("Add project files").props.onClick(); await f.flush();
   f.contextPicker().onAttach([{ name: "notes.txt", path: "notes.txt", directory: false, size: 4 }]);
   f.contextPicker().onClose(); await f.flush();
   await openProjects(f); await f.nodes().find(node => node.type === "button" && node.props.title === "C:/second").props.onClick(); await f.flush();
@@ -619,7 +636,7 @@ test("failed history restoration cannot silently send a reply into a new chat", 
 
 test("interactive terminal starts only on supported Windows builds and uses only the native sandbox", async () => {
   const f = fixture({ terminalPlatformSupported: true }); await f.flush();
-  f.button("Terminal").props.onClick(); await f.flush();
+  await f.more(); f.button("Terminal").props.onClick(); await f.flush();
   await f.terminal().onStart(); await f.flush();
   assert.equal(f.terminal().interactiveSupported, true);
   assert.equal(f.calls.some(call => call.method === "windowsSandbox/readiness"), true);
@@ -629,7 +646,7 @@ test("interactive terminal starts only on supported Windows builds and uses only
   assert.equal(command.params.sandboxPolicy.networkAccess, false);
   assert.equal(command.params.sandboxPolicy.writableRoots.length, 1);
   const unsupported = fixture({ terminalPlatformSupported: false }); await unsupported.flush();
-  unsupported.button("Terminal").props.onClick(); await unsupported.flush();
+  await unsupported.more(); unsupported.button("Terminal").props.onClick(); await unsupported.flush();
   await unsupported.terminal().onStart(); await unsupported.flush();
   assert.equal(unsupported.terminal().interactiveSupported, false);
   assert.equal(unsupported.calls.some(call => call.method === "command/exec"), false);
@@ -670,3 +687,128 @@ test("a chat with a command still running is kept loaded", async () => {
   assert.deepEqual(released(f), []);
 });
 
+test("the chosen mode is saved on this PC for the browser helper: at start, and before the picker shows a new choice", async () => {
+  const f = fixture();
+  await f.flush();
+  const sent = () => JSON.parse(JSON.stringify(f.modeCalls));          // built inside the app's own context
+  assert.deepEqual(sent(), [{ operation: "browser_control", action: "mode", mode: "normal" }], "the mode the window starts with is sent once");
+  assert.equal(f.modePicker().props.value, "normal");
+  await f.modePicker().props.onChange({ target: { value: "plan" } }); await f.flush();
+  assert.deepEqual(sent().at(-1), { operation: "browser_control", action: "mode", mode: "plan" });
+  assert.equal(f.modePicker().props.value, "plan");
+  f.failModeSaves(true);
+  await f.modePicker().props.onChange({ target: { value: "ask" } }); await f.flush();
+  assert.equal(f.modePicker().props.value, "plan", "when the helper could not be told, the mode stays as it was");
+  assert.match(f.text(f.nodes().find(node => node.props?.role === "alert")), /The mode was not changed/);
+});
+
+const buttonsNamed = (f, label) => f.nodes().filter(node => node.type === "button" && (f.text(node) === label || node.props["aria-label"] === label));
+
+test("the calm default view: one top bar with a status dot and More, and the tools wait inside More", async () => {
+  const f = fixture(); await f.flush();
+  for (const label of ["Approvals", "Task board", "Changes", "Terminal", "Job & rules", "How Smara works", "Teach"]) assert.equal(buttonsNamed(f, label).length, 0, `${label} is not in the top bar`);
+  const dot = f.nodes().find(node => node.type === "button" && node.props.className === "hosted-status");
+  assert.ok(dot, "one status dot");
+  assert.match(dot.props["aria-label"], /^Hosted: /, "the dot keeps its words for hover and screen readers");
+  assert.equal(f.text(dot), "", "no connection sentence in the bar itself");
+  await f.more();
+  for (const label of ["Approvals", "Task board", "Changes", "Terminal", "Browser", "Tasks", "Files", "Teach an employee"]) assert.ok(f.button(label), `${label} is reachable from More`);
+  assert.ok(buttonsNamed(f, "How Smara works").length + buttonsNamed(f, "Job & rules").length === 1, "the job and rules sheet is reachable");
+});
+
+test("More lists conversation actions only for an open conversation, and choosing an item closes it", async () => {
+  const f = fixture(); await f.flush(); await f.more();
+  const labels = f.nodes().filter(node => node.props?.role === "menuitem").map(node => f.text(node));
+  assert.ok(labels.includes("Approvals")); assert.ok(!labels.includes("Rename conversation") || labels.includes("Archive conversation"));
+  f.button("Task board").props.onClick(); await f.flush();
+  assert.equal(f.nodes().some(node => node.props?.role === "menu"), false, "the menu closes");
+});
+
+test("the team list shows a name and one line, not roles or times", async () => {
+  const f = fixture(); await f.flush();
+  const rows = f.nodes().filter(node => node.type === "button" && node.props.className === "member-open");
+  assert.ok(rows.length >= 2);
+  for (const row of rows) {
+    const classes = []; const walk = n => { if (Array.isArray(n)) n.forEach(walk); else if (n && typeof n === "object") { classes.push(n.props?.className); walk(n.props?.children); } }; walk(row);
+    assert.ok(classes.includes("member-name")); assert.ok(classes.includes("member-status"));
+    assert.ok(!classes.includes("member-role") && !classes.includes("contact-time"), "no role label or timestamp in the list");
+  }
+  assert.equal(f.nodes().filter(node => node.type === "input" && node.props.type === "search").length, 0, "no search box for a small team");
+});
+
+test("the composer is one box: plus for files and pictures, quiet mode and model chips, one mic or Send", async () => {
+  const f = fixture(); await f.flush();
+  assert.equal(buttonsNamed(f, "Add project files").length, 0); assert.equal(buttonsNamed(f, "Add pictures").length, 0);
+  await f.plus();
+  assert.ok(f.button("Add project files")); assert.ok(f.button("Add pictures"));
+  const mode = f.modePicker();
+  assert.deepEqual(Array.from(mode.props.children, option => option.props.children), ["Ask every step", "Auto", "Look only"], "the three modes keep their ids and have plain names");
+  assert.match(mode.props.className, /chip/);
+  assert.equal(buttonsNamed(f, "Send message").length, 0, "nothing to send yet");
+  const voice = f.nodes().find(node => node.props?.hidden === false && typeof node.props?.onTranscript === "function");
+  assert.ok(voice, "the mic is shown while the box is empty");
+  await f.enter("Total the dues");
+  assert.equal(buttonsNamed(f, "Send message").length, 1, "typing swaps the mic for Send");
+  assert.equal(f.nodes().find(node => typeof node.props?.onTranscript === "function").props.hidden, true);
+});
+
+test("the simple view keeps approvals, secret paths and mode rules where they were", () => {
+  const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /<NativeAskCard /, "the approval card still replaces the composer while a request waits");
+  assert.match(app, /approvals\.length > 0/);
+  assert.match(app, /disabled=\{busy \|\| modePending\}/, "the mode picker is still locked while a reply runs");
+  assert.match(app, /onChange=\{event => void changeMode\(/);
+});
+
+const BLOCK = '<smara-skill name="Monthly GST summary" version="2">\nFollow these steps.\n1. Read the file\n</smara-skill>';
+const sendNow = async f => { f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} }); await f.flush(); };
+
+test("a saved skill that fits is chosen by code, handed to the model with the message, and counted when the job finishes fine", async () => {
+  const f = fixture({ skillMatch: { name: "Monthly GST summary", block: BLOCK } }); await f.flush();
+  await f.enter("Make the monthly GST summary for November"); await sendNow(f);
+  const asked = f.manageCalls.find(call => call.action === "skills_match");
+  assert.equal(asked.agent_id, "kiran"); assert.equal(asked.text, "Make the monthly GST summary for November");
+  const sent = f.calls.find(call => call.method === "turn/start").params.input[0].text;
+  assert.ok(sent.startsWith("Make the monthly GST summary for November") && sent.includes(BLOCK), "the words first, then the skill block");
+  assert.equal(f.manageCalls.some(call => call.action === "skill_success"), false, "not counted until the job has finished");
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  const counted = f.manageCalls.filter(call => call.action === "skill_success");
+  assert.equal(counted.length, 1); assert.equal(counted[0].agent_id, "kiran"); assert.equal(counted[0].name, "Monthly GST summary");
+});
+
+test("a message with no matching skill goes out unchanged and counts nothing", async () => {
+  const f = fixture(); await f.flush();
+  await f.enter("Tell me a joke"); await sendNow(f);
+  assert.equal(f.calls.find(call => call.method === "turn/start").params.input[0].text, "Tell me a joke");
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  assert.equal(f.manageCalls.some(call => call.action === "skill_success"), false);
+});
+
+test("after a job of many steps Smara offers to save how it was done, and one tap sends the save request", async () => {
+  const f = fixture(); await f.flush();
+  await f.enter("Make the October report"); await sendNow(f);
+  for (let n = 1; n <= 4; n++) f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "c" + n, type: "commandExecution", command: "step " + n, status: "completed", exitCode: 0, aggregatedOutput: "" } } });
+  f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "done", type: "agentMessage", text: "The report is ready." } } });
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  const offer = f.nodes().find(node => node.props?.className === "skill-offer");
+  assert.ok(offer, "the offer shows under the finished answer");
+  const save = f.button("Save how I did this"); await save.props.onClick(); await f.flush();
+  const starts = f.calls.filter(call => call.method === "turn/start");
+  assert.match(starts.at(-1).params.input[0].text, /^Save how you did this as a skill/);
+  assert.equal(f.manageCalls.filter(call => call.action === "skills_match").length, 1, "the save request itself is not matched against skills");
+});
+
+test("a quick answer does not offer a skill, and Not now hides the offer", async () => {
+  const quick = fixture(); await quick.flush();
+  await quick.enter("What is GST?"); await sendNow(quick);
+  quick.emit({ method: "item/completed", params: { threadId: "new", item: { id: "a1", type: "agentMessage", text: "A tax." } } });
+  quick.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await quick.flush();
+  assert.equal(quick.nodes().some(node => node.props?.className === "skill-offer"), false);
+  const f = fixture(); await f.flush();
+  await f.enter("Make the October report"); await sendNow(f);
+  for (let n = 1; n <= 4; n++) f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "c" + n, type: "commandExecution", command: "step " + n, status: "completed", exitCode: 0, aggregatedOutput: "" } } });
+  f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "done", type: "agentMessage", text: "Ready." } } });
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  await f.button("Not now").props.onClick(); await f.flush();
+  assert.equal(f.nodes().some(node => node.props?.className === "skill-offer"), false);
+});

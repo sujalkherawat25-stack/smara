@@ -12,10 +12,10 @@ export const EMPTY_SIGN_IN: SignIn = { signed_in: false, waiting: false, shop: "
 
 /** The one line under the code: what the owner should do next. */
 export function waitingText(state: SignInState | undefined): string {
-  if (state === "asked") return "Smara asked you to confirm in the chat. Reply YES there to finish.";
+  if (state === "asked") return "Smara asked you to confirm in the chat. Tap Yes there to finish.";
   if (state === "denied") return "You answered NO, so nothing was connected.";
   if (state === "expired") return "That sign-in timed out. Press Sign in to get a new code.";
-  return "Tap a link below, send the message it opens, then reply YES when Smara asks.";
+  return "Tap a link below, send the message it opens, then tap Yes when Smara asks.";
 }
 
 /** Whole minutes the code stays valid, never negative. */

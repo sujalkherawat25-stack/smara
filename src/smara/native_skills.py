@@ -141,7 +141,8 @@ def save(agent_id: str, request: dict) -> dict:
         raise ValueError(f"This employee already has {MAX_SKILLS} skills. Forget one first.")
     now = time.time()
     record.update(version=(existing or {}).get("version", 0) + 1, created=(existing or {}).get("created", now), updated=now,
-                  uses=(existing or {}).get("uses", 0), last_used=(existing or {}).get("last_used"))
+                  uses=(existing or {}).get("uses", 0), successes=(existing or {}).get("successes", 0),
+                  last_used=(existing or {}).get("last_used"))
     note = _text(request.get("change_note"), "change note", 300, required=False)
     history = list((existing or {}).get("history") or [])
     history.append({"version": record["version"], "at": now, "note": note or ("Learned" if not existing else "Updated")})
@@ -160,6 +161,75 @@ def record_use(agent_id: str, skill: dict) -> None:
         _write(agent_id, skill)
     except OSError:
         pass  # Counting a use is best effort; following the skill is what matters.
+
+
+def record_success(agent_id: str, name: str) -> None:
+    """A job that used this skill finished without trouble. Counted by the app, so the owner sees how often it worked."""
+    try:
+        skill = find(agent_id, name)
+    except ValueError:
+        return
+    if skill.get("built_in"):
+        return
+    skill = dict(skill)
+    skill["successes"] = int(skill.get("successes") or 0) + 1
+    try:
+        _write(agent_id, skill)
+    except OSError:
+        pass
+
+
+_FILLER = frozenset("""the and for with from that this these those your you our are was were will would can could should please
+make made get give need want have has had about into over under then than them they their there here what when where which who whom
+how why not but all any some each every also just like using use done doing does did show tell let new now out one two its his her
+mera meri mere hai hain karo kar kardo ka ki ke ko se ne me mein par aur""".split())
+
+
+def _stems(text: str) -> set[str]:
+    """Meaningful words as 5-letter stems, so "summarise" and "summary" meet."""
+    return {word[:5] for word in re.findall(r"[^\W_]{3,}", str(text or "").lower()) if word not in _FILLER}
+
+
+def match(agent_id: str, text: str) -> dict | None:
+    """The saved skill that fits a request, chosen by code, not left to the model's memory. None when nothing clearly fits."""
+    wanted = _stems(text)
+    if not wanted:
+        return None
+    best, best_score = None, 0
+    for skill in all_for(agent_id):
+        named = _stems(skill["name"])
+        described = (_stems(skill["when"]) | _stems(" ".join(skill.get("inputs") or []))) - named
+        in_name, in_when = len(wanted & named), len(wanted & described)
+        if in_name >= 2 or (in_name >= 1 and in_when >= 2) or in_when >= 4 or (len(named) == 1 and in_name == 1 and in_when >= 1):
+            score = in_name * 2 + in_when
+            if score > best_score:
+                best, best_score = skill, score
+    return best
+
+
+def block_for(skill: dict) -> str:
+    """What is added to the owner's message when a saved skill fits it. The app turns it into a chip; the model follows it."""
+    name = re.sub(r'["<>\r\n]', " ", skill["name"]).strip()
+    return (f'<smara-skill name="{name}" version="{skill.get("version", 1)}">\n'
+            "Smara found a skill you saved earlier that fits this request. Follow its steps in order, exactly, without calling skill_read. "
+            "If the owner then corrects how it was done, finish the job and call skill_save with the same name and a change_note, so it is "
+            "done the corrected way next time.\n\n" + re.sub(r"</?smara-skill", " ", render(skill)) + "\n</smara-skill>")
+
+
+def learned(settings: dict) -> list[dict]:
+    """Everything Smara has learned from the owner, by who learned it, for the "What Smara has learned" page."""
+    from .native_agents import roster
+    out = []
+    for agent in roster(settings):
+        try:
+            skills = [s for s in all_for(agent["id"]) if not s.get("built_in")]
+        except (OSError, ValueError):
+            continue
+        for skill in skills:
+            out.append({"agent_id": agent["id"], "agent_name": agent["name"], "name": skill["name"], "when": skill["when"],
+                        "steps": skill["steps"], "version": skill.get("version", 1), "uses": skill.get("uses", 0),
+                        "successes": skill.get("successes", 0), "updated": skill.get("updated"), "last_used": skill.get("last_used")})
+    return sorted(out, key=lambda item: item.get("updated") or 0, reverse=True)
 
 
 def forget(agent_id: str, name: str) -> str:
@@ -188,7 +258,7 @@ def render(skill: dict) -> str:
 
 def summary(skill: dict) -> dict:
     return {"name": skill["name"], "when": skill["when"], "steps": len(skill["steps"]), "version": skill.get("version", 1),
-            "uses": skill.get("uses", 0)}
+            "uses": skill.get("uses", 0), "successes": skill.get("successes", 0)}
 
 
 def brief(agent_id: str) -> str:
@@ -201,7 +271,11 @@ def brief(agent_id: str) -> str:
     return (f"Your skills (workflows the owner taught you; your employee id for skill tools is {agent_id}):\n{index}\n"
             "Before a task that matches a skill, call skill_read and follow its steps in order, exactly: same files, "
             "names, formats, rounding and checks. Do not invent a different method. If you are not sure whether a skill "
-            "fits, call skill_list. When the owner teaches you how a job should be done, or corrects how you did it, "
+            "fits, call skill_list. Smara itself adds a <smara-skill> block to the owner's message when a saved skill fits it: "
+            "follow that block instead of calling skill_read. After a job that took many steps, Smara offers the owner a "
+            "\"Save how I did this\" button. When the owner taps it you get a message that starts \"Save how you did this\": call "
+            "skill_save right away, with the steps you really ran (concrete file names, columns, formulas, order, output), "
+            "and do not run the job again. When the owner teaches you how a job should be done, or corrects how you did it, "
             "finish the job, then save the workflow with skill_save (same name to update it) so you do it the same way "
             "next time. If the owner only explains a job in words, or shows you a list of steps they did in the browser, "
             "and there is nothing to run yet, do not wait for a real job: repeat the steps back in your own words, ask "
@@ -214,7 +288,21 @@ def brief(agent_id: str) -> str:
 def manage(request: dict) -> dict:
     """Settings window: list or forget an employee's skills. Learning happens in chat, with the owner's approval."""
     agent_id = str(request.get("agent_id") or "")
-    if request.get("action") == "forget_skill":
+    action = request.get("action")
+    if action == "skills_learned":
+        from .native_management import settings_path
+        from .native_profiles import read_object
+        return {"learned": learned(read_object(settings_path()))}
+    if action == "skills_match":
+        skill = match(agent_id, str(request.get("text") or "")) if request.get("agent_id") else None
+        if not skill:
+            return {"match": None}
+        record_use(agent_id, skill)         # counted when it is handed over, so the model need not call skill_read again
+        return {"match": {"name": skill["name"], "version": skill.get("version", 1), "block": block_for(skill)}}
+    if action == "skill_success":
+        record_success(agent_id, str(request.get("name") or ""))
+        return {"ok": True}
+    if action == "forget_skill":
         forget(agent_id, str(request.get("name") or ""))
     return {"skills": [{**summary(s), "steps_text": s["steps"], "checks": s.get("checks", []), "output": s.get("output", ""),
                         "never": s.get("never", []), "updated": s.get("updated"), "built_in": bool(s.get("built_in"))} for s in all_for(agent_id)]}

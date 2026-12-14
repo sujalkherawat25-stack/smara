@@ -21,7 +21,6 @@ from src.ingest.media import MediaError, download_media, read_image
 from src import tenants
 from src.ingest.media import media_token
 from src.ingest.sheet_mapper import SheetRow, map_sheet_detail
-from src.loop import wa_link
 from src.loop.outbound import record
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import from_shop, reminder_params, owner_approval_card, template_message, text_message
@@ -277,29 +276,19 @@ async def open_gate(app, ctx: SessionCtx, tenant, name: str, args: dict, card: s
         else:
             who = f"To: {p['canonical_name']} (+{p['whatsapp_phone']})\n"
     btn = lambda k, t: {"type": "reply", "reply": {"id": f"{k}:{ctx.id}", "title": t}}
-    # "allow this site" only means something on the owner's own PC: a server browser step that still asks is one that sends
-    site_choice = name == "browser_step" and ctx.on_device
-    titles = BUTTONS.get(language, BUTTONS["english"]) if name == "browser_step" else \
-        ("Done, continue", "Cancel") if name == "hand_off_to_owner" else ("Approve", "Reject")
+    titles = BUTTONS.get(language, BUTTONS["english"]) if name == "browser_step" else ("Approve", "Reject")
     await send_to_owner(app, tenant, {
         "messaging_product": "whatsapp", "to": tenant.owner_phone, "type": "interactive", "interactive": {
             "type": "button", "body": {"text": (who + card)[:1024]},
             "action": {"buttons": [btn("ag_ok", titles[0]),
-                                   *([btn("ag_site", "Approve + this site")] if site_choice else []),
                                    btn("ag_no", titles[1])]}}},
         kind="owner_agent_card", agent_session_id=ctx.id)
-    return {"card": (who + card)[:1024], "buttons": list(titles), "site_choice": site_choice}
+    return {"card": (who + card)[:1024], "buttons": list(titles)}
 
 
 async def execute_approved(app, ctx: SessionCtx, tenant, name: str, args: dict) -> dict:
     if name == "browser_step":
         return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id)
-    if name == "pc_files":
-        from src.agent import pc
-        return await pc.pc_files(app, ctx, args)
-    if name == "hand_off_to_owner":
-        page = await app.state.browsers.step(ctx.id, {"action": "read"}, tenant_id=ctx.tenant_id) if app.state.browsers.alive(ctx.id) else {}
-        return {"owner_done": True, "note": "The owner says they finished their part. Check the page below and continue.", **page}
     if name == "cancel_followup":
         from src.agent import extras
         return await extras.cancel_followup(app, ctx, args)
@@ -358,26 +347,17 @@ async def deliver_message(app, ctx: SessionCtx, tenant, args: dict) -> dict:
         if o and o["state"] == "WAITING_OWNER_APPROVAL":
             await _transition(pool, o["id"], "WAITING_OWNER_APPROVAL", "DISPATCHED", now + timedelta(days=3), 1)
         return {"sent": False, "via": "owner_own_whatsapp", "own_link": True, "note": note}
-    if await wa_link.uses_link(pool, ctx.tenant_id, app=app):   # the shop's own SIM: the approved text, once (no 24h window)
-        try:
-            msg_id = await wa_link.send_text(app, tenant, p["whatsapp_phone"], from_shop(tenant, str(args["text"])),
-                                             purpose=wa_link.PROACTIVE, kind="debtor_reminder" if o else "customer_text",
-                                             obligation_id=o["id"] if o else None)
-        except wa_link.SendBlocked as e:
-            return {"sent": False, "error": f"not sent: {e.reason}"}
-        via = "text (the shop's own WhatsApp link)"
+    in_window = p["last_inbound_at"] and now - p["last_inbound_at"] < WINDOW
+    if in_window:
+        payload, via = text_message(p["whatsapp_phone"], from_shop(tenant, str(args["text"]))), "text"
+    elif o and s.wa_reminder_template:
+        payload, via = template_message(p["whatsapp_phone"], s.wa_reminder_template, s.wa_reminder_lang,
+                                        reminder_params(s, {**o, "canonical_name": p["canonical_name"]}, tenant)), \
+            "approved template (outside 24h window)"
     else:
-        in_window = p["last_inbound_at"] and now - p["last_inbound_at"] < WINDOW
-        if in_window:
-            payload, via = text_message(p["whatsapp_phone"], from_shop(tenant, str(args["text"]))), "text"
-        elif o and s.wa_reminder_template:
-            payload, via = template_message(p["whatsapp_phone"], s.wa_reminder_template, s.wa_reminder_lang,
-                                            reminder_params(s, {**o, "canonical_name": p["canonical_name"]}, tenant)), \
-                "approved template (outside 24h window)"
-        else:
-            return {"sent": False, "error": "the customer has not messaged in 24 hours; WhatsApp only allows an "
-                                            "approved template, and none is configured for this case"}
-        msg_id = await app.state.wa.send(payload, number_id=tenant.wa_phone_number_id)
+        return {"sent": False, "error": "the customer has not messaged in 24 hours; WhatsApp only allows an "
+                                        "approved template, and none is configured for this case"}
+    msg_id = await app.state.wa.send(payload, number_id=tenant.wa_phone_number_id)
     if msg_id:
         await record(pool, msg_id, tenant_id=ctx.tenant_id, kind="debtor_reminder" if o else "customer_text",
                      to_phone=p["whatsapp_phone"], obligation_id=o["id"] if o else None)

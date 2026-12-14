@@ -39,25 +39,6 @@ def window_open(tenant, now: datetime) -> bool:
     return bool(last) and now - last < WINDOW
 
 
-def uses_link(app, tenant, reply_channel: str | None) -> bool:
-    """The owner wrote on the shop's WhatsApp link (or it was their last channel): answer on that link, not the
-    official number. Only when the link service is configured."""
-    if getattr(app.state, "wa_link", None) is None:
-        return False
-    if reply_channel is not None:
-        return reply_channel == "wa_link"
-    return tenant.owner_last_channel == "wa_link"
-
-
-def wa_link_text(payload: dict) -> str:
-    """The link sends plain text. Buttons become their titles, so the owner can answer by typing one."""
-    if payload.get("type") == "interactive":
-        it = payload["interactive"]
-        titles = [b["reply"]["title"] for b in it["action"]["buttons"]]
-        return f"{it['body']['text']}\n\nReply with one of: {' / '.join(titles)}"[:4000]
-    return str((payload.get("text") or {}).get("body", ""))[:4000]
-
-
 async def _official_send(app, what: str, call):
     """Runs one official WhatsApp call. When Meta refuses it with 401 or 403 the number or token needs attention:
     the Smara team hears about it (at most once an hour), and the error still goes on to the agent run as before."""
@@ -72,24 +53,16 @@ async def _official_send(app, what: str, call):
         raise
 
 
-def link_on(app) -> bool:
-    """The shop's WhatsApp link is switched on (WA_LINK_URL is set)."""
-    return getattr(app.state, "wa_link", None) is not None
-
-
 def pick_channel(app, tenant, now: datetime, reply_channel: str | None = None) -> str:
     """Where an owner-bound message goes. A reply stays on the channel the owner wrote on. Anything else
     (approvals, reminders, files the agent started) follows the owner's last-used channel. If WhatsApp is the
     preferred one but its 24h window is closed and Telegram is linked, Telegram carries it instead of holding it.
-    A switched-off WhatsApp link is never picked: its messages go to Telegram when the owner has it linked."""
+    """
     tg_ok = bool(getattr(app.state, "tg", None) and tenant.telegram_chat_id)
-    link_off = not link_on(app)
     if reply_channel:
-        wants_telegram = reply_channel == "telegram" or (reply_channel == "wa_link" and link_off)
+        wants_telegram = reply_channel == "telegram"
         return "telegram" if wants_telegram and tg_ok else "whatsapp"
     last = tenant.owner_last_channel or ("telegram" if tg_ok else "whatsapp")
-    if last == "wa_link" and link_off:
-        last = "telegram" if tg_ok else "whatsapp"
     if tg_ok and (last == "telegram" or not window_open(tenant, now)):
         return "telegram"
     return "whatsapp"
@@ -107,6 +80,22 @@ def wa_to_telegram(payload: dict, chat_id: int) -> dict:
 
 
 PART_GAP_S = 0.35        # between the parts of one long answer: keeps them in order and under Telegram's per-chat pace
+
+
+CHOICE_PREFIX = "opt:"
+
+
+def choice_list(part: dict, options: list[str]) -> dict:
+    """A question's answers as a WhatsApp list to tap. 12 Dec: three numbered options were answered "Yes", and Smara had to guess
+    which one. A tap sends the option itself (its words ride in the row id), read back as the owner's own words."""
+    from src.loop.wa_format import CARD_CHARS
+    body = part["text"]["body"]
+    if len(body) > CARD_CHARS:
+        return part
+    rows = [{"id": (CHOICE_PREFIX + o)[:200], "title": f"Option {o.split('.', 1)[0].strip()}"[:24] if o[:1].isdigit() else o[:24],
+             "description": (o.split(".", 1)[1].strip() if o[:1].isdigit() and "." in o else o)[:72]} for o in options[:10]]
+    return {"messaging_product": "whatsapp", "to": part.get("to"), "type": "interactive", "interactive": {
+        "type": "list", "body": {"text": body}, "action": {"button": "Choose", "sections": [{"title": "Answers", "rows": rows}]}}}
 
 
 def parts_of(payload: dict) -> list[dict]:
@@ -137,7 +126,7 @@ def _clean(part: dict) -> dict:
 async def send_to_owner(app, tenant, payload: dict, *, kind: str, obligation_id=None, adjustment_id=None,
                         reply_channel: str | None = None, number_id: str | None = None,
                         agent_session_id=None, requested: bool = False) -> str:
-    """Returns the channel used: 'telegram', 'whatsapp', 'wa_link' or 'held'. What was delivered is also kept in the
+    """Returns the channel used: 'telegram', 'whatsapp' or 'held'. What was delivered is also kept in the
     conversation log (a held card is logged when it is finally sent). `requested`: the owner asked for this message (their
     own reminder), so quiet hours do not hold it; the WhatsApp 24-hour window still does."""
     channel = await _deliver(app, tenant, payload, kind=kind, obligation_id=obligation_id, adjustment_id=adjustment_id,
@@ -174,20 +163,6 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
                                        "resize_keyboard": True, "input_field_placeholder": "Tap one, or type your own answer"}
             await tg.send(out)
         return "telegram"
-    if uses_link(app, tenant, reply_channel):
-        from src.loop.wa_link import SidecarError, client as link_client
-        try:
-            for i, part in enumerate(parts):
-                if i:
-                    await asyncio.sleep(PART_GAP_S)
-                msg_id = await link_client(app).send(str(tenant.id), tenant.owner_phone, wa_link_text(part))
-                if msg_id:
-                    await record(pool, msg_id, tenant_id=tenant.id, kind=kind, to_phone=tenant.owner_phone,
-                                 obligation_id=obligation_id, adjustment_id=adjustment_id, agent_session_id=agent_session_id)
-        except SidecarError:
-            log.warning("owner message not sent on the WhatsApp link; falling back to the official number")
-        else:
-            return "wa_link"
     if reply_channel is None and s.wa_owner_template and not window_open(tenant, now) \
             and kind in (*CARD_KINDS, "owner_digest"):
         if kind in CARD_KINDS:
@@ -196,6 +171,8 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
                          agent_session_id=agent_session_id, payload=payload if kind == "owner_note" else None)
         await nudge(app, tenant)
         return "held"
+    if options and parts and parts[-1].get("type") == "text":   # WhatsApp: the choices as a tap list, not numbers to type back
+        parts[-1] = choice_list(parts[-1], options)
     for i, part in enumerate(parts):   # owners hear from Smara's own number, never from their shop's
         if i:
             await asyncio.sleep(PART_GAP_S)
@@ -204,14 +181,14 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
         if msg_id:       # WhatsApp can still refuse it later. A note keeps its words, so it can be sent again; cards are rebuilt
             await record(pool, msg_id, tenant_id=tenant.id, kind=kind, to_phone=tenant.owner_phone,
                          obligation_id=obligation_id, adjustment_id=adjustment_id, agent_session_id=agent_session_id,
-                         payload=out if kind == "owner_note" else None)
+                         payload=out if kind in ("owner_note", "owner_text") else None)   # kept so a refused reply can go again
     return "whatsapp"
 
 
 async def send_document_to_owner(app, tenant, data: bytes, filename: str, mime: str, caption: str,
                                  reply_channel: str | None = None, ref: str | None = None) -> str:
     """Send a file to the owner: Telegram if linked, else WhatsApp (needs the 24h window).
-    Returns 'telegram', 'wa_link', 'whatsapp' or 'window_closed'. A sent file is noted in the conversation log."""
+    Returns 'telegram', 'whatsapp' or 'window_closed'. A sent file is noted in the conversation log."""
     how = await _deliver_document(app, tenant, data, filename, mime, caption, reply_channel)
     if how != "window_closed" and getattr(app.state, "pool", None) is not None:
         await chatlog.record(app.state.pool, tenant.id, how, "smara", f"[sent file: {filename}] {caption}".strip(),
@@ -222,16 +199,6 @@ async def send_document_to_owner(app, tenant, data: bytes, filename: str, mime: 
 async def _deliver_document(app, tenant, data: bytes, filename: str, mime: str, caption: str,
                             reply_channel: str | None = None) -> str:
     reply_channel = effective_reply(reply_channel)
-    if uses_link(app, tenant, reply_channel):
-        from src.loop.wa_link import SidecarError, client as link_client
-        try:
-            msg_id = await link_client(app).send_file(str(tenant.id), tenant.owner_phone, filename, mime, caption, data)
-        except SidecarError:
-            log.warning("file not sent on the WhatsApp link; trying the other channels")
-        else:
-            if msg_id:
-                await record(app.state.pool, msg_id, tenant_id=tenant.id, kind="owner_document", to_phone=tenant.owner_phone)
-            return "wa_link"
     if pick_channel(app, tenant, datetime.now(timezone.utc), reply_channel) == "telegram":
         await app.state.tg.send_document(tenant.telegram_chat_id, data, filename, caption)
         return "telegram"
@@ -286,15 +253,18 @@ async def nudge(app, tenant) -> None:
                             number_id=None)
 
 
-async def resend_undelivered(app, tenant, channel: str) -> int:
-    """Owner is reachable again: re-send held or failed cards that still need a decision."""
+async def resend_undelivered(app, tenant, channel: str, only: list[str] | None = None, kinds: tuple = ()) -> int:
+    """Owner is reachable again: re-send held or failed cards that still need a decision, and replies WhatsApp refused
+    (their words are kept). `only`: just these messages (one probe while WhatsApp may still be refusing)."""
     pool = app.state.pool
     async with pool.connection() as conn:
         cur = await conn.execute(
             """UPDATE outbound_messages SET status = 'resent', updated_at = now()
-                WHERE tenant_id = %s AND status IN ('held', 'failed') AND kind = ANY(%s)
+                WHERE tenant_id = %s AND kind = ANY(%s) AND (%s::text[] IS NULL OR msg_id = ANY(%s::text[]))
+                  AND (status = 'held' OR (status = 'failed' AND (kind <> 'owner_text' OR
+                       (payload IS NOT NULL AND created_at > now() - interval '48 hours'))))
             RETURNING msg_id, kind, obligation_id, adjustment_id, agent_session_id, payload, error_code, created_at""",
-            (tenant.id, list(CARD_KINDS)))
+            (tenant.id, list(kinds or (*CARD_KINDS, "owner_text")), only, only))
         rows = sorted(await cur.fetchall(), key=lambda r: r["created_at"])
     sent = 0
     for i, r in enumerate(rows):
@@ -327,7 +297,8 @@ LATE_AFTER = timedelta(hours=1)
 
 def _marked_late(payload: dict, r: dict) -> dict:
     """A note WhatsApp refused earlier says when it was meant to arrive, so a reminder is not read as being for now."""
-    if r["kind"] != "owner_note" or not r["error_code"] or payload.get("type") != "text" \
+    if r["kind"] not in ("owner_note", "owner_text") or not r["error_code"] or payload.get("type") != "text" \
+            or str(payload["text"].get("body", "")).startswith("(Late:") \
             or datetime.now(timezone.utc) - r["created_at"] < LATE_AFTER:
         return payload
     when = r["created_at"].astimezone(clock.IST).strftime("%d %b, %I:%M %p IST")
@@ -339,7 +310,7 @@ async def _rebuild(app, tenant, r: dict) -> dict | None:
     from src.loop.reminders import draft_reminder, reminder_card
     from src.loop.upi import rupees
 
-    if r["kind"] == "owner_note":
+    if r["kind"] in ("owner_note", "owner_text"):
         return r["payload"]
     async with app.state.pool.connection() as conn:
         if r["kind"] == "owner_agent_card":
@@ -350,13 +321,10 @@ async def _rebuild(app, tenant, r: dict) -> dict | None:
                 return None
             btn = lambda k, t: {"type": "reply", "reply": {"id": f"{k}:{sess['id']}", "title": t}}
             held = sess["pending"]
-            hand_off = held.get("name") == "hand_off_to_owner"
-            yes, no = held.get("buttons") or (("Done, continue", "Cancel") if hand_off else ("Approve", "Reject"))
-            site = held.get("site_choice", held.get("name") == "browser_step")
+            yes, no = held.get("buttons") or ("Approve", "Reject")
             return {"messaging_product": "whatsapp", "to": tenant.owner_phone, "type": "interactive", "interactive": {
                 "type": "button", "body": {"text": held["card"][:1024]},
-                "action": {"buttons": [btn("ag_ok", yes), *([btn("ag_site", "Approve + this site")] if site else []),
-                                       btn("ag_no", no)]}}}
+                "action": {"buttons": [btn("ag_ok", yes), btn("ag_no", no)]}}}
         if r["kind"] == "owner_reminder_card":
             cur = await conn.execute(
                 """SELECT o.*, p.canonical_name FROM obligations o JOIN parties p ON p.id = o.party_id

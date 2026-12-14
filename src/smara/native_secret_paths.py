@@ -48,6 +48,20 @@ def denied_paths(runtime_home: Path | None = None) -> list[Path]:
     return list(unique.values())
 
 
+def untrusted_project_flags(workspace: Path) -> list[str]:
+    """Engine flags that keep a folder's own settings files from running anything.
+
+    The engine marks every folder it is started in as "trusted" (it did this at the first chat, then remembers it), and
+    a trusted folder's ``.codex/config.toml`` is read as settings. Those settings can name a program to start as a tool
+    server: it runs as the owner, outside the sandbox, with no approval card, as soon as the chat opens. A folder that
+    arrives from outside (a zip from a supplier, a shared drive, a cloned repository) could carry such a file. Saying
+    "untrusted" for the project folder up front stops the engine from loading the folder's settings (and from trusting
+    it afterwards). Smara's own tool servers come from the launch flags, not from the folder, so they are unaffected.
+    """
+    key = json.dumps(str(Path(os.path.abspath(workspace))), ensure_ascii=False)
+    return ["-c", f'projects={{ {key} = {{ trust_level = "untrusted" }} }}']
+
+
 def profile_flags(parent: str = ":workspace", runtime_home: Path | None = None) -> list[str]:
     """Engine flags that pick the sandbox profile: the built-in `parent` (":workspace" or ":read-only") minus the secrets.
 

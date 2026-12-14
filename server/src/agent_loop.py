@@ -22,7 +22,9 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
-from src.agent import actions, bookkeeping, calc, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, pc, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
+from src.accounts import google as google_account
+from src.box import browser_codes, signin_link
+from src.agent import actions, bookkeeping, calc, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, due_run, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
@@ -68,7 +70,7 @@ ACTIVITY = {
         "make_document": ("making the document", "made the document"),
         "query_ledger_sql": ("checking your ledger", "checked your ledger"),
         "run_on_pc": ("working on your PC", "worked on your PC"),
-        "pc_files": ("looking at files on your PC", "looked at files on your PC"),
+        "stop_pc_task": ("stopping the task on your PC", "stopped the task on your PC"),
         "search_chat_history": ("looking through our earlier chats", "looked through our earlier chats"),
         "send_file_to_owner": ("sending you the file", "sent you a file"),
     },
@@ -92,7 +94,7 @@ ACTIVITY = {
         "make_document": ("document bana rahi hoon", "document bana liya"),
         "query_ledger_sql": ("aapka khata dekh rahi hoon", "khata dekh liya"),
         "run_on_pc": ("aapke PC par kaam kar rahi hoon", "PC par kaam kar liya"),
-        "pc_files": ("aapke PC ki files dekh rahi hoon", "PC ki files dekh li"),
+        "stop_pc_task": ("PC ka kaam rok rahi hoon", "PC ka kaam rok diya"),
         "search_chat_history": ("purani baatcheet dekh rahi hoon", "purani baatcheet dekh li"),
         "send_file_to_owner": ("aapko file bhej rahi hoon", "file bhej di"),
     },
@@ -116,7 +118,7 @@ ACTIVITY = {
         "make_document": ("डॉक्यूमेंट बना रही हूँ", "डॉक्यूमेंट बना लिया"),
         "query_ledger_sql": ("आपका खाता देख रही हूँ", "खाता देख लिया"),
         "run_on_pc": ("आपके PC पर काम कर रही हूँ", "PC पर काम कर लिया"),
-        "pc_files": ("आपके PC की फ़ाइलें देख रही हूँ", "PC की फ़ाइलें देख लीं"),
+        "stop_pc_task": ("PC का काम रोक रही हूँ", "PC का काम रोक दिया"),
         "search_chat_history": ("पुरानी बातचीत देख रही हूँ", "पुरानी बातचीत देख ली"),
         "send_file_to_owner": ("आपको फ़ाइल भेज रही हूँ", "फ़ाइल भेज दी"),
     },
@@ -148,13 +150,13 @@ CONTINUE_WITHIN = timedelta(minutes=30)
 EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memory": tools.resolve_continuum_memory,
              "write_continuum_evidence": tools.write_continuum_evidence,
              "search_chat_history": tools.search_chat_history,
-             "inspect_and_import_file": actions.inspect_and_import_file, "read_attachment": reader.read_attachment, "make_document": documents.make_document, "load_skill": skills.load_skill, "save_skill": skills.save_skill, "delete_skill": skills.delete_skill,"run_python": actions.run_python,
+             "inspect_and_import_file": actions.inspect_and_import_file, "read_attachment": reader.read_attachment, "make_document": documents.make_document, "load_skill": skills.load_skill, "save_skill": skills.save_skill, "sign_in_link": signin_link.sign_in_link, "ask_for_code": browser_codes.ask_for_code, "connect_account": google_account.connect_account, "google_calendar": google_account.google_calendar, "gmail": google_account.gmail, "delete_skill": skills.delete_skill,"run_python": actions.run_python,
              "get_current_time": extras.get_current_time, "schedule_followup": extras.schedule_followup,
              "list_followups": extras.list_followups, "list_my_files": extras.list_my_files, "cancel_followup": extras.cancel_followup,
              "calculate": calc.calculate, "check_gstin": extras.check_gstin, "build_payment_request": extras.build_payment_request,
              "send_file_to_owner": extras.send_file_to_owner, "react_to_message": extras.react_to_owner, "web_search": web.web_search,
-             "pc_files": pc.pc_files, "set_customer_phone": bookkeeping.set_customer_phone,
-             "find_customer": bookkeeping.find_customer, "set_reply_style": prefs.set_reply_style, "set_about_person": prefs.set_about_person, "set_proactive_messages": proactive.set_proactive_messages, "run_on_pc": pc_tasks.run_on_pc,
+             "set_customer_phone": bookkeeping.set_customer_phone,
+             "find_customer": bookkeeping.find_customer, "set_reply_style": prefs.set_reply_style, "set_about_person": prefs.set_about_person, "set_proactive_messages": proactive.set_proactive_messages, "run_on_pc": pc_tasks.run_on_pc, "stop_pc_task": pc_tasks.stop_pc_task,
              "gst_reconcile": gst.gst_reconcile, "bank_reconcile": bank.bank_reconcile, "ageing_report": ageing.ageing_report,
              "audit_gst_register": register_audit.audit_gst_register, "tds_check": tds_check.tds_check,
              "open_spreadsheet": sheet_tools.open_spreadsheet,
@@ -307,7 +309,6 @@ def _ctx(row, call_id: str = "", browsers=None) -> SessionCtx:
     return SessionCtx(id=sid, tenant_id=str(row["tenant_id"]), trust=row["trust"],
                       party_id=str(row["party_id"]) if row["party_id"] else None, files=tuple(row["files"]), call_id=call_id,
                       grants=active_grants(row), host=host_of(browsers.page(sid)) if browsers else "",
-                      on_device=bool(browsers) and getattr(browsers, "where", lambda _: "")(sid) == "device",
                       page=page_text(browsers.page(sid)) if browsers else "",
                       controls=str((browsers.page(sid) or {}).get("page", "")) if browsers else "",
                       last_fill=last_fill(row.get("messages") or [])[0], last_fill_value=last_fill(row.get("messages") or [])[1],
@@ -569,10 +570,20 @@ def _detail(name: str, args) -> str:
         host = re.sub(r"^(?:https?://)?(?:www\.|m\.)?", "", str(args["url"])).split("/")[0]
         return host[:40]
     if name == "browse" and args.get("goal"):
-        return " ".join(str(args["goal"]).split()[:7])[:60]
+        return _words(str(args["goal"]))
     if name == "web_search" and args.get("query"):
-        return " ".join(str(args["query"]).split()[:7])[:60]
+        return _words(str(args["query"]))
     return ""
+
+
+def _words(text: str, n: int = 7, limit: int = 60) -> str:
+    """The start of a question in whole words, marked when cut, so the note never ends on half a sentence ("... for.")."""
+    words = text.split()
+    out = " ".join(words[:n])
+    while len(out) > limit and " " in out:
+        out = out.rsplit(" ", 1)[0]
+    out = out[:limit].rstrip(",.;:-")
+    return out + ("…" if len(words) > len(out.split()) else "")
 
 
 def progress_text(activity: dict | None, language: str, n: int) -> str:
@@ -799,7 +810,7 @@ def click_to_read(messages: list[dict], name: str, args, ctx: SessionCtx) -> dic
     payment or sign-in page. Law articles often do ('... Delayed Payment Interest'), and a CA asking for corrections got an
     approval card instead of an answer. The first such click in a turn comes back with 'read it with text'; the same step
     again opens the owner's card exactly as before, so no click ever runs without the owner's tap."""
-    if name != "browser_step" or not isinstance(args, dict) or args.get("action") != "click" or ctx.on_device or ctx.trust != "TRUSTED":
+    if name != "browser_step" or not isinstance(args, dict) or args.get("action") != "click" or ctx.trust != "TRUSTED":
         return None
     if not SENSITIVE_PAGE.search(ctx.page) or sensitive_step(args, ctx) or typed_into_form(ctx):
         return None

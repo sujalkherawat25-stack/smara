@@ -49,7 +49,7 @@ def test_progress_notes_name_the_site_or_the_question():
     assert act["detail"] == "ca2013.com"
     assert "ca2013.com" in al.progress_text(act, "english", 0)
     goal = al._detail("browse", {"goal": "Due dates for filing Form MSME-1 half-yearly return under the Specified Companies rules"})
-    assert goal == "Due dates for filing Form MSME-1 half-yearly"
+    assert goal == "Due dates for filing Form MSME-1 half-yearly…"     # cut, and marked as cut
     assert al._detail("browser_step", {"action": "click", "ref": 3}) == "" and al._detail("browser_step", None) == ""
     assert "ca2013" not in al.progress_text({"now": "browser_step", "done": []}, "english", 0)      # no detail: as before
 

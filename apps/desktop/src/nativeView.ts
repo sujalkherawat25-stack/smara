@@ -1,7 +1,9 @@
 /** Presentation only; native Rust owns execution and permissions. */
 /** A picture sent with a message: a file on this PC, or the picture itself as a data URL. */
 export type SentPicture = { path?: string; url?: string };
-export type ViewItem = { id: string; kind: string; text: string; status?: string; command?: string; cwd?: string; exitCode?: number; durationMs?: number; pictures?: SentPicture[] };
+export type ViewItem = { id: string; kind: string; text: string; status?: string; command?: string; cwd?: string; exitCode?: number; durationMs?: number; pictures?: SentPicture[];
+  /** A tool call's own name (never shown), the name of the saved skill a message was answered with, and the id of a plan a tool call started. */
+  tool?: string; skill?: string; plan?: string };
 export type NativeTurn = { id: string; status: string; items: Record<string, unknown>[] };
 export type WorkerView = { id: string; status: string; cwd?: string; activity?: string; lastActivityAt?: number; observedItems?: number };
 /** Unknown child state is not proof of completion or permission to unlock writes. */
@@ -79,7 +81,7 @@ const TOOL_TITLES: Record<string, string> = {
   team_list: "Looked at the team", team_hire: "Hired an employee", team_update: "Changed an employee", team_remember: "Saved a standing rule",
   team_delegate: "Handed a job to an employee", team_tasks: "Checked the team's work", team_routine: "Set up a routine",
   team_routines: "Checked routines", team_routine_pause: "Paused or resumed a routine", team_remove: "Removed an employee",
-  computer_request_access: "Asked to use your apps", skill_list: "Checked skills", skill_read: "Followed a skill", skill_save: "Saved a skill", skill_forget: "Forgot a skill",
+  job_plan: "Planned a job", computer_request_access: "Asked to use your apps", skill_list: "Checked skills", skill_read: "Followed a skill", skill_save: "Saved a skill", skill_forget: "Forgot a skill",
 };
 /** A tool call in the owner's words: "Hired an employee · Zoya", "Browser · navigate". */
 export function toolTitle(tool: string, args: unknown): string {
@@ -89,6 +91,20 @@ export function toolTitle(tool: string, args: unknown): string {
   if (TOOL_TITLES[tool]) return who ? `${TOOL_TITLES[tool]} · ${who}` : TOOL_TITLES[tool];
   const [group, ...rest] = tool.split("_");
   return rest.length ? `${group.charAt(0).toUpperCase()}${group.slice(1)} · ${rest.join(" ")}` : tool || "Tool";
+}
+const SKILL_BLOCK = /<smara-skill name="([^"]*)"[^>]*>[\s\S]*?<\/smara-skill>/;
+/** Smara adds a hidden block to a message when a saved skill fits it. The chat shows a chip with the skill's name, never the block. */
+export function splitSkillBlock(text: string): { text: string; skill?: string } {
+  const found = SKILL_BLOCK.exec(text);
+  if (!found) return { text };
+  return { text: text.replace(SKILL_BLOCK, "").replace(/\n{3,}/g, "\n\n").trim(), skill: found[1].trim() || "a saved skill" };
+}
+/** The id of the plan a finished job_plan call started, read from its result. */
+function planIdOf(result: string): { plan?: string } {
+  try {
+    const value = JSON.parse(result) as { plan_id?: unknown };
+    return typeof value.plan_id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(value.plan_id) ? { plan: value.plan_id } : {};
+  } catch { return {}; }
 }
 function toolResultText(result: unknown): string {
   const content = result && typeof result === "object" ? (result as { content?: unknown }).content : undefined;
@@ -122,8 +138,9 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
     const title = toolTitle(String(item.tool ?? ""), item.arguments);
     const error = item.error && typeof item.error === "object" ? String((item.error as { message?: unknown }).message ?? "") : "";
     const detail = error || toolResultText(item.result);
+    const tool = String(item.tool ?? "");
     return { id: String(item.id), kind, text: detail ? `${title}\n\n${detail}` : title, status: typeof item.status === "string" ? item.status : undefined,
-      durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined };
+      durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined, tool, ...(tool === "job_plan" && !error ? planIdOf(detail) : {}) };
   }
   const pictures: SentPicture[] = [];
   const value = kind === "userMessage" && Array.isArray(content)
@@ -136,9 +153,10 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
       return [];
     }).join("\n")
     : item.text ?? item.aggregatedOutput ?? item.command ?? content ?? item;
+  const spoken = kind === "userMessage" && typeof value === "string" ? splitSkillBlock(value) : null;
   return { id: String(item.id), kind: kind === "agentMessage" ? "assistant" : kind === "userMessage" ? "user" : kind,
-    text: typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,
-    ...(pictures.length ? { pictures } : {}) };
+    text: spoken ? spoken.text : typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,
+    ...(pictures.length ? { pictures } : {}), ...(spoken?.skill ? { skill: spoken.skill } : {}) };
 }
 export function mergeItem(items: ViewItem[], next: ViewItem, append = false, started = false): ViewItem[] {
   const index = items.findIndex(item => item.id === next.id);

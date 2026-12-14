@@ -21,11 +21,11 @@ from src.ingest.guides import EXPORT_GUIDE
 from src.ingest.telegram import link_message, unlink
 from src.ingest.sheet_mapper import SheetRow, map_sheet_detail, parse_amount_paise, parse_date, parse_phone
 from src.agent_loop import attach_to_running, resume, start_session
-from src.loop import review, wa_link
+from src.loop import review
 from src.loop.digest import build_digest
 from src.loop import checkin
 from src.loop.reminders import decide_reminder
-from src.loop.owner_channel import send_to_owner
+from src.loop.owner_channel import CHOICE_PREFIX, send_to_owner
 from src.loop.whatsapp import text_message
 from src.loop.llm import METER_FOR
 from src.tenants import Tenant
@@ -54,9 +54,55 @@ DEFAULT_MIME = {"image": "image/jpeg", "audio": "audio/ogg", "video": "video/mp4
 
 async def handle_owner(app, tenant: Tenant, msg: InboundMessage) -> None:
     METER_FOR.set((str(tenant.id), None))          # reading a bill or voice note here counts against this account
+    if msg.kind in UNREADABLE_KINDS and not msg.text and msg.size <= owner_files.MAX_BYTES:
+        task = asyncio.create_task(_cant_open_unless_more(app, tenant, msg))   # waits a few seconds; WhatsApp is not kept waiting
+        getattr(app.state, "bg", set()).add(task)
+        return
     reply = await _route(app, tenant.id, msg)
     if reply:
         await send_to_owner(app, tenant, text_message(tenant.owner_phone, reply), kind="owner_text",
+                            reply_channel=msg.channel, number_id=msg.number_id or None)
+
+
+ALBUM_WAIT_S = 8      # WhatsApp sends a photo album as separate photos plus a part it cannot pass on, all within a few seconds
+
+
+async def _more_came(pool, tenant_id: str, wait: float | None = None) -> bool:
+    """True when the owner sent something else around the unreadable part: a photo album (12 Dec: five photos with a caption)
+    came with an unreadable part, and "I can't open that kind of message" went out although the photos were read and answered."""
+    await asyncio.sleep(ALBUM_WAIT_S if wait is None else wait)
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT 1 FROM chat_messages WHERE tenant_id = %s AND role = 'owner' AND created_at > now() - make_interval(secs => %s) LIMIT 1",
+            (tenant_id, 2 * ALBUM_WAIT_S + 5))).fetchone()
+    return row is not None
+
+
+async def _last_smara_line(pool, tenant_id: str) -> str:
+    """Smara's latest message to the owner in the last half hour ('' if none)."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT content FROM chat_messages WHERE tenant_id = %s AND role = 'smara' AND created_at > now() - interval '30 minutes' "
+            "ORDER BY created_at DESC LIMIT 1", (tenant_id,))).fetchone()
+    return row["content"] if row else ""
+
+
+ROLE_TAP_WINDOW_S = 60
+
+
+async def _role_tapped_just_now(pool, tenant_id: str) -> bool:
+    """True when another of the welcome's role buttons was tapped in the last minute: its answer is already on the way."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT 1 FROM chat_messages WHERE tenant_id = %s AND role = 'owner' AND content = ANY(%s) "
+            "AND created_at > now() - make_interval(secs => %s) LIMIT 1",
+            (tenant_id, list(identity.ROLE_TAPS.values()), ROLE_TAP_WINDOW_S))).fetchone()
+    return row is not None
+
+
+async def _cant_open_unless_more(app, tenant: Tenant, msg: InboundMessage) -> None:
+    if not await _more_came(app.state.pool, str(tenant.id)):
+        await send_to_owner(app, tenant, text_message(tenant.owner_phone, CANT_OPEN), kind="owner_text",
                             reply_channel=msg.channel, number_id=msg.number_id or None)
 
 
@@ -72,20 +118,40 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
             return reply
         msg = replace(msg, kind="text", text=spoken)
         spoken_note = True
+    if msg.button_id and msg.button_id.startswith(CHOICE_PREFIX):     # a tap on a question's answer list: their own words
+        msg = replace(msg, kind="text", text=msg.button_id[len(CHOICE_PREFIX):], button_id=None)
     if msg.kind == "text" and not msg.button_id and getattr(app.state, "pool", None) is not None:
         from src.bridge import pc_tasks           # a one-time code the PC asked for: straight to the PC, never logged
         if (sent := await pc_tasks.capture_otp(app, tenant_id, msg.text)):
             return sent
+        from src.box import browser_codes         # the code a site sent for a sign-in Smara is doing: typed into that page
+        if (sent := await browser_codes.capture(app, tenant_id, msg.text)):
+            return sent
+    if msg.kind == "text" and not msg.button_id and msg.text:      # a password, PIN, code or card pasted here is never kept
+        from src.ingest import secrets_in_chat
+        clean, kinds = secrets_in_chat.hide(msg.text, keep_password=secrets_in_chat.asked_for_file_password(
+            await _last_smara_line(app.state.pool, tenant_id)) if getattr(app.state, "pool", None) is not None else False)
+        if kinds:
+            log.info("hid %s from an owner message", ", ".join(kinds))
+            msg = replace(msg, text=clean + secrets_in_chat.note(kinds))
     if not msg.button_id and getattr(app.state, "pool", None) is not None:   # what the owner said joins the log (taps do not)
         said = msg.text or (f"[{msg.kind}: {msg.filename or msg.kind}] {msg.caption}".strip() if msg.media_id else "")
         await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said,
                              kind="voice" if spoken_note else ("file" if msg.media_id else "text"), ref=msg.wamid)
+    if msg.kind == "text" and not msg.button_id and getattr(app.state, "pool", None) is not None:
+        from src.bridge import pc_tasks           # "stop" / "deny" typed while a task is on the PC: that task stops now
+        reply, go_on = await pc_tasks.typed_stop(app, tenant_id, msg.text)
+        if not go_on:
+            return reply
     if msg.button_id and msg.button_id.startswith("role:") and msg.button_id[5:] in identity.ROLE_TAPS             and getattr(app.state, "pool", None) is not None:
         # a tap on the welcome's "Student / I have a job / I run a business": saved as who they are, then it is their own words
         # (as if they had typed it) and goes on to the agent like any message, so the first tap is answered, not just noted
         said = identity.ROLE_TAPS[msg.button_id[5:]]
+        second = await _role_tapped_just_now(app.state.pool, tenant_id)
         await prefs.put_person(app.state.pool, tenant_id, role=msg.button_id[5:], confirmed=True)
         await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said, kind="text", ref=msg.wamid)
+        if second:      # 12 Dec: both "I have a job" and "I run a business" tapped in one second got two welcomes; the first answers
+            return None
         msg = replace(msg, kind="text", text=said, button_id=None)
     if msg.button_id and ":" in msg.button_id:
         action, ref = msg.button_id.split(":", 1)
@@ -102,10 +168,7 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         if action in ("send", "own", "snooze", "paid"):
             return await decide_reminder(app, tenant_id, ref, action, datetime.now(timezone.utc)) \
                 or "That reminder was already handled."
-        if action in ("ag_ok", "ag_no", "ag_site"):
-            if action == "ag_site":     # approve this step and let the agent keep working on this one site for 15 minutes
-                from src.agent_loop import grant_site
-                await grant_site(app, tenant_id, ref)
+        if action in ("ag_ok", "ag_no", "ag_site"):   # ag_site: an old card; it approves this one step and grants nothing
             ok = await resume(app, tenant_id, sid=ref, approved=action != "ag_no",
                               background=getattr(app.state, "agent_background", True))
             return None if ok else "That was already handled."   # the resumed agent reports the outcome itself
@@ -114,6 +177,8 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
                                              channel=msg.channel)
         if action == "pref":
             return await _pref_button(app, tenant_id, ref)
+        if action in ("login_ok", "login_no"):          # the Yes / No under "Connect your PC?"
+            return await login.answer(app.state.pool, tenant_id, action == "login_ok") or "That sign-in was already handled or has expired."
         if action in ("pc_ok", "pc_no"):                # an approval the owner's own PC asked for while running their task
             from src.bridge import pc_tasks
             return await pc_tasks.answer_button(app, tenant_id, ref, action == "pc_ok")
@@ -135,7 +200,14 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         from src.config import pc_allowed as _pc_allowed
         if not _pc_allowed(getattr(app.state, "settings", None), tenant_id):
             return PC_LATER
-        return await login.ask(app.state.pool, tenant_id, login_code)
+        asked = await login.ask(app.state.pool, tenant_id, login_code)
+        if asked.startswith(login.ASKING):                  # one tap to answer: Yes connects, No cancels (typing YES / NO still works)
+            from src import tenants
+            tenant = await tenants.by_id(app.state.pool, tenant_id)
+            await send_to_owner(app, tenant, _buttons_card(tenant.owner_phone, asked, [("login_ok:1", "Yes, connect"), ("login_no:1", "No, cancel")]),
+                                kind="owner_text", reply_channel=msg.channel)
+            return None
+        return asked
     if msg.kind == "text" and cmd in ("yes", "haan", "ha", "no", "nahi") and await login.has_asked(app.state.pool, tenant_id):
         return await login.answer(app.state.pool, tenant_id, cmd in ("yes", "haan", "ha"))
     if msg.kind == "text" and (style := prefs.parse(msg.text)):
@@ -173,6 +245,10 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
                 "starts by itself whenever the PC is on, and I will use your own browser (your logins stay on your PC).\n\n"
                 f"No Smara Desktop? Run once: python smara_bridge.py pair --code {code} && python smara_bridge.py install-startup\n"
                 "Send 'unpair browser' to disconnect.")
+    if msg.kind == "text" and getattr(app.state, "pool", None) is not None:
+        from src import desktop_download           # the Windows app: a one-time link for a person Smara already knows
+        if desktop_download.is_command(cmd):
+            return await desktop_download.reply_for(app, tenant_id)
     if cmd in ("desktop approvals", "approvals on desktop", "pc approvals", "desktop approval"):
         if not pc_allowed(getattr(app.state, "settings", None), tenant_id):
             return PC_LATER
@@ -216,11 +292,6 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         return erasure.ASK_ACCOUNT
     if cmd in ("connect whatsapp", "whatsapp connect", "connect my whatsapp", "apna number jodo", "number connect karo"):
         from src.ingest.connect import configured, new_link
-        if app.state.settings.wa_link_url:            # the shop's own SIM, through the link sidecar (QR code page)
-            link = await new_link(app.state.pool, app.state.settings, tenant_id, path="/connect/wa-link")
-            return (f"To link your WhatsApp SIM number to Smara, open this link (valid 24 hours, one time) and scan the QR "
-                    f"code with that SIM's WhatsApp:\n{link}\n\n"
-                    "Customer messages will go out from that number. Nothing is sent without your approval.")
         if not configured(app.state.settings):
             return ("Apna khud ka WhatsApp number jodna abhi chalu nahi hua hai. Tab tak main customer ke liye message "
                     "likhkar de sakti hoon, aur aap use apne WhatsApp se bhej sakte hain.")
@@ -265,10 +336,16 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         if msg.channel == "whatsapp" and not getattr(app.state.settings, "wa_owner_template", ""):
             reply += " WhatsApp par ye tabhi pahunchta hai jab aapne pichhle 24 ghante me mujhe kuch likha ho."
         return reply
+    if msg.kind == "text" and len(cmd) <= 60:      # 'signed-in sites', 'sign out of swiggy', 'sign out everywhere'
+        from src.box import signin_link
+        if (said := await signin_link.command(app, tenant_id, msg.text)):
+            return said
+        from src.accounts import google as google_account     # 'connected accounts', 'disconnect google'
+        if (said := await google_account.command(app, tenant_id, msg.text)):
+            return said
     if cmd == "digest":                    # the full summary on demand: built from the ledger, no model
         digest = await build_digest(app.state.pool, tenant_id, clock.today())
-        line = await wa_link.health_line(app.state.pool, tenant_id)
-        return f"{line}\n\n{digest}" if line else digest
+        return digest
     if getattr(getattr(app.state, "llm", None), "enabled", False):
         return await _agent(app, tenant_id, msg)
     if msg.kind == "document":
@@ -282,15 +359,7 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         return None  # plan card already sent
     if msg.text.strip().lower() in ("digest", "summary", "overdue", "status"):
         digest = await build_digest(app.state.pool, tenant_id, clock.today())
-        line = await wa_link.health_line(app.state.pool, tenant_id)
-        return f"{line}\n\n{digest}" if line else digest
-    if cmd in ("whatsapp status", "wa status", "link status"):
-        return await wa_link.health_line(app.state.pool, tenant_id, always=True)
-    if cmd in ("disconnect whatsapp", "whatsapp disconnect"):
-        if not wa_link.configured(app):
-            return "No WhatsApp SIM link is set up on this server."
-        await wa_link.disconnect(app, tenant_id)
-        return "The SIM link is disconnected. Customer messages are paused until you send 'connect whatsapp' again."
+        return digest
     return HELP
 
 
@@ -440,8 +509,6 @@ async def fetch_media(app, msg: InboundMessage) -> tuple[bytes, str]:
     mime = msg.mime or DEFAULT_MIME.get(msg.kind, "application/octet-stream")
     if msg.channel == "telegram":
         data = await app.state.tg.download(msg.media_id)          # Telegram itself refuses files over 20 MB
-    elif msg.channel == "wa_link":
-        data = await wa_link.media(app, msg.link_tenant_id, msg.media_id)
     else:
         return await download_media(await media_token(app, msg.number_id), msg.media_id, max_bytes=limit)
     if len(data) > limit:

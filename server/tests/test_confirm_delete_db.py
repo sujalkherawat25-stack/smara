@@ -37,8 +37,8 @@ def test_delete_type_buttons_on_a_website_wait_for_the_owner():
         assert sensitive_step({"action": "click", "selector": words}), words
     for words in ('button "Search"', 'link "Binders and files"', 'button "Add to cart"', 'link "Orders"'):
         assert not sensitive_step({"action": "click", "selector": words}), words
-    # on the owner's own PC browser, which otherwise runs on its own
-    ctx = SessionCtx("s", "t", "TRUSTED", on_device=True, controls='[4] button "Delete"\n[5] button "Next"', url="https://x.example/")
+    # in Smara's own browser, where a plain page button runs on its own while a delete waits for the owner
+    ctx = SessionCtx("s", "t", "TRUSTED", controls='[4] button "Delete"\n[5] button "Next"', url="https://x.example/")
     assert pre_tool_use(ctx, "browser_step", {"action": "click", "ref": 4}, TOOL_NAMES).verdict == "approve"
     assert pre_tool_use(ctx, "browser_step", {"action": "click", "ref": 5}, TOOL_NAMES).verdict == "allow"
 

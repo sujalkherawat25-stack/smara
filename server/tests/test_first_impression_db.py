@@ -39,12 +39,22 @@ async def test_a_tap_on_the_welcome_saves_who_they_are_and_is_answered_like_thei
     assert row["content"] == "I'm a student."
 
 
-async def test_each_of_the_three_taps_is_their_own_words(env):
+async def test_each_of_the_three_taps_is_their_own_words(env, monkeypatch):
+    from src.ingest import owner_flow
+    monkeypatch.setattr(owner_flow, "ROLE_TAP_WINDOW_S", 0)          # taps far apart, each answered
     for ref, words in identity.ROLE_TAPS.items():
         env.app.state.llm = ScriptLLM(say("Noted."))
         await dispatch(env.app, typed(f"r-{ref}", button=f"role:{ref}"))
         assert (await person(env))["role"] == ref
         assert any(words in str(m.get("content")) for m in env.app.state.llm.seen[0] if m["role"] == "user")
+
+
+async def test_two_role_taps_in_one_second_get_one_answer(env):
+    env.app.state.llm = ScriptLLM(say("Got it, what kind of work?"), say("should not run"))
+    await dispatch(env.app, typed("d1", button="role:job"))
+    await dispatch(env.app, typed("d2", button="role:business"))
+    assert len(env.app.state.llm.seen) == 1 and (await person(env))["role"] == "business"
+    assert len([m for m in said_to(env, OWNER) if m.get("type") == "text"]) == 1
 
 
 async def test_a_tap_that_is_not_one_of_the_three_changes_nothing(env):

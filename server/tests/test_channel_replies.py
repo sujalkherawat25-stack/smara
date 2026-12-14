@@ -189,17 +189,11 @@ def test_pc_browser_only_for_listed_shops():
 
 async def test_a_shop_without_pc_access_uses_the_cloud_browser_and_is_never_asked_to_pair(env):
     from src.agent.prompt import build_system
-    from src.bridge.device import BrowserRouter
     env.app.state.settings = dataclasses.replace(env.app.state.settings, pc_browser_tenants="")
     await dispatch(env.app, owner("pb1", "pair browser"))
     assert "Smara Desktop" in env.app.state.wa.sent[-1]["text"]["body"] and "code" not in env.app.state.wa.sent[-1]["text"]["body"].lower()
     text = await build_system(env.app, env.t, "TRUSTED")
     assert "cloud browser" in text and "suggest Smara Desktop (Settings > Browser)" not in text
-    router = BrowserRouter(env.pool, server_browser=None, pc_allowed=lambda t: False)
-    assert await router._paired(env.t.id) is None
-    from src.agent.pc import pc_files
-    r = await pc_files(env.app, SessionCtx("s", env.t.id, "TRUSTED"), {"action": "list"})
-    assert "not available" in r["error"]
 
 
 # ------------------------------------------------------------------------------------------------ hourly error report

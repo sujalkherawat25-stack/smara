@@ -31,6 +31,33 @@ async def site_file(name: str) -> FileResponse:
     return site_pages.asset(name)
 
 
+@router.get("/windows", response_class=HTMLResponse)
+async def windows(request: Request):
+    """Smara Desktop for Windows: what it is, the public download, and how it signs in. The app does nothing until it is signed in."""
+    from src.desktop_updates import DEFAULT_BASE, manifest
+    base = (getattr(request.app.state.settings, "public_base_url", "") or DEFAULT_BASE).rstrip("/")
+    button = ('<p><a class="btn btn-primary" href="desktop/windows" download>Download for Windows</a></p>' if manifest(request.app) else
+              "<p><strong>The Windows app is not ready to download yet.</strong> Please check again in a few days.</p>")
+    return _doc(request, "Smara Desktop for Windows", """
+<p>Smara Desktop lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally.
+It is a <strong>beta</strong> and runs on <strong>Windows only</strong>.</p>
+""" + button + """
+<h2>Easiest: one line, no Windows warning</h2>
+<p>Open <strong>PowerShell</strong> (Start menu, type PowerShell), paste this line and press Enter. It downloads the installer, checks its fingerprint and opens the normal installer.
+Windows shows no blue box, because nothing was downloaded through a browser. You can <a href="desktop/install.ps1">read the script</a> first.</p>
+<pre><code>irm """ + base + """/desktop/install.ps1 | iex</code></pre>
+<h2>Or use the button, and click through the warning</h2>
+<ol><li>Run the installer. If Windows shows a blue box, click <strong>More info</strong>, then <strong>Run anyway</strong>
+(the installer is not signed with a paid Windows certificate yet).</li>
+<li>Open Smara and press <strong>Sign in</strong>, then <strong>Open WhatsApp</strong> or <strong>Open Telegram</strong> and send the message it fills in.</li>
+<li>Tap <strong>Yes</strong> when Smara asks in the chat. The app signs in by itself. There is no password, and nobody can sign in to your account without that tap in your own chat.</li></ol>
+<p>New to Smara? Message it on WhatsApp or Telegram first: the app signs in through that chat. Questions: <a href="mailto:""" + EMAIL + """">""" + EMAIL + """</a>.
+The app checks every update against a signature built into it before installing one.</p>
+<h2>What it never has</h2>
+<p>The installer carries no password and no AI model key. The model key stays on Smara's server. The app asks before anything that sends,
+pays, deletes or submits. See the <a href="privacy">privacy policy</a> for what is kept.</p>""")
+
+
 @router.get("/privacy", response_class=HTMLResponse)
 async def privacy(request: Request):
     return _doc(request, "Smara Privacy Policy", """
@@ -48,6 +75,21 @@ they send Smara (for example an outstanding-dues sheet, a Tally export, a PDF or
 <li><strong>From Smara Desktop, only if the owner turns it on:</strong> the open bills the business is owed and the open bills it has to pay, and the
 names and phone numbers of those parties as saved in Tally. We do not copy the rest of the Tally company file, and we never receive Tally passwords.
 Logins the owner uses in the Smara browser helper stay on the owner's own PC and are never sent to us.</li>
+<li><strong>Sites you sign in to in Smara's own browser, only if you choose to:</strong> when a task needs you signed in to a site,
+Smara either signs in with your phone number or email and asks you for the one-time code the site sends you (your reply is typed into
+that site and is not kept), or sends you a one-time link that shows its browser on your phone, where you type your details yourself; Smara
+does not see, store or log them. What is kept is what any browser keeps after a sign-in (that site's cookies), encrypted with a key that is
+yours alone, while you keep using the site (it is dropped after 30 days unused) or until you send "sign out of" and the site's name ("sign out
+everywhere" for all). "signed-in sites" lists them. Passwords, PINs and card numbers typed into the chat itself are removed before the message
+is kept.</li>
+<li><strong>Your Google account (Gmail, Google Calendar), only if you connect it:</strong> you sign in on Google's own page and choose
+what Smara may use; Smara never sees your Google password. Smara keeps Google's access token encrypted with a key that is yours alone and uses
+your Google data only to do what you ask in your chat: reading or searching your emails, writing drafts, sending an email after you tap to
+approve it, and reading or adding calendar events. Email and calendar text is passed to the AI model only for that request. Smara does not
+sell Google data, does not use it for advertising, does not use it to develop or train AI models, and does not let people read it, except
+with your permission, for security, or where the law requires. Smara's use of information received from Google APIs adheres to the Google API
+Services User Data Policy, including the Limited Use requirements. Send "disconnect google" (or remove Smara at
+myaccount.google.com/permissions) and the token is revoked and deleted.</li>
 <li><strong>Jobs on the owner's PC (in private testing):</strong> the words of a job given from the chat, its result, and the short description shown with
 each approval pass through and are kept on our server, so the owner can answer from their chat. If a job needs a one-time code, Smara may ask the owner to
 reply with it: the reply is passed to the PC, is not added to Smara's chat history, and is cleared from the request on our server once delivered. It

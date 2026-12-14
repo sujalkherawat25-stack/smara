@@ -8,6 +8,7 @@ step fails safely and the agent must navigate again (and ask again).
 """
 import asyncio
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -16,6 +17,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+log = logging.getLogger(__name__)
+PERSON_ACTIONS = ("person_view", "person_shot", "person_tap", "person_type", "person_key", "person_scroll")
 
 
 def _host(url) -> str:
@@ -37,7 +40,8 @@ class BrowserSessions:
     STEP_TIMEOUT_S = 100
 
     def __init__(self, max_sessions: int | None = None, idle_s: int = 600, step_timeout_s: int | None = None,
-                 start_timeout_s: int = 60, slot_wait_s: float | None = None, spare_after_s: float | None = None):
+                 start_timeout_s: int = 60, slot_wait_s: float | None = None, spare_after_s: float | None = None,
+                 store=None):
         if max_sessions is None:
             try:
                 max_sessions = max(1, int(os.environ.get("BROWSER_MAX_SESSIONS") or self.DEFAULT_MAX))
@@ -54,6 +58,10 @@ class BrowserSessions:
         self.start_timeout_s = start_timeout_s
         self._starting = 0                       # workers being started now: they count against the cap too
         self._slow: dict[tuple[str, str], float] = {}     # (chat, site) -> when a step on that site last timed out
+        # Saved sign-ins (saved_sites.SavedSites): each browser starts from the person's saved state and saves back on close.
+        self.store = store
+        self._meta: dict[str, tuple[str, float]] = {}     # chat -> (person, when its browser started), for saving back
+        self._held: dict[str, float] = {}                 # chat -> until when: the person has a sign-in link open on it
 
     def page(self, sid: str) -> dict:
         return self._pages.get(sid, {})
@@ -62,13 +70,17 @@ class BrowserSessions:
         entry = self._procs.get(sid)
         return bool(entry) and entry[0].poll() is None
 
-    def _start(self, tenant_id: str | None = None) -> subprocess.Popen:
+    def _start(self, tenant_id: str | None = None, state: dict | None = None) -> subprocess.Popen:
         extra = ["--tenant", str(tenant_id)] if tenant_id else []
+        extra += ["--state"] if state is not None else []
         # Its own process group, so closing it also ends what it started (the virtual screen, Chromium and its crash reporter).
         # Killing only the worker left those running under the app, one virtual screen per closed browser.
         proc = subprocess.Popen([sys.executable, "-m", "src.box.session_worker", *extra], cwd=ROOT, text=True, bufsize=1,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 start_new_session=os.name == "posix")
+        if state is not None:                      # the first line: the person's saved sign-ins (decrypted only in memory)
+            proc.stdin.write(json.dumps({"cookies": state.get("cookies", []), "origins": state.get("origins", [])}) + "\n")
+            proc.stdin.flush()
         ready: list[str] = []
         reader = __import__("threading").Thread(target=lambda: ready.append(proc.stdout.readline()), daemon=True)
         reader.start()
@@ -83,8 +95,13 @@ class BrowserSessions:
         proc.stdin.flush()
         return json.loads(proc.stdout.readline() or '{"error": "browser worker exited"}')
 
-    async def step(self, sid: str, args: dict, tenant_id: str | None = None) -> dict:
+    async def step(self, sid: str, args: dict, tenant_id: str | None = None, by_person: bool = False) -> dict:
         await self._reap()
+        if str(args.get("action", "")).startswith("person_") and not by_person:
+            return {"error": "unknown action"}
+        if sid in self._held and not by_person and args.get("action") not in ("saved_state",):
+            return {"error": "The person is signing in on this browser now, through the sign-in link Smara sent them. Do not use "
+                             "the browser: stop and wait. You will get a message when they are done."}
         lock = self._locks.setdefault(sid, asyncio.Lock())
         async with lock:
             host = _host(args.get("url")) if args.get("action") == "navigate" else ""
@@ -93,6 +110,8 @@ class BrowserSessions:
                 return {"error": f"{host} did not answer a moment ago (the step ran out of time). Do not try it again: read the same thing "
                                  "from another site, or answer with what you already have and say it could not be reached."}
             if not self.alive(sid):
+                if by_person:
+                    return {"error": "This browser has closed. Ask Smara again in the chat."}
                 if args.get("action") != "navigate":
                     return {"error": self.closed_note(sid)}
                 if not await self._make_room(sid):
@@ -100,11 +119,16 @@ class BrowserSessions:
                                      "again in a minute"}
                 self._starting += 1
                 try:
-                    self._procs[sid] = (await asyncio.to_thread(self._start, tenant_id), time.monotonic())
+                    state = await self._load(tenant_id)
+                    start_args = (tenant_id,) if state is None else (tenant_id, state)
+                    self._procs[sid] = (await asyncio.to_thread(self._start, *start_args), time.monotonic())
+                    if tenant_id:
+                        self._meta[sid] = (str(tenant_id), time.time())
                 finally:
                     self._starting -= 1
             proc = self._procs[sid][0]
-            cmd = {k: args[k] for k in ("action", "url", "ref", "text", "selector", "value", "links") if args.get(k) is not None}
+            cmd = {k: args[k] for k in ("action", "url", "ref", "text", "selector", "value", "links", "x", "y", "dy", "phone", "site")
+                   if args.get(k) is not None}
             try:
                 out = await asyncio.wait_for(asyncio.to_thread(self._exchange, proc, cmd), self.step_timeout_s)
             except asyncio.TimeoutError:
@@ -113,7 +137,7 @@ class BrowserSessions:
                     self._slow[(sid, where)] = time.monotonic()
                     if len(self._slow) > 500:
                         self._slow.pop(next(iter(self._slow)))
-                await self.close(sid)
+                await self.close(sid, save=False)
                 return {"error": f"browser step timed out after {self.step_timeout_s}s, so this browser was closed. "
                                  + self.closed_note(sid, only_where=True)}
             self._procs[sid] = (proc, time.monotonic())
@@ -140,7 +164,7 @@ class BrowserSessions:
         while len(self._procs) + self._starting >= self.max_sessions:
             now = time.monotonic()
             spare = [(last, other) for other, (_, last) in self._procs.items()
-                     if other != sid and now - last > self.spare_after_s
+                     if other != sid and now - last > self.spare_after_s and not self._is_held(other)
                      and not (self._locks.get(other) and self._locks[other].locked())]
             if spare:
                 await self.close(min(spare)[1])
@@ -154,18 +178,84 @@ class BrowserSessions:
     async def _reap(self) -> None:
         now = time.monotonic()
         for sid, (proc, last) in list(self._procs.items()):
-            if proc.poll() is not None or now - last > self.idle_s:
-                self._procs.pop(sid, None)
-                self._pages.pop(sid, None)
-                self._locks.pop(sid, None)
-                await asyncio.to_thread(stop_worker, proc)
+            if proc.poll() is not None or (now - last > self.idle_s and not self._is_held(sid)):
+                await self.close(sid, save=proc.poll() is None)
 
-    async def close(self, sid: str) -> None:
-        entry = self._procs.pop(sid, None)
+    async def close(self, sid: str, save: bool = True) -> None:
+        entry = self._procs.get(sid)
+        if entry and save and entry[0].poll() is None:
+            await self._save(sid, entry[0])
+        self._procs.pop(sid, None)
         self._pages.pop(sid, None)
         self._locks.pop(sid, None)
+        self._meta.pop(sid, None)
+        self._held.pop(sid, None)
         if entry:
             await asyncio.to_thread(stop_worker, entry[0])
+
+    # ------------------------------------------------------------ saved sign-ins and the sign-in link
+
+    def _is_held(self, sid: str) -> bool:
+        until = self._held.get(sid)
+        if until is not None and time.monotonic() > until:
+            self._held.pop(sid, None)
+            return False
+        return until is not None
+
+    def hold(self, sid: str, seconds: float) -> None:
+        """The person has a sign-in link for this chat's browser: keep it open, and keep the agent off it, until then."""
+        self._held[sid] = time.monotonic() + seconds
+
+    def release(self, sid: str) -> None:
+        self._held.pop(sid, None)
+
+    def tenant_of(self, sid: str) -> str | None:
+        return (self._meta.get(sid) or (None,))[0]
+
+    async def _load(self, tenant_id) -> dict | None:
+        if not (self.store and tenant_id):
+            return None
+        try:
+            return await self.store.load(str(tenant_id))
+        except Exception as e:                       # no vault key, or the database is down: a fresh browser, nothing saved
+            log.warning("saved sign-ins could not be loaded: %s", type(e).__name__)
+            return {}
+
+    async def _save(self, sid: str, proc: subprocess.Popen, signed_in: str = "") -> bool:
+        meta = self._meta.get(sid)
+        if not (self.store and meta):
+            return False
+        try:
+            out = await asyncio.wait_for(asyncio.to_thread(self._exchange, proc, {"action": "saved_state"}), 15)
+            if not isinstance(out, dict) or not isinstance(out.get("state"), dict):
+                return False
+            await self.store.save(meta[0], out["state"], meta[1], signed_in=signed_in)
+            return True
+        except Exception as e:
+            log.warning("browser state was not saved: %s", type(e).__name__)
+            return False
+
+    async def save_now(self, sid: str, signed_in: str = "") -> bool:
+        """Save this chat's browser state now (the person just signed in to `signed_in`)."""
+        entry = self._procs.get(sid)
+        if not entry or entry[0].poll() is not None:
+            return False
+        async with self._locks.setdefault(sid, asyncio.Lock()):
+            return await self._save(sid, entry[0], signed_in=signed_in)
+
+    async def forget(self, tenant_id: str, sites: list[str]) -> None:
+        """Signed out: drop those sites' cookies from every open browser of this person at once."""
+        for sid, (person, _) in list(self._meta.items()):
+            if person != str(tenant_id) or not self.alive(sid):
+                continue
+            for site in sites:
+                async with self._locks.setdefault(sid, asyncio.Lock()):
+                    try:
+                        await asyncio.wait_for(asyncio.to_thread(self._exchange, self._procs[sid][0],
+                                                                 {"action": "forget_site", "site": site}), 15)
+                    except Exception:
+                        await self.close(sid, save=False)       # could not clear it: close that browser instead
+                        break
 
     async def close_all(self) -> None:
         for sid in list(self._procs):

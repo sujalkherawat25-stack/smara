@@ -32,12 +32,20 @@ CREDS_RETRY_S = 5
 DONE = {"ready_for_review": "done", "completed": "done", "blocked": "failed", "stopped": "failed", "paused": "failed",
         "failed": "failed"}
 CODE_WORDS = re.compile(r"\b(otp|one[- ]time|verification code|code|pin)\b", re.I)
-# A phone task's work allowance. The goal budget counts request BYTES (a conservative upper bound: one desktop model step is
-# about 100 KB, roughly 25-30k real tokens), so a step is budgeted at 120 KB. When it runs out, the owner is asked on the
-# phone whether to keep going (EXTRA more steps each time, at most EXTENSIONS times) instead of the task just stopping.
-STEPS, STEP_BYTES, CYCLES = 40, 120_000, 8
-EXTRA, EXTENSIONS = 20, 2
+# A phone task's work allowance. The goal budget counts request BYTES (a conservative upper bound). A browsing step carries
+# the page, so real phone tasks measured about 170-190 KB a step: at 120 KB a step the "40 steps" ran out after 28, and the
+# owner was asked "keep working?" every few minutes. A step is now budgeted at 200 KB, so the step count is what limits. When
+# it runs out, the owner is asked on the phone whether to keep going (EXTRA more steps each time, at most EXTENSIONS times).
+STEPS, STEP_BYTES, CYCLES = 50, 240_000, 8      # 13 Dec: browsing steps grow to ~280 KB each as the page history grows
+EXTRA, EXTENSIONS = 25, 2
+WRAP_STEPS = 10           # after the last extension: a few steps to write up what it found, no more browsing
+TOKEN_CAP = 20_000_000    # the goal store's ceiling on a goal's total model input (native_goals.goal_spec); never extend past it
+WRAP_BYTES = 2_500_000    # kept free under the ceiling for the write-up
+WRAP_UP = ("Your work allowance is used up. Do not open, click or search anything more. Write your final answer NOW from "
+           "what you have already found: the actual results (names, prices, times, numbers), one per line, and say plainly "
+           "what you could not check. Then give your final checkpoint with that answer as the summary.")
 BUDGET = "budget:"
+CANCEL = "cancel:"               # the server's answer when the owner stopped the task from the chat
 FILES = "files:"                 # the owner's Send / Don't send for the files a finished task offered
 UPLOAD_S = 180
 ASK_CHARS = 960                  # an Allow/Deny card holds about 1,000 characters
@@ -254,7 +262,7 @@ class HostedConnector:
         to_phone = phone_files.instruction(phone_files.outbox(config["workspace"], identity))
         try:
             operate({**config, "action": "create", "identity": identity, "task_kind": "general", "sandbox": "workspace-write",
-                     "use_apps": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,
+                     "use_apps": True, "from_phone": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,
                      "objective": f"{task}\n\n(Sent by the owner from their phone. Do it on this PC by yourself. If a site needs "
                                   "a login, use browser_login (the owner's saved login for that site). If it asks for a one-time "
                                   "code, ask the owner with ONE question that says 'OTP' and then use browser_fill_code; never "
@@ -346,7 +354,9 @@ class HostedConnector:
                 asked[goal_id] = n + 1
                 self.store.set_meta(db, "hosted_extensions", asked)
         goal = self.store.get(goal_id) or {}
-        if n >= EXTENSIONS:
+        if n >= EXTENSIONS or TOKEN_CAP - goal.get("token_estimate", 0) < WRAP_BYTES + EXTRA * STEP_BYTES // 2:
+            if self.wrap_up(goal_id, goal):
+                return                                 # it writes up what it found; the result reaches the phone as usual
             self.give_up(task_id, goal_id, f"it used all its work ({goal.get('requests', 0)} model steps) without finishing")
             return
         text = (f"keep working on this task. It has used its work allowance ({goal.get('requests', 0)} model steps) and is "
@@ -356,6 +366,29 @@ class HostedConnector:
             block = f"\n\n{SO_FAR}\n{so_far}"
             text += block if len(text) + len(block) <= ASK_CHARS else block[:ASK_CHARS - len(text) - 30] + "... (Deny sends it all)"
         self.post(f"/bridge/tasks/{task_id}/ask", {"request_id": f"{BUDGET}{goal_id}:{n + 1}", "summary": self.card(goal_id, text)})
+
+    def wrap_up(self, goal_id: str, goal: dict) -> bool:
+        """Once, when the last extension is used up: tell the task to stop working and answer with what it has, and give it
+        a few steps for that. 13 Dec 2026: a cinema search ended after 71 steps with nothing sent, though it had found halls
+        and prices. False when it already had its wrap-up (then it stops)."""
+        with self.store.connect() as db:
+            wrapped = self.store.meta(db, "hosted_wrapped", [])
+            if goal_id in wrapped:
+                return False
+            self.store.set_meta(db, "hosted_wrapped", (wrapped + [goal_id])[-200:])
+        spec = goal.get("spec") or {}
+        if TOKEN_CAP - goal.get("token_estimate", 0) < 300_000:
+            return False                               # not even one more model step fits
+        try:
+            self.store.action({"action": "feedback", "id": goal_id, "text": WRAP_UP, "feedback_id": f"wrap-{goal_id}"})
+            self.store.action({"action": "extend", "id": goal_id,
+                               "max_requests": max(spec.get("max_requests", STEPS), goal.get("requests", 0)) + WRAP_STEPS,
+                               "max_token_estimate": min(TOKEN_CAP, goal.get("token_estimate", 0) + WRAP_BYTES),
+                               "max_cycles": max(spec.get("max_cycles", CYCLES), goal.get("cycles", 0)) + 1})
+            self.store.action({"action": "resume", "id": goal_id})
+        except ValueError:
+            return False
+        return True
 
     def more(self, goal_id: str, allow: bool, task_id: str) -> None:
         if not allow:
@@ -371,9 +404,19 @@ class HostedConnector:
         if not room:                                   # on a retry the limits may already be extended
             self.store.action({"action": "extend", "id": goal_id,
                                "max_requests": max(spec.get("max_requests", STEPS), goal.get("requests", 0)) + EXTRA,
-                               "max_token_estimate": max(spec.get("max_token_estimate", 0), goal.get("token_estimate", 0)) + EXTRA * STEP_BYTES,
+                               "max_token_estimate": min(TOKEN_CAP - WRAP_BYTES, max(spec.get("max_token_estimate", 0), goal.get("token_estimate", 0)) + EXTRA * STEP_BYTES),
                                "max_cycles": max(spec.get("max_cycles", CYCLES), goal.get("cycles", 0)) + 2})
         self.store.action({"action": "resume", "id": goal_id})
+
+    def cancel(self, task_id: str, goal_id: str) -> None:
+        """The owner said stop in the chat: the task and every job it handed over stop now, on this PC too. The server has
+        already told the owner, so the closing report is only bookkeeping (it is not sent to the chat again)."""
+        self.pause_unfinished_jobs(goal_id)
+        try:
+            self.store.action({"action": "stop", "id": goal_id})
+        except ValueError:
+            pass                                       # already ended
+        self.finish(task_id, goal_id, "stopped", {}, stopped="you stopped it from your phone")
 
     def give_up(self, task_id: str, goal_id: str, reason: str) -> None:
         """No more work for this task. An employee's job just stops, and the task that handed it over reports that."""
@@ -574,6 +617,9 @@ class HostedConnector:
             root_id = reverse.get(a["task_id"])
             if not root_id:
                 continue
+            if str(a.get("request_id") or "").startswith(CANCEL):    # the owner stopped the whole task from the chat
+                self.cancel(a["task_id"], root_id)
+                continue
             # The answer may belong to a job the phone task handed over; it must be one of this task's own.
             request_id = str(a.get("request_id") or "")
             if request_id.startswith(BUDGET):
@@ -611,6 +657,52 @@ class HostedConnector:
         return len(got) - len(waiting)
 
 
+OVERVIEW_EVERY_S = 60
+
+
+def link_status(**fields) -> None:
+    """status.json in the sign-in folder: what Smara Desktop shows as "Hosted: connected / offline / paused", and the server's
+    refusal of a token (read by hosted_login). This worker is the PC's only link to hosted Smara, so it writes it; the old
+    browser helper no longer runs. Never holds the token."""
+    from .hosted_login import _home
+    path = _home() / "status.json"
+    try:
+        cur = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        cur = {}
+    cur.update(fields)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cur), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def paused_by_owner() -> bool:
+    """The owner pressed Pause in Smara Desktop: no new phone task starts until Resume (answers and results still flow)."""
+    from .hosted_login import _home
+    return (_home() / "paused").exists()
+
+
+def token_tag(token: str) -> str:
+    import hashlib
+    return hashlib.sha256(str(token).encode()).hexdigest()[:16]
+
+
+def refresh_overview(connector, last: float) -> float:
+    """The account's numbers Smara Desktop shows, at most once a minute; a failure keeps the last copy."""
+    if time.time() - last < OVERVIEW_EVERY_S:
+        return last
+    from .hosted_login import _home
+    try:
+        reply = connector.http.get(connector.server + "/bridge/overview", headers=connector.headers, timeout=10)
+        if reply.status_code == 200:
+            (_home() / "overview.json").write_text(json.dumps({**reply.json(), "fetched_at": time.time()}), encoding="utf-8")
+    except (httpx.HTTPError, ValueError, OSError):
+        pass
+    return time.time()
+
+
 def run_connector(store, stop) -> None:
     """Started by the background worker. Waits quietly while the PC is not signed in."""
     while not stop.is_set():
@@ -622,14 +714,21 @@ def run_connector(store, stop) -> None:
         try:
             with httpx.Client(timeout=httpx.Timeout(POLL_S + 15, connect=10), follow_redirects=False) as http:
                 connector = HostedConnector(store, http, server, token)
+                overview_at = 0.0
                 while not stop.is_set() and credentials() == creds:
                     connector.relay()
                     connector.apply_answers()
                     connector.send_files()
-                    connector.pick_up(wait=5)
+                    if paused_by_owner():           # answers above still reach the server, which keeps the PC shown as on
+                        stop.wait(5)
+                    else:
+                        connector.pick_up(wait=5)
+                    overview_at = refresh_overview(connector, overview_at)
+                    link_status(online=True, last_poll_at=time.time(), signed_out=False, link="desktop")
                     with store.connect() as db:
                         store.set_meta(db, "hosted_health", {"status": "connected", "last_poll": time.time()})
         except PermissionError:
+            link_status(online=False, signed_out=True, signed_out_for=token_tag(token))
             with store.connect() as db:
                 store.set_meta(db, "hosted_health", {"status": "signed_out", "detail": "Sign in to Smara in Smara Desktop."})
             stop.wait(30)

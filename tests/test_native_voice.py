@@ -71,3 +71,54 @@ def test_cli_will_not_overwrite_or_upload_before_output_validation(tmp_path, mon
     assert main(["speak", "Synthetic text", "--out", str(existing)]) == 1
     assert main(["speak", "Synthetic text", "--out", str(tmp_path / "missing" / "new.wav")]) == 1
     assert existing.read_bytes() == b"synthetic existing file"
+
+
+def _no_key(monkeypatch):
+    def refuse():
+        raise VoiceError("no key")
+    monkeypatch.setattr("smara.native_voice.voice_key", refuse)
+
+
+def test_signed_in_without_a_speech_key_uses_smara_and_never_sarvam(monkeypatch):
+    _no_key(monkeypatch)
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: ("https://smara.test/x", {"Authorization": "Bearer sma_test"}))
+    seen = []
+    def transport(request):
+        seen.append(request)
+        assert request.url.host == "smara.test" and request.url.path == "/x/bridge/stt" and request.headers["authorization"] == "Bearer sma_test"
+        body = json.loads(request.content)
+        assert body["mime"] == "audio/wav" and body["audio"]
+        return httpx.Response(200, json={"transcript": "namaste", "language": "unknown"})
+    with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        got = operate({"action": "transcribe", "audio": wav(), "mime": "audio/wav", "language": "unknown"}, http=client)
+    assert got["transcript"] == "namaste" and len(seen) == 1
+    assert operate({"action": "status"})["configured"] is True
+
+
+def test_a_saved_key_wins_over_smara(key, monkeypatch):
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: pytest.fail("the hosted route must not be used"))
+    def transport(request):
+        assert request.url.host == "api.sarvam.ai"
+        return httpx.Response(200, json={"transcript": "own key", "language_code": "en-IN"})
+    with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        assert operate({"action": "transcribe", "audio": wav(), "mime": "audio/wav"}, http=client)["transcript"] == "own key"
+
+
+def test_no_key_and_not_signed_in_uploads_nothing(monkeypatch):
+    _no_key(monkeypatch)
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: None)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail("Unexpected upload"))) as client:
+        with pytest.raises(VoiceError, match="Sign in to Smara"):
+            operate({"action": "transcribe", "audio": wav(), "mime": "audio/wav"}, http=client)
+    assert operate({"action": "status"})["configured"] is False
+
+
+@pytest.mark.parametrize("status,body,expect", [(401, {}, "Sign in again"), (429, {"error": {"message": "Please try again tomorrow."}}, "tomorrow"),
+                                                 (502, {"error": {"message": "private provider text"}}, "did not work"), (200, {"nope": 1}, "no usable transcript")])
+def test_smara_voice_failures_are_plain(monkeypatch, status, body, expect):
+    _no_key(monkeypatch)
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: ("https://smara.test", {"Authorization": "Bearer sma_test"}))
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(status, json=body))) as client:
+        with pytest.raises(VoiceError, match=expect) as error:
+            operate({"action": "transcribe", "audio": wav(), "mime": "audio/wav"}, http=client)
+    assert "private" not in str(error.value)

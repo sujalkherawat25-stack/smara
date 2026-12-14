@@ -180,3 +180,75 @@ def test_the_block_ends_with_the_owners_next_message_and_needs_a_real_hand_off()
     assert not handed_to_pc([asked, made, refused]) and owes_file([asked, made, refused])      # no PC: still done here
     again = {"role": "user", "content": "send me a PDF of the same here too"}
     assert not handed_to_pc([asked, made, queued, again]) and owes_file([asked, made, queued, again])
+
+
+async def _running_task(env, http, headers, text="Find cinema halls rated 4+ under Rs 1,000 on BookMyShow"):
+    out = await pc_tasks.run_on_pc(env.app, ctx(env), {"task": text})
+    got = (await http.post("/bridge/tasks/next?wait=0", headers=headers)).json()
+    assert got["task_id"] == out["task_id"]
+    await http.post(f"/bridge/tasks/{got['task_id']}/started", json={"goal_id": "g1"}, headers=headers)
+    return got["task_id"]
+
+
+async def test_a_typed_stop_reaches_the_pc_and_the_task_asks_nothing_more(env):
+    """The real case: the owner typed "I deny it" and "Stop it now" while their PC worked; the PC never heard it, and the
+    chat started doing the same job a second time."""
+    headers = await pc(env)
+    async with api(env) as http:
+        tid = await _running_task(env, http, headers)
+        await http.post(f"/bridge/tasks/{tid}/ask", json={"request_id": "budget:g1:1", "summary": "keep working on this task"},
+                        headers=headers)
+        sent = len(env.app.state.wa.sent)
+        await dispatch(env.app, say("I deny it"))                 # no agent run: the stop is answered here
+        assert "Stopped on your PC" in texts(env)[-1] and "cinema halls" in texts(env)[-1]
+        assert (await one(env.pool, "select status from pc_tasks where id = %s", tid))["status"] == "cancelled"
+        ans = {a["request_id"]: a["answer"] for a in (await http.post("/bridge/tasks/answers", headers=headers)).json()["answers"]}
+        assert ans == {"budget:g1:1": "deny", f"cancel:{tid}": "deny"}     # the open card is denied, and the PC is told to stop
+        # a PC that does not know "cancel" keeps asking: each step is denied, and nobody is asked in the chat
+        r = (await http.post(f"/bridge/tasks/{tid}/ask", json={"request_id": "r9", "summary": "click Book"}, headers=headers)).json()
+        assert r.get("stopped")
+        assert [a["answer"] for a in (await http.post("/bridge/tasks/answers", headers=headers)).json()["answers"]] == ["deny"]
+        assert len(env.app.state.wa.sent) == sent + 1             # only the "Stopped" line went out
+        await http.post(f"/bridge/tasks/{tid}/result", json={"state": "failed", "summary": "It stopped because..."}, headers=headers)
+        assert len(env.app.state.wa.sent) == sent + 1             # its late report is not sent again
+    assert (await pc_tasks.stop_pc_task(env.app, ctx(env), {}))["stopped"] == []
+
+
+async def test_stop_words_only_count_while_something_is_on_the_pc(env):
+    from test_agent_db import ScriptLLM, say as llm_say
+    env.app.state.llm = ScriptLLM(llm_say("Okay, nothing is running."))
+    await pc(env)
+    await dispatch(env.app, say("stop"))                          # nothing on the PC: an ordinary message for the agent
+    assert texts(env)[-1] == "Okay, nothing is running."
+
+
+async def test_a_task_left_waiting_on_an_answer_ends_and_the_owner_is_told(env):
+    """The real case: a "keep working?" card was never answered; the task stayed 'waiting' for a day."""
+    headers = await pc(env)
+    async with api(env) as http:
+        tid = await _running_task(env, http, headers)
+        await http.post(f"/bridge/tasks/{tid}/ask", json={"request_id": "budget:g1:1", "summary": "keep working on this task"},
+                        headers=headers)
+        await http.post("/bridge/tasks/next?wait=0", headers=headers)
+        assert (await one(env.pool, "select status from pc_tasks where id = %s", tid))["status"] == "waiting"   # not yet
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE pc_task_asks SET created_at = now() - interval '3 hours' WHERE task_id = %s", (tid,))
+        await http.post("/bridge/tasks/next?wait=0", headers=headers)
+        assert (await one(env.pool, "select status from pc_tasks where id = %s", tid))["status"] == "expired"
+        assert "waited 2 hours for your answer" in texts(env)[-1]
+        ans = {a["request_id"] for a in (await http.post("/bridge/tasks/answers", headers=headers)).json()["answers"]}
+        assert ans == {"budget:g1:1", f"cancel:{tid}"}
+        n = len(env.app.state.wa.sent)
+        await http.post("/bridge/tasks/next?wait=0", headers=headers)
+        assert len(env.app.state.wa.sent) == n                    # told once
+
+
+async def test_the_agent_is_told_what_is_on_the_pc(env):
+    headers = await pc(env)
+    assert await pc_tasks.open_tasks_note(env.pool, env.t.id) == ""
+    async with api(env) as http:
+        tid = await _running_task(env, http, headers)
+        await http.post(f"/bridge/tasks/{tid}/ask", json={"request_id": "r1", "summary": "click Book tickets"}, headers=headers)
+    note = await pc_tasks.open_tasks_note(env.pool, env.t.id)
+    assert "cinema halls" in note and "click Book tickets" in note and "stop_pc_task" in note
+    assert policy.pre_tool_use(ctx(env, "UNTRUSTED"), "stop_pc_task", {}, tools.TOOL_NAMES).verdict == "deny"

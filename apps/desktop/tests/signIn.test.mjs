@@ -12,7 +12,7 @@ const s = module.exports;
 test("the waiting line tells the owner the one next thing", () => {
   assert.match(s.waitingText("pending"), /Tap a link/);
   assert.match(s.waitingText(undefined), /Tap a link/);
-  assert.match(s.waitingText("asked"), /Reply YES/);
+  assert.match(s.waitingText("asked"), /Tap Yes/);
   assert.match(s.waitingText("denied"), /nothing was connected/);
   assert.match(s.waitingText("expired"), /new code/);
 });

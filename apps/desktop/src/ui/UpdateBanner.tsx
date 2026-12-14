@@ -9,6 +9,8 @@ const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 type Found = { version: string; notes?: string; install: (progress: (done: number, total: number) => void) => Promise<void> };
 
 export async function findUpdate(): Promise<Found | null> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  if (await invoke<boolean>("native_store_install").catch(() => false)) return null;   // a Microsoft Store copy is updated by the Store
   const { check } = await import("@tauri-apps/plugin-updater");
   const update = await check();
   if (!update) return null;

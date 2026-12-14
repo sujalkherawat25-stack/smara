@@ -454,7 +454,7 @@ def test_address_bar_rule_is_for_browsers_only_and_is_in_the_tool_text_and_promp
     from smara.native_prompt import BASE_PROMPT
     described = {t["name"]: t["description"] for t in nc.TOOLS}
     assert "never type in the address bar" in described["computer_act"] and "computer_open_url" in described["computer_act"]
-    assert "Open pages only with `computer_open_url` (a new tab)" in BASE_PROMPT and len(BASE_PROMPT) < 6500
+    assert "Open pages only with `computer_open_url` (a new tab)" in BASE_PROMPT and len(BASE_PROMPT) < 6800
 
 
 def test_type_text_aimed_at_the_address_bar_by_index_or_point_is_refused(setup):
