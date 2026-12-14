@@ -5,7 +5,7 @@ import type { AgentRoster } from "./agents";
 import { supportsApproval } from "./nativeView";
 import { actionLabel, timeLabel, type AuditEntry } from "./auditView";
 import { commandWarning, uploadWarning } from "./askCard";
-import { approvalText, byColumn, canDismiss, canPause, canResume, canStop, COLUMNS, inputLine, projectName, title } from "./taskBoardView";
+import { approvalText, byColumn, canDismiss, canKeepGoing, canPause, canResume, canStop, COLUMNS, inputLine, keepGoingText, projectName, title } from "./taskBoardView";
 
 type Props = {
   projects: { workspace: string; label: string }[]; workspace: string; profile: string; roster: AgentRoster; locked: boolean;
@@ -108,7 +108,11 @@ export default function NativeTaskBoard({ projects, workspace, profile, roster, 
             <div className="task-card-head"><span className="task-agent" title={agent?.role}>{agent ? `${agent.icon} ${agent.name}` : "Smara"}</span><span className="task-state">{goalLabel(goal.state)}</span></div>
             <strong>{title(goal)}</strong>
             <small>{projectName(goal.spec.workspace, projects)}{goal.spec.sandbox === "workspace-write" ? " · edits files" : ""}{goal.spec.use_apps ? " · uses apps" : ""} · {goal.cycles}/{goal.spec.max_cycles} rounds</small>
-            {goal.detail && <p className="task-step">{goal.detail}</p>}
+            {goal.detail && !canKeepGoing(goal) && <p className="task-step">{goal.detail}</p>}
+            {canKeepGoing(goal) && <div className="task-keepgoing">
+              <p style={{ whiteSpace: "pre-line" }}>{keepGoingText(goal)}</p>
+              <button className="primary" disabled={pending} onClick={() => void act("keep_going", { id: goal.id })}>Keep going</button>
+            </div>}
             {full?.approvals?.map(request => <div key={request.id} className="task-approval">
               <p style={{ whiteSpace: "pre-line" }}>{uploadWarning(request) || commandWarning(request) || approvalText(request)}</p>
               {commandWarning(request) && <details><summary>Show the command</summary><pre>{String(request.params.command ?? "")}</pre></details>}

@@ -34,6 +34,7 @@ import { memoryShouldBeOn } from "./NativeMemorySettings";
 import NativeVoice from "./NativeVoice";
 import { loadVoiceAuto, saveVoiceAuto } from "./voiceFlow";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
+import { keepGoingText } from "./taskBoardView";
 import NativeMarkdown from "./NativeMarkdown";
 import NativeFilePreview from "./NativeFilePreview";
 import NativeContextPicker from "./NativeContextPicker";
@@ -531,25 +532,6 @@ export default function NativeApp() {
     const text = goalFeedback.trim();
     if (!text) return;
     if (await goalAction("feedback", { id: goalId, text })) setGoalFeedback("");
-  };
-
-  const extendAndResumeGoal = async (g: Goal) => {
-    if (goalPending) return;
-    setGoalPending(true);
-    try {
-      const nextTokens = Math.max((g.token_estimate || 0) + 2_000_000, (g.spec?.max_token_estimate || 500_000) + 2_000_000);
-      const nextRequests = Math.max((g.requests || 0) + 30, (g.spec?.max_requests || 30) + 30);
-      const nextCycles = Math.max((g.cycles || 0) + 8, (g.spec?.max_cycles || 8) + 8);
-      await goalRequest("extend", { id: g.id, max_token_estimate: nextTokens, max_requests: nextRequests, max_cycles: nextCycles });
-      await goalRequest("resume", { id: g.id });
-      const value = await goalRequest<GoalList>("list", { workspace });
-      applyGoalSnapshot(value);
-      setError("");
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setGoalPending(false);
-    }
   };
 
   const startGoal = async (rawPrompt: string) => {
@@ -1581,12 +1563,13 @@ export default function NativeApp() {
             </>}
           </div>;
         })}
+        {currentGoal.state === "paused" && currentGoal.needs_more && !currentGoal.lease && <p className="goal-keepgoing" style={{ whiteSpace: "pre-line" }}>{keepGoingText(currentGoal)}</p>}
         <div className="native-goal-actions">
           {currentGoal.state === "ready_for_review" && <button disabled={goalPending} onClick={() => void goalAction("accept", { id: currentGoal.id })}>Accept result</button>}
           {!["completed", "stopped"].includes(currentGoal.state) && !goalServiceRunning && !goalServiceStarting && <button disabled={goalPending} onClick={() => void goalAction("start_service")}>Retry worker</button>}
           {["queued", "running", "awaiting_approval"].includes(currentGoal.state) && <button disabled={goalPending} onClick={() => void goalAction("pause", { id: currentGoal.id })}>Pause</button>}
-          {["paused", "blocked"].includes(currentGoal.state) && ((currentGoal.detail || "").toLowerCase().includes("budget") || (currentGoal.token_estimate >= (currentGoal.spec?.max_token_estimate || 500_000))) ? (
-            <button disabled={goalPending || !!currentGoal.lease} onClick={() => void extendAndResumeGoal(currentGoal)}>Extend budget & Resume</button>
+          {currentGoal.state === "paused" && currentGoal.needs_more ? (
+            <button className="primary" disabled={goalPending || !!currentGoal.lease} onClick={() => void goalAction("keep_going", { id: currentGoal.id })}>Keep going</button>
           ) : ["paused", "blocked"].includes(currentGoal.state) ? (
             <button disabled={goalPending || !!currentGoal.lease} onClick={() => void goalAction("resume", { id: currentGoal.id })}>Resume</button>
           ) : null}

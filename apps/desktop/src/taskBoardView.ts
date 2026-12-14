@@ -49,7 +49,15 @@ export function inputLine(holder: InputHolder | null | undefined): string {
 }
 
 export function canPause(goal: Goal): boolean { return ["queued", "running", "awaiting_approval"].includes(goal.state); }
-export function canResume(goal: Goal): boolean { return !goal.lease && ["paused", "blocked"].includes(goal.state); }
+export function canResume(goal: Goal): boolean { return !goal.lease && ["paused", "blocked"].includes(goal.state) && !canKeepGoing(goal); }
+/** A task that stopped only because it used what it was given for the round: one plain tap carries it on from its notes. */
+export function canKeepGoing(goal: Goal): boolean { return !goal.lease && goal.state === "paused" && !!goal.needs_more; }
+/** What the owner reads next to the Keep going tap: no counts, no engine words, and what it already found when it wrote that down. */
+export function keepGoingText(goal: Goal): string {
+  const found = goal.checkpoint?.notes ? String(goal.checkpoint.summary || "").trim() : "";
+  const head = "Keep going? It has worked on this for a while and is not finished. It wrote down what it found, and carries on from those notes.";
+  return found ? `${head}\n\nFound so far:\n${found.slice(0, 600)}` : head;
+}
 export function canStop(goal: Goal): boolean { return !["completed", "stopped"].includes(goal.state); }
 export function canDismiss(goal: Goal): boolean { return !goal.lease && ["completed", "stopped"].includes(goal.state); }
 

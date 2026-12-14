@@ -10,7 +10,7 @@ function fixture(state = "queued", failFeedback = false) {
   let cursor = 0, dirty = true, tree;
   const goal = { id: "syntheticgoal", state, lease: null, session_id: "synthetic-native-session", cycles: 1, requests: 2, token_estimate: 100,
     spec: { objective: "Synthetic goal", success_criteria: "Evidence", workspace: "C:/fixture", profile_id: "fixture", max_cycles: 12, max_requests: 40, max_token_estimate: 750000 },
-    checkpoint: {}, approvals: state === "awaiting_approval" ? [{ id: "scoped-native-request", method: "item/commandExecution/requestApproval", params: { command: "synthetic command" } }] : [] };
+    needs_more: state === "paused", checkpoint: {}, approvals: state === "awaiting_approval" ? [{ id: "scoped-native-request", method: "item/commandExecution/requestApproval", params: { command: "synthetic command" } }] : [] };
   const hooks = {
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index], value => { slots[index] = typeof value === "function" ? value(slots[index]) : value; dirty = true; }]; },
     useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
@@ -32,6 +32,7 @@ function fixture(state = "queued", failFeedback = false) {
     } };
     if (name.endsWith("nativeView")) return { supportsApproval: method => method === "item/commandExecution/requestApproval" };
     if (name.endsWith("NativeMarkdown")) return { default: () => null, __esModule: true };
+    if (name === "./taskBoardView") return { keepGoingText: () => "Keep going? Synthetic notes" };
     if (name === "./askCard") return { uploadWarning: () => "", commandWarning: () => "" };
     assert.fail("Unexpected import " + name);
   };
@@ -76,9 +77,11 @@ test("Deny sends only the selected goal and native request receipt", async () =>
   assert.deepEqual(JSON.parse(JSON.stringify(f.calls.find(call => call.action === "respond").values)), { id: "syntheticgoal", request_id: "scoped-native-request", allow: false });
 });
 
-test("extending a selected goal starts from its saved cumulative limits", async () => {
+test("a goal that used up its work allowance offers one plain Keep going tap, not a limits form", async () => {
   const f = fixture("paused"); await f.flush(); await f.select();
-  assert.deepEqual(f.nodes().filter(node => node.type === "input" && node.props.type === "number").map(node => node.props.value), [12, 40, 750000]);
+  assert.deepEqual(f.nodes().filter(node => node.type === "input" && node.props.type === "number").length, 0);
+  f.button("Keep going").props.onClick(); await f.flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls.find(call => call.action === "keep_going").values)), { id: "syntheticgoal" });
   f.button("New goal").props.onClick(); await f.flush();
-  assert.deepEqual(f.nodes().filter(node => node.type === "input" && node.props.type === "number").map(node => node.props.value), [8, 30, 500000]);
+  assert.deepEqual(f.nodes().filter(node => node.type === "input" && node.props.type === "number").map(node => node.props.value), [8, 30, 500000]);   // a new goal still sets its own limits
 });

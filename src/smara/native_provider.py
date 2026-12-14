@@ -587,7 +587,7 @@ class ResponsesAdapter:
                         # Clear the mapping too: even an unsolicited tool call
                         # cannot reach the native executor.
                         payload.pop("tools", None); payload.pop("tool_choice", None); mapping.clear()
-                        payload["messages"].append({"role": "system", "content": "This is the final allowed inference request for this bounded cycle. Return only the structured progress checkpoint specified by the goal instructions, including coverage links, from observed history. Tools are unavailable. Report missing work honestly; use continue or blocked rather than falsely declaring readiness. Do not invent completed actions or evidence."})
+                        payload["messages"].append({"role": "system", "content": "This is the final allowed inference request for this bounded cycle. Return only the structured progress checkpoint specified by the goal instructions, including coverage links, from observed history. Tools are unavailable. Report missing work honestly; use continue or blocked rather than falsely declaring readiness. Do not invent completed actions or evidence. If the work is not finished, write the notes the next round will start from: in summary, what you found so far (names, prices, times, numbers, one per line) and what is still left to check; in evidence, the addresses of the pages you already read, so they are not read again."})
                     memory_ticket = None
                     if owner.memory is not None and not is_checkpoint:
                         try:

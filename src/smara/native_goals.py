@@ -26,6 +26,14 @@ ACTIVE = {"running", "awaiting_approval"}
 # keyboard (smara.computer_control). More than 4 would mostly wait on the model provider and the PC.
 DEFAULT_PARALLEL, MAX_PARALLEL = 2, 4
 LINE, BLANK = chr(10), chr(10) * 2   # joins for the reports a waiting job inherits
+# A job's work allowance is counted in bytes sent to the model (about 4x the real token count) on EVERY step, because each
+# step carries the whole conversation so far. Measured 12-13 Dec 2026 on four phone cinema searches: 51-71 steps each used
+# 2-5 million real tokens, which the cap read as 9-20 million, so the cap was reached after one or two rounds every time.
+# One tap on "Keep going" adds this much; it never goes past the ceiling the store accepts for one job.
+MORE_REQUESTS, MORE_CYCLES, MORE_BYTES = 25, 2, 6_000_000     # 25 more steps at about 240 KB a step
+CEILING_BYTES, MIN_ROOM_BYTES = 20_000_000, 2_000_000
+ALLOWANCE_DETAIL = "Taking a break: it has used up what it was given for this round and has saved what it found. Tap Keep going to carry on from there."
+LOW_ROOM = 3.5      # write up when less than this many typical steps are left: room for the write-up AND a retry or a format repair of it
 
 
 def default_path():
@@ -63,6 +71,17 @@ def employee_name(spec):
     from .native_goal_runtime import assigned_agent
     agent = assigned_agent(spec)
     return agent["name"] if agent else spec.get("agent_id") or "an employee"
+
+
+def needs_more(goal):
+    """True for a paused job that stopped because its work allowance ran out: the owner's one tap is "Keep going"."""
+    if goal["state"] != "paused" or goal.get("lease"):
+        return False
+    spec = goal["spec"]
+    detail = str(goal.get("detail") or "")
+    return (detail.startswith(ALLOWANCE_DETAIL[:24]) or "budget" in detail.lower()
+            or goal["requests"] >= spec.get("max_requests", 1 << 30) or goal["cycles"] >= spec.get("max_cycles", 1 << 30)
+            or goal["token_estimate"] >= spec.get("max_token_estimate", 1 << 60))
 
 
 def handed_reports(jobs):
@@ -241,6 +260,7 @@ class GoalStore:
         item = dict(row)
         item["spec"] = json.loads(item["spec"])
         item["checkpoint"] = json.loads(item["checkpoint"])
+        item["needs_more"] = needs_more(item)
         return item
 
     @staticmethod
@@ -371,11 +391,11 @@ class GoalStore:
             if state in TERMINAL or state == "ready_for_review":
                 raise ValueError("This goal has finished or is ready for review")
             if row["cycles"] >= row["spec"]["max_cycles"] or row["requests"] >= row["spec"]["max_requests"]:
-                raise ValueError("Goal budget exhausted; explicitly extend its limits before resuming")
+                raise ValueError("This task has used what it was given for now. Tap Keep going to carry on from its notes.")
             if row["token_estimate"] >= row["spec"]["max_token_estimate"]:
-                raise ValueError("Goal token estimate limit reached")
+                raise ValueError("This task has used what it was given for now. Tap Keep going to carry on from its notes.")
             if self.meta(db, "budget_blocked:" + identity):
-                raise ValueError("Extend the cumulative budget before resuming this goal")
+                raise ValueError("This task has used what it was given for now. Tap Keep going to carry on from its notes.")
             if row["spec"].get("after") and self.dependencies(db, row["spec"]["after"])[0] == "broken":
                 # The job it waited for was stopped or removed: resuming means the owner wants it to run without that report.
                 spec = {key: value for key, value in row["spec"].items() if key != "after"}
@@ -394,6 +414,28 @@ class GoalStore:
             if blocked and any(spec[k] > blocked[k] for k in blocked):
                 self.set_meta(db, "budget_blocked:" + identity, None)
             self.event(db, identity, "limits", {"summary": "User updated cumulative limits"})
+        elif action == "keep_going":
+            # The owner's one tap when a task stopped for its work allowance: a sensible step more, then on from its notes.
+            if state in TERMINAL or state == "ready_for_review":
+                raise ValueError("This task has finished")
+            if state not in ("paused", "blocked"):
+                return identity                  # a second tap, or it already moved on
+            if row["lease"]:
+                raise ValueError("The task is still stopping; tap Keep going again in a moment")
+            spec = row["spec"]
+            used = row["token_estimate"]
+            room = (spec["max_requests"] - row["requests"] >= MORE_REQUESTS // 2 and spec["max_cycles"] > row["cycles"]
+                    and spec["max_token_estimate"] - used >= MORE_BYTES // 2 and not self.low_on_room(row))
+            if not room:
+                if CEILING_BYTES - used < MIN_ROOM_BYTES:
+                    raise ValueError("This task has used all the work one task is allowed. What it found is saved; ask again to start a fresh task from it.")
+                limits = {"max_requests": min(500, max(spec["max_requests"], row["requests"]) + MORE_REQUESTS),
+                          "max_cycles": min(100, max(spec["max_cycles"], row["cycles"]) + MORE_CYCLES),
+                          "max_token_estimate": min(CEILING_BYTES, max(spec["max_token_estimate"], used) + MORE_BYTES)}
+                self.action({"action": "extend", "id": identity, **limits}, db)
+            self.set_meta(db, "budget_blocked:" + identity, None)
+            self.event(db, identity, "limits", {"summary": "Kept going"})
+            self.action({"action": "resume", "id": identity}, db)
         elif action == "accept":
             if state != "ready_for_review" or row["lease"]:
                 raise ValueError("Review the result after the goal reaches Ready for review")
@@ -449,9 +491,10 @@ class GoalStore:
                 interactive = self.meta(db, "interactive:" + key, {})
                 if writes and interactive.get("heartbeat", 0) > time.time() - 10 and interactive.get("busy"):
                     continue
-                if goal["cycles"] >= goal["spec"]["max_cycles"] or goal["requests"] >= goal["spec"]["max_requests"] or goal["token_estimate"] >= goal["spec"]["max_token_estimate"]:
-                    db.execute("UPDATE goals SET state='paused',detail='Cumulative goal budget reached' WHERE id=?", (goal["id"],))
-                    self.event(db, goal["id"], "paused", {"summary": "Cumulative goal budget reached"})
+                if (goal["cycles"] >= goal["spec"]["max_cycles"] or goal["requests"] >= goal["spec"]["max_requests"]
+                        or goal["token_estimate"] >= goal["spec"]["max_token_estimate"] or self.low_on_room(goal)):
+                    db.execute("UPDATE goals SET state='paused',detail=? WHERE id=?", (ALLOWANCE_DETAIL, goal["id"]))
+                    self.event(db, goal["id"], "paused", {"summary": ALLOWANCE_DETAIL})
                     continue
                 lease = uuid.uuid4().hex
                 summary = f"Starting cycle {goal['cycles'] + 1} of {goal['spec']['max_cycles']}"
@@ -462,6 +505,13 @@ class GoalStore:
                     spec = {**spec, "objective": spec["objective"] + BLANK + inherited}
                 return {**goal, "spec": spec, "lease": lease, "cycles": goal["cycles"] + 1, "state": "running", "reported": reported}
         return None
+
+    @staticmethod
+    def low_on_room(goal, last_estimate=0):
+        """Less than about two typical steps of allowance left: a new round would only have room to write up."""
+        spec, used = goal["spec"], goal["token_estimate"]
+        typical = max(last_estimate, used / goal["requests"] if goal["requests"] else 0)
+        return bool(typical) and spec["max_token_estimate"] - used < LOW_ROOM * typical
 
     # ---- jobs one task handed to others
     def handed_over(self, db, identity):
@@ -554,7 +604,7 @@ class GoalStore:
                 raise RuntimeError("Goal cycle stopped")
             if row["requests"] >= row["spec"]["max_requests"] or row["token_estimate"] + estimate > row["spec"]["max_token_estimate"]:
                 exhausted = True
-                db.execute("UPDATE goals SET state='paused',detail='Cumulative goal inference budget reached; extend its limits before resuming',updated=? WHERE id=?", (time.time(), goal["id"]))
+                db.execute("UPDATE goals SET state='paused',detail=?,updated=? WHERE id=?", (ALLOWANCE_DETAIL, time.time(), goal["id"]))
                 self.set_meta(db, "budget_blocked:" + goal["id"], {"max_requests": row["spec"]["max_requests"], "max_token_estimate": row["spec"]["max_token_estimate"]})
             else:
                 db.execute("UPDATE goals SET requests=requests+1,token_estimate=token_estimate+? WHERE id=?", (estimate, goal["id"]))
@@ -619,7 +669,7 @@ class GoalStore:
                 db.execute("UPDATE goals SET state='running',detail='' WHERE id=? AND lease=? AND state='awaiting_approval'", (goal["id"], goal["lease"]))
             return {"id": json.loads(row["native_id"]), "result": json.loads(row["response"])}
 
-    def finish(self, goal, checkpoint, state, detail, feedback_ids=(), failure=None, waiting=False):
+    def finish(self, goal, checkpoint, state, detail, feedback_ids=(), failure=None, waiting=False, allowance=False):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = self.decode(db.execute("SELECT * FROM goals WHERE id=?", (goal["id"],)).fetchone())
@@ -627,6 +677,10 @@ class GoalStore:
                 raise RuntimeError("Stale goal lease")
             if row["state"] in {"paused", "stopped"}:
                 state, detail = row["state"], row["detail"]
+            elif allowance and state == "queued":
+                # It wrote up what it found because its work allowance is nearly used: wait for the owner's "Keep going".
+                state, detail = "paused", ALLOWANCE_DETAIL
+                self.set_meta(db, "budget_blocked:" + goal["id"], {"max_requests": row["spec"]["max_requests"], "max_token_estimate": row["spec"]["max_token_estimate"]})
             stalled = row["stalled"]
             if checkpoint and not waiting:        # waiting for another job's report is not a cycle without progress
                 old = row["checkpoint"]

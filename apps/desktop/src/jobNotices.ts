@@ -25,7 +25,8 @@ export function jobNotices(previous: Record<string, string> | null, goals: Goal[
     } else if (goal.state === "blocked") {
       notices.push({ id: `${goal.id}:${goal.state}`, goalId: goal.id, tone: "attention", text: `${who} needs attention: ${clip(goal.detail || goal.spec.objective, 140)}` });
     } else if (goal.state === "paused") {
-      notices.push({ id: `${goal.id}:${goal.state}`, goalId: goal.id, tone: "attention", text: `${who}'s job paused: ${clip(goal.detail || goal.spec.objective, 140)}` });
+      const text = goal.needs_more ? `${who}'s job is waiting for you to tap Keep going` : `${who}'s job paused: ${clip(goal.detail || goal.spec.objective, 140)}`;
+      notices.push({ id: `${goal.id}:${goal.state}`, goalId: goal.id, tone: "attention", text });
     }
   }
   return { states, notices };

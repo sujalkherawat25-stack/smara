@@ -253,7 +253,7 @@ def test_a_job_out_of_work_asks_the_phone_and_the_task_keeps_waiting_for_the_ans
     assert store.claim() is None                                     # even before the question has gone out
     conn.relay()
     ask = server.sent("/t-1/ask")[-1]
-    assert ask["summary"].startswith("(Kiran's job) keep working") and ask["request_id"].startswith("budget:" + kiran["id"])
+    assert ask["summary"].startswith("(Kiran's job) Keep going") and ask["request_id"].startswith("budget:" + kiran["id"])
     server.answers = [{"task_id": "t-1", "request_id": ask["request_id"], "kind": "approval", "answer": "allow"}]
     conn.apply_answers()
     assert store.claim()["id"] == kiran["id"]

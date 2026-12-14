@@ -53,3 +53,24 @@ test("the board creates tasks with an agent and the owner's choices, and asks be
   const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
   assert.match(app, /panel === "board" && <NativeTaskBoard/);
 });
+
+test("a task that used up what it was given offers one plain tap, with no engine words", () => {
+  const stopped = goal({ state: "paused", lease: null, needs_more: true, checkpoint: { notes: true, summary: "Hall A 7pm Rs 300\nLeft to check: Hall C" } });
+  assert.equal(v.canKeepGoing(stopped), true);
+  assert.equal(v.canResume(stopped), false);                                 // not Resume plus a limits form: one tap
+  assert.equal(v.canKeepGoing(goal({ state: "paused", lease: null })), false);   // an ordinary pause is an ordinary Resume
+  assert.equal(v.canResume(goal({ state: "paused", lease: null })), true);
+  assert.equal(v.canKeepGoing(goal({ state: "paused", lease: "l", needs_more: true })), false);   // still releasing its session
+  const text = v.keepGoingText(stopped);
+  assert.match(text, /^Keep going\?/);
+  assert.match(text, /Hall A 7pm Rs 300/);                                    // what it found so far is shown
+  assert.doesNotMatch(text, /token|inference|budget|estimate|request|cycle|limit/i);
+  assert.doesNotMatch(v.keepGoingText(goal({ state: "paused", lease: null, needs_more: true })), /Found so far/);
+  const board = readFileSync(new URL("../src/NativeTaskBoard.tsx", import.meta.url), "utf8");
+  assert.match(board, /act\("keep_going", \{ id: goal\.id \}\)/);
+  assert.match(board, />Keep going<\/button>/);
+  const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /goalAction\("keep_going", \{ id: currentGoal\.id \}\)/);
+  assert.doesNotMatch(app, /Extend budget/);
+  assert.doesNotMatch(readFileSync(new URL("../src/NativeGoals.tsx", import.meta.url), "utf8"), /Extend work limits/);
+});
