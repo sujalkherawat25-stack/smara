@@ -100,15 +100,16 @@ def _computer(tool: str, args: dict) -> str:
 
 
 def _without_view(tool: str, args: dict) -> str:
-    """The page this step was aimed at is no longer on file: say what the step does, in plain words, never the tool's name."""
-    action, value = str(args.get("action") or ""), _words(args.get("value"), 200)
+    """The page this step was aimed at is no longer on file: say what the step does, in plain words, never the tool's name.
+    The text being typed is NOT repeated: without the page there is no way to know the box is not a secret one."""
+    action = str(args.get("action") or "")
     ref = _words(args.get("ref"), 12)
     thing = f"control number {ref} on a web page" if ref else "a control on a web page"
     if tool in {"browser_act", "browser_act_confirmed"}:
         if action == "fill":
-            return f"Type “{value}” into {thing} in Smara's browser."
+            return f"Type text into {thing} in Smara's browser. Smara can no longer show which box it was; if you are unsure, say No."
         if action == "select":
-            return f"Choose “{value}” in {thing} in Smara's browser."
+            return f"Choose an option in {thing} in Smara's browser. Smara can no longer show which one it was; if you are unsure, say No."
         return f"{'Tick' if action == 'check' else 'Click'} {thing} in Smara's browser. Smara can no longer show which page it was; if you are unsure, say No."
     return ""
 

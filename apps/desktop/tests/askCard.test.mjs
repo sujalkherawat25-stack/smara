@@ -161,6 +161,7 @@ test("a browser step whose page is no longer on file still reads in plain words,
   const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_browser", message: "Allow the smara_browser MCP server to run tool \"browser_act_confirmed\"?",
     _meta: { tool_name: "browser_act_confirmed", tool_params: { action: "select", ref: "162", value: "11:00am" } } } });
   assert.equal(view.title, "Let Smara do this in the browser?");
-  assert.match(view.summary, /^Choose “11:00am” in control number 162 on a web page/);
+  assert.match(view.summary, /^Choose an option in control number 162 on a web page/);
+  assert.doesNotMatch(view.summary, /11:00am/);   // the page is gone, so a value is never repeated (it could be a secret)
   assert.doesNotMatch(`${view.title} ${view.summary}`, /MCP|browser_act|smara_browser/);
 });
