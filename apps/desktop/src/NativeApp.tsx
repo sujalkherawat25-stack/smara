@@ -49,7 +49,7 @@ import NativeAskCard from "./NativeAskCard";
 import type { ArchivedActions } from "./NativeArchived";
 import { HIRE_STARTER, MANAGER_ID, blocksChat, changesTeam, initials, memberStatus, newMembers, sameRoster, splitRoster } from "./team";
 import JobPanel from "./ui/JobPanel";
-import { nativeAccountMemory, nativeSettings, sameWorkspace, type NativeSetup } from "./nativeApi";
+import { nativeAccountMemory, nativeSettings, nativeStartupSettings, sameWorkspace, type NativeSetup } from "./nativeApi";
 import { NativeRpc, RpcOutcomeUnknown, type RpcMessage } from "./nativeRpc";
 import { appendTerminalOutput, decodeTerminalOutput, encodeTerminalInput, terminalExecParams, type TerminalSession } from "./terminalProtocol";
 import { activeTurn, answerKey, approvalResponse, displayItem, displayRuntimeError, mergeItem, mergeWorkers, workerActivity, workerOutstanding, workerSnapshot, resumeStatus, routeMessage, supportsApproval, threadLabel, type NativeTurn, type ViewItem, type WorkerView } from "./nativeView";
@@ -98,6 +98,10 @@ function terminalError(reason: unknown): string {
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned";
 const PANE_KEY = "smara.lastPane";
+/** Work that is not needed to show the first screen or send the first message (saving the mode, checking the sign-in, the first
+ * task-list read) waits this long. Each of those starts a whole Python program on this PC, and starting them together with the
+ * ones the first message needs made the first message wait for them. */
+const SETTLE_BEFORE_BACKGROUND_WORK_MS = 3000;
 
 const NATIVE_DEVELOPER_INSTRUCTIONS = [
   "You are Smara. Be honest about tool outcomes. Do not claim tests passed without evidence. Ask before external writes, payments, publishing, or messaging people.",
@@ -143,10 +147,14 @@ export default function NativeApp() {
   };
   useEffect(() => {
     // The mode the window starts with goes to the browser helper too; until it is saved there, the helper asks about every step.
-    setModePending(true);
-    void invoke("native_manage", { request: engineModeRequest(modeRef.current) })
-      .catch(reason => setError("Smara could not save your mode on this PC, so website steps will ask first: " + String(reason)))
-      .finally(() => setModePending(false));
+    // It waits a moment: saving it starts a whole Python program, which would slow the first screen and the first message.
+    const timer = setTimeout(() => {
+      setModePending(true);
+      void invoke("native_manage", { request: engineModeRequest(modeRef.current) })
+        .catch(reason => setError("Smara could not save your mode on this PC, so website steps will ask first: " + String(reason)))
+        .finally(() => setModePending(false));
+    }, SETTLE_BEFORE_BACKGROUND_WORK_MS);
+    return () => clearTimeout(timer);
   }, []);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -456,6 +464,7 @@ export default function NativeApp() {
     }
   };
 
+  const firstGoalRead = useRef(true);
   useEffect(() => {
     let disposed = false, timer: number | undefined, pending = false;
     const poll = async () => {
@@ -475,7 +484,9 @@ export default function NativeApp() {
         }
       }
     };
-    void poll();
+    // The first read waits a moment (see SETTLE_BEFORE_BACKGROUND_WORK_MS); later reads follow the usual rhythm.
+    timer = setTimeout(() => void poll(), firstGoalRead.current ? SETTLE_BEFORE_BACKGROUND_WORK_MS : 0);
+    if (workspace) firstGoalRead.current = false;
     return () => { disposed = true; if (timer !== undefined) clearTimeout(timer); };
   }, [workspace]);
 
@@ -818,7 +829,7 @@ export default function NativeApp() {
 
   useEffect(() => {
     let disposed = false;
-    void Promise.all([nativeSettings(), invoke<{ built: boolean; windowsTerminalBuild?: boolean }>("native_status")])
+    void Promise.all([nativeStartupSettings(), invoke<{ built: boolean; windowsTerminalBuild?: boolean }>("native_status")])
       .then(([initial, native]) => {
         if (disposed) return;
         setSetup(initial); setWorkspace(initial.preferences.workspace); setProfiles(initial.profiles); setBuilt(native.built);
@@ -845,7 +856,7 @@ export default function NativeApp() {
     }
   }, [items, busy, approvals.length]);
 
-  const connect = async () => {
+  const connectNow = async () => {
     if (lifecycleRef.current || busyRef.current || loadingThreadRef.current || reviewBusyRef.current) return null;
     if (!workspace || !profile || built !== true) return null;
     const restoreId = restoreThreadRef.current || threadRef.current;
@@ -865,7 +876,18 @@ export default function NativeApp() {
       await client.connect(workspace, profile, toolsEnabled, workersEnabled, browserOrigins.split(/\s+/).filter(Boolean));
       setConnected(true); setStatus("Ready");
       startedOptions.current = optionsKey(toolsEnabled, workersEnabled, browserOrigins);
-      const list = await client.request<{ data: Thread[]; nextCursor?: string | null }>("thread/list", threadListOptions(workspace, chatSort, showArchived));
+      const listing = client.request<{ data: Thread[]; nextCursor?: string | null }>("thread/list", threadListOptions(workspace, chatSort, showArchived));
+      if (!restoreId) {
+        // First connection: the message box is usable now. Reading the list of earlier chats can take seconds for someone with many
+        // (it is the engine reading every saved chat), so the list fills in when it arrives instead of holding the Send button back.
+        void listing.then(list => {
+          if (client !== clientRef.current) return;
+          setThreads(current => [...current.filter(thread => !list.data.some(known => known.id === thread.id)), ...list.data]);
+          setNextCursor(list.nextCursor ?? null);
+        }).catch(reason => { if (client === clientRef.current) setError(String(reason)); });
+        return client;
+      }
+      const list = await listing;
       setThreads(list.data); setNextCursor(list.nextCursor ?? null);
       if (restoreId) {
         restoreThreadRef.current = restoreId;
@@ -880,6 +902,16 @@ export default function NativeApp() {
       return null;
     }
     finally { lifecycleRef.current = false; setConnecting(false); }
+  };
+  /** One connection at a time: a caller that arrives while the engine is still starting (the first message typed during the
+   * start) waits for that connection instead of being turned away, so the Send button works the moment the window opens. */
+  const connectPromiseRef = useRef<Promise<NativeRpc | null> | null>(null);
+  const [waitingToSend, setWaitingToSend] = useState(false);
+  const connect = (): Promise<NativeRpc | null> => {
+    if (connectPromiseRef.current) return connectPromiseRef.current;
+    const attempt = connectNow().finally(() => { connectPromiseRef.current = null; });
+    connectPromiseRef.current = attempt;
+    return attempt;
   };
   const startTerminal = async () => {
     if (!terminalPlatformSupported) return;
@@ -1024,9 +1056,13 @@ export default function NativeApp() {
       } catch (reason) { setError(`Could not add that to the running task: ${String(reason)}`); }
       return;
     }
-    if (!words || goalWorking || goalPending || workers.some(workerOutstanding) || busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || approvals.length || !profile || built !== true) return;
+    if (!words || goalWorking || goalPending || waitingToSend || workers.some(workerOutstanding) || busyRef.current || (lifecycleRef.current && !connectPromiseRef.current) || (loadingThreadRef.current && !connectPromiseRef.current) || reviewBusyRef.current || approvals.length || !profile || built !== true) return;
     const filesToSend = [...contextFiles];
-    if (!connected && !await connect()) return;
+    if (!connected) {
+      // Still starting (or not started): wait for the connection, then send.
+      setWaitingToSend(true);
+      try { if (!await connect()) return; } finally { setWaitingToSend(false); }
+    }
     // A failed history restoration must never turn a reply into a new chat.
     if (restoreThreadRef.current || busyRef.current) return;
     busyRef.current = true;
@@ -1193,11 +1229,16 @@ export default function NativeApp() {
       return !!state.signed_in;
     } catch { setSignedIn(false); return false; }
   }, []);
+  // Someone with a model already set up does not wait for this check; someone new needs it for the sign-in page, so it runs at once.
+  const signInChecked = useRef(false);
   useEffect(() => {
-    void refreshSignIn().then(on => {
+    if (!setup || signInChecked.current) return;
+    signInChecked.current = true;
+    const check = () => void refreshSignIn().then(on => {
       if (on) void nativeAccountMemory("default").then(() => nativeSettings()).then(value => { setSetup(value); setProfiles(value.profiles); }).catch(() => undefined);
     });
-  }, [refreshSignIn]);
+    if (setup.profiles.length) setTimeout(check, SETTLE_BEFORE_BACKGROUND_WORK_MS); else check();
+  }, [setup, refreshSignIn]);
   /** After a sign-in: Smara's own model was installed and memory switched on by the engine; pick them up here. */
   const afterSignIn = useCallback(async () => {
     if (!(await refreshSignIn())) return;
@@ -1623,10 +1664,10 @@ export default function NativeApp() {
 <small className="composer-note">{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
           {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
-          {(draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || approvals.length > 0)}>Send</button>}
+          {(draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || waitingToSend || (loadingThread && !connecting) || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || approvals.length > 0)}>Send</button>}
           <NativeVoice key={workspace + threadId} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || approvals.length > 0} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} onAuto={setVoiceAuto} />
         </div></div>
-      </form>}<div className="composer-status">{approvals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
+      </form>}<div className="composer-status">{approvals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
       {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={navigationLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
       {panel === "browser" && <NativeBrowser locked={navigationLocked} />}

@@ -34,7 +34,10 @@ def folder(value):
     return str(path.resolve(strict=True))
 
 
-def project_options(value):
+def project_options(value, verify=True):
+    """Check project options. ``verify=False`` is for reading options that were already checked when they were saved: it
+    skips the public-address test, which loads the whole browser stack (about a second) and looks hostnames up on the network.
+    The browser start-up checks every site again before a page is opened."""
     if not isinstance(value, dict) or set(value) - {"tools_enabled", "workers_enabled", "browser_origins"}:
         raise ValueError("Invalid project options")
     result = {}
@@ -45,7 +48,7 @@ def project_options(value):
     origins = value.get("browser_origins", [])
     if not isinstance(origins, list):
         raise ValueError("Browser sites must be a list of public origins")
-    if origins:
+    if origins and verify:
         from .native_browser import configured_origins
         configured_origins(origins)
     result["browser_origins"] = list(dict.fromkeys(origins))
@@ -68,7 +71,7 @@ def preferences():
     if not isinstance(projects, list) or any(not isinstance(p, dict) or not isinstance(p.get("workspace"), str) or not isinstance(p.get("label"), str) for p in projects):
         raise ValueError("Native project settings are invalid; restore your settings backup")
     projects = [{"workspace": p["workspace"], "label": p["label"],
-                 **({"options": project_options(p["options"])} if "options" in p else {})} for p in projects]
+                 **({"options": project_options(p["options"], verify=False)} if "options" in p else {})} for p in projects]
     _, selected, _ = load_profiles()
     return {"projects": projects, "workspace": saved.get("workspace") or (projects[0]["workspace"] if projects else ""),
             "active_model": selected, "search_provider": saved.get("search_provider") or search_status(protected_only=True).get("provider") or "tavily",

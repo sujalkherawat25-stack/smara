@@ -5,6 +5,7 @@ import { canInstall, updateLine, type UpdateState } from "../update";
  * ready it asks once, in a small bar, and installs only when the owner presses the button (the installer checks the
  * update's signature first). Work in progress is never interrupted without that press. */
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+const FIRST_CHECK_DELAY_MS = 5000;
 
 type Found = { version: string; notes?: string; install: (progress: (done: number, total: number) => void) => Promise<void> };
 
@@ -38,9 +39,10 @@ export default function UpdateBanner({ busy, find = findUpdate }: { busy: boolea
   useEffect(() => {
     let disposed = false;
     const look = () => { void findRef.current().then(next => { if (!disposed && next) setFound(next); }).catch(() => { /* offline: try later */ }); };
-    look();
+    // The first check waits a few seconds: it loads the updater and asks the server, which the first screen does not need.
+    const first = setTimeout(look, FIRST_CHECK_DELAY_MS);
     const timer = setInterval(look, CHECK_EVERY_MS);
-    return () => { disposed = true; clearInterval(timer); };
+    return () => { disposed = true; clearTimeout(first); clearInterval(timer); };
   }, []);
 
   if (!found || hidden) return null;
