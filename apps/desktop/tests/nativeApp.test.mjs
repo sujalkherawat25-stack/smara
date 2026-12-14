@@ -8,7 +8,8 @@ import ts from "typescript";
 const contact = (f, name) => f.nodes().find(node => node.type === "button" && node.props.className === "member-open" && f.text(node).includes(name));
 const openProjects = async (f) => { f.nodes().find(node => node.type === "button" && f.text(node).startsWith("Project:")).props.onClick(); await f.flush(); };
 
-function fixture({ olderChats = [], startupFailure = false, unknownTurn = false, sandboxReady = true, terminalPlatformSupported = true, projectOptions, backgroundGoal = false, agentRoster, skillMatch = null } = {}) {
+function fixture({ olderChats = [], startupFailure = false, unknownTurn = false, sandboxReady = true, terminalPlatformSupported = true, projectOptions, backgroundGoal = false, agentRoster, skillMatch = null, slowStart = false, hangList = false } = {}) {
+  let releaseStart = () => {}; const startGate = slowStart ? new Promise(resolve => { releaseStart = resolve; }) : null;
   const slots = [], calls = [], goalCalls = [], modeCalls = [], manageCalls = [], effects = [], timers = new Set();
   let cursor = 0, dirty = true, tree, failResume = false, currentRpc, failMode = false;
   const setup = {
@@ -60,6 +61,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     async connect(workspace, profile, readers, workers, origins) {
       calls.push({ method: "connect", workspace, profile, readers, workers, origins: [...origins] });
       if (startupFailure) { startupFailure = false; throw new Error("Synthetic startup failure"); }
+      if (startGate) await startGate;
       this.generation = String(calls.length);
     }
     async stop() { calls.push({ method: "stop" }); this.generation = ""; }
@@ -67,6 +69,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     async request(method, params) {
       calls.push({ method, params: JSON.parse(JSON.stringify(params)) });
       const thread = { id: "saved", cwd: failResume ? "C:/wrong-project" : setup.preferences.workspace, turns: [{ id: "turn", status: "interrupted", items: [{ id: "user", type: "userMessage", content: [{ type: "text", text: "Synthetic saved question" }] }] }] };
+      if (method === "thread/list" && hangList) return new Promise(() => {});    // an engine reading hundreds of saved chats
       if (method === "thread/list") return { data: [{ id: "saved", preview: "Saved chat", updatedAt: 2_000_000_000 }, ...olderChats] };
       if (method === "thread/read" || method === "thread/resume") return { thread };
       if (method === "thread/start") return { thread: { id: "new" } };
@@ -81,6 +84,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   }
   const api = {
     sameWorkspace: (a, b) => a.toLowerCase() === b.toLowerCase(),
+    nativeStartupSettings: async () => ({ ...setup, preferences: { ...setup.preferences } }),
     nativeSettings: async (operation, args) => {
       if (operation === "select_model") setup.preferences.active_model = args.id;
       if (operation === "select_project") setup.preferences.workspace = args.workspace;
@@ -246,7 +250,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   };
   const more = async () => { button("More").props.onClick(); await flush(); };
   const plus = async () => { button("Add to message").props.onClick(); await flush(); };
-  return { more, plus, calls, goalCalls, modeCalls, manageCalls, failModeSaves: value => { failMode = value; }, modePicker: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Mode"), flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
+  return { releaseStart: () => releaseStart(), more, plus, calls, goalCalls, modeCalls, manageCalls, failModeSaves: value => { failMode = value; }, modePicker: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Mode"), flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
 }
 
 test("workers continue status polling after parent completion and have an explicit owning-runtime Stop", async () => {
@@ -318,7 +322,7 @@ test("a pasted screenshot is saved in the project and sent as a picture, with or
 });
 
 test("an active background goal blocks a new foreground turn", async () => {
-  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.enter("Another task in the same project");
+  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.tick(); await f.enter("Another task in the same project");
   assert.equal(f.button("Send message").props.disabled, true);
   f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
   await f.flush();
@@ -326,7 +330,7 @@ test("an active background goal blocks a new foreground turn", async () => {
 });
 
 test("an active goal cannot be dismissed from chat while it owns its worker lease", async () => {
-  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.enter("Another task");
+  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.tick(); await f.enter("Another task");
   assert.equal(f.nodes().some(node => node.props?.["aria-label"] === "Dismiss goal"), false);
   assert.equal(f.button("Send message").props.disabled, true);
   assert.equal(f.goalCalls.some(call => call.action === "delete"), false);
@@ -338,7 +342,7 @@ test("autonomous goals can answer native user-input requests in the same chat", 
     detail: "Waiting for your response", session_id: "synthetic-goal-session", spec: { objective: "Synthetic goal", success_criteria: "Evidence", workspace: "C:/first", profile_id: "one", sandbox: "read-only", max_cycles: 8, max_requests: 30, max_token_estimate: 500000 },
     checkpoint: {}, events: [], approvals: [{ id: "question-receipt", method: "item/tool/requestUserInput", params: { questions: [{ id: "choice", question: "Choose the synthetic mode", options: [{ label: "safe", description: "Use safe mode" }] }] } }],
   } });
-  await f.flush();
+  await f.flush(); await f.tick();
   const input = f.nodes().find(node => node.type === "input" && node.props.type === "text");
   assert.ok(input);
   input.props.onChange({ target: { value: "safe" } }); await f.flush();
@@ -691,6 +695,8 @@ test("a chat with a command still running is kept loaded", async () => {
 test("the chosen mode is saved on this PC for the browser helper: at start, and before the picker shows a new choice", async () => {
   const f = fixture();
   await f.flush();
+  assert.deepEqual(f.modeCalls, [], "saving the mode waits until the first screen is up (it starts a whole Python program)");
+  await f.tick();
   const sent = () => JSON.parse(JSON.stringify(f.modeCalls));          // built inside the app's own context
   assert.deepEqual(sent(), [{ operation: "browser_control", action: "mode", mode: "normal" }], "the mode the window starts with is sent once");
   assert.equal(f.modePicker().props.value, "normal");
@@ -812,4 +818,26 @@ test("a quick answer does not offer a skill, and Not now hides the offer", async
   f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
   await f.button("Not now").props.onClick(); await f.flush();
   assert.equal(f.nodes().some(node => node.props?.className === "skill-offer"), false);
+});
+
+test("a message sent while the engine is still starting waits for it and goes out once it is ready", async () => {
+  const f = fixture({ slowStart: true });
+  await f.flush(); await f.enter("Synthetic first message");
+  assert.equal(f.button("Send message").props.disabled, false, "Send works while the engine starts");
+  const submit = () => f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
+  submit(); await f.flush();
+  assert.equal(f.calls.some(call => call.method === "turn/start"), false, "nothing is sent before the engine is up");
+  assert.equal(f.button("Send message").props.disabled, true, "a second press cannot queue the same message twice");
+  assert.match(f.text(f.nodes().find(node => node.props?.role === "status")), /Sending as soon as Smara is ready/);
+  f.releaseStart(); await f.flush();
+  assert.equal(f.calls.filter(call => call.method === "connect").length, 1, "the waiting message used the one start, not a second one");
+  assert.equal(f.calls.filter(call => call.method === "turn/start").length, 1);
+});
+
+test("the list of earlier chats loads in the background: a slow list never holds the first message back", async () => {
+  const f = fixture({ hangList: true });
+  await f.flush(); await f.enter("Synthetic first message");
+  assert.equal(f.button("Send message").props.disabled, false);
+  f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} }); await f.flush();
+  assert.equal(f.calls.filter(call => call.method === "turn/start").length, 1, "the message went out while the list was still loading");
 });

@@ -31,6 +31,9 @@ export type NativeProbe = {
 };
 export const nativeSettings = (operation = "bootstrap", values: Record<string, unknown> = {}) =>
   invoke<NativeSetup>("native_manage", { request: { operation, ...values } });
+/** The window's first settings read. The app starts reading them the moment it launches, before this page exists, so this
+ * usually returns at once; any later read starts a fresh one. */
+export const nativeStartupSettings = () => invoke<NativeSetup>("native_startup_settings");
 /** Memory through the Smara account: turn it on or off, switch it on by default after sign-in, or erase what Desktop shared. */
 export const nativeAccountMemory = (action: "set" | "default" | "forget", enabled?: boolean) =>
   invoke<{ connected: boolean; shop: string; enabled: boolean }>("native_manage", { request: { operation: "hosted_memory", action, ...(enabled === undefined ? {} : { enabled }) } });

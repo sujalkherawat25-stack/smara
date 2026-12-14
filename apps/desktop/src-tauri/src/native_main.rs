@@ -41,16 +41,22 @@ fn keep_background_worker() {
     let Some(path) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|root| root.join("resources/smara-desktop.exe"))).filter(|path| path.is_file()) else {
         return; // a source checkout: no bundled worker
     };
-    std::thread::spawn(move || loop {
-        let started = std::time::Instant::now();
-        let mut command = Command::new(&path);
-        command.arg("--native-goals").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        command_hidden(&mut command);
-        if let Ok(mut child) = command.spawn() { let _ = child.wait(); }
-        let pause = if started.elapsed() < std::time::Duration::from_secs(30) { 300 } else { 15 };
-        std::thread::sleep(std::time::Duration::from_secs(pause));
+    std::thread::spawn(move || {
+        // The window comes first: the worker is a whole Python program (about a second of CPU), and starting it in the same
+        // moment slowed the first screen. A few seconds' delay changes nothing for phone tasks.
+        std::thread::sleep(std::time::Duration::from_secs(WORKER_START_DELAY_SECONDS));
+        loop {
+            let started = std::time::Instant::now();
+            let mut command = Command::new(&path);
+            command.arg("--native-goals").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            command_hidden(&mut command);
+            if let Ok(mut child) = command.spawn() { let _ = child.wait(); }
+            let pause = if started.elapsed() < std::time::Duration::from_secs(30) { 300 } else { 15 };
+            std::thread::sleep(std::time::Duration::from_secs(pause));
+        }
     });
 }
+const WORKER_START_DELAY_SECONDS: u64 = 8;
 fn executor_command(args: &[String]) -> Command {
     let executable = executor_executable();
     let mut command = if executable.is_file() { Command::new(executable) } else {
@@ -151,6 +157,38 @@ fn snapshot_slot() -> &'static Mutex<Option<Snapshot>> {
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
+/// True from the moment the app starts until the first settings read finishes. While it is true, the window's own first
+/// settings request waits for that read instead of starting a second one (each read is a whole Python program).
+static LAUNCH_PENDING: AtomicBool = AtomicBool::new(false);
+fn launch_slot() -> &'static Mutex<Option<Value>> {
+    static SLOT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+fn hand_out_once(slot: &Mutex<Option<Value>>) -> Option<Value> { slot.lock().ok().and_then(|mut value| value.take()) }
+fn take_launch_settings() -> Option<Value> { hand_out_once(launch_slot()) }
+
+/// Starts reading settings at once, before the window has loaded its page, so the page finds them ready.
+fn preload_settings() {
+    LAUNCH_PENDING.store(true, Ordering::SeqCst);
+    refresh_snapshot();
+}
+
+/// The window's first settings request: the read started at launch (without a second program start), or a fresh read
+/// if there is none (a failed first read, a settings change since, or a page reload).
+#[tauri::command]
+async fn native_startup_settings() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            if let Some(value) = take_launch_settings() { return Ok(value); }
+            if !LAUNCH_PENDING.load(Ordering::SeqCst) || std::time::Instant::now() > deadline { break; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if let Some(value) = take_launch_settings() { return Ok(value); }
+        management(json!({"operation": "bootstrap"}))
+    }).await.map_err(|_| "Settings worker failed".to_owned())?
+}
+
 fn load_snapshot() -> Result<Snapshot, String> {
     let epoch = SNAPSHOT_EPOCH.load(Ordering::SeqCst);
     let value = management(json!({"operation":"bootstrap"}))?;
@@ -165,6 +203,9 @@ fn load_snapshot() -> Result<Snapshot, String> {
     let snapshot = Snapshot { connection, profiles };
     if SNAPSHOT_EPOCH.load(Ordering::SeqCst) == epoch {
         if let Ok(mut slot) = snapshot_slot().lock() { *slot = Some(snapshot.clone()); }
+        if LAUNCH_PENDING.load(Ordering::SeqCst) {
+            if let Ok(mut slot) = launch_slot().lock() { *slot = Some(value); }
+        }
     }
     Ok(snapshot)
 }
@@ -194,6 +235,7 @@ fn refresh_snapshot() {
             if SNAPSHOT_EPOCH.load(Ordering::SeqCst) == epoch { break; }
             epoch = SNAPSHOT_EPOCH.load(Ordering::SeqCst);
         }
+        LAUNCH_PENDING.store(false, Ordering::SeqCst);
         SNAPSHOT_LOADING.store(false, Ordering::SeqCst);
         // An invalidation that landed after the last check was refused while the flag was set: queue one more load.
         if SNAPSHOT_EPOCH.load(Ordering::SeqCst) != epoch { refresh_snapshot(); }
@@ -203,6 +245,7 @@ fn refresh_snapshot() {
 fn invalidate_snapshot() {
     SNAPSHOT_EPOCH.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut slot) = snapshot_slot().lock() { *slot = None; }
+    let _ = take_launch_settings();   // a settings change makes the read made at launch stale
 }
 
 /// Settings operations the UI may request. Anything else (secret reads, legacy execution) is refused here.
@@ -410,18 +453,19 @@ fn main() {
         }
         return;
     }
+    // Load projects and model profiles in the background, as the very first thing: the window's page and the first terminal
+    // command find them ready. (This used to wait for the window to be built, about a second later.)
+    preload_settings();
     tauri::Builder::default()
         // Updates come from Smara's server and install only if signed with Smara's update key (public key in tauri.conf).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_review, native_open_url, native_store_install, native_preview_file, native_open_workspace_file, native_project_files, native_save_picture, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components, control_bar::computer_bar_state, control_bar::computer_bar_pause, control_bar::computer_bar_stop])
+        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_startup_settings, native_review, native_open_url, native_store_install, native_preview_file, native_open_workspace_file, native_project_files, native_save_picture, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components, control_bar::computer_bar_state, control_bar::computer_bar_pause, control_bar::computer_bar_stop])
         .setup(|app| {
             browser_bridge::ensure_on_startup();
             keep_background_worker();
             // The on-screen "Smara is controlling your PC" bar and the Ctrl+Alt+Esc stop key.
             control_bar::start(app.handle().clone(), state_path().parent().map(Path::to_path_buf).unwrap_or_else(app_data_dir));
-            // Load projects and model profiles in the background, so the first terminal command does not wait for it.
-            refresh_snapshot();
             Ok(())
         })
         .build(tauri::generate_context!()).expect("Could not build Smara")
@@ -525,6 +569,13 @@ mod snapshot_tests {
         assert!(!refreshes_snapshot("agents"));
         assert!(!native_runtime::needs_runtime_restart("agents", &json!({"action": "assign"}), Some(("local:glm", "GLM_KEY"))));
         assert!(!UI_SETTINGS_OPERATIONS.contains(&"read_secret"));
+    }
+
+    #[test]
+    fn the_settings_read_at_launch_is_handed_to_the_window_once() {
+        let slot = Mutex::new(Some(json!({"preferences": {}})));
+        assert!(hand_out_once(&slot).is_some(), "the window's first request gets the read made at launch");
+        assert!(hand_out_once(&slot).is_none(), "a second request must read fresh settings, not the launch copy");
     }
 
     #[test]

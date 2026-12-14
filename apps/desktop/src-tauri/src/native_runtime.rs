@@ -272,7 +272,6 @@ fn start_session(app: AppHandle, workspace: String, profile_id: String, tools_en
         .filter(|profile| profile.id == profile_id).collect::<Vec<_>>();
     if matches.len() != 1 { return Err("Select one unambiguous configured model in Settings".into()); }
     let profile = matches.remove(0);
-    let secret = super::resolve_local_secret(&profile.credential_name)?;
     let generation = format!("native-{}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default());
     let mut command = super::executor_command(&["--native-app-server".into()]);
     // Metadata requests intentionally discard stderr. The long-lived
@@ -284,6 +283,12 @@ fn start_session(app: AppHandle, workspace: String, profile_id: String, tools_en
     let (Some(mut input), Some(output), Some(errors)) = pipes else {
         let _ = process.kill(); let _ = process.wait();
         return Err("Native transport stdio pipes are missing".into());
+    };
+    // The transport program is already starting (it waits for the configuration line below), so reading the key, which is a
+    // whole program start of its own, happens while it loads instead of before it. Starting took twice as long in sequence.
+    let secret = match super::resolve_local_secret(&profile.credential_name) {
+        Ok(secret) => secret,
+        Err(error) => { let _ = process.kill(); let _ = process.wait(); return Err(error); }
     };
     let config = json!({"binary": native_binary, "workspace": root,
         "home": super::state_path().parent().unwrap_or(std::path::Path::new(".")).join("native-runtime"), "model": profile.model,

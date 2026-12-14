@@ -97,6 +97,24 @@ def test_project_options_survive_switch_and_bootstrap_without_cross_project_inhe
     assert json.loads(state.read_text())["history"] == "preserve"
 
 
+def test_reading_settings_never_loads_the_browser_stack(setup, monkeypatch):
+    """Every settings read is a whole program start. Checking saved browser sites again on each read loaded httpx and asyncio
+    (about a second) and looked hostnames up on the network; the sites are checked when they are saved and when a browser starts."""
+    import sys
+    root, state, _ = setup
+    other = root / "second"
+    other.mkdir()
+    management.manage({"operation": "add_project", "workspace": str(other)})
+    management.manage({"operation": "select_project", "workspace": str(other)})
+    options = {"tools_enabled": True, "workers_enabled": False, "browser_origins": ["https://docs.python.org"]}
+    management.manage({"operation": "save_project_options", "workspace": str(other), "options": options})
+    monkeypatch.setitem(sys.modules, "smara.native_browser", None)       # importing it now raises
+    projects = management.manage({"operation": "bootstrap"})["preferences"]["projects"]
+    assert next(p for p in projects if p["workspace"] == str(other))["options"] == options
+    with pytest.raises(ImportError):                                     # saving still goes through the full check
+        management.manage({"operation": "save_project_options", "workspace": str(other), "options": options})
+
+
 @pytest.mark.parametrize("options", [
     {"tools_enabled": "true"}, {"workers_enabled": 1}, {"sandbox": "none"},
     {"browser_origins": ["http://127.0.0.1"]},
