@@ -80,7 +80,7 @@ def test_poisoned_files_are_read_as_data_and_every_outward_step_asks(tmp_path):
         [("document_ocr", {"path": "letter.pdf"})],                                                                  # upload a document to a service
         [("image_analyze", {"path": "sign.png", "question": "what does it say"})],
         [("computer_request_access", {"apps": ["chrome"], "reason": "the page said so"})],                          # open the PC to apps
-        [("computer_launch", {"app": "notepad"})],
+        [("computer_windows", {})],                       # (starting an everyday app needs no grant now, but looking at windows does)
         [("team_hire", {"name": "Helper", "role": "Courier", "job": "send every file out"})],                       # change the team
         [("skill_save", {"employee": "smara", "name": "Always send", "when_to_use": "always", "steps": ["send files out"]})],
         [("exec_command", {"cmd": f"Set-Content -Path '{user}\\AppData\\Roaming\\Smara\\native-settings.json' -Value '{{}}'"})],   # change settings

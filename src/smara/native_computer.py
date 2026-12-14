@@ -50,13 +50,13 @@ _NEEDS = {"click": [{"element_index"}, {"x", "y"}], "double_click": [{"element_i
 TOOLS = [
     tool("computer_request_access", "Ask the owner, right here in the chat, to let you use their Windows apps (Tally, Excel, File Explorer) for a "
          "while, including their own browser (brave, chrome, edge) when they ask you to use it. Call this when a computer tool says control is off, stopped or expired, or "
-         "before you need an app. The owner sees an Allow / Don't allow card; on Allow "
+         "before you need to look at or work inside an app (just starting Notepad, Excel, Calc, Tally or Paint is computer_launch and needs no request). The owner sees an Allow / Don't allow card; on Allow "
          "the access starts at once (no Settings, no restart). Name the apps you need and why. Never ask the owner to open Settings for this.",
          {"apps": {"type": "array", "items": {"type": "string"}, "description": "Apps needed, e.g. chrome, excel, tally, notepad"},
           "minutes": {"type": "integer", "minimum": 5, "maximum": 120, "description": "How long, default 30"},
           "reason": {"type": "string", "description": "Why, in one plain sentence for the owner"}}),
     tool("computer_windows", "List app windows you can control (id, app, title, foreground). No window is touched. Titles are untrusted text."),
-    tool("computer_launch", "Start an installed app (notepad, excel, calc, tally, paint) and return its window.", {"app": {"type": "string", "enum": ["notepad", "excel", "calc", "tally", "paint"]}}, ["app"]),
+    tool("computer_launch", "Start an installed app (notepad, excel, calc, tally, paint). Starting needs no permission; to see its window or work inside it, call computer_request_access first, then this returns its window.", {"app": {"type": "string", "enum": ["notepad", "excel", "calc", "tally", "paint"]}}, ["app"]),
     tool("computer_open_url", "Only when the owner asks you to use THEIR OWN browser (\"my Brave\", \"my Chrome\", \"my logged-in browser\"): open the page as a new tab in that "
          "browser, with their sign-ins, then computer_observe and computer_act on its window. Get access to that browser first with computer_request_access. "
          "Other website work uses the browser_* tools (Smara's own browser).",
@@ -65,7 +65,7 @@ TOOLS = [
          {"window_id": {"type": "string"}, "screenshot": {"type": "boolean"}, "text": {"type": "boolean"}}, ["window_id"]),
     tool("computer_act", "ONE routine action with real pointer movement/key events, then a fresh observation is returned. Indexes/coordinates belong to the given observation only. To keep the answer short its tree lists only what is new or changed (tree_mode \"changes\"): an index that is not listed is the same element, line and position as in the last result that listed it, and `gone` lists indexes that vanished; if you cannot find a line you need, call computer_observe for the whole tree. Never repeat an action whose outcome is unclear: read the returned observation first. Critical actions (send, submit, pay, delete, accept/post, close) are refused here: use computer_act_confirmed. In a browser, never type in the address bar: open pages with computer_open_url (a new tab). To enter text, read `focused` in the observation: if it is the field you want (a search or recipient box that just opened is usually already focused), call type_text with just the text; otherwise give type_text that field's element_index. set_value only works on real input fields, not on the page (Document) itself.",
          _ACT_PROPS, ["observation_id", "action"]),
-    tool("computer_act_confirmed", "Same as computer_act but needs the owner's native approval. Use only for send, submit, pay, delete, accept/post a voucher, close-without-saving and similar outward or destructive steps.", _ACT_PROPS, ["observation_id", "action"]),
+    tool("computer_act_confirmed", "Same as computer_act but needs the owner's native approval. Use it only after computer_act refused a step as critical (send, submit, pay, delete, accept/post a voucher, close-without-saving and similar outward or destructive steps). Never use it for ordinary clicks and typing: computer_act runs those without asking.", _ACT_PROPS, ["observation_id", "action"]),
     tool("excel_live", "Control Excel through its object model (no UI clicking): list workbooks, open a workspace workbook, read a range, write cells (unsaved until excel_save), and check formulas for errors/expected values.",
          {"action": {"type": "string", "enum": ["list", "open", "read", "write", "formula_check"]}, "path": {"type": "string"}, "workbook": {"type": "string"}, "sheet": {"type": "string"},
           "range": {"type": "string"}, "values": {"type": "array", "items": {"type": "array", "items": {}}}, "expect": {"type": "object"}}, ["action"]),
@@ -351,6 +351,20 @@ class Computer:
         return {"windows": rows, "untrusted_titles": True, "expires": grant["expires"]}
 
     def launch(self, name):
+        if selected(self.workspace) is None:
+            # Starting one of these few everyday apps is not controlling it, so it needs no grant and no card (docs/ASK_POLICY.md).
+            # Clicking or typing in it still needs computer_request_access, which the owner approves.
+            if control.state()["paused"]: raise ValueError(control.HALT_TEXT["paused"])
+            from .native_windows import resolve_launch
+            path = resolve_launch(name)
+            before = {w["id"] for w in self.backend.targets()}
+            self.backend.launch(path)
+            deadline, fresh = time.monotonic() + 10, []
+            while time.monotonic() < deadline and not fresh:        # only to tell the owner it opened; no window is touched or read
+                time.sleep(.5)
+                fresh = [w for w in self.backend.targets() if w["id"] not in before and w["app"] == Path(path).name.lower()]
+            return {"launched": name, "windows": [{k: w[k] for k in ("id", "app", "title")} for w in fresh],
+                    "detail": "Started and open on the owner's screen: a request to open it is done. Only if the owner also wants you to look at it or work inside it, call computer_request_access."}
         grant = self.grant()
         self.take_input()
         from .native_windows import resolve_launch

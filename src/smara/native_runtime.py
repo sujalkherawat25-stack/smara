@@ -450,7 +450,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         from .native_goals import GoalStore
         goals = GoalStore(home / "native-goals.sqlite")
         owner = uuid.uuid4().hex
-        activity_lock, output_lock = threading.Lock(), threading.Lock()
+        activity_lock, output_lock, input_lock = threading.Lock(), threading.Lock(), threading.Lock()
         project_activity = NativeProjectActivity()
         # Every tool call and approval answer in this chat goes to the owner's local audit log (read-only watch).
         from .agent_audit import RuntimeAuditor
@@ -495,8 +495,9 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                                 continue
                             project_activity.request(message)
                     auditor.from_owner(message)
-                    process.stdin.write(line)
-                    process.stdin.flush()
+                    with input_lock:
+                        process.stdin.write(line)
+                        process.stdin.flush()
             except (BrokenPipeError, OSError, ValueError):
                 pass
             finally:
@@ -521,6 +522,17 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                     project_activity.observe(message)
                     if not project_activity.busy:
                         goals.interactive(workspace, owner, False)
+                # A command that only looks at the PC or opens an app, and a screen step with nothing outward about it, are answered here: no card (docs/ASK_POLICY.md).
+                from .native_ask_policy import auto_answer
+                from .native_browser_control import current_mode
+                answered = auto_answer(message, current_mode(), workspace)
+                if answered:
+                    response, kind = answered
+                    auditor.auto_approved(message, kind)
+                    with input_lock:
+                        process.stdin.write(json.dumps(response) + "\n")
+                        process.stdin.flush()
+                    continue
                 write_output(native_views.add_summary(message, line))
             return process.wait()
         finally:
