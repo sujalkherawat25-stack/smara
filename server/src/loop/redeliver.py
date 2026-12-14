@@ -89,7 +89,7 @@ async def retry_pass(app, now: datetime | None = None) -> int:
         if t is None or not window_open(t, now):          # WhatsApp would refuse it anyway: it goes when they next write
             continue
         only = None if works else [next(r["msg_id"] for r in waiting if str(r["tenant_id"]) == tid)]
-        sent += await resend_undelivered(app, t, channel="whatsapp", only=only, kinds=("owner_text",))
+        sent += await resend_undelivered(app, t, channel="whatsapp", only=only, kinds=("owner_text", "owner_note"))   # replies and the reminders the person asked for
         if not works:
             break                                          # a probe is one message
     if sent:

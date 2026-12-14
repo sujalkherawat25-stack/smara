@@ -77,3 +77,18 @@ async def test_a_refused_reply_also_goes_when_the_person_next_writes(env):
 
 def test_only_account_wide_refusals_are_retried():
     assert 131042 in redeliver.RETRY_CODES and 131026 not in redeliver.RETRY_CODES
+
+
+async def test_a_refused_reminder_goes_again_once_whatsapp_delivers(env, monkeypatch):
+    """14 Dec 08:30: a reminder the person asked for was refused (131042). It must go again on its own, not only when they write."""
+    async def alert(app, key, text):
+        return True
+    monkeypatch.setattr(redeliver, "ops_alert", alert)
+    await tenants.touch_owner_inbound(env.pool, env.t.id, "whatsapp")
+    t = await tenants.by_id(env.pool, str(env.t.id))
+    await send_to_owner(env.app, t, text_message(OWNER, "Morning news"), kind="owner_note", requested=True, reply_channel="whatsapp")
+    note = await one(env.pool, "select msg_id from outbound_messages where kind = 'owner_note' order by created_at desc limit 1")
+    await apply_status(env.app, StatusUpdate(note["msg_id"], "failed", OWNER, 131042, "Business eligibility payment issue"))
+    env.app.state.wa.sent.clear()
+    assert await redeliver.retry_pass(env.app) == 1
+    assert env.app.state.wa.sent[0]["text"]["body"].endswith("Morning news")
