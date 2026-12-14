@@ -54,6 +54,11 @@ async def apply_status(app, st: StatusUpdate) -> None:
         log.warning("delivery failed for %s (%s): %s %s", row["kind"], row["msg_id"], st.error_code, st.error_title)
         if row["kind"] == "debtor_reminder" and row["obligation_id"]:
             await _undo_reminder(app, row, st)
+        try:                      # a reply to the person: the team hears of an account-wide refusal; Telegram carries it if linked
+            from src.loop import redeliver
+            await redeliver.failed(app, row, st.error_code, st.error_title)
+        except Exception:
+            log.warning("could not act on a refused message", exc_info=True)
 
 
 async def _undo_reminder(app, row: dict, st: StatusUpdate) -> None:
