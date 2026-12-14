@@ -102,6 +102,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   const toolCardsModule = evaluate("../src/toolCards.ts", () => assert.fail("Tool summaries must have no side-effect imports"));
   const hostedStatusModule = evaluate("../src/hostedStatus.ts", () => assert.fail("Hosted status must have no side-effect imports"));
   const chatReleaseModule = evaluate("../src/chatRelease.ts", () => assert.fail("Chat release rules must have no side-effect imports"));
+  const chatRunsModule = evaluate("../src/chatRuns.ts", () => assert.fail("Chat run tracking must have no imports"));
   function Markdown() {}
   function Voice() {}
   function Pictures() {}
@@ -188,6 +189,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/BrowserHandoff")) return { default: () => null, __esModule: true };
     if (name === "./handoff") return { handoffsAsked: () => 0, waitingBrowsers: () => [] };
     if (name === "./chatRelease") return chatReleaseModule;
+    if (name === "./chatRuns") return chatRunsModule;
     if (name.endsWith("NativeBrowser")) return { default: () => null, __esModule: true };
     if (name.endsWith("/agents")) return agentsModule;
     if (name.endsWith("toolCards")) return toolCardsModule;
@@ -261,7 +263,7 @@ test("workers continue status polling after parent completion and have an explic
   const before = f.calls.filter(call => call.method === "thread/turns/list").length;
   await f.tick();
   assert.ok(f.calls.filter(call => call.method === "thread/turns/list").length > before);
-  assert.equal(f.button("New chat").props.disabled, true);
+  assert.equal(f.button("New chat").props.disabled, false, "workers running in this chat do not stop the owner from opening another chat");
   f.button("Stop workers").props.onClick(); await f.flush();
   assert.ok(f.calls.some(call => call.method === "stop"));
   assert.equal(f.button("New chat").props.disabled, false);
@@ -360,12 +362,12 @@ test("coding goals get workspace-scoped write access while research goals stay r
   }
 });
 
-test("Changes is readable during work but writes and navigation remain locked", async () => {
+test("Changes is readable during work but its writes stay locked; opening another chat is allowed", async () => {
   const f = fixture(); await f.flush(); await f.enter("Synthetic task");
   f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
   await f.flush(); await f.more(); f.button("Changes").props.onClick(); await f.flush();
   assert.equal(f.changes().locked, true);
-  assert.equal(f.button("New chat").props.disabled, true);
+  assert.equal(f.button("New chat").props.disabled, false);
   f.emit({ method: "turn/diff/updated", params: { threadId: "new", diff: "synthetic diff" } });
   await f.flush(); await f.more(); assert.ok(f.button("Changes"));
   assert.ok(f.nodes().some(node => node.props?.className === "signal-dot"), "the Changes button shows a dot while there are changes");
@@ -840,4 +842,63 @@ test("the list of earlier chats loads in the background: a slow list never holds
   assert.equal(f.button("Send message").props.disabled, false);
   f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} }); await f.flush();
   assert.equal(f.calls.filter(call => call.method === "turn/start").length, 1, "the message went out while the list was still loading");
+});
+
+const sendTyped = async (f, words) => {
+  await f.enter(words);
+  f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
+  await f.flush();
+};
+
+test("a second chat can be started and run while the first is still working", async () => {
+  const f = fixture(); await f.flush();
+  await contact(f, "Kiran").props.onClick(); await f.flush();
+  await sendTyped(f, "First job");
+  assert.equal(f.calls.filter(call => call.method === "turn/start").length, 1);
+  assert.equal(f.button("New chat").props.disabled, false, "New chat stays available while a chat works");
+  f.button("New chat").props.onClick(); await f.flush();
+  assert.equal(f.nodes().find(node => node.type === "textarea" && node.props["aria-label"] === "Message Smara").props.value, "", "the new chat starts with an empty box");
+  await sendTyped(f, "Second job");
+  const starts = f.calls.filter(call => call.method === "turn/start");
+  assert.equal(starts.length, 2, "both jobs were handed to the engine");
+  assert.notEqual(starts[0].params.threadId, starts[1].params.threadId, "each in its own chat");
+});
+
+test("a chat that finishes in the background is flagged in the sidebar, and opening it clears the flag", async () => {
+  const f = fixture(); await f.flush();
+  await contact(f, "Kiran").props.onClick(); await f.flush();
+  await sendTyped(f, "First job");
+  assert.match(f.text(contact(f, "Kiran")), /Working|Replying/);
+  f.button("New chat").props.onClick(); await f.flush();
+  f.emit({ method: "turn/completed", params: { threadId: "saved", turn: { id: "running", status: "completed" } } }); await f.flush();
+  assert.match(f.text(contact(f, "Kiran")), /Finished/, "the finished chat says so in plain words");
+  await contact(f, "Kiran").props.onClick(); await f.flush();
+  assert.doesNotMatch(f.text(contact(f, "Kiran")), /Finished/);
+});
+
+test("a request from another chat shows as a line, not in place of this chat's message box", async () => {
+  const f = fixture(); await f.flush();
+  await contact(f, "Kiran").props.onClick(); await f.flush();
+  await sendTyped(f, "First job");
+  f.button("New chat").props.onClick(); await f.flush();
+  f.emit({ id: 41, method: "item/commandExecution/requestApproval", params: { threadId: "saved", turnId: "running", command: "synthetic" } }); await f.flush();
+  assert.equal(f.nodes().some(node => node.type === "button" && node.props.children === "Allow"), false, "no Allow button for a request that belongs to another chat");
+  assert.ok(f.nodes().some(node => node.type === "textarea" && node.props["aria-label"] === "Message Smara"), "the message box stays");
+  const line = f.nodes().find(node => node.type === "button" && node.props.className === "elsewhere-ask");
+  assert.ok(line, "a line says another chat needs the owner");
+  assert.match(f.text(line), /needs your OK in another chat/);
+  assert.match(f.text(contact(f, "Kiran")), /Needs your OK/);
+  line.props.onClick(); await f.flush();
+  assert.equal(f.nodes().some(node => node.props?.className === "elsewhere-ask"), false, "opening that chat removes the line");
+});
+
+test("a change that restarts Smara waits while another chat is working, instead of cutting it off", async () => {
+  const f = fixture(); await f.flush();
+  await contact(f, "Kiran").props.onClick(); await f.flush();
+  await sendTyped(f, "First job");
+  f.button("New chat").props.onClick(); await f.flush();
+  const stopsBefore = f.calls.filter(call => call.method === "stop").length;
+  await f.model().props.onChange({ target: { value: "two" } }); await f.flush();
+  assert.equal(f.calls.filter(call => call.method === "stop").length, stopsBefore, "the engine was not restarted");
+  assert.match(f.text(f.nodes().find(node => node.props?.role === "alert") ?? { props: { children: "" } }) || "", /still working|restarts Smara/i);
 });

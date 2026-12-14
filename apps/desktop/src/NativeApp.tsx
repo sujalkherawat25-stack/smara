@@ -17,6 +17,7 @@ import { plainError, type FixKind } from "./plainError";
 import BrowserHandoff from "./ui/BrowserHandoff";
 import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
 import { nothingRunning, whileClosing } from "./chatRelease";
+import { applyRun, badgeFor, badgeText, opened, strongest, waitingChats, workingElsewhere, type Runs } from "./chatRuns";
 import TeachPanel from "./ui/TeachPanel";
 import { EmptyChat } from "./ui/EmptyChat";
 import { jobNotices, type JobNotice } from "./jobNotices";
@@ -175,6 +176,9 @@ export default function NativeApp() {
   const [threadId, setThreadId] = useState("");
   const [turnId, setTurnId] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Which chats are working, waiting or finished: the open one and every other, so several can run at once. */
+  const [runs, setRuns] = useState<Runs>({});
+  const runsRef = useRef<Runs>({}); runsRef.current = runs;
   const [activityClock, setActivityClock] = useState(Date.now());
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const [uncertain, setUncertain] = useState(false);
@@ -382,11 +386,21 @@ export default function NativeApp() {
   const stickRef = useRef(true);
   /** Projects without Git: turn Undo is skipped there instead of asked for on every message. */
   const noUndoRef = useRef(new Set<string>());
-  const turnSnapshot = useRef<{ id: string; workspace: string; thread: string } | null>(null);
+  /** One undo snapshot per chat that is working: two chats can run at the same time. */
+  const turnSnapshots = useRef(new Map<string, { id: string; workspace: string; thread: string }>());
+  /** The text of each chat's unsent message, so switching chats does not carry words into the wrong one. */
+  const draftsRef = useRef<Record<string, string>>({});
+  const threadsRef = useRef<Thread[]>([]);
   const lastNativeEventRef = useRef(Date.now());
   const liveWorkers = workers.some(workerOutstanding);
   const approvalRelevant = (approval: Approval) => typeof approval.params.threadId === "string"
     && (approval.params.threadId === threadRef.current || workers.some(worker => worker.id === approval.params.threadId));
+  /** A request belongs to the open chat unless it came from a different chat of the list: those show as a badge on that chat. */
+  const belongsHere = (approval: Approval) => typeof approval.params.threadId !== "string" || approval.params.threadId === threadId
+    || workers.some(worker => worker.id === approval.params.threadId) || !threads.some(thread => thread.id === approval.params.threadId);
+  const mineApprovals = approvals.filter(belongsHere);
+  const foreignApprovals = approvals.filter(approval => !belongsHere(approval));
+  threadsRef.current = threads;
 
   const applyGoalSnapshot = (value: GoalList) => {
     const allGoals = value.goals || [];
@@ -605,16 +619,17 @@ export default function NativeApp() {
   };
 
   const reviewPending = (pending: boolean) => { reviewBusyRef.current = pending; setReviewBusy(pending); };
-  const sealTurn = async () => {
-    const snapshot = turnSnapshot.current;
-    if (!snapshot) { setReviewRevision(value => value + 1); return; }
-    turnSnapshot.current = null;
-    reviewPending(true);
+  /** Seals the undo snapshot of a finished turn. `quiet` is for a chat the owner is not looking at: no spinner, no notice. */
+  const sealTurn = async (thread = threadRef.current, quiet = false) => {
+    const snapshot = turnSnapshots.current.get(thread);
+    if (!snapshot) { if (!quiet) setReviewRevision(value => value + 1); return; }
+    turnSnapshots.current.delete(thread);
+    if (!quiet) reviewPending(true);
     try {
       await reviewRequest(snapshot.workspace, "seal", { snapshot: snapshot.id });
-      setReviewNotice("");
-    } catch (reason) { setReviewNotice(`Last-turn Undo is unavailable for this run: ${String(reason)}. Current Git changes remain reviewable.`); }
-    finally { reviewPending(false); setReviewRevision(value => value + 1); }
+      if (!quiet) setReviewNotice("");
+    } catch (reason) { if (!quiet) setReviewNotice(`Last-turn Undo is unavailable for this run: ${String(reason)}. Current Git changes remain reviewable.`); }
+    finally { if (!quiet) reviewPending(false); setReviewRevision(value => value + 1); }
   };
 
   const updateItem = (id: string, kind: string, text: string, append = false, itemStatus?: string) => {
@@ -707,6 +722,8 @@ export default function NativeApp() {
   const receive = (message: RpcMessage) => {
     const params = message.params ?? {};
     if (["item/started", "item/completed", "turn/completed", "smara/runtimeStopped"].includes(message.method ?? "")) flushStreamDeltas();
+    if (message.method === "smara/runtimeStopped") setRuns({});
+    else if (message.method === "turn/started" || message.method === "turn/completed") setRuns(current => applyRun(current, message, threadRef.current, Date.now()));
     if (message.method === "command/exec/outputDelta") {
       const processId = String(params.processId ?? "");
       if (!processId || processId !== terminalIdRef.current) return;
@@ -731,12 +748,20 @@ export default function NativeApp() {
         setStatus("Look only: Smara suggested a change and did not make it");
         return;
       }
-      setSettingsOpen(false);
+      const askedBy = typeof params.threadId === "string" ? params.threadId : "";
+      const fromAnotherChat = !!askedBy && askedBy !== threadRef.current && threadsRef.current.some(thread => thread.id === askedBy);
+      if (!fromAnotherChat) setSettingsOpen(false);
       setApprovals(current => [...current.filter(item => item.id !== message.id), { id: message.id!, method: message.method!, params }]);
-      setStatus("Waiting for your response");
+      if (!fromAnotherChat) setStatus("Waiting for your response");
       return;
     }
     if (route === "ignore") {
+      // Another chat finished its turn while the owner was elsewhere: close its undo snapshot, the sidebar flags it.
+      if (message.method === "turn/completed" && typeof params.threadId === "string" && threadsRef.current.some(thread => thread.id === params.threadId)) {
+        void sealTurn(params.threadId, true);
+        const finishedTurn = (params.turn as { id?: string } | undefined)?.id;
+        setApprovals(current => current.filter(item => !(item.params.threadId === params.threadId && item.params.turnId === finishedTurn)));
+      }
       setWorkers(current => workerActivity(current, message, Date.now()));
       return;
     }
@@ -870,7 +895,7 @@ export default function NativeApp() {
       await clientRef.current?.stop();
       threadRef.current = ""; setThreadId(""); setTurnId("");
       activeTurnRef.current = ""; busyRef.current = false;
-      setItems([]); setWorkers([]); setApprovals([]); setAnswers({}); setUncertain(false); setBusy(false);
+      setItems([]); setWorkers([]); setApprovals([]); setAnswers({}); setUncertain(false); setBusy(false); setRuns({}); turnSnapshots.current.clear();
       client = new NativeRpc(receive);
       clientRef.current = client;
       await client.connect(workspace, profile, toolsEnabled, workersEnabled, browserOrigins.split(/\s+/).filter(Boolean));
@@ -970,7 +995,7 @@ export default function NativeApp() {
   // The engine runs five helper programs for every chat it has loaded. Letting go of the chat the owner leaves lets it
   // close them once that chat has been idle for a while; opening the chat again starts them again.
   const releaseChat = (client: NativeRpc, id: string) => {
-    if (!nothingRunning(items, workers.some(workerOutstanding), approvals.length)) return;
+    if (busyRef.current || runsRef.current[id]?.busy || !nothingRunning(items, workers.some(workerOutstanding), approvals.length)) return;
     const askedForBrowser = handoffsAsked(items);
     void (async () => {
       // Closing the helpers would also close a browser that still waits for the owner to sign in.
@@ -990,7 +1015,10 @@ export default function NativeApp() {
       const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request" }));
       if (client !== clientRef.current || client.generation !== generation) return false;
       const left = threadRef.current;
+      // Opening a different chat swaps the unsent text; reconnecting to the same chat (a model change) keeps it.
+      if (restoreThreadRef.current !== id) { draftsRef.current[left || "new"] = draft; setDraft(draftsRef.current[id] ?? ""); }
       threadRef.current = id; setThreadId(id); setItems([]); stickRef.current = true;
+      setRuns(current => opened(current, id));
       if (left && left !== id) releaseChat(client, left);
       setTurnDiff(""); setReviewNotice("");
       restoreThreadRef.current = "";
@@ -1001,15 +1029,15 @@ export default function NativeApp() {
       const latest = response.thread.turns.at(-1);
       setCanContinueTurn(!active && (latest?.status === "interrupted" || latest?.status === "failed"));
       activeTurnRef.current = active?.id ?? ""; busyRef.current = !!active;
-      setBusy(!!active); setTurnId(active?.id ?? "");
+      setBusy(!!active); setTurnId(active?.id ?? ""); setTurnStartedAt(active ? runsRef.current[id]?.since || Date.now() : null); setUncertain(false);
       setStatus(resumeStatus(response.thread.turns ?? []));
-      if (!active && turnSnapshot.current?.thread === id) void sealTurn();
+      if (!active && turnSnapshots.current.has(id)) void sealTurn(id);
       return true;
     } catch (reason) { if (client === clientRef.current && client.generation === generation) setError(String(reason)); return false; }
     finally { openingRef.current = ""; loadingThreadRef.current = false; setLoadingThread(false); }
   };
   const selectThread = async (id: string) => {
-    if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || !connected) return;
+    if (id === threadRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || !connected) return;
     await loadThread(clientRef.current!, id);
   };
   const openGoalConversation = async () => {
@@ -1035,12 +1063,12 @@ export default function NativeApp() {
       setError("Unknown command. Type / to choose a Smara command."); return;
     }
     if (/^\/goal(?:\s|$)/i.test(textToSend.trim())) {
-      if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || approvals.length || connecting || goalPending || built !== true) return;
+      if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || mineApprovals.length || connecting || goalPending || built !== true) return;
       if (added.length) { setError("A background goal cannot take pictures yet. Send them as a normal message, or remove them."); return; }
       await startGoal(textToSend);
       return;
     }
-    if (words && busyRef.current && activeTurnRef.current && !uncertain && !goalWorking && !goalPending && !lifecycleRef.current && !loadingThreadRef.current && !reviewBusyRef.current && !approvals.length && threadRef.current) {
+    if (words && busyRef.current && activeTurnRef.current && !uncertain && !goalWorking && !goalPending && !lifecycleRef.current && !loadingThreadRef.current && !reviewBusyRef.current && !mineApprovals.length && threadRef.current) {
       // The agent is mid-task: hand the new message to the running turn. It
       // reads it at its next step, so the owner can steer without stopping it.
       const files = [...contextFiles], id = threadRef.current, expected = activeTurnRef.current;
@@ -1056,7 +1084,7 @@ export default function NativeApp() {
       } catch (reason) { setError(`Could not add that to the running task: ${String(reason)}`); }
       return;
     }
-    if (!words || goalWorking || goalPending || waitingToSend || workers.some(workerOutstanding) || busyRef.current || (lifecycleRef.current && !connectPromiseRef.current) || (loadingThreadRef.current && !connectPromiseRef.current) || reviewBusyRef.current || approvals.length || !profile || built !== true) return;
+    if (!words || goalWorking || goalPending || waitingToSend || workers.some(workerOutstanding) || busyRef.current || (lifecycleRef.current && !connectPromiseRef.current) || (loadingThreadRef.current && !connectPromiseRef.current) || reviewBusyRef.current || mineApprovals.length || !profile || built !== true) return;
     const filesToSend = [...contextFiles];
     if (!connected) {
       // Still starting (or not started): wait for the connection, then send.
@@ -1089,15 +1117,15 @@ export default function NativeApp() {
       setTurnDiff(""); setReviewNotice("");
       // Capture before acceptance, locally only. A non-Git workspace or an
       // unavailable snapshot must not prevent ordinary conversation.
-      if (noUndoRef.current.has(workspace)) turnSnapshot.current = null;
+      if (noUndoRef.current.has(workspace)) turnSnapshots.current.delete(id);
       else try {
         const baseline = await reviewRequest<{ snapshot: string; excluded: number }>(workspace, "capture", { thread_id: id });
         if (typeof baseline.snapshot === "string") {
-          turnSnapshot.current = { id: baseline.snapshot, workspace, thread: id };
+          turnSnapshots.current.set(id, { id: baseline.snapshot, workspace, thread: id });
           if (baseline.excluded) setReviewNotice(`${baseline.excluded} unsupported files are excluded from turn Undo.`);
         }
       } catch (reason) {
-        turnSnapshot.current = null;
+        turnSnapshots.current.delete(id);
         if (/registered Git repository|not a git repository/i.test(String(reason))) noUndoRef.current.add(workspace);
         else setReviewNotice(`Turn Undo unavailable: ${String(reason)}`);
       }
@@ -1109,7 +1137,7 @@ export default function NativeApp() {
       setError(String(reason));
       if (reason instanceof RpcOutcomeUnknown) {
         if (submitted.current) { setUncertain(true); setStatus("Acceptance unknown — check status or recover chat before retrying. No automatic resend."); }
-      } else { busyRef.current = false; setBusy(false); submitted.current = ""; submittedFiles.current = []; submittedPictures.current = []; turnSnapshot.current = null; }
+      } else { busyRef.current = false; setBusy(false); submitted.current = ""; submittedFiles.current = []; submittedPictures.current = []; turnSnapshots.current.delete(threadRef.current); }
     }
   };
   /** The one button an error offers: do the safe thing that most often fixes it. */
@@ -1205,7 +1233,7 @@ export default function NativeApp() {
     finally {
       setConnected(false); setBusy(false); setUncertain(false);
       busyRef.current = false; activeTurnRef.current = "";
-      setApprovals([]); setAnswers({}); setTurnId(""); threadRef.current = "";
+      setApprovals([]); setAnswers({}); setTurnId(""); threadRef.current = ""; setRuns({}); turnSnapshots.current.clear();
       if (!preserveConversation) { setThreadId(""); setItems([]); setWorkers([]); }
       lifecycleRef.current = false; setConnecting(false);
     }
@@ -1265,12 +1293,22 @@ export default function NativeApp() {
     else if (!value.profiles.some(model => model.id === profile)) setProfile("");
   };
   const newConversation = () => {
-    if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
+    if (lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || goalPending) return;
     const left = threadRef.current, client = clientRef.current;
+    draftsRef.current[left || "new"] = draft; setDraft(draftsRef.current["new"] ?? "");
+    // The chat that is left keeps working inside the engine; this window starts a blank one beside it.
+    busyRef.current = false; activeTurnRef.current = ""; previousTurn.current = ""; setBusy(false); setTurnId(""); setTurnStartedAt(null); setUncertain(false); setStatus("Ready");
     setThreadId(""); threadRef.current = ""; restoreThreadRef.current = ""; setItems([]); stickRef.current = true; setWorkers([]); setCanContinueTurn(false); setEditingPrompt(false); setError(""); setSettingsOpen(false); setTurnDiff(""); setReviewNotice(""); setPreviewPath(null); setReviewRevision(value => value + 1);
     if (left && client && connected) releaseChat(client, left);
   };
+  /** Anything that restarts the engine ends every chat that is working, so it waits until none is. */
+  const othersWorkingNote = () => {
+    const working = busyRef.current || workingElsewhere(runsRef.current, threadRef.current).length > 0;
+    if (working) setError("A chat is still working, and this change restarts Smara, which would stop it. Let it finish, or stop it, then try again.");
+    return working;
+  };
   const switchProject = async (path: string, add = false) => {
+    if (othersWorkingNote()) return;
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
     if (connected && !await disconnect()) return;
     lifecycleRef.current = true; setConnecting(true); setError("");
@@ -1293,6 +1331,7 @@ export default function NativeApp() {
     finally { lifecycleRef.current = false; setConnecting(false); }
   };
   const selectModel = async (id: string) => {
+    if (id !== profile && othersWorkingNote()) return;
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
     if (id === profile) return;
     if (connected && !await disconnect(true)) return;
@@ -1302,10 +1341,17 @@ export default function NativeApp() {
     finally { lifecycleRef.current = false; setConnecting(false); }
   };
   const project = setup?.preferences.projects.find(p => sameWorkspace(p.workspace, workspace));
-  const navigationLocked = busy || connecting || loadingThread || settingsSaving || reviewBusy || goalPending || approvals.length > 0 || workers.some(workerOutstanding);
+  /** Opening another chat, a new chat, Settings or a team member is allowed while a chat works: each chat runs on its own.
+   *  Only the short moments in which the window itself is changing chats hold it still. */
+  const navigationLocked = connecting || loadingThread || settingsSaving || reviewBusy;
+  /** What used to lock everything: kept for the panes that change files, settings or the model under a running chat. */
+  const workLocked = navigationLocked || busy || goalPending || mineApprovals.length > 0 || workers.some(workerOutstanding);
+  const waitingSet = waitingChats(approvals);
+  /** The sidebar line of one employee: the strongest state among their chats. */
+  const agentBadge = (agentId: string) => strongest(chatsForAgent(threads, roster, agentId).map(chat => badgeFor(chat.id, runs, waitingSet)));
   const transcriptItems: Item[] = [...earlier, ...items];
   const windowed = visibleWindow(transcriptItems, visibleLimit);
-  const offer = !approvals.length && !goalWorking && !goalPending && !uncertain ? skillOffer(transcriptItems, busy) : null;
+  const offer = !mineApprovals.length && !goalWorking && !goalPending && !uncertain ? skillOffer(transcriptItems, busy) : null;
   const agentThreads = chatsForAgent(threads, roster, selectedAgent || roster.default);
   const currentAgent = agentById(roster, selectedAgent || roster.default);
   const avatarInitial = currentAgent?.id === MANAGER_ID ? "S" : currentAgent ? initials(currentAgent.name) : "S";
@@ -1354,6 +1400,7 @@ export default function NativeApp() {
     const active = setup?.profiles.find(item => item.id === profile);
     const running = connected && active ? { profileId: active.id, credentialName: active.credential_name } : null;
     if (runtimeRestartNeeded(operation, values, running)) {
+      if (busyRef.current || workingElsewhere(runsRef.current, threadRef.current).length) throw new Error("A chat is still working, and this change restarts Smara, which would stop it. Let it finish, or stop it, then save again.");
       if (!await disconnect(true, "Restarting Smara…")) throw new Error("Could not stop the chat runtime, so this change was not saved. Try again.");
     }
     return nativeSettings(operation, values);
@@ -1364,6 +1411,7 @@ export default function NativeApp() {
     if (settingsPendingRef.current) return;
     setSettingsOpen(false);
     if (connected && startedOptions.current && optionsKey(toolsEnabled, workersEnabled, browserOrigins) !== startedOptions.current) {
+      if (othersWorkingNote()) { setSettingsOpen(true); return; }
       if (await disconnect(true, "Restarting Smara…")) await connect();
     }
   };
@@ -1405,6 +1453,7 @@ export default function NativeApp() {
   const archiveChat = async (thread: Thread, archived: boolean) => {
     const client = clientRef.current;
     if (!client || !connected || navigationLocked || threadActionBusy) return;
+    if (runsRef.current[thread.id]?.busy) { setError("That chat is still working. Stop it first."); return; }
     setThreadActionBusy(thread.id);
     try {
       await client.request(archived ? "thread/unarchive" : "thread/archive", { threadId: thread.id });
@@ -1425,6 +1474,7 @@ export default function NativeApp() {
   const deleteChat = async (thread: Thread) => {
     const client = clientRef.current;
     if (!client || !connected || navigationLocked || threadActionBusy) return;
+    if (runsRef.current[thread.id]?.busy) { setError("That chat is still working. Stop it first."); return; }
     const confirmed = window.confirm(`Permanently delete “${threadLabel(thread)}” and its spawned agent conversations? This cannot be undone.`);
     if (!confirmed) return;
     setThreadActionBusy(thread.id);
@@ -1485,7 +1535,12 @@ export default function NativeApp() {
           const latest = chatsNewestFirst(threads, roster, agent.id)[0];
           const selected = agent.id === activeAgentId;
           const manager = agent.id === MANAGER_ID;
-          const state = selected && busy ? { tone: "working" as const, text: "Replying…" } : memberStatus(agent.id, teamGoals, latest ? threadLabel(latest) : "", manager ? "Ready" : agent.role);
+          const badge = agentBadge(agent.id);
+          const state: { tone: "needs" | "working" | "idle" | "done"; text: string } = badge === "needs-you" ? { tone: "needs", text: badgeText(badge) }
+            : selected && busy ? { tone: "working", text: "Replying…" }
+            : badge === "working" ? { tone: "working", text: badgeText(badge) }
+            : badge === "done" || badge === "failed" ? { tone: "done", text: badgeText(badge) }
+            : memberStatus(agent.id, teamGoals, latest ? threadLabel(latest) : "", manager ? "Ready" : agent.role);
           const fresh = freshIds.includes(agent.id);
           return <div className={`member${manager ? " member-manager" : ""}${fresh ? " member-new" : ""}`} key={agent.id}>
             <button className="member-open" aria-current={selected ? "true" : undefined} disabled={navigationLocked} onClick={() => { setFreshIds(current => current.filter(id => id !== agent.id)); openAgent(agent.id); if (window.innerWidth <= 860) setRailOpen(false); }}>
@@ -1512,7 +1567,7 @@ export default function NativeApp() {
         <button className={`settings-button${settingsOpen ? " selected" : ""}`} disabled={navigationLocked} onClick={() => void toggleSettings()}>Settings</button>
       </div>
     </aside>{railOpen && <div className="rail-scrim" aria-hidden="true" onClick={() => setRailOpen(false)} />}<main>
-      <UpdateBanner busy={navigationLocked} />
+      <UpdateBanner busy={workLocked || workingElsewhere(runs, threadId).length > 0} />
       <header className="native-topbar">
         {!settingsOpen && <button className="rail-toggle" aria-label={railOpen ? "Hide the team list" : "Show the team list"} aria-expanded={railOpen} title={railOpen ? "Hide the team list" : "Show the team list"} onClick={() => setRailOpen(value => !value)}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg></button>}
         <div className="topbar-title">
@@ -1562,7 +1617,7 @@ export default function NativeApp() {
           {!!plain.details && plain.details !== plain.text && <details><summary>Details</summary>{plain.details}</details>}
         </div>;
       })()}
-      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={busy || connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
+      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
       <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" ? "with-board" : ""}`}>
       <div className="native-chat-area">
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
@@ -1635,14 +1690,15 @@ export default function NativeApp() {
           <button className="primary" onClick={() => void send(SKILL_OFFER_MESSAGE)}>Save how I did this</button>
           <button className="text-button" onClick={() => setDismissedOffer(offer.key)}>Not now</button>
         </div>}
-        {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, approvals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
+        {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, mineApprovals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
         <div ref={bottom} />
       </div>
-      <footer><BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{approvals[0] ? <NativeAskCard key={String(approvals[0].id)} request={approvals[0]} waiting={approvals.length} relevant={approvalRelevant(approvals[0])} agentName={currentAgent?.name ?? "Smara"}
-          onDecide={allow => void decide(approvals[0], allow)} onAnswer={given => void answerQuestions(approvals[0], given)}
-          onOpenOwner={typeof approvals[0].params.threadId === "string" && threads.some(thread => thread.id === approvals[0].params.threadId) ? () => void selectThread(String(approvals[0].params.threadId)) : undefined} />
+      <footer>{foreignApprovals[0] && typeof foreignApprovals[0].params.threadId === "string" && <button type="button" className="elsewhere-ask" onClick={() => void selectThread(String(foreignApprovals[0].params.threadId))}>
+          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? <NativeAskCard key={String(mineApprovals[0].id)} request={mineApprovals[0]} waiting={mineApprovals.length} relevant={approvalRelevant(mineApprovals[0])} agentName={currentAgent?.name ?? "Smara"}
+          onDecide={allow => void decide(mineApprovals[0], allow)} onAnswer={given => void answerQuestions(mineApprovals[0], given)}
+          onOpenOwner={typeof mineApprovals[0].params.threadId === "string" && threads.some(thread => thread.id === mineApprovals[0].params.threadId) && mineApprovals[0].params.threadId !== threadId ? () => void selectThread(String(mineApprovals[0].params.threadId)) : undefined} />
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
-        {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={navigationLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
+        {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
         {finishedNotes.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedNotes.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>View</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
         {editingPrompt && <div className="composer-edit-notice">Sending this edited text adds a follow-up; the original stays in chat history. <button type="button" onClick={() => { setEditingPrompt(false); setDraft(""); }}>Cancel edit</button></div>}
@@ -1660,24 +1716,24 @@ export default function NativeApp() {
           {plusOpen && <div className="plus-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setPlusOpen(false); }}><button type="button" role="menuitem" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => { setPlusOpen(false); setContextOpen(true); }}>Attach files</button><button type="button" role="menuitem" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => { setPlusOpen(false); pictureInputRef.current?.click(); }}>Add a picture</button></div>}
           <input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /></div>
           <select className="mode-picker chip" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy || modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
-          {showModelPicker(advanced, profile, profiles) && <select className="chip" aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
+          {showModelPicker(advanced, profile, profiles) && <select className="chip" aria-label="Model" title="Choose a model" value={profile} disabled={workLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
 <small className="composer-note">{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
           {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
-          {(draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || waitingToSend || (loadingThread && !connecting) || goalPending || (busy ? !turnId || uncertain || approvals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || approvals.length > 0)}>Send</button>}
-          <NativeVoice key={workspace + threadId} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || approvals.length > 0} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} onAuto={setVoiceAuto} />
+          {(draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || waitingToSend || (loadingThread && !connecting) || goalPending || (busy ? !turnId || uncertain || mineApprovals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || mineApprovals.length > 0)}>Send</button>}
+          <NativeVoice key={workspace + threadId} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || mineApprovals.length > 0} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} onAuto={setVoiceAuto} />
         </div></div>
-      </form>}<div className="composer-status">{approvals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
+      </form>}<div className="composer-status">{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
-      {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={navigationLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
-      {panel === "browser" && <NativeBrowser locked={navigationLocked} />}
+      {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={workLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
+      {panel === "browser" && <NativeBrowser locked={workLocked} />}
       {panel === "inbox" && <NativeApprovals chatWaiting={approvals.length} onShowChat={() => setPanel(null)} onCount={setInboxCount} />}
-      {panel === "board" && <NativeTaskBoard projects={setup?.preferences.projects ?? []} workspace={workspace} profile={profile} roster={roster} locked={navigationLocked} onClose={() => setPanel(null)} />}
-      {panel === "tasks" && <NativeGoals workspace={workspace} profile={profile} locked={navigationLocked} onClose={() => setPanel(null)} onPreview={setPreviewPath} />}
+      {panel === "board" && <NativeTaskBoard projects={setup?.preferences.projects ?? []} workspace={workspace} profile={profile} roster={roster} locked={workLocked} onClose={() => setPanel(null)} />}
+      {panel === "tasks" && <NativeGoals workspace={workspace} profile={profile} locked={workLocked} onClose={() => setPanel(null)} onPreview={setPreviewPath} />}
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
       {panel === "learned" && <LearnedPanel onClose={() => setPanel(null)} />}
-      {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={navigationLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
-      {panel === "hosted" && <HostedPanel snapshot={helper} locked={navigationLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}
+      {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
+      {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}
       {panel === "terminal" && <NativeTerminal workspace={workspace} connected={connected} session={terminalSession} interactiveSupported={terminalPlatformSupported} onConnect={() => { void connect(); }} onStart={() => startTerminal()} onInput={value => { void writeTerminal(value); }} onInterrupt={interruptTerminal} onStop={() => { void stopTerminal(); }} onResize={resizeTerminal} onClear={() => setTerminalSession(current => current ? { ...current, output: "", truncated: false } : current)} onClose={() => setPanel(null)} />}
       </div>
       </>}
