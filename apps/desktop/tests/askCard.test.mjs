@@ -42,7 +42,7 @@ test("commands, file changes and access requests each get their own wording", ()
 
 test("the card replaces the composer, keeps Stop reachable, and the raw JSON dump is gone", () => {
   const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
-  assert.match(app, /approvals\[0\] \? <NativeAskCard/);
+  assert.match(app, /mineApprovals\[0\] \? <NativeAskCard/);
   assert.match(app, /aria-label="Stop response" title="Stop this response without answering"/);
   assert.doesNotMatch(app, /JSON\.stringify\(approval\.params, null, 2\)/);
 });

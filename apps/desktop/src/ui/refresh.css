@@ -1,0 +1,48 @@
+/* ---------- Refresh (0.2.44): calmer chat, replies beside the avatar, one clear control per job. CSS only; loaded after simple.css so it wins. ---------- */
+
+/* New chat: a real button, not a loose line of text. */
+.native-app .native-layout aside .new-chat { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin: 2px 0 6px; padding: 9px 12px; border: 1px solid var(--smara-line); border-radius: 12px; background: var(--smara-surface); font-weight: 600; }
+.native-app .native-layout aside .new-chat:hover:not(:disabled) { background: var(--smara-hover); }
+
+/* Sidebar rows: a touch more room, and the current chat stands out by an accent edge. */
+.native-app .member-open { padding: 9px 10px; border-radius: 12px; transition: background .12s; }
+.native-app .member-open[aria-current="true"] { box-shadow: inset 3px 0 0 var(--smara-accent), inset 0 0 0 1px var(--smara-line); }
+.native-app .sidebar-footer { gap: 1px; padding-top: var(--smara-space-2); }
+.native-app .sidebar-footer > button.text-button { border-radius: 10px; padding: 9px 10px; font-size: 13.5px; }
+.native-app .sidebar-footer > button.text-button:hover:not(:disabled) { background: var(--smara-hover); }
+
+/* Header: the menu is a button you can see. */
+.native-app .native-topbar { min-height: 52px; }
+.native-app .tools-menu > button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--smara-line); border-radius: 999px; background: transparent; color: var(--smara-ink); font-size: 13px; }
+.native-app .tools-menu > button:hover:not(:disabled) { background: var(--smara-hover); }
+
+/* Chat: replies sit beside the avatar with no frame; the Copy / Read aloud row floats over the corner instead of taking a line. */
+.native-app .native-item.assistant, .native-app .native-item.user { position: relative; }
+.native-app .native-item .item-heading { position: absolute; top: -12px; right: 0; z-index: 2; min-height: 0; margin: 0; padding: 2px; border: 1px solid var(--smara-line); border-radius: 10px; background: var(--smara-surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+.native-app .native-item .item-heading .text-button { padding: 3px 8px; font-size: 12px; }
+.native-app .native-item .message-bubble { padding: 2px 0 6px; border: 0; border-radius: 0; background: transparent; }
+.native-app .native-item.assistant { column-gap: 12px; padding-top: 6px; }
+.native-app .native-item .message-avatar.avatar { width: 30px; height: 30px; flex-basis: 30px; margin-top: 0; border-radius: 10px; }
+.native-app .native-item.assistant { grid-template-columns: 30px minmax(0, 1fr); }
+.native-app .native-item.user pre { padding: 10px 16px; border-radius: 18px 18px 6px 18px; line-height: 1.5; }
+
+/* Tool steps: quiet one-line rows. Only a failure is loud. */
+.native-app .tool-card { border-radius: 10px; background: transparent; border-color: color-mix(in srgb, var(--smara-line) 70%, transparent); margin: 3px 0; }
+.native-app .tool-line { padding: 7px 12px; font-size: 13px; color: var(--smara-muted); }
+.native-app .tool-card:hover { border-color: var(--smara-line); }
+.native-app .tool-card[data-state="failed"] { background: color-mix(in srgb, var(--smara-error) 7%, transparent); border-color: color-mix(in srgb, var(--smara-error) 55%, transparent); }
+.native-app .tool-status { padding: 0; background: transparent; font-size: 12px; }
+.native-app .tool-status[data-state="ok"]::before, .native-app .tool-status[data-state="done"]::before { content: "\2713\00a0"; }
+.native-app .tool-group > summary { padding: 6px 2px; font-size: 12.5px; }
+
+/* Working line matches the new avatar size. */
+.native-app .working-line .avatar { width: 30px; height: 30px; flex-basis: 30px; border-radius: 10px; font-size: 13px; }
+
+/* Empty chat: bigger welcome, tidier example jobs. */
+.native-app .empty-chat h1 { font-size: 26px; letter-spacing: -0.02em; }
+.native-app .empty-chat .empty-role { font-size: 15px; }
+
+/* Composer: a little more air and a softer shadow. */
+.native-app .native-composer { padding: 12px 14px; border-radius: 18px; box-shadow: 0 6px 24px rgba(0, 0, 0, .10), 0 1px 2px rgba(0, 0, 0, .06); }
+
+.native-app .native-layout aside .new-chat::before { color: var(--smara-accent); font-weight: 700; }
