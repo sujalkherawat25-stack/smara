@@ -256,3 +256,13 @@ def test_your_own_key_needs_a_million_token_model_but_smaras_own_model_does_not(
     assert any(p["id"] == "smara" for p in management.manage({"operation": "save_model", "profile": smara})["profiles"])
     with pytest.raises(ValueError, match="1,000,000 tokens"):              # the name alone does not exempt another endpoint
         management.manage({"operation": "save_model", "profile": {**smara, "base_url": "https://other.example.test/v1"}})
+
+
+def test_first_saved_model_is_selected_but_a_second_does_not_replace_it(setup):
+    """A new person who saves one model should not have to find it in a dropdown; a later model never takes over."""
+    first = {"id": "one", "label": "One", "provider": "local", "model": "m", "base_url": "http://127.0.0.1:9999/v1", "api_key": "synthetic-one", "context_window": 1_000_000}
+    result = management.manage({"operation": "save_model", "profile": first})
+    assert result["preferences"]["active_model"] == "one"
+    second = dict(first, id="two", label="Two", api_key="synthetic-two")
+    result = management.manage({"operation": "save_model", "profile": second})
+    assert result["preferences"]["active_model"] == "one" and len(result["profiles"]) == 2
