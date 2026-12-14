@@ -123,7 +123,7 @@ def describe_tool(params: dict) -> str:
         return (f"UPLOAD A FILE from your PC to Sarvam, an outside AI service, to read its text: {path}\nThe whole document "
                 "is sent, including any private details in it. Sarvam may charge for this.")
     from . import native_views
-    plain = native_views.describe(str(params.get("serverName") or ""), native_views.tool_of(params), given)
+    plain = str(meta.get("smara_summary") or "") or native_views.describe(str(params.get("serverName") or ""), native_views.tool_of(params), given)
     if plain:                                          # the button or box and where it is, from what was on screen
         return ("do this on your PC:\n" + plain)[:ASK_CHARS]
     lines = ["use an app: " + message[:300]]

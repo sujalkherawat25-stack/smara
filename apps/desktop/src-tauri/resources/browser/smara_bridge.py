@@ -139,8 +139,14 @@ SECRET_TYPES_JS = """e => ({type: (e.type || '').toLowerCase(), ac: (e.autocompl
 # Whole words only: "pin" is a secret, "pincode" and "shipping" are not (delivery forms need them).
 SECRET_WORDS = re.compile(r"(?<![a-z])otp(?![a-z])|one.?time|(?<![a-z])m?pin(?![a-z])|cvv|cvc|card.?(no|num)|cc.?(num|no)|passw|"
                           r"(?<![a-z])upi(?![a-z])|(?<![a-z])vpa(?![a-z])|netbank|expiry|exp.?date|account.?(no|num)|aadhaa?r")
+# "auth" is a word here, not a piece of any word: Google's own pages carry "authuser=0" in every address, which once made a harmless
+# "Pick from Google Drive" box look like a sign-in frame. Only the host and path are looked at, never the query.
 PAYMENT_OR_LOGIN_FRAME = re.compile(r"razorpay|paytm|payu|ccavenue|billdesk|stripe|juspay|cashfree|phonepe|"
-                                    r"checkout|payment|/pay|login|signin|auth|accounts\.google|captcha", re.I)
+                                    r"checkout|payment|/pay|login|signin|(?<![a-z])auth(?![a-z])|oauth|accounts\.google|captcha", re.I)
+
+
+def _without_query(url: str) -> str:
+    return str(url or "").split("?", 1)[0].split("#", 1)[0]
 
 
 def secret_field(info: dict) -> bool:
@@ -151,7 +157,7 @@ def secret_field(info: dict) -> bool:
     if info["ac"] == "postal-code" or re.search(r"pin.?code|zip|postal", words):
         return False                                   # a delivery pincode box, even one whose id is just "pin"
     return (bool(SECRET_WORDS.search(words))
-            or (info.get("framed") and bool(PAYMENT_OR_LOGIN_FRAME.search(info.get("frame", "")))))
+            or (info.get("framed") and bool(PAYMENT_OR_LOGIN_FRAME.search(_without_query(info.get("frame", ""))))))
 BROWSERS = {
     "Windows": [r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
                 r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",

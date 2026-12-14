@@ -68,11 +68,15 @@ def sensitive(facts: dict) -> bool:
     return bool(IDENTITY_WORDS.search(words.lower()))
 
 
-# Words of the app list (native_computer.CRITICAL) that on a web page name a harmless view setting, not an outward step:
-# "format" there means formatting a disk, but a page's "Language & format" or "Date format" only changes how it shows
-# (13 Dec 2026: a phone task stopped for the owner's tap on "Language & format" on a cinema site).
-PAGE_HARMLESS = re.compile(r"^format$", re.I)
+# Words of the app list (native_computer.CRITICAL) that on a web page name a harmless view setting or losing an unsaved draft, not
+# an outward step: "format" there means formatting a disk, but a page's "Language & format" only changes how it shows (13 Dec 2026:
+# a phone task stopped for the owner's tap on "Language & format"); "Discard" and "Close without saving" in Calendar or Docs drop
+# a draft nobody has seen (13 Dec 2026: a Calendar job asked about "Discard").
+PAGE_HARMLESS = re.compile(r"^(format|discard|close without saving|don't save|do not save)$", re.I)
 DISK_WORDS = re.compile(r"\b(disk|drive|partition|volume|memory card|sd card|usb)\b", re.I)
+# Commit words that matter on a web page but not in the app list: a click that stores or books something. "Save" in a signed-in
+# web app is the step that makes an event, a draft or a setting real, so it names itself to the owner once.
+WEB_COMMIT = re.compile(r"\b(save|update|apply|book|reserve|invite|subscribe|unsubscribe|donate|resend|register|enrol+|sign ?up)\b", re.I)
 
 
 def critical_label(label: str, facts: dict) -> str:
@@ -81,8 +85,11 @@ def critical_label(label: str, facts: dict) -> str:
     named += [facts.get("words") or ""]
     for text in named:
         for found in CRITICAL.finditer(_words(text)):
-            if PAGE_HARMLESS.match(found.group(0)) and not DISK_WORDS.search(text):
+            if PAGE_HARMLESS.match(found.group(0)) and not (found.group(0).lower() == "format" and DISK_WORDS.search(text)):
                 continue
+            return found.group(0)
+        found = WEB_COMMIT.search(_words(text))
+        if found:
             return found.group(0)
     return ""
 

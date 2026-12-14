@@ -25,7 +25,12 @@ SHOP = """<!doctype html><title>Corner Shop</title>
 <input autocomplete="cc-number" aria-label="Card number"><input aria-label="PAN number"><input type="file" aria-label="Choose a file">
 <form method="post" action="/contact"><input name="note" aria-label="Order note"><button type="submit">Save my note</button></form>
 <button id="send" onclick="fetch('/api/send',{method:'POST',body:'hi'})">Send message</button>
-<button id="quiet" onclick="fetch('/api/save',{method:'POST',body:'x'}).catch(()=>{document.querySelector('#panel').textContent='save failed'})">Quietly save</button>
+<button id="quiet" onclick="fetch('/api/save',{method:'POST',body:'x'}).catch(()=>{document.querySelector('#panel').textContent='save failed'})">Quietly keep</button>
+<button id="view" onclick="fetch('/api/view',{method:'POST',body:'{&quot;day&quot;:&quot;2026-12-14&quot;}'})">Refresh view</button>
+<button id="sync" onclick="fetch('/api/state',{method:'POST',body:JSON.stringify({text:document.querySelector('#notes').value})})">Sync notes</button>
+<button id="gone" onclick="fetch('/api/items/7',{method:'DELETE'})">Tidy</button>
+<button id="bye" onclick="fetch('/api/session/delete-all',{method:'POST',body:'x'})">Clean up</button>
+<button id="logit" onclick="fetch('/log/batch',{method:'POST',body:'x'})">Log view</button>
 <button id="ping" onclick="navigator.sendBeacon('/track','x')">Show details</button>
 """
 
@@ -76,6 +81,7 @@ def clean_start(request, shop):
     set_mode("normal")
     agent_audit.delete(None)
     instance.blocked_writes = []
+    instance.typed = []
     instance.allow_writes = False
     yield
 
@@ -167,12 +173,12 @@ def test_secret_card_file_and_line_break_steps_are_refused(browser):
 
 def test_a_page_that_sends_on_its_own_is_stopped_and_told_to_use_the_confirmed_tool(browser):
     page = open_shop(browser)
-    result = act(browser, page, "Quietly save")                                           # a plain-looking button whose script posts
+    result = act(browser, page, "Quietly keep")                                           # a plain-looking button whose script posts
     assert browser.shop["posts"] == []
     assert result["stopped_before_sending"] is True
     assert "127.0.0.1" in result["message"] and "browser_act_confirmed" in result["message"] and "Nothing was sent" in result["message"]
     assert result["observation_id"] != page["observation_id"]                              # a fresh page to carry on from
-    again = act(browser, open_shop(browser), "Quietly save", tool="browser_act_confirmed")
+    again = act(browser, open_shop(browser), "Quietly keep", tool="browser_act_confirmed")
     assert browser.shop["posts"] == ["/api/save"] and "stopped_before_sending" not in again
 
 
@@ -182,16 +188,55 @@ def test_a_beacon_is_dropped_without_a_question(browser):
     assert "stopped_before_sending" not in result and browser.shop["posts"] == []
 
 
-def test_third_party_background_posts_are_not_reported_but_same_site_and_form_posts_are(browser):
+def test_requests_the_page_makes_on_its_own_are_judged_by_what_they_carry(browser):
     class Request:
-        def __init__(self, url, kind, method="POST"): self.url, self.resource_type, self.method = url, kind, method
+        def __init__(self, url, kind="fetch", method="POST", body=b"", headers=None):
+            self.url, self.resource_type, self.method, self.post_data_buffer, self.headers = url, kind, method, body, headers or {}
     browser.page_site = "shop.test"
-    for request in (Request("https://stats.example.org/collect", "xhr"), Request("https://shop.test/pixel", "ping"), Request("https://api.shop.test/x", "image")):
-        browser.note_blocked_write(request)
-    assert browser.blocked_writes == []
-    browser.note_blocked_write(Request("https://api.shop.test/cart", "fetch"))
-    browser.note_blocked_write(Request("https://pay.example.org/charge", "document"))
-    assert [item["host"] for item in browser.blocked_writes] == ["api.shop.test", "pay.example.org"]
+    judge = browser.judge_request
+    assert judge(Request("https://stats.example.org/collect", "xhr")) == "drop"             # another site's analytics: never a question
+    assert judge(Request("https://shop.test/api/heartbeat", "ping")) == "background"           # same site, nothing in it
+    assert judge(Request("https://api.shop.test/x/log", "fetch")) == "drop"                  # plainly logging
+    assert judge(Request("https://api.shop.test/rpc/read", "fetch", body=b'{"day":"today"}')) == "background"
+    assert judge(Request("https://pay.example.org/charge", "document")) == "send"            # a form being submitted
+    assert judge(Request("https://api.shop.test/items/7", "fetch", method="DELETE")) == "send"
+    assert judge(Request("https://api.shop.test/cart/insert", "fetch")) == "send"            # the address names a changing action
+    browser.typed = ["Team lunch"]
+    assert judge(Request("https://api.shop.test/sync", "fetch", body=b'{"t":"team lunch"}')) == "send"                  # carries what was typed
+    assert judge(Request("https://api.shop.test/sync", "fetch", body='{"t":"Team\\u0020lunch"}'.encode())) == "background"   # escapes we do not guess at
+    assert judge(Request("https://api.shop.test/sync?x=Team%20lunch", "fetch")) == "send"
+    assert judge(Request("https://api.shop.test/sync", "fetch", body=b"\x1f\x8b", headers={"Content-Encoding": "gzip"})) == "send"   # unreadable while typed
+    browser.typed = []
+    assert judge(Request("https://api.shop.test/sync", "fetch", body=b"\x1f\x8b", headers={"Content-Encoding": "gzip"})) == "background"
+
+
+def test_a_click_whose_page_only_reads_or_logs_goes_through_without_a_question(browser):
+    page = open_shop(browser)
+    result = act(browser, page, "Refresh view")                                            # a POST read with nothing typed and no action word
+    assert "stopped_before_sending" not in result and browser.shop["posts"] == ["/api/view"]
+    browser.shop["posts"].clear()
+    result = act(browser, open_shop(browser), "Log view")                                   # plainly logging: dropped, no question
+    assert "stopped_before_sending" not in result and browser.shop["posts"] == []
+
+
+def test_a_click_that_sends_typed_text_or_deletes_still_stops_whatever_it_is_called(browser):
+    page = open_shop(browser)
+    act(browser, page, "Notes", action="fill", value="Team lunch on Friday")
+    result = act(browser, open_shop(browser), "Sync notes") if False else None
+    page = browser.call("browser_observe", {})
+    result = act(browser, page, "Sync notes")                                              # an innocent label, but it carries what was typed
+    assert result["stopped_before_sending"] is True and browser.shop["posts"] == []
+    browser.typed = []
+    for label in ("Tidy", "Clean up"):                                                      # a DELETE; an address that says delete-all
+        result = act(browser, browser.call("browser_observe", {}), label)
+        assert result["stopped_before_sending"] is True and browser.shop["posts"] == []
+
+
+def test_save_names_itself_and_discard_does_not(browser):
+    from smara.native_browser_policy import critical_label
+    assert critical_label("Save", {}) == "Save" and critical_label("Save changes", {}).lower() == "save"
+    assert critical_label("Discard", {}) == "" and critical_label("Close without saving", {}) == ""
+    assert critical_label("Format disk", {}).lower() == "format" and critical_label("Language & format", {}) == ""
 
 
 def test_modes_are_read_on_every_step_and_can_change_in_the_middle_of_a_chat(browser):
@@ -299,3 +344,27 @@ def test_the_mode_request_works_through_the_same_entry_the_app_uses(tmp_path, mo
     assert current_mode() == "plan"                                     # the helper reads what the app's request saved
     assert "error" in ask({"operation": "browser_control", "action": "mode", "mode": "everything"})
     assert current_mode() == "plan"
+
+
+def test_an_approval_is_worded_in_plain_words_even_when_the_page_is_gone(tmp_path, monkeypatch):
+    from smara import native_goals, native_hosted, native_views
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "desktop.json"))
+    params = {"serverName": "smara_browser", "message": 'Allow the smara_browser MCP server to run tool "browser_act_confirmed"?',
+              "_meta": {"tool_params": {"observation_id": "obs_gone0000000000000000", "ref": "16", "action": "click"}}}
+    card = native_hosted.describe_tool(params)
+    assert "control number 16" in card and "MCP server" not in card and "browser_act_confirmed" not in card
+    native_views.save("obs_seen0000000000000000", {"url": "https://calendar.example.org/r", "title": "Calendar", "elements": {"3": ["button", "Save"]}})
+    params["_meta"]["tool_params"] = {"observation_id": "obs_seen0000000000000000", "ref": "3", "action": "click"}
+    stored = native_goals.GoalStore._plain({"method": "mcpServer/elicitation/request", "params": params})   # written when the step asks
+    assert "“Save” button on calendar.example.org" in stored["_meta"]["smara_summary"]
+    (tmp_path / "approval-views" / "obs_seen0000000000000000.json").unlink()                              # pruned later: the stored words remain
+    assert "“Save” button on calendar.example.org" in native_hosted.describe_tool(stored)
+    assert native_goals.GoalStore._plain({"method": "item/commandExecution/requestApproval", "params": {"command": "dir"}}) == {"command": "dir"}
+
+
+def test_the_drive_picker_is_not_taken_for_a_sign_in_frame():
+    from smara import smara_bridge as bridge
+    picker = {"type": "", "ac": "", "name": "close picker", "label": "", "frame": "https://docs.google.com/picker?authuser=0&origin=x", "framed": True}
+    assert bridge.secret_field(picker) is False
+    assert bridge.secret_field({**picker, "frame": "https://accounts.google.com/signin/v2"}) is True
+    assert bridge.secret_field({**picker, "frame": "https://shop.example/auth/login"}) is True

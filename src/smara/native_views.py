@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from urllib.parse import urlsplit
 
 from .native_profiles import read_object, state_path, write_object
 
-KEEP = 60
+KEEP = 400                      # views kept (newest first); a long job looks at hundreds of pages
+KEEP_SECONDS = 6 * 3600         # and none older than this
 IDENTITY = re.compile(r"[A-Za-z0-9_-]{6,80}")
 APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox",
              "excel.exe": "Excel", "winword.exe": "Word", "explorer.exe": "File Explorer", "notepad.exe": "Notepad",
@@ -32,7 +34,9 @@ def save(identity, view: dict) -> None:
         return
     try:
         write_object(folder() / (identity + ".json"), view)
-        for old in sorted(folder().glob("*.json"), key=lambda p: p.stat().st_mtime)[:-KEEP]:
+        files = sorted(folder().glob("*.json"), key=lambda p: p.stat().st_mtime)
+        cutoff = time.time() - KEEP_SECONDS
+        for old in files[:-KEEP] + [item for item in files[-KEEP:] if item.stat().st_mtime < cutoff]:
             old.unlink(missing_ok=True)
     except OSError:
         pass                     # without it the card is only less specific; the step itself must not fail
@@ -95,12 +99,26 @@ def _computer(tool: str, args: dict) -> str:
     return "\n".join(lines)
 
 
+def _without_view(tool: str, args: dict) -> str:
+    """The page this step was aimed at is no longer on file: say what the step does, in plain words, never the tool's name."""
+    action, value = str(args.get("action") or ""), _words(args.get("value"), 200)
+    ref = _words(args.get("ref"), 12)
+    thing = f"control number {ref} on a web page" if ref else "a control on a web page"
+    if tool in {"browser_act", "browser_act_confirmed"}:
+        if action == "fill":
+            return f"Type “{value}” into {thing} in Smara's browser."
+        if action == "select":
+            return f"Choose “{value}” in {thing} in Smara's browser."
+        return f"{'Tick' if action == 'check' else 'Click'} {thing} in Smara's browser. Smara can no longer show which page it was; if you are unsure, say No."
+    return ""
+
+
 def _browser(tool: str, args: dict) -> str:
     if tool == "browser_open":
         return f"Open {_words(args.get('url'), 300)} in Smara's browser."
     view = load(args.get("observation_id"))
     if not view:
-        return ""
+        return _without_view(tool, args)
     url = urlsplit(str(view.get("url") or ""))
     where = f"on {(url.hostname or 'this page').removeprefix('www.')}" + (f" (“{_words(view.get('title'), 80)}”)" if view.get("title") else "")
 
@@ -131,6 +149,18 @@ def describe(server: str, tool: str, arguments) -> str:
     if server not in DESCRIBED or not isinstance(arguments, dict):
         return ""
     return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
+
+
+def summarised(params: dict) -> dict:
+    """The request's parameters with the plain-words summary added, written at the moment the step asks (the page is on file then)."""
+    try:
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        text = describe(str(params.get("serverName") or ""), tool_of(params), meta.get("tool_params") or {})
+        if not text:
+            return params
+        return {**params, "_meta": {**{k: v for k, v in meta.items() if k != "smara_summary"}, "smara_summary": text}}
+    except Exception:  # noqa: BLE001 - a wording problem must never lose an approval request
+        return params
 
 
 def tool_of(params: dict) -> str:

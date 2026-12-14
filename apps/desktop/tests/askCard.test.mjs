@@ -156,3 +156,11 @@ test("saving a skill says Save it, and no engine words reach the owner on the pl
   const plan = askView({ method: "mcpServer/elicitation/request", params: { message: "Allow the smara_team MCP server to run tool \"job_plan\"?", _meta: { tool_name: "job_plan", tool_params: { title: "x", parts: [{ id: "a", title: "One", task: "t" }, { id: "b", title: "Two", task: "t" }] } } } });
   assert.doesNotMatch(plan.title + plan.summary + plan.detail, /\b(MCP|token|thread|sandbox|goal)\b/i);
 });
+
+test("a browser step whose page is no longer on file still reads in plain words, never as a tool name", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_browser", message: "Allow the smara_browser MCP server to run tool \"browser_act_confirmed\"?",
+    _meta: { tool_name: "browser_act_confirmed", tool_params: { action: "select", ref: "162", value: "11:00am" } } } });
+  assert.equal(view.title, "Let Smara do this in the browser?");
+  assert.match(view.summary, /^Choose “11:00am” in control number 162 on a web page/);
+  assert.doesNotMatch(`${view.title} ${view.summary}`, /MCP|browser_act|smara_browser/);
+});
