@@ -93,7 +93,7 @@ def test_other_tool_approvals_show_what_they_are_given_and_hide_secrets():
                           description="Type a one-time code into the page.")
     assert "Type a one-time code" in text and "ref: e7" in text and "482913" not in text and "code: (hidden)" in text
     typed = _tool_approval("browser_act", {"password": "hunter2", "action": "click"}, server="smara_browser")
-    assert "hunter2" not in typed and "action: click" in typed
+    assert "hunter2" not in typed and "Click a control on a web page" in typed and "smara_browser" not in typed   # plain words, not the tool's name or its raw arguments
 
 
 def _phone_folder(tmp_path):
