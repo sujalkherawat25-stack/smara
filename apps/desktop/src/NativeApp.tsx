@@ -60,6 +60,7 @@ import "./native-shell.css";
 import "./native-design.css";
 import "./ui/shell.css";
 import "./ui/simple.css";
+import "./ui/refresh.css";
 
 type Item = ViewItem;
 type Approval = { id: number | string; method: string; params: Record<string, unknown> };

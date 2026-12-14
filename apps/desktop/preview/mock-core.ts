@@ -1,7 +1,7 @@
 // Preview only: sample data in place of the Tauri backend, so the real UI can be seen and screenshotted in a browser.
 import { emit } from "./mock-event";
 
-const WORKSPACE = "C:/Users/sujal/Work";
+const WORKSPACE = "C:/Users/owner/Shop";
 const nowSeconds = () => Date.now() / 1000;
 let listCalls = 0;
 let sentCount = 0;
