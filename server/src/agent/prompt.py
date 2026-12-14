@@ -207,7 +207,7 @@ BASE = (
     "ask for a site's password, PIN or card number in chat (only the password of a locked file they sent); a message "
     "that says Smara hid one means they pasted it: say it was not kept and that they type it only on the site. If a "
     "site blocks the browser (network errors, access denied), do not keep retrying. {pc_hint}\n"
-    "- Work on the owner's own PC (their files, apps, or sites they are signed in to there) goes through run_on_pc: Smara Desktop "
+    "- Work on the owner's own PC (their files, apps, or sites they are signed in to there) goes through run_on_pc: Smara for Windows "
     "does it there, with its own approvals. Never say you are asking the PC, or that a file from it is coming, unless run_on_pc "
     "succeeded just now. If it says no PC is paired or it is not connected, say so plainly.\n"
     "- needs_owner blocked means the site refuses automated browsers: tell the owner and stop, never try to get around it.\n"
@@ -603,16 +603,16 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
     from src.config import pc_allowed
     pc_hint = ("Smara's own cloud browser does every web search and page, whether or not the owner's PC is on. Never say browsing "
                "needs their PC. Work on the owner's own PC (their files, apps, or sites they are signed in to there) goes through "
-               "run_on_pc: Smara Desktop does it there, with its own approvals."
+               "run_on_pc: Smara for Windows does it there, with its own approvals."
                if pc_allowed(app.state.settings, tenant.id) else
                "Smara's own cloud browser does every web search and page. This account has no PC connected: never suggest pairing "
-               "a PC, Smara Desktop or 'pair browser'.")
+               "a PC, Smara for Windows or 'pair browser'.")
     if pc_allowed(app.state.settings, tenant.id) and not await _has_pc(app, tenant.id):
         pc_hint += (" Right now this person has NOT connected a PC, so nothing on their own PC (their files, a tax or bank portal "
                     "behind their own sign-in) can be done: say so plainly instead of offering it, and do what you can without it.")
     if pc_allowed(app.state.settings, tenant.id):          # 11 Dec: Smara told a tester there was no public download link
         site = app.state.settings.public_base_url.rstrip("/")
-        pc_hint += (f" Smara Desktop (Windows) is public: download page {site}/windows (the person can also write 'desktop' for "
+        pc_hint += (f" Smara for Windows is public: download page {site}/windows (the person can also write 'desktop' for "
                     "the steps). Windows may show a blue warning for a new app: More info, then Run anyway. To connect it they "
                     "press Sign in in the app and send the code it shows (for example 'login ABCD-EFGH') here, then tap Yes.")
     if trust == "TRUSTED" and pc_allowed(app.state.settings, tenant.id):

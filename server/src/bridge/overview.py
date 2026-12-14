@@ -1,4 +1,4 @@
-"""What Smara Desktop shows about the shop it is paired with: the same numbers the owner sees in chat.
+"""What Smara for Windows shows about the shop it is paired with: the same numbers the owner sees in chat.
 
 Read-only, and for the paired shop only (the caller is authenticated by its device token). Counts and totals, no customer
 names or numbers: the helper keeps a copy in a file on the owner's PC.

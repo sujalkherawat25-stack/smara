@@ -3,7 +3,7 @@
 Smara never needs them in chat: a site's sign-in, code or payment is done by the person themselves (on their PC, or later
 through a sign-in link). A message is cleaned before it reaches the chat log, the agent or memory; what was hidden is
 named in brackets so the agent can say so. A code the PC is waiting for is taken earlier (pc_tasks.capture_otp) and never
-gets here. Postal PIN codes, amounts and sign-in codes for Smara Desktop (letters and a dash) are left alone.
+gets here. Postal PIN codes, amounts and sign-in codes for Smara for Windows (letters and a dash) are left alone.
 """
 from __future__ import annotations
 

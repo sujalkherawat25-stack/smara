@@ -424,7 +424,7 @@ fn main() {
             refresh_snapshot();
             Ok(())
         })
-        .build(tauri::generate_context!()).expect("Could not build Smara Desktop")
+        .build(tauri::generate_context!()).expect("Could not build Smara")
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) { let _ = native_runtime::stop_current(); }
         });

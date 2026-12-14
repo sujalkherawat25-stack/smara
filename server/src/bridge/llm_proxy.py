@@ -1,8 +1,8 @@
-"""Smara's own model for Smara Desktop: an OpenAI-compatible endpoint the PC calls with its owner token.
+"""Smara's own model for Smara for Windows: an OpenAI-compatible endpoint the PC calls with its owner token.
 
     POST /bridge/llm/v1/chat/completions      Authorization: Bearer sma_...   (the Desktop approvals token)
 
-The owner does not need an API key: Smara Desktop's default model profile points here after sign-in, and their own keys
+The owner does not need an API key: the Smara app's default model profile points here after sign-in, and their own keys
 (BYOK) stay available under Advanced. The server picks the model (the same one the chat uses), so the request's "model"
 is ignored. Pictures reach a model that reads text only as written readings (see pictures.py). Usage, readings included, is
 recorded in llm_usage like any chat run, so it shares the owner's one daily token budget (OWNER_DAILY_TOKENS), and one PC
@@ -22,7 +22,7 @@ from src.bridge import approvals, pictures
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/bridge/llm/v1")
 
-MAX_BODY = 12_000_000         # bytes; room for the pictures Smara Desktop resends with each step (it keeps only the latest)
+MAX_BODY = 12_000_000         # bytes; room for the pictures Smara for Windows resends with each step (it keeps only the latest)
 IN_FLIGHT = 2                 # calls one shop may have running at the same time
 MODEL_NAME = "smara"
 
@@ -37,7 +37,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
     token = (authorization or "").removeprefix("Bearer ").strip()
     owner = await approvals.owner_for_token(app.state.pool, token) if token else None
     if owner is None:
-        return _error(401, "Sign in to Smara in Smara Desktop to use Smara's model.", "authentication_error")
+        return _error(401, "Sign in to your Smara account in the Smara app to use Smara's model.", "authentication_error")
     llm = getattr(app.state, "llm", None)
     if llm is None or not getattr(llm, "enabled", False):
         return _error(503, "Smara's model is not available right now.", "server_error")

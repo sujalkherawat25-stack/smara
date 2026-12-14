@@ -64,7 +64,7 @@ class Settings:
     # WhatsApp via a wa.me link (no template or shared-number dependency); "smara" = from Smara's number
     reminder_send_mode: str = "own"
     # Shops that may use a PC browser and PC folder through a paired PC (comma-separated shop ids, or * for every shop).
-    # Until Smara Desktop is released, everyone else browses with Smara's cloud browser and is never asked to pair a PC.
+    # Until Smara for Windows is released, everyone else browses with Smara's cloud browser and is never asked to pair a PC.
     # A bare Settings() (tests, local runs) allows every shop; production reads PC_BROWSER_TENANTS, where unset means none.
     pc_browser_tenants: str = "*"
     # Approved template that tells the owner "N items waiting" when their 24h window is closed
@@ -114,7 +114,7 @@ class Settings:
     sarvam_stt_url: str = "https://api.sarvam.ai/speech-to-text"
     # Files the owner sends (any type, up to 20 MB) are kept here permanently, one folder per shop (250 MB each), outside the database
     owner_files_dir: str = "./data/owner-files"
-    # Signed Smara Desktop installers and latest.json, served to the app's updater (src/desktop_updates.py)
+    # Signed Smara for Windows installers and latest.json, served to the app's updater (src/desktop_updates.py)
     desktop_releases_dir: str = "./data/desktop-releases"
     tick_seconds: int = 60
     digest_hour_ist: int = 9

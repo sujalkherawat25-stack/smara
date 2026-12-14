@@ -1,4 +1,4 @@
-"""Sign in Smara Desktop with one tap from the owner's own chat.
+"""Sign in Smara for Windows with one tap from the owner's own chat.
 
 1. The PC asks for a login (``start``) and shows a short code. Nothing is trusted yet.
 2. The owner opens a link (or sends ``login ABCD-EFGH``) from the WhatsApp or Telegram that is linked to their shop.
@@ -100,7 +100,7 @@ async def answer(pool, tenant_id: str, yes: bool) -> str | None:
     if row is None:
         return None
     if yes:
-        return (f"Connected. Smara Desktop on \"{row['name']}\" is signed in: your PC browser and approvals work now. "
+        return (f"Connected. Smara for Windows on \"{row['name']}\" is signed in: your PC browser and approvals work now. "
                 "Send 'unpair browser' any time to disconnect it.")
     return "Cancelled. Nothing was connected."
 

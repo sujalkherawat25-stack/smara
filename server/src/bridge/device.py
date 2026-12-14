@@ -127,7 +127,7 @@ async def finish_job(pool, device: dict, job_id: str, result: dict) -> bool:
 class BrowserRouter:
     """Smara's own cloud browser for every agent session, with one memory: a site that turned the browser away in a chat (a
     CAPTCHA, a block, a refused connection) is not opened again and again, and the chat is told at once. The owner's own PC
-    is never used for browsing: work on their PC goes through run_on_pc, which Smara Desktop does with its own approvals."""
+    is never used for browsing: work on their PC goes through run_on_pc, which Smara for Windows does with its own approvals."""
 
     WALLS = frozenset({"captcha", "blocked"})
     WALL_FOR_S = 1800

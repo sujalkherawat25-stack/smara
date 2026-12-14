@@ -189,7 +189,7 @@ try {
     Pop-Location
 }
 
-Write-Host "Smara Desktop installers are under apps\desktop\src-tauri\target\release\bundle."
+Write-Host "Smara installers are under apps\desktop\src-tauri\target\release\bundle."
 if ($SourceManifest) {
     & $python (Join-Path $PSScriptRoot 'native_release_manifest.py') verify --manifest $SourceManifest
     Assert-NativeSuccess 'Post-build source provenance'

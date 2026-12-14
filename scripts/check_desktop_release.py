@@ -1,4 +1,4 @@
-"""Check a built Smara Desktop before it is published. Run from the repository root with the build venv:
+"""Check a built Smara before it is published. Run from the repository root with the build venv:
 
     python scripts/check_desktop_release.py            (scripts/publish-desktop-update.ps1 runs it and stops on a failure)
 
@@ -96,11 +96,12 @@ def tool_server(exe: Path, workspace: str, env: dict) -> tuple[bool, str]:
 
 def main() -> int:
     c = Checks()
-    print("Smara Desktop release check", flush=True)
+    print("Smara release check", flush=True)
     v = versions()
     version = v["tauri.conf.json"]
     c.add("one version everywhere", len(set(v.values())) == 1, ", ".join(f"{k} {x}" for k, x in v.items()))
-    installer = TAURI / "target" / "release" / "bundle" / "nsis" / f"Smara Desktop_{version}_x64-setup.exe"
+    product = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))["productName"]
+    installer = TAURI / "target" / "release" / "bundle" / "nsis" / f"{product}_{version}_x64-setup.exe"   # Tauri names it from productName
     if c.add("installer and signature built", installer.exists() and Path(f"{installer}.sig").exists(), installer.name):
         pubkey = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
         why = verify_signature(installer, pubkey)

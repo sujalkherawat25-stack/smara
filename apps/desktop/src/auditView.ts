@@ -26,7 +26,7 @@ export function actionLabel(entry: Pick<AuditEntry, "action">): string {
 
 export function whoLabel(entry: Pick<AuditEntry, "source" | "kind">): string {
   if (entry.kind === "approval") return "You";
-  return entry.source === "bridge" ? "Smara (Telegram)" : "Smara Desktop";
+  return entry.source === "bridge" ? "Smara (Telegram)" : "Smara (this PC)";
 }
 
 export function failed(entry: Pick<AuditEntry, "outcome">): boolean {

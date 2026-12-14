@@ -12,7 +12,7 @@ const load = file => {
 const u = load("update.ts");
 
 test("the update bar says what is happening", () => {
-  assert.equal(u.updateLine("idle", "0.2.7"), "Smara Desktop 0.2.7 is ready.");
+  assert.equal(u.updateLine("idle", "0.2.7"), "Smara 0.2.7 is ready.");
   assert.match(u.updateLine("installing", "0.2.7", 42.4), /\(42%\).*restarts by itself/);
   assert.doesNotMatch(u.updateLine("installing", "0.2.7", 0), /%/);
   assert.match(u.updateLine("failed", "0.2.7"), /did not install/);

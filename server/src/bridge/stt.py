@@ -1,4 +1,4 @@
-"""Speech to text for Smara Desktop, for a signed-in person who has no speech key of their own.
+"""Speech to text for Smara for Windows, for a signed-in person who has no speech key of their own.
 
     POST /bridge/stt      Authorization: Bearer sma_...   (the same Desktop token as /bridge/llm/v1)
     body: {"audio": "<base64>", "mime": "audio/webm" | "audio/ogg" | "audio/wav"}   ->   {"transcript": "...", "language": "unknown"}
@@ -36,7 +36,7 @@ async def speech_to_text(request: Request, authorization: str | None = Header(de
     token = (authorization or "").removeprefix("Bearer ").strip()
     owner = await approvals.owner_for_token(app.state.pool, token) if token else None
     if owner is None:
-        return _error(401, "Sign in to Smara in Smara Desktop to use voice.")
+        return _error(401, "Sign in to your Smara account in the Smara app to use voice.")
     key = getattr(app.state.settings, "sarvam_api_key", "")
     if not key:
         return _error(503, "Voice is not available right now.")

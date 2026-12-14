@@ -7,7 +7,7 @@ $smaraVersion = (Get-Content -LiteralPath (Join-Path $smaraRoot 'release\VERSION
 $smaraInstaller = (Resolve-Path -LiteralPath $InstallerPath).Path
 $smaraBundleRoot = Join-Path $smaraRoot 'apps\desktop\src-tauri\target\release\bundle\nsis'
 if (-not $smaraInstaller.StartsWith($smaraBundleRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
-    [IO.Path]::GetFileName($smaraInstaller) -ne "Smara Desktop_${smaraVersion}_x64-setup.exe") {
+    [IO.Path]::GetFileName($smaraInstaller) -ne "Smara_${smaraVersion}_x64-setup.exe") {
     throw 'Select the exact locally built installer for release/VERSION.'
 }
 $smaraCliSource = Join-Path $smaraRoot 'build\native-cli-candidate'
@@ -26,7 +26,9 @@ foreach ($smaraPayloadFile in $smaraPayloadFiles) {
         }
     }
 }
-$smaraDesktopTarget = Join-Path $env:LOCALAPPDATA 'Smara Desktop'
+# An install made before the rename (0.2.43 and older) keeps its folder, named 'Smara Desktop'; a new install is in 'Smara'.
+$smaraDesktopTarget = Join-Path $env:LOCALAPPDATA 'Smara'
+if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Smara Desktop\smara-desktop.exe')) { $smaraDesktopTarget = Join-Path $env:LOCALAPPDATA 'Smara Desktop' }
 $smaraCliTarget = Join-Path $env:LOCALAPPDATA "Programs\Smara CLI\$smaraVersion"
 if (Get-Process -Name 'smara' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $smaraCliTarget 'smara.exe') }) {
     throw 'Close the installed CLI before upgrading; active work is not terminated.'
@@ -118,6 +120,8 @@ $smaraOtherPathEntries = @($smaraUserPath -split ';' | Where-Object {
 # may remain on the unredirected Desktop. Preserve and migrate only an existing
 # Smara shortcut known to point at this app or its old cmd launcher.
 $smaraShortcutPaths = @(
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Smara.lnk'),
+    (Join-Path $env:USERPROFILE 'Desktop\Smara.lnk'),
     (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Smara Desktop.lnk'),
     (Join-Path $env:USERPROFILE 'Desktop\Smara Desktop.lnk')
 ) | Select-Object -Unique
@@ -140,7 +144,7 @@ foreach ($smaraShortcutPath in $smaraShortcutPaths) {
     $smaraShortcut.WorkingDirectory = $smaraDesktopTarget
     $smaraShortcut.IconLocation = $smaraInstalledExe + ',0'
     $smaraShortcut.Save()
-    Write-Host 'Migrated an existing Smara Desktop shortcut to the verified installed app.'
+    Write-Host 'Migrated an existing Smara shortcut to the verified installed app.'
 }
 Write-Host "Installed Desktop $smaraVersion at $smaraDesktopTarget"
 Write-Host "Installed CLI at $smaraCliTarget. Open a new terminal for its updated PATH."

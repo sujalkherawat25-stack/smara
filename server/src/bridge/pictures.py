@@ -1,4 +1,4 @@
-"""Pictures sent from Smara Desktop, when the model that answers reads text only.
+"""Pictures sent from the Smara app, when the model that answers reads text only.
 
 The Desktop model is the chat's own agent model, and not every such model takes pictures: it answers 400 to one, and since
 every step sends the whole chat again, one pasted screenshot would stop that chat for good. So a model that refuses pictures

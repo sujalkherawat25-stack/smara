@@ -1,5 +1,5 @@
 /*
- * Smara Desktop shell. Loaded after native-shell.css and native-design.css, so it wins where they overlap.
+ * Smara shell. Loaded after native-shell.css and native-design.css, so it wins where they overlap.
  * Principles: the conversation is the focus and the chrome recedes; one accent colour; few, clearly named
  * controls; progressive disclosure (secondary actions appear on hover or focus); a centred reading column;
  * a 4px spacing grid; visible focus for keyboard users. Colours come from tokens.css so light and dark both work.

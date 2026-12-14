@@ -480,7 +480,7 @@ function CliDeviceApproval() {
         throw new Error(payload.detail || `Approval failed (${response.status})`);
       }
       setFinished(true);
-      setMessage("Desktop approved. Return to Smara Desktop; it will finish signing in automatically.");
+      setMessage("Desktop approved. Return to the Smara app; it will finish signing in automatically.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Approval could not be completed. Try Sign in again.");
     } finally {
@@ -494,10 +494,10 @@ function CliDeviceApproval() {
       <section className="w-full max-w-md rounded-2xl p-6 shadow-2xl" style={{ background: "var(--bg-card)", border: "1px solid var(--border-default)" }} role="dialog" aria-modal="true" aria-labelledby="cli-approval-title">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>⌁</div>
-          <div className="min-w-0 flex-1"><h2 id="cli-approval-title" className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>{finished ? "Desktop approved" : "Approve Smara Desktop"}</h2><p className="text-sm mt-1" style={{ color: "var(--text-muted)" }}>{finished ? "This window can be closed safely." : "A desktop is asking to connect to your Smara account. Approve only if you started this sign-in."}</p></div>
+          <div className="min-w-0 flex-1"><h2 id="cli-approval-title" className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>{finished ? "Desktop approved" : "Approve Smara for Windows"}</h2><p className="text-sm mt-1" style={{ color: "var(--text-muted)" }}>{finished ? "This window can be closed safely." : "A desktop is asking to connect to your Smara account. Approve only if you started this sign-in."}</p></div>
           <button type="button" onClick={close} className="p-1 text-lg" style={{ color: "var(--text-muted)" }} aria-label="Close">×</button>
         </div>
-        <div className="mt-5 rounded-xl px-4 py-3" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-dim)" }}><p className="text-[10px] uppercase tracking-[.16em]" style={{ color: "var(--text-muted)" }}>Request</p><p className="text-sm mt-1 font-medium" style={{ color: "var(--text-secondary)" }}>Smara Desktop · one-time browser approval</p></div>
+        <div className="mt-5 rounded-xl px-4 py-3" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-dim)" }}><p className="text-[10px] uppercase tracking-[.16em]" style={{ color: "var(--text-muted)" }}>Request</p><p className="text-sm mt-1 font-medium" style={{ color: "var(--text-secondary)" }}>Smara · one-time browser approval</p></div>
         {message && <p className={`mt-4 text-sm ${finished ? "text-emerald-400" : "text-rose-400"}`} role="status">{message}</p>}
         <div className="flex justify-end gap-2 mt-6"><button type="button" onClick={close} className="px-4 py-2 rounded-lg text-sm" style={{ border: "1px solid var(--border-dim)", color: "var(--text-secondary)" }}>{finished ? "Close" : "Cancel"}</button>{!finished && <button type="button" onClick={() => void approve()} disabled={busy} className="px-4 py-2 rounded-lg text-sm font-semibold disabled:opacity-60" style={{ background: "var(--accent)", color: "var(--bg-base)" }}>{busy ? "Approving…" : "Approve desktop"}</button>}</div>
       </section>

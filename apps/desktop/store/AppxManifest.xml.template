@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Microsoft Store package manifest for Smara Desktop. The @...@ values are filled in by scripts/build-store-msix.ps1 from the
+<!-- Microsoft Store package manifest for Smara. The @...@ values are filled in by scripts/build-store-msix.ps1 from the
      names the owner's Partner Center account assigns (Package/Identity/Name and Publisher). Nothing here is a secret. -->
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -26,7 +26,7 @@
     </Application>
   </Applications>
   <Capabilities>
-    <!-- Smara Desktop is a normal Windows program (it runs a browser helper and works in the folders the owner chooses), so it
+    <!-- Smara is a normal Windows program (it runs a browser helper and works in the folders the owner chooses), so it
          needs full trust. The Store asks for a reason on submission: see docs/DESKTOP_STORE_LISTING.md. -->
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>

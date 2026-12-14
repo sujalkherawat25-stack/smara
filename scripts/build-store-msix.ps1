@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Packs an installed (or freshly built) Smara Desktop folder into an unsigned .msix for the Microsoft Store.
+  Packs an installed (or freshly built) Smara folder into an unsigned .msix for the Microsoft Store.
 
 .DESCRIPTION
   The Store signs the package itself when it is published, so no code-signing certificate is needed. Windows will NOT install this
@@ -10,7 +10,7 @@
 
 .EXAMPLE
   .\scripts\build-store-msix.ps1 -IdentityName "<Package/Identity/Name>" -Publisher "CN=<Package/Identity/Publisher>" `
-      -PublisherDisplayName "<Publisher display name>" -Version 0.2.37 -SourceDir "$env:LOCALAPPDATA\Smara Desktop"
+      -PublisherDisplayName "<Publisher display name>" -Version 0.2.37 -SourceDir "$env:LOCALAPPDATA\Smara Desktop"   # the folder of an install made before 0.2.44; a newer install is in ...\Smara
 #>
 param(
   [Parameter(Mandatory)] [string] $IdentityName,

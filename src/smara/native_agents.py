@@ -1,4 +1,4 @@
-"""Agent roster for Smara Desktop: named assistants with their own instructions, and their own chats.
+"""Agent roster for Smara: named assistants with their own instructions, and their own chats.
 
 An agent's instructions are added to a new chat's developer instructions, after the Smara rules, so the agent text
 cannot override them. Agents do not carry permissions in this version: folders, browser sites, terminal use and

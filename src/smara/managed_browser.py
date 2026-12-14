@@ -1,4 +1,4 @@
-"""The owned browser for Smara Desktop chat: the same engine the WhatsApp agent uses (smara_bridge).
+"""The owned browser for Smara chat: the same engine the WhatsApp agent uses (smara_bridge).
 
 Playwright runs on a private asyncio loop in its own thread; the synchronous methods here wrap it, so the MCP server
 stays synchronous. Pages are read and acted on through smara_bridge: numbered visible controls with names that say what

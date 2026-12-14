@@ -1,4 +1,4 @@
-# Run by Smara Desktop's setup and uninstaller (see nsis-hooks.nsh). The folder and task name arrive in the
+# Run by Smara's setup and uninstaller (see nsis-hooks.nsh). The folder and task name arrive in the
 # environment, so a path is never pasted into code. Only a task and processes that run from this install folder are
 # touched. Exit code 3 means a helper or worker could not be stopped; setup then ends before it changes any file.
 param([ValidateSet('Stop', 'Resume')][string]$Mode)

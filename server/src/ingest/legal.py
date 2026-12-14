@@ -33,13 +33,13 @@ async def site_file(name: str) -> FileResponse:
 
 @router.get("/windows", response_class=HTMLResponse)
 async def windows(request: Request):
-    """Smara Desktop for Windows: what it is, the public download, and how it signs in. The app does nothing until it is signed in."""
+    """Smara for Windows: what it is, the public download, and how it signs in. The app does nothing until it is signed in."""
     from src.desktop_updates import DEFAULT_BASE, manifest
     base = (getattr(request.app.state.settings, "public_base_url", "") or DEFAULT_BASE).rstrip("/")
     button = ('<p><a class="btn btn-primary" href="desktop/windows" download>Download for Windows</a></p>' if manifest(request.app) else
               "<p><strong>The Windows app is not ready to download yet.</strong> Please check again in a few days.</p>")
-    return _doc(request, "Smara Desktop for Windows", """
-<p>Smara Desktop lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally.
+    return _doc(request, "Smara for Windows", """
+<p>Smara for Windows lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally.
 It is a <strong>beta</strong> and runs on <strong>Windows only</strong>.</p>
 """ + button + """
 <h2>Easiest: one line, no Windows warning</h2>
@@ -72,7 +72,7 @@ Syntarus runs Smara for the business and handles that information only to provid
 <h2>What we collect</h2>
 <ul><li><strong>From the person using Smara:</strong> the name their chat app shows (Smara does not ask for a name, phone number or UPI ID; if they choose to share such details in a chat, they are kept as part of the conversation), the Telegram account they chat with Smara from (if they use Telegram), and the messages, voice notes, photos and files
 they send Smara (for example an outstanding-dues sheet, a Tally export, a PDF or a bill photo), and what Smara replies.</li>
-<li><strong>From Smara Desktop, only if the owner turns it on:</strong> the open bills the business is owed and the open bills it has to pay, and the
+<li><strong>From the Smara app, only if the owner turns it on:</strong> the open bills the business is owed and the open bills it has to pay, and the
 names and phone numbers of those parties as saved in Tally. We do not copy the rest of the Tally company file, and we never receive Tally passwords.
 Logins the owner uses in the Smara browser helper stay on the owner's own PC and are never sent to us.</li>
 <li><strong>Sites you sign in to in Smara's own browser, only if you choose to:</strong> when a task needs you signed in to a site,
@@ -94,9 +94,9 @@ myaccount.google.com/permissions) and the token is revoked and deleted.</li>
 each approval pass through and are kept on our server, so the owner can answer from their chat. If a job needs a one-time code, Smara may ask the owner to
 reply with it: the reply is passed to the PC, is not added to Smara's chat history, and is cleared from the request on our server once delivered. It
 remains a message in the owner's own chat app.</li>
-<li><strong>Memory from Smara Desktop, on once the owner signs in to Smara Desktop:</strong> each finished Desktop chat turn is stored with the
+<li><strong>Memory from the Smara app, on once the owner signs in to Smara for Windows:</strong> each finished Desktop chat turn is stored with the
 owner's Smara memory, after secrets, card numbers, OTPs and PINs that Smara recognises are removed, so Smara can recall it later on the PC and in the
-chat. The owner can turn this off in Smara Desktop (Settings, Memory) or by sending "stop sharing desktop memory", and have those notes erased. Smara Desktop's record of
+chat. The owner can turn this off in the Smara app (Settings, Memory) or by sending "stop sharing desktop memory", and have those notes erased. The Smara app's record of
 what it did on the PC stays on that PC, where the owner can view and delete it.</li>
 <li><strong>A file from the owner's PC, only when they ask for it:</strong> after a task on the PC, Smara shows the file's name and size. Only if the
 owner taps Send does the file pass through our server to the owner's own chat. Our server keeps its name and size, not a copy of the file.</li>

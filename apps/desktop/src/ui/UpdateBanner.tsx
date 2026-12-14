@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { canInstall, updateLine, type UpdateState } from "../update";
 
-/** Smara Desktop updates itself from Smara's server. It checks when it opens and every few hours; when a new version is
+/** Smara updates itself from Smara's server. It checks when it opens and every few hours; when a new version is
  * ready it asks once, in a small bar, and installs only when the owner presses the button (the installer checks the
  * update's signature first). Work in progress is never interrupted without that press. */
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;

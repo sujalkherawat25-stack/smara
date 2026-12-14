@@ -1,5 +1,5 @@
 <#
-Publish a built Smara Desktop installer to Smara's server, where installed apps find it (in-app "Update and restart").
+Publish a built Smara installer to Smara's server, where installed apps find it (in-app "Update and restart").
 
   powershell -File scripts\publish-desktop-update.ps1 -Notes "What changed, one line"
 
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $version = (Get-Content (Join-Path $root 'apps\desktop\src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
-$name = "Smara Desktop_${version}_x64-setup.exe"
+$name = "Smara_${version}_x64-setup.exe"
 $installer = Join-Path $root "apps\desktop\src-tauri\target\release\bundle\nsis\$name"
 $signature = "$installer.sig"
 if (-not (Test-Path $installer) -or -not (Test-Path $signature)) { throw "Build $version first: $name and its .sig are missing." }

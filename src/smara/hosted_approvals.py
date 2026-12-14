@@ -1,4 +1,4 @@
-"""Approve hosted Smara's PC steps from Smara Desktop (the same card the owner gets in Telegram/WhatsApp).
+"""Approve hosted Smara's PC steps from Smara (the same card the owner gets in Telegram/WhatsApp).
 
 The owner sends 'desktop approvals' to Smara, pastes the one-time code here, and Desktop receives an owner approvals
 token. It is kept encrypted with Windows DPAPI for this Windows account (``hosted-approvals.json`` holds only the
@@ -49,7 +49,7 @@ def status() -> dict:
     return {"connected": bool(saved.get("token")), "shop": saved.get("shop", ""), "server": saved.get("server") or bridge_server()}
 
 
-def pair(code: str, name: str = "Smara Desktop", server: str = "") -> dict:
+def pair(code: str, name: str = "Smara", server: str = "") -> dict:
     server = (server or bridge_server()).rstrip("/")
     if not server:
         raise ValueError("Pair this PC's browser with Smara first (Settings > Browser), then connect approvals")

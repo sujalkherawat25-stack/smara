@@ -1,6 +1,6 @@
-"""Site logins Smara may use on this PC: the owner saves them once in Smara Desktop (Settings > Browser > Site logins).
+"""Site logins Smara may use on this PC: the owner saves them once in Smara (Settings > Browser > Site logins).
 
-The password is kept in Smara Desktop's Windows-protected vault (DPAPI, readable only by this Windows user), next to the
+The password is kept in Smara's Windows-protected vault (DPAPI, readable only by this Windows user), next to the
 model keys. It is never shown to the AI model, never sent to Smara's server and never written to a log: the browser tool
 ``browser_login`` reads it here and types it straight into the password field of the matching site. A login is only used
 on its own site (the exact host, or a subdomain of it), so a look-alike page gets nothing."""

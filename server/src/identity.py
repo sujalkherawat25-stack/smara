@@ -88,7 +88,7 @@ COMMANDS = ("• 'files': the files you sent me, by number ('delete 3', then 'ye
             "• 'digest': today's summary ('digest off' stops the Monday summary and alerts)")
 
 CANNOT = ("file a return or submit anything on a government, tax or bank portal; sign in to the person's accounts or take their "
-          "passwords or OTPs (from WhatsApp or Telegram no site behind their own login can be used at all; only Smara Desktop on "
+          "passwords or OTPs (from WhatsApp or Telegram no site behind their own login can be used at all; only Smara for Windows on "
           "their own PC can, where they sign in themselves); move or receive money; message anyone without the person's OK; "
           "install software")
 
@@ -99,7 +99,7 @@ def self_knowledge() -> str:
         "\nAbout Smara itself (who makes it, its website, privacy, deleting data, price, what it cannot do): answer from these "
         "facts, in their language. Never search the web about yourself and never guess.\n"
         f"- Made and run by {MAKER}. Website: {SITE} (privacy {SITE}/privacy, terms {SITE}/terms). Contact: {EMAIL}.\n"
-        "- Works in WhatsApp and Telegram, and as Smara Desktop, a Windows app for working on the person's own PC.\n"
+        "- Works in WhatsApp and Telegram, and as Smara for Windows, a Windows app for working on the person's own PC.\n"
         "- Free during early access, with daily usage limits. No price for later has been announced and you do not know one: "
         "never name a figure or promise a plan; say that, and that hello@syntarus.com is the place to ask.\n"
         "- Regular messages: they can ask for a summary that comes by itself, every morning or every week (a study plan, new "

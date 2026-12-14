@@ -420,7 +420,7 @@ export default function NativeApp() {
       setCurrentGoal(latest);
       const message = latest.state === "running" ? (latest.detail || `Working · cycle ${latest.cycles}`)
         : latest.state === "queued" ? (latest.detail || "Queued · waiting for the background worker")
-        : latest.state === "awaiting_approval" ? "Waiting for your approval in Smara Desktop"
+        : latest.state === "awaiting_approval" ? "Waiting for your approval in Smara"
         : latest.detail || `Goal ${goalLabel(latest.state).toLowerCase()}`;
       setItems(current => {
         const id = `goal-start-${latest.id}`;

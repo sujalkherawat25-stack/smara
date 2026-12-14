@@ -288,7 +288,7 @@ will turn an approved request into a local action and return only a bounded
 result/proof. Public research tools are different: they fetch public URLs with
 the operator's server-side search key and cannot see a user's browser session.
 
-### Native Smara Desktop (beta)
+### Native Smara for Windows (beta)
 
 `apps/desktop` contains the Windows-native Tauri companion for this executor.
 It provides one lightweight home for private model chat, Desktop-owned local

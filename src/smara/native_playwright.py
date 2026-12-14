@@ -1,4 +1,4 @@
-"""Smara Desktop chat's browser: Microsoft's Playwright MCP server, the browser tool commonly plugged into Codex.
+"""Smara chat's browser: Microsoft's Playwright MCP server, the browser tool commonly plugged into Codex.
 
 It gives the model one plain tool per action (navigate, snapshot, click, type, press a key, select, hover, drag, tabs,
 dialogs, wait) on an accessibility snapshot with refs. The version is pinned. Tools that run arbitrary page code

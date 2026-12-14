@@ -1,4 +1,4 @@
-/* Smara Desktop design layer: a calm, neutral, Claude-Code-like workspace.
+/* Smara design layer: a calm, neutral, Claude-Code-like workspace.
    Loaded after native-shell.css. Tokens first, then shell, chat, composer, settings and the Browser tab. */
 :root {
   --bg: #1b1b1a; --bg-side: #171716; --bg-raised: #222221; --bg-card: #212120; --bg-input: #1a1a19; --bg-hover: #2a2a28; --bg-select: #2c2c2a;

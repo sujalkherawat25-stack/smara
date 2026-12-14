@@ -806,7 +806,7 @@ def local_tasks_path(state_path: Path) -> Path:
 
 @dataclass
 class LocalAutonomousAgent:
-    """Multi-step autonomous local agent engine for Smara Desktop.
+    """Multi-step autonomous local agent engine for Smara.
 
     Orchestrates ReAct loops across all local capabilities:
     - local_file_read (line-slice, regex search, tree, git)

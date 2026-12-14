@@ -7,7 +7,7 @@ A package that the Store publishes is signed by Microsoft when it is published (
 
 ## What is in the code (this repo)
 - `apps/desktop/store/AppxManifest.xml.template`: the Store package manifest. It declares the app as a normal Windows program (`runFullTrust`, needed because Smara runs a browser helper and works in folders the owner picks).
-- `scripts/build-store-msix.ps1`: packs an installed or built Smara Desktop folder into an unsigned `.msix` with `makeappx` (Windows SDK). Needs the three identity values from Partner Center; there are no defaults. A trial pack with dummy values succeeded and the manifest was accepted.
+- `scripts/build-store-msix.ps1`: packs an installed or built Smara folder into an unsigned `.msix` with `makeappx` (Windows SDK). Needs the three identity values from Partner Center; there are no defaults. A trial pack with dummy values succeeded and the manifest was accepted.
 - The in-app updater stays quiet in a Store copy (the Store updates it): a small `native_store_install` check, true when the program runs from `...\WindowsApps\`.
 
 ## Steps only the owner can do
@@ -17,7 +17,7 @@ A package that the Store publishes is signed by Microsoft when it is published (
 2. **Reserve the app name** "Smara" in Partner Center (the name must be free).
 3. From **Product identity** copy three values: Package/Identity/Name, Package/Identity/Publisher (starts with `CN=`), and Publisher display name.
 4. **Build the package** on this PC (after installing Desktop 0.2.xx normally, or from a release build):
-   `.\scripts\build-store-msix.ps1 -IdentityName "<name>" -Publisher "CN=<id>" -PublisherDisplayName "<name>" -Version 0.2.xx -SourceDir "$env:LOCALAPPDATA\Smara Desktop"`
+   `.\scripts\build-store-msix.ps1 -IdentityName "<name>" -Publisher "CN=<id>" -PublisherDisplayName "<name>" -Version 0.2.xx -SourceDir "$env:LOCALAPPDATA\Smara"` (an install made before 0.2.44 is in `...\Smara Desktop`)
 5. **Create the submission**: upload the `.msix`; fill the listing (description, screenshots, privacy-policy link `https://ai.syntarus.com/privacy`, age rating, category Utility or Productivity).
 6. **Explain full trust** where the submission asks about restricted capabilities: "A Win32 desktop program packaged as MSIX. It runs a local browser helper and works in folders the user chooses, so it needs runFullTrust."
 7. **Submit for certification.** Review time: usually days; I did not find an official figure. A first submission with full trust can be questioned: answer in Partner Center.

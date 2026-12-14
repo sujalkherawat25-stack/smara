@@ -152,7 +152,7 @@ async def approvals_decide(sid: str, body: DecisionBody, request: Request, autho
 
 @router.post("/login/start")
 async def login_start(body: LoginStartBody, request: Request):
-    """Smara Desktop asks to sign in. Nothing is granted until the owner confirms the code in their own chat."""
+    """Smara for Windows asks to sign in. Nothing is granted until the owner confirms the code in their own chat."""
     from urllib.parse import quote
     from src.bridge import login
     ip = request.client.host if request.client else "?"
@@ -220,7 +220,7 @@ async def result(body: ResultBody, request: Request, authorization: str | None =
 
 @router.get("/overview")
 async def overview(request: Request, authorization: str | None = Header(default=None)):
-    """The paired shop's numbers for Smara Desktop: dues, what waits for the owner, channels, last Tally sync."""
+    """The paired shop's numbers for Smara for Windows: dues, what waits for the owner, channels, last Tally sync."""
     from src.bridge.overview import shop_overview
     dev = await _device(request, authorization)
     data = await shop_overview(request.app, str(dev["tenant_id"]))

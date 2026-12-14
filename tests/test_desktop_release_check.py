@@ -27,13 +27,13 @@ def minisign(installer: Path, key: Ed25519PrivateKey, key_id: bytes = b"12345678
 
 
 def test_a_correctly_signed_installer_verifies(tmp_path):
-    exe = tmp_path / "Smara Desktop_9.9.9_x64-setup.exe"
+    exe = tmp_path / "Smara_9.9.9_x64-setup.exe"
     exe.write_bytes(b"installer bytes" * 1000)
     assert check.verify_signature(exe, minisign(exe, Ed25519PrivateKey.generate())) == ""
 
 
 def test_a_changed_installer_does_not(tmp_path):
-    exe = tmp_path / "Smara Desktop_9.9.9_x64-setup.exe"
+    exe = tmp_path / "Smara_9.9.9_x64-setup.exe"
     exe.write_bytes(b"installer bytes" * 1000)
     pub = minisign(exe, Ed25519PrivateKey.generate())
     exe.write_bytes(b"installer bytes" * 1000 + b"!")
