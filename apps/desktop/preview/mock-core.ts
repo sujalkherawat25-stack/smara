@@ -7,6 +7,9 @@ let listCalls = 0;
 let sentCount = 0;
 const savedPictures = new Map<string, string>();
 const computerOn = new URLSearchParams(window.location.search).get("access") === "on";
+/** ?live=1: a message starts a turn that streams an answer and ends, like the engine; ?turnMs=8000 sets how long it takes. */
+const live = new URLSearchParams(window.location.search).get("live") === "1";
+const turnMs = Number(new URLSearchParams(window.location.search).get("turnMs") ?? 4000);
 
 const setup = {
   preferences: {
@@ -32,7 +35,7 @@ const setup = {
       { id: "nisha", name: "Nisha", role: "Documents", icon: "📄", instructions: "", preset: true },
     ],
     default: "smara",
-    assignments: { "t-dues": "rohan", "t-tally": "kiran" },
+    assignments: { "t-dues": "rohan", "t-tally": "kiran", "t-long": "scout" },
   },
 };
 
@@ -42,11 +45,19 @@ const threads = [
   { id: "t-dues", name: "Reminder for Sharma Traders", preview: "Reminder for Sharma Traders", updatedAt: nowSeconds() - 7200 },
   { id: "t-plan", name: "October books, three parts", preview: "October books, three parts", updatedAt: nowSeconds() - 600 },
   { id: "t-offer", name: "October sales summary", preview: "October sales summary", updatedAt: nowSeconds() - 300 },
+  { id: "t-long", name: "Price comparison, 150 rounds", preview: "Price comparison, 150 rounds", updatedAt: nowSeconds() - 120 },
 ];
 
 const planResult = { content: [{ type: "text", text: JSON.stringify({ plan_id: "plan-demo", title: "October books", parts: 4 }) }] };
 const cmd = (n: number, command: string) => ({ id: `o${n}`, type: "commandExecution", command, cwd: WORKSPACE, status: "completed", exitCode: 0, durationMs: 900, aggregatedOutput: "ok" });
-const turnsFor = (id: string) => id === "t-plan" ? [{ id: "turn-p", status: "completed", items: [
+/** A long working chat (about 600 rows) to measure how the window copes with a big transcript. */
+const longTurns = () => Array.from({ length: 150 }, (_, n) => ({ id: `long-${n}`, status: "completed", items: [
+  { id: `lu${n}`, type: "userMessage", content: [{ type: "text", text: `Round ${n + 1}: compare the price of item ${n + 1} across the three supplier sheets.` }] },
+  cmd(n * 10, `python compare.py --item ${n + 1}`),
+  { id: `lc${n}`, type: "commandExecution", command: `Get-Content supplier_${n % 3}.csv | Select-String "item ${n + 1}"`, cwd: WORKSPACE, status: "completed", exitCode: 0, durationMs: 300, aggregatedOutput: "row 1\nrow 2\nrow 3" },
+  { id: `la${n}`, type: "agentMessage", text: `**Item ${n + 1}**: cheapest at supplier ${["A", "B", "C"][n % 3]}.\n\n| Supplier | Price |\n|---|---|\n| A | ${100 + n} |\n| B | ${101 + n} |\n| C | ${99 + n} |\n\n- Check delivery charges before ordering.\n- Prices include GST.` },
+] }));
+const turnsFor = (id: string) => id === "t-long" ? longTurns() : id === "t-plan" ? [{ id: "turn-p", status: "completed", items: [
   { id: "pu", type: "userMessage", content: [{ type: "text", text: "Do my October books: total sales, total purchases, and tell me the difference." }] },
   { id: "pj", type: "mcpToolCall", server: "smara_team", tool: "job_plan", status: "completed", arguments: {}, result: planResult },
   { id: "pa", type: "agentMessage", text: "I have started the plan. You can follow each part below." },
@@ -77,6 +88,29 @@ const turnsFor = (id: string) => id === "t-plan" ? [{ id: "turn-p", status: "com
   ],
 }];
 
+/** Preview of a working turn: starts, streams an answer in small pieces, and ends (see ?live=1). */
+function streamAnswer(threadId: string) {
+  const turn = { id: `turn-${threadId}-${++sentCount}` }, itemId = `live-${threadId}-${sentCount}`, send = (method: string, params: Record<string, unknown>) =>
+    emit("native-runtime-event", { generation: "preview-1", message: { method, params: { threadId, ...params } } });
+  setTimeout(() => {
+    send("turn/started", { turn });
+    send("item/started", { item: { id: itemId, type: "agentMessage", text: "" } });
+    const words = "Here is what I found. The cheapest supplier for this item is B at 101, and delivery is free above 5,000. ".repeat(40).split(" ");
+    const every = Math.max(10, Math.floor(turnMs / words.length));
+    let at = 0, full = "";
+    const timer = setInterval(() => {
+      const piece = words[at++] + " ";
+      full += piece;
+      send("item/agentMessage/delta", { itemId, delta: piece });
+      if (at >= words.length) {
+        clearInterval(timer);
+        send("item/completed", { item: { id: itemId, type: "agentMessage", text: full } });
+        send("turn/completed", { turn: { id: turn.id, status: "completed" } });
+      }
+    }, every);
+  }, 120);
+}
+
 function response(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case "initialize": return { serverInfo: { name: "preview" } };
@@ -91,6 +125,7 @@ function response(method: string, params: Record<string, unknown>): unknown {
     case "turn/start": {                                          // the message is echoed back, as the engine does
       setTimeout(() => emit("native-runtime-event", { generation: "preview-1", message: { method: "item/completed",
         params: { threadId: params.threadId, item: { id: `sent-${++sentCount}`, type: "userMessage", content: params.input } } } }), 50);
+      if (live) streamAnswer(String(params.threadId));
       return { turn: { id: "turn-live", status: "inProgress" } };
     }
     default: return {};
