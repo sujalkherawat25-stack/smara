@@ -38,7 +38,7 @@ HELP = (f"{identity.ABOUT}\n\n"
         "• 'export', 'sample': if you keep accounts, how to get a list out of Tally or Busy, "
         "and a sample file\n"
         "• 'telegram': connect Telegram (from WhatsApp)")
-PC_LATER = ("Apne PC ka browser jodna Smara Desktop ke saath aayega, jo abhi jaldi aa raha hai. Tab tak main Smara ke apne cloud "
+PC_LATER = ("Apne PC ka browser jodna Smara for Windows ke saath aayega, jo abhi jaldi aa raha hai. Tab tak main Smara ke apne cloud "
             "browser se websites dekhta hoon: bas bataiye kya dhoondhna ya check karna hai.")
 EXPORT_CMDS = ("export", "tally export", "kaise bheju", "export guide")
 SAMPLE_CMDS = ("sample", "sample file")
@@ -241,9 +241,9 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
                         "(To connect a different PC, send 'pair new browser'.)")
         code = await start_pairing(app.state.pool, tenant_id)
         return (f"Browser pairing code: {code}\n(valid 1 hour, works once)\n\n"
-                "On your PC open Smara Desktop > Settings > Browser, paste the code and press Pair. That is all: after this it "
+                "On your PC open the Smara app > Settings > Browser, paste the code and press Pair. That is all: after this it "
                 "starts by itself whenever the PC is on, and I will use your own browser (your logins stay on your PC).\n\n"
-                f"No Smara Desktop? Run once: python smara_bridge.py pair --code {code} && python smara_bridge.py install-startup\n"
+                f"No Smara for Windows? Run once: python smara_bridge.py pair --code {code} && python smara_bridge.py install-startup\n"
                 "Send 'unpair browser' to disconnect.")
     if msg.kind == "text" and getattr(app.state, "pool", None) is not None:
         from src import desktop_download           # the Windows app: a one-time link for a person Smara already knows
@@ -254,29 +254,29 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
             return PC_LATER
         from src.bridge.approvals import start_pairing as start_approvals
         code = await start_approvals(app.state.pool, tenant_id)
-        return (f"Smara Desktop approvals code: {code}\n(valid 1 hour, works once)\n\n"
-                "On your PC open Smara Desktop > Approvals, paste the code and press Connect. Then steps on your PC "
+        return (f"Smara for Windows approvals code: {code}\n(valid 1 hour, works once)\n\n"
+                "On your PC open the Smara app > Approvals, paste the code and press Connect. Then steps on your PC "
                 "(browser clicks, files in the Smara Shared folder) can be approved there as well as here; the first answer "
                 "counts. Messages to customers and changes to your books are still approved here only.\n"
                 "Send 'stop desktop approvals' to switch it off.")
     if cmd in ("stop desktop approvals", "desktop approvals off", "unpair desktop approvals"):
         from src.bridge.approvals import revoke as revoke_approvals
         n = await revoke_approvals(app.state.pool, tenant_id)
-        return "Smara Desktop can no longer approve steps." if n else "Smara Desktop approvals were not switched on."
+        return "Smara for Windows can no longer approve steps." if n else "Smara for Windows approvals were not switched on."
     if cmd in ("share desktop memory", "desktop memory on", "share memory with desktop"):
         from src.bridge import memory_share
         await memory_share.set_enabled(app.state.pool, tenant_id, True)
-        return ("Memory sharing with Smara Desktop is ON. Notes your PC shares are kept apart, marked unverified, and never "
+        return ("Memory sharing with Smara for Windows is ON. Notes your PC shares are kept apart, marked unverified, and never "
                 "include passwords, keys, card numbers or OTPs. Send 'stop sharing desktop memory' to turn it off, or "
                 "'forget desktop memory' to erase what your PC shared.")
     if cmd in ("stop sharing desktop memory", "desktop memory off", "stop desktop memory"):
         from src.bridge import memory_share
         await memory_share.set_enabled(app.state.pool, tenant_id, False)
-        return "Memory sharing with Smara Desktop is OFF. Nothing more is shared either way. Send 'forget desktop memory' to erase what was shared."
+        return "Memory sharing with Smara for Windows is OFF. Nothing more is shared either way. Send 'forget desktop memory' to erase what was shared."
     if cmd in ("forget desktop memory", "delete desktop memory"):
         from src.bridge import memory_share
         await memory_share.forget(app, tenant_id)
-        return "Everything Smara Desktop shared has been erased."
+        return "Everything Smara for Windows shared has been erased."
     if cmd in ("unpair browser", "disconnect browser"):
         from src.bridge.device import revoke_all
         from src.bridge.approvals import revoke as revoke_approvals

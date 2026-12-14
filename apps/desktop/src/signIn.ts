@@ -1,4 +1,4 @@
-/** Smara Desktop sign-in: what the owner sees while the PC asks to be connected, from `hosted_login` replies. */
+/** Smara sign-in: what the owner sees while the PC asks to be connected, from `hosted_login` replies. */
 
 export type SignInState = "none" | "pending" | "asked" | "approved" | "denied" | "expired";
 

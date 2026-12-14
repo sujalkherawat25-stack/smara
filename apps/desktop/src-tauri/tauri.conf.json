@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Smara Desktop",
+  "productName": "Smara",
   "version": "0.2.43",
   "identifier": "com.syntarus.smara.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Smara Desktop",
+        "title": "Smara",
         "width": 1240,
         "height": 800,
         "minWidth": 900,
@@ -43,8 +43,8 @@
       "resources/browser/"
     ],
     "category": "Utility",
-    "shortDescription": "A private, approval-first desktop companion for Smara",
-    "longDescription": "Smara Desktop runs its source-owned native agent harness with your selected model provider, separate local projects, saved sessions, explicit approvals and workspace sandboxing. Native settings manage DPAPI-protected credentials. Public research, local-memory readers, isolated workers and public DOM browsing are opt-in. Historical data remains untouched; old execution engines are not included.",
+    "shortDescription": "Smara for Windows: a private, approval-first assistant that works on your PC",
+    "longDescription": "Smara runs its source-owned native agent harness with your selected model provider, separate local projects, saved sessions, explicit approvals and workspace sandboxing. Native settings manage DPAPI-protected credentials. Public research, local-memory readers, isolated workers and public DOM browsing are opt-in. Historical data remains untouched; old execution engines are not included.",
     "windows": {
       "nsis": {
         "startMenuFolder": "Smara",

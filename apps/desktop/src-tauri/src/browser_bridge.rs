@@ -192,7 +192,7 @@ fn snapshot() -> Value {
 /// Run one helper command to completion and return its trimmed output.
 fn helper(args: &[&str]) -> Result<(bool, String), String> {
     let output = helper_command()?.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).output()
-        .map_err(|_| "The browser helper could not start. Reinstall Smara Desktop, or (developers) install Python 3.".to_owned())?;
+        .map_err(|_| "The browser helper could not start. Reinstall Smara, or (developers) install Python 3.".to_owned())?;
     let mut text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     let err = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() && text.is_empty() { text = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("The helper failed").to_owned(); }
@@ -208,7 +208,7 @@ fn components() -> Value {
         "chrome": found(&[r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"]),
         "edge": found(&[r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"]) }})
 }
-/// The PC's one link to hosted Smara is Smara Desktop's phone-task worker (`native_hosted.py`). The old browser helper no longer
+/// The PC's one link to hosted Smara is Smara's phone-task worker (`native_hosted.py`). The old browser helper no longer
 /// gets work (the server stopped sending it jobs), so it must not start with Windows or keep a browser driver running when
 /// Smara is closed: its startup entry (often an old Python one), its 5-minute self-repair task and the process itself go.
 /// Safe to call repeatedly; nothing is done when none of them is there. Sign-in (config.json) is kept.
@@ -262,7 +262,7 @@ pub async fn bridge_pair(server: String, code: String) -> Result<Value, String> 
     let server = normalize_server(&server)?;
     let code = normalize_code(&code)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let name = format!("{} (Smara Desktop)", std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()));
+        let name = format!("{} (Smara)", std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()));
         let (ok, message) = helper(&["pair", "--server", &server, "--code", &code, "--name", &name])?;
         if !ok { return Err(message.trim_start_matches("Pairing failed:").trim().to_owned()); }
         retire_helper()?;                         // the phone-task worker picks the new sign-in up; no helper is started
@@ -280,7 +280,7 @@ pub async fn bridge_unpair() -> Result<Value, String> {
 #[tauri::command]
 pub async fn bridge_install_components() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        if bundled_helper().is_some() { return Ok(components()); }      // everything ships inside Smara Desktop
+        if bundled_helper().is_some() { return Ok(components()); }      // everything ships inside Smara
         let output = python().args(["-m", "pip", "install", "--user", "--disable-pip-version-check", "playwright", "httpx"])
             .stdout(Stdio::piped()).stderr(Stdio::piped()).output()
             .map_err(|_| "Python 3 is not installed. Install it once from python.org (tick “Add python.exe to PATH”), then press this button again.".to_owned())?;

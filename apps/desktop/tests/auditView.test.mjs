@@ -16,7 +16,7 @@ test("steps read as plain words and say who did them", () => {
   assert.equal(v.actionLabel(row()), "Clicked");
   assert.equal(v.actionLabel(row({ action: "download" })), "Downloaded a file");
   assert.equal(v.actionLabel(row({ action: "something_new" })), "something new");
-  assert.equal(v.whoLabel(row()), "Smara Desktop");
+  assert.equal(v.whoLabel(row()), "Smara (this PC)");
   assert.equal(v.whoLabel(row({ source: "bridge" })), "Smara (Telegram)");
   assert.equal(v.whoLabel(row({ kind: "approval", action: "approved" })), "You");
 });

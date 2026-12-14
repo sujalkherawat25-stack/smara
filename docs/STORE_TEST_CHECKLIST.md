@@ -8,6 +8,11 @@ A Store copy runs inside a package, so a few things behave differently from the 
 - [ ] Install from the Store page (not a downloaded file). The app opens from the Start menu as **Smara**.
 - [ ] Settings shows the version that was submitted (0.2.43 or later) and no "Update available" button anywhere. The in-app updater must stay off: the program runs from `...\WindowsApps\`, and `native_store_install` turns the updater off there.
 
+## 0b. The name (since 0.2.44 the direct installer is also called Smara)
+The direct installer used to be called "Smara Desktop", so the two could be told apart in Start and Apps. Both are now "Smara". See `docs/RENAME_TO_SMARA.md`.
+- [ ] On the clean test account only the Store copy is installed: Start shows one **Smara**, Settings, Apps shows one **Smara** whose publisher is the Store publisher, and no "Smara Desktop" anywhere (Start, Apps, Desktop, the folder `%LOCALAPPDATA%\Smara Desktop`).
+- [ ] (Only if a direct-install copy is ever put on the same account as the Store copy: expect two "Smara" entries, one with an uninstall button in Apps and one from the Store. Tell them apart by right-click, Open file location: `WindowsApps` is the Store copy. Do not test this on the owner's own PC.)
+
 ## 1. Settings, chats and memory survive a restart (AppData redirection)
 Windows may redirect writes under `%APPDATA%` into the package's private area. Smara keeps settings, chats and memory under `%APPDATA%\Smara` and `~\.smara-bridge`, and the browser helper shares some of those files.
 - [ ] Add a model (Settings, Models, Advanced) or sign in; set the permission mode to something other than the default; send one message in a new chat.

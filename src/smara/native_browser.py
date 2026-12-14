@@ -96,7 +96,7 @@ TOOLS = [
     tool("browser_switch", "Switch to a listed owned tab and invalidate older observations.", {"tab_id": {"type": "string"}}, ["tab_id"]),
     tool("browser_scroll", "Scroll the owned viewport and obtain fresh DOM references.", {"dy": {"type": "integer", "minimum": -3000, "maximum": 3000}}, ["dy"]),
     tool("browser_handoff", "Pause ALL model browser actions for human login in the visible owned browser. Only the owner resumes it, with the Resume button shown above the message box; the agent never types passwords or resumes itself."),
-    tool("browser_login", "Log in on the current page with the login the owner saved for this site in Smara Desktop (Settings > Browser > Site logins). The saved username and password are filled in on this PC; you never see the password. Give the refs of the username and password fields (and the sign-in button) from a fresh observation. Only works on the site the login was saved for. Needs the owner's OK.", {"observation_id": {"type": "string"}, "username_ref": {"type": "string"}, "password_ref": {"type": "string"}, "submit_ref": {"type": "string"}}, ["observation_id", "password_ref"]),
+    tool("browser_login", "Log in on the current page with the login the owner saved for this site in Smara (Settings > Browser > Site logins). The saved username and password are filled in on this PC; you never see the password. Give the refs of the username and password fields (and the sign-in button) from a fresh observation. Only works on the site the login was saved for. Needs the owner's OK.", {"observation_id": {"type": "string"}, "username_ref": {"type": "string"}, "password_ref": {"type": "string"}, "submit_ref": {"type": "string"}}, ["observation_id", "password_ref"]),
     tool("browser_fill_code", "Type a one-time code (OTP) the owner gave you into the code field from a fresh observation, and optionally press the verify button. Get the code by asking the owner with your question tool (one question that says OTP or code); never guess one.", {"observation_id": {"type": "string"}, "ref": {"type": "string"}, "code": {"type": "string"}, "submit_ref": {"type": "string"}}, ["observation_id", "ref", "code"]),
     tool("browser_upload", "Upload ONE explicit non-secret project file to a fresh observed file input. Requires transfer opt-in and native approval; can transmit data immediately.", {"observation_id": {"type": "string"}, "ref": {"type": "string"}, "path": {"type": "string"}}, ["observation_id", "ref", "path"]),
     tool("browser_download", "Download from one fresh observed reference, after transfer opt-in and approval. Retain a non-executable project artifact; never open/run it.", {"observation_id": {"type": "string"}, "ref": {"type": "string"}}, ["observation_id", "ref"]),
@@ -441,7 +441,7 @@ class NativeBrowser:
             from .native_site_logins import for_url
             saved = for_url(observed["url"])
             if saved is None:
-                raise ValueError("No login is saved for this site. Ask the owner to add it in Smara Desktop > Settings > Browser > "
+                raise ValueError("No login is saved for this site. Ask the owner to add it in Smara > Settings > Browser > "
                                  "Site logins, or use browser_handoff so they log in themselves.")
             host, username, password = saved
             if kind(arguments["password_ref"]) != "password":

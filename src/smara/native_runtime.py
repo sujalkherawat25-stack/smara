@@ -22,7 +22,7 @@ from typing import Any
 
 # Every message re-sends the whole conversation (no prompt cache on most providers), so long chats are compacted early:
 # a chat that had grown to ~65k tokens made even "hi" take 8-10 s. The compacted summary keeps what matters.
-# Smara Desktop is for models with a 1M-token context window or more, so long chats compact at 800k tokens. Earlier
+# Smara is for models with a 1M-token context window or more, so long chats compact at 800k tokens. Earlier
 # limits (32k, then 96k) compacted every few steps once pages and screenshots were in play, and the agent lost track of
 # what it had done.
 COMPACT_CONTEXT_TOKENS = 800_000

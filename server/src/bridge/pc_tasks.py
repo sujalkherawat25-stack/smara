@@ -1,7 +1,7 @@
 """Whole tasks from the owner's phone to their own PC.
 
 The owner writes on WhatsApp or Telegram; when the job needs their laptop (its files, apps, logins or own browser) the
-hosted agent calls run_on_pc. The task waits here until Smara Desktop's background worker on that PC (signed in with the
+hosted agent calls run_on_pc. The task waits here until the Smara app's background worker on that PC (signed in with the
 device token) picks it up, runs it with the desktop agent at full speed, and reports back. While it runs, every approval
 the desktop agent needs comes to the owner's chat as an Allow / Deny card, and a one-time code (OTP) it needs is asked in
 the chat and typed in on the PC. Reminders and scheduled jobs stay on the hosted side. Nothing here gives the server
@@ -83,7 +83,7 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
     if not pc_allowed(app.state.settings, ctx.tenant_id):
         return {"error": "this account cannot use a PC yet; do the task here with your own tools"}
     if await device.paired_device(pool, ctx.tenant_id) is None:
-        return {"error": "no PC is connected to this account. Tell the owner: open Smara Desktop on the laptop and press "
+        return {"error": "no PC is connected to this account. Tell the owner: open the Smara app on the laptop and press "
                          "Sign in (one tap in this chat). Then ask again."}
     async with pool.connection() as conn:
         busy = (await (await conn.execute(
@@ -99,7 +99,7 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
             "note": (("Sent to the owner's PC; it starts within seconds. Tell the owner in one line that their laptop is on it and "
                       "that approvals and the result will come here. Do not do the task yourself as well." if online else
                       f"The PC is not online right now. The task waits up to {EXPIRE_HOURS} hours and starts when the laptop is on "
-                      "with Smara Desktop running. Tell the owner that, in one line.")
+                      "with Smara for Windows running. Tell the owner that, in one line.")
                      + FILE_NOTES["unknown" if not online else "yes" if _file_senders(app).get(str(ctx.tenant_id)) else "old"])}
 
 
@@ -240,7 +240,7 @@ async def open_tasks_note(pool, tenant_id: str) -> str:
         if t["asking"]:
             state = f"waiting for the owner's answer to: \"{clip(t['asking'], 160)}\""
         lines.append(f"- \"{clip(t['task'], 200)}\" (sent {clock_ago(t['created_at'])}; {state})")
-    return ("\nTasks on the owner's PC right now (Smara Desktop is doing them; approvals and the result come to this chat):\n"
+    return ("\nTasks on the owner's PC right now (Smara for Windows is doing them; approvals and the result come to this chat):\n"
             + "\n".join(lines) +
             "\nDo not do the same job here as well: the owner would get two results. If they ask about it, say it is on their PC. "
             "If they want it stopped, or want you to do it here instead, call stop_pc_task first. A typed Allow is not an "
@@ -320,9 +320,9 @@ def _file_senders(app) -> dict:
 FILE_NOTES = {
     "yes": " If they asked to get a file, say that after the PC finds it a Send button will come here; never say you will send "
            "it yourself or that it is on its way.",
-    "old": " This PC's Smara Desktop is too old to send a file to the chat. If they asked to get one, say the PC can find it "
-           "but they need to update Smara Desktop to receive it here; never say it will be sent.",
-    "unknown": " If they asked to get a file, say a Send button should come after the PC finds it, if Smara Desktop there is "
+    "old": " This PC's Smara for Windows is too old to send a file to the chat. If they asked to get one, say the PC can find it "
+           "but they need to update the Smara app to receive it here; never say it will be sent.",
+    "unknown": " If they asked to get a file, say a Send button should come after the PC finds it, if Smara for Windows there is "
                "up to date; never say you will send it yourself or that it is on its way."}
 
 

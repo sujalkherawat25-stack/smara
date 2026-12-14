@@ -689,7 +689,7 @@ export default function App() {
           ...item,
           pending: false,
           failed: true,
-          text: "The native Smara Desktop runtime is required for local execution. Open the installed Desktop app instead of the preview page.",
+          text: "The installed Smara app is required for local execution. Open the installed Smara app instead of the preview page.",
         } : item));
         assistantId.current = null;
         setStreaming(false);
@@ -1702,7 +1702,7 @@ function GraphTab() {
     setSelectedNode(null);
     try {
       if (!isNativeDesktop) {
-        setData({ name: target, error: "The native Smara Desktop runtime is required for code-graph inspection." });
+        setData({ name: target, error: "The installed Smara app is required for code-graph inspection." });
         return;
       }
 
@@ -1976,7 +1976,7 @@ function TestsTab() {
     setActionError(null);
     try {
       if (!isNativeDesktop) {
-        setActionError("The native Smara Desktop runtime is required to run tests.");
+        setActionError("The installed Smara app is required to run tests.");
         return;
       }
       const res = await desktop.runTestSuite(filter.trim() || undefined);
@@ -1996,7 +1996,7 @@ function TestsTab() {
     setActionError(null);
     try {
       if (!isNativeDesktop) {
-        setActionError("The native Smara Desktop runtime is required for test repair.");
+        setActionError("The installed Smara app is required for test repair.");
         return;
       }
       const res = await desktop.autoFixTests(filter.trim() || undefined);
@@ -2362,7 +2362,7 @@ function BrowserTab() {
     setActionError(null);
     try {
       if (!isNativeDesktop) {
-        setActionError("The native Smara Desktop runtime is required for live browser control.");
+        setActionError("The installed Smara app is required for live browser control.");
         return;
       }
       const [scrape, shot] = await Promise.all([
@@ -2384,7 +2384,7 @@ function BrowserTab() {
     setHealNotice(null);
     try {
       if (!isNativeDesktop) {
-        setActionError("The native Smara Desktop runtime is required for browser E2E tests.");
+        setActionError("The installed Smara app is required for browser E2E tests.");
         return;
       }
       const steps = [
@@ -2407,7 +2407,7 @@ function BrowserTab() {
     setHealNotice(null);
     try {
       if (!isNativeDesktop) {
-        setActionError("The native Smara Desktop runtime is required for browser UI diagnosis.");
+        setActionError("The installed Smara app is required for browser UI diagnosis.");
         return;
       }
       const res = await desktop.diagnoseBrowserUiComponent(brokenText);
@@ -2974,7 +2974,7 @@ function GitTab() {
     setActionNotice(null);
     try {
       if (!isNativeDesktop) {
-        setActionNotice("The native Smara Desktop runtime is required to inspect the Git workspace.");
+        setActionNotice("The installed Smara app is required to inspect the Git workspace.");
         return;
       }
 
@@ -2998,7 +2998,7 @@ function GitTab() {
   const generateCommitMsg = async () => {
     try {
       if (!isNativeDesktop) {
-        setActionNotice("The native Smara Desktop runtime is required to generate a commit message.");
+        setActionNotice("The installed Smara app is required to generate a commit message.");
         return;
       }
       const data = await desktop.generateAiCommitMessage();
@@ -4054,7 +4054,7 @@ function SearchTab({ onPreview }: { onPreview: (path: string) => void }) {
     try {
       if (!isNativeDesktop) {
         setResults([]);
-        setNotice("The native Smara Desktop runtime is required for workspace search.");
+        setNotice("The installed Smara app is required for workspace search.");
         return;
       }
       const data = await desktop.semanticSearch(q, 10);
@@ -4071,7 +4071,7 @@ function SearchTab({ onPreview }: { onPreview: (path: string) => void }) {
     setNotice(null);
     try {
       if (!isNativeDesktop) {
-        setNotice("The native Smara Desktop runtime is required to index the workspace.");
+        setNotice("The installed Smara app is required to index the workspace.");
         return;
       }
       const stats = await desktop.rebuildSemanticIndex(true);
@@ -5139,7 +5139,7 @@ function CloudTab({
         setDualStatus(null);
         setAdrs([]);
         setConventions(null);
-        onSetNotice("The native Smara Desktop runtime is required for memory inspection.");
+        onSetNotice("The installed Smara app is required for memory inspection.");
       }
     } catch {
       // ignore
@@ -5158,7 +5158,7 @@ function CloudTab({
         onSetNotice(`Accepted ${res.synced_count || 0} memory writes for processing. ${res.note || "Recall is not yet verified."}`);
         await fetchStatus();
       } else {
-        onSetNotice("The native Smara Desktop runtime is required to sync memory planes.");
+        onSetNotice("The installed Smara app is required to sync memory planes.");
       }
     } catch (e: any) {
       onSetNotice(`Sync notice: ${e?.message || String(e)}`);
@@ -5176,7 +5176,7 @@ function CloudTab({
         setRecallResult(res);
       } else {
         setRecallResult(null);
-        onSetNotice("The native Smara Desktop runtime is required to query memory.");
+        onSetNotice("The installed Smara app is required to query memory.");
       }
     } catch (e: any) {
       onSetNotice(`Recall error: ${e?.message || String(e)}`);
@@ -5213,7 +5213,7 @@ function CloudTab({
         setSymbolHistory(hist || []);
       } else {
         setSymbolHistory([]);
-        onSetNotice("The native Smara Desktop runtime is required for symbol history.");
+        onSetNotice("The installed Smara app is required for symbol history.");
       }
     } catch {
       // ignore
@@ -5228,7 +5228,7 @@ function CloudTab({
       if (isNativeDesktop) {
         const created = await desktop.createADR(
           newAdrTitle,
-          "Recorded directly from Smara Desktop.",
+          "Recorded directly from Smara.",
           newAdrDecision || `Adopted ${newAdrTitle} for enhanced maintainability.`,
           "Improves system modularity and architecture persistence.",
           ["General"]
@@ -5239,7 +5239,7 @@ function CloudTab({
         setNewAdrDecision("");
         await fetchStatus();
       } else {
-        onSetNotice("The native Smara Desktop runtime is required to create an ADR.");
+        onSetNotice("The installed Smara app is required to create an ADR.");
       }
     } catch (e: any) {
       onSetNotice(`Failed to create ADR: ${e?.message || String(e)}`);
@@ -5604,7 +5604,7 @@ function BenchmarksTab({ onSetNotice }: { onSetNotice: (n: string | null) => voi
     try {
       const res = await desktop.runTerminalCommand("python -m smara.cli benchmark --suite desktop");
       setRunLog(res.stdout || res.stderr || JSON.stringify(res));
-      onSetNotice("Smara Desktop benchmark completed.");
+      onSetNotice("Smara benchmark completed.");
       await loadScorecards();
     } catch (e: any) {
       setRunLog(`Error running Desktop suite: ${e?.message || String(e)}`);
@@ -5786,13 +5786,13 @@ function BenchmarksTab({ onSetNotice }: { onSetNotice: (n: string | null) => voi
           </div>
         </div>
 
-        {/* Card 3: Smara Desktop Suite */}
+        {/* Card 3: Smara Suite */}
         <div className="benchmark-card benchmark-card-desktop">
           <div className="card-top-row">
             <span className="card-icon">💻</span>
             <span className="card-pass-badge">{statusText(desktopScore)}</span>
           </div>
-          <h3>Smara Desktop Suite</h3>
+          <h3>Smara Suite</h3>
           <div className="card-score-metric">{scoreText(desktopScore)}</div>
           <div className="card-score-sub">{accuracyText(desktopScore)} • Local OS Workflows</div>
           <p className="card-description">

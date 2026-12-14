@@ -49,7 +49,7 @@ services:
       - smara_browser:/data/browser-profiles
       # Files the owner sends (kept 7 days). A named volume keeps them across releases.
       - smara_owner_files:/app/data/owner-files
-      # Signed Smara Desktop installers for the app's own updater (/desktop/update, /desktop/download).
+      # Signed Smara for Windows installers for the app's own updater (/desktop/update, /desktop/download).
       - smara_desktop_releases:/app/data/desktop-releases
     ports:
       - "127.0.0.1:8090:8080"

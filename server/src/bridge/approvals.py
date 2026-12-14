@@ -1,6 +1,6 @@
-"""Owner approval endpoints for Smara Desktop. The endpoints stay because the released Desktop polls them, but no agent step is relayed to Desktop any more.
+"""Owner approval endpoints for Smara for Windows. The endpoints stay because the released Desktop polls them, but no agent step is relayed to Desktop any more.
 
-Nothing the agent does on the owner's PC is approved here (that is run_on_pc, which Smara Desktop asks about in its own window). Messages to customers
+Nothing the agent does on the owner's PC is approved here (that is run_on_pc, which Smara for Windows asks about in its own window). Messages to customers
 and ledger changes are answered in chat only. Authorised by an owner token that the owner mints from their own chat with
 'desktop approvals'. The browser helper's device token cannot approve (a compromised helper must not approve its own
 steps). First answer wins: the chat card and Desktop share one resume path, a second answer gets "already handled".
@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from src.bridge.device import ALPHABET
 
 PAIR_TTL = timedelta(hours=1)
-DESKTOP_TOOLS: tuple[str, ...] = ()   # the agent no longer asks the owner's PC for steps: PC work is one task to Smara Desktop (run_on_pc)
+DESKTOP_TOOLS: tuple[str, ...] = ()   # the agent no longer asks the owner's PC for steps: PC work is one task to Smara for Windows (run_on_pc)
 CHOICES = ("approve", "site", "reject")
 RATE_WINDOW_S, RATE_MAX = 600, 120        # decisions per token per 10 minutes: plenty for a person, a wall for a script
 _recent: dict[str, list[float]] = {}
@@ -118,6 +118,6 @@ async def decide(app, tenant_id: str, sid: str, choice: str, *, background: bool
     from src import chatlog
     first = str((row["pending"] or {}).get("card") or name).splitlines()[0][:200]
     word = {"approve": "Approved", "site": "Approved (and this site for 15 minutes)", "reject": "Rejected"}[choice]
-    await chatlog.record(app.state.pool, tenant_id, "desktop", "owner", f"[{word} in Smara Desktop] {first}",
+    await chatlog.record(app.state.pool, tenant_id, "desktop", "owner", f"[{word} in the Smara app] {first}",
                          kind="owner_desktop_decision", session_id=sid)
     return "done"

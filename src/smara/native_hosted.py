@@ -1,10 +1,10 @@
 """Tasks from the owner's phone (WhatsApp/Telegram, through hosted Smara) run here, on the owner's own PC.
 
 The background worker (``--native-goals``) runs this connector next to its goal loop. It uses the device token that
-Smara Desktop's sign-in stored for the browser helper (``~/.smara-bridge/config.json``), so the PC only ever connects
+Smara's sign-in stored for the browser helper (``~/.smara-bridge/config.json``), so the PC only ever connects
 out and only sees its own shop's tasks:
 
-- ``/bridge/tasks/next``: a task the owner sent becomes a normal Smara Desktop goal in the current project, with the
+- ``/bridge/tasks/next``: a task the owner sent becomes a normal Smara goal in the current project, with the
   owner's active model, project-editing access and the PC's apps and browser;
 - every approval that goal needs goes to the owner's chat as Allow / Deny, and a question it asks (such as a one-time
   code) is asked there too; the answers come back through ``/bridge/tasks/answers``;
@@ -12,7 +12,7 @@ out and only sees its own shop's tasks:
   same chat, under their names, and the goal reports only after they have;
 - files the owner asked to get are offered with the summary and uploaded only after they tap Send (native_phone_files).
 
-Everything the owner sees on the PC (the goal, its activity and outputs) stays in Smara Desktop as usual."""
+Everything the owner sees on the PC (the goal, its activity and outputs) stays in Smara as usual."""
 from __future__ import annotations
 
 import json
@@ -78,7 +78,7 @@ def phone_text(summary: str, files: str, workspace: str, goal_id: str) -> str:
     """The reply as it fits in one chat message. A longer one is saved whole on the PC, and the message says where."""
     if len(summary) + len(files) <= PHONE_CHARS:
         return summary + files
-    saved = "\n\n(Cut to fit. The full result is in Smara Desktop under Goals.)"
+    saved = "\n\n(Cut to fit. The full result is in Smara under Goals.)"
     if workspace:
         try:
             path = Path(workspace) / f"phone-result-{goal_id[:8]}.txt"
@@ -254,7 +254,7 @@ class HostedConnector:
         config = self.defaults()
         if config is None:
             self.post(f"/bridge/tasks/{task_id}/result", {"state": "failed", "summary":
-                "Smara Desktop has no project folder or model chosen yet. Open Smara Desktop, pick a project and a model "
+                "Smara has no project folder or model chosen yet. Open Smara, pick a project and a model "
                 "(\"Smara (included)\" works), then ask again."})
             return True
         identity = uuid.uuid5(uuid.NAMESPACE_URL, f"smara-hosted:{task_id}").hex
@@ -285,7 +285,7 @@ class HostedConnector:
                      "success_criteria": "The owner's request is done on this PC, or it is clear exactly what blocked it."},
                     store=self.store)
         except ValueError as err:
-            self.post(f"/bridge/tasks/{task_id}/result", {"state": "failed", "summary": f"Smara Desktop could not start it: {err}"})
+            self.post(f"/bridge/tasks/{task_id}/result", {"state": "failed", "summary": f"Smara could not start it: {err}"})
             return True
         with self.store.connect() as db:
             mapping = self.store.meta(db, "hosted_tasks", {})
@@ -334,7 +334,7 @@ class HostedConnector:
             kind = "otp" if CODE_WORDS.search(asked) and len(questions(params)) == 1 else "approval"
             if kind == "approval":     # a free-text question cannot be answered with Allow/Deny: ask the owner on the PC
                 self.post(f"/bridge/tasks/{task_id}/ask", {"request_id": request_id, "summary": self.card(goal_id,
-                          f"answer a question in Smara Desktop: {asked}. (Allow lets you answer it on the PC; Deny stops this step.)")})
+                          f"answer a question in Smara: {asked}. (Allow lets you answer it on the PC; Deny stops this step.)")})
                 return
             self.post(f"/bridge/tasks/{task_id}/ask", {"request_id": request_id, "kind": "otp", "summary": self.card(goal_id, asked)})
             return
@@ -456,7 +456,7 @@ class HostedConnector:
             earlier = str(checkpoint.get("last_answer") or "").strip()
             so_far = f"\n\n{SO_FAR}\n{earlier}" if not known and earlier else (f"\n\nSo far: {known}" if known else "")
             summary = (f"It stopped because {reason}." + so_far +
-                       "\n\nThe steps it took are in Smara Desktop (Goals) on your PC. Ask again with a narrower request if needed.")
+                       "\n\nThe steps it took are in Smara (Goals) on your PC. Ask again with a narrower request if needed.")
         if DONE[state] == "done":
             details = missing_details(summary, checkpoint.get("evidence") or [])
             if details:
@@ -662,7 +662,7 @@ OVERVIEW_EVERY_S = 60
 
 
 def link_status(**fields) -> None:
-    """status.json in the sign-in folder: what Smara Desktop shows as "Hosted: connected / offline / paused", and the server's
+    """status.json in the sign-in folder: what Smara shows as "Hosted: connected / offline / paused", and the server's
     refusal of a token (read by hosted_login). This worker is the PC's only link to hosted Smara, so it writes it; the old
     browser helper no longer runs. Never holds the token."""
     from .hosted_login import _home
@@ -680,7 +680,7 @@ def link_status(**fields) -> None:
 
 
 def paused_by_owner() -> bool:
-    """The owner pressed Pause in Smara Desktop: no new phone task starts until Resume (answers and results still flow)."""
+    """The owner pressed Pause in Smara: no new phone task starts until Resume (answers and results still flow)."""
     from .hosted_login import _home
     return (_home() / "paused").exists()
 
@@ -691,7 +691,7 @@ def token_tag(token: str) -> str:
 
 
 def refresh_overview(connector, last: float) -> float:
-    """The account's numbers Smara Desktop shows, at most once a minute; a failure keeps the last copy."""
+    """The account's numbers Smara shows, at most once a minute; a failure keeps the last copy."""
     if time.time() - last < OVERVIEW_EVERY_S:
         return last
     from .hosted_login import _home
@@ -731,7 +731,7 @@ def run_connector(store, stop) -> None:
         except PermissionError:
             link_status(online=False, signed_out=True, signed_out_for=token_tag(token))
             with store.connect() as db:
-                store.set_meta(db, "hosted_health", {"status": "signed_out", "detail": "Sign in to Smara in Smara Desktop."})
+                store.set_meta(db, "hosted_health", {"status": "signed_out", "detail": "Sign in to your Smara account."})
             stop.wait(30)
         except (httpx.HTTPError, OSError, ValueError, RuntimeError):
             with store.connect() as db:

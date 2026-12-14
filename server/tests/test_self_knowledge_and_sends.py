@@ -169,7 +169,7 @@ def test_smara_knows_who_makes_it_where_its_pages_are_and_what_it_cannot_do():
 
 async def test_with_no_pc_connected_smara_is_told_that_sign_in_work_cannot_be_done_from_the_chat(env):
     system = await build_system(env.app, env.t, "TRUSTED", query="can you file my gst return")
-    assert "has NOT connected a PC" in system and "Smara Desktop" in system
+    assert "has NOT connected a PC" in system and "Smara for Windows" in system
     async with env.pool.connection() as c:
         await c.execute("INSERT INTO bridge_devices (tenant_id, name, token_hash, last_seen_at) VALUES (%s, 'Laptop', 'h1', now())", (env.t.id,))
     assert "has NOT connected a PC" not in await build_system(env.app, env.t, "TRUSTED", query="can you file my gst return")

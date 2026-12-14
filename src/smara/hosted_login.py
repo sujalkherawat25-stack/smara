@@ -85,7 +85,7 @@ def status() -> dict:
 
 def start(server: str = "") -> dict:
     server = _server(server)
-    name = f"{os.environ.get('COMPUTERNAME') or platform.node() or 'PC'} (Smara Desktop)"[:60]
+    name = f"{os.environ.get('COMPUTERNAME') or platform.node() or 'PC'} (Smara)"[:60]
     with _client(server) as http:
         reply = http.post("/bridge/login/start", json={"name": name})
     if reply.status_code == 429:
@@ -95,7 +95,7 @@ def start(server: str = "") -> dict:
     data = reply.json()
     code = str(data.get("code") or "")
     if not _CODE.match(code):
-        raise ValueError("Smara sent an unexpected reply. Update Smara Desktop and try again.")
+        raise ValueError("Smara sent an unexpected reply. Update Smara and try again.")
     links = {k: _safe_link(v) for k, v in (data.get("links") or {}).items() if k in ("telegram", "whatsapp")}
     write_object(_pending_path(), {"server": server, "secret": protect(str(data["device_secret"])), "code": code,
                                    "message": f"login {code}", "links": {k: v for k, v in links.items() if v},

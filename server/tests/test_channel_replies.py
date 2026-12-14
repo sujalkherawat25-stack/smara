@@ -191,9 +191,9 @@ async def test_a_shop_without_pc_access_uses_the_cloud_browser_and_is_never_aske
     from src.agent.prompt import build_system
     env.app.state.settings = dataclasses.replace(env.app.state.settings, pc_browser_tenants="")
     await dispatch(env.app, owner("pb1", "pair browser"))
-    assert "Smara Desktop" in env.app.state.wa.sent[-1]["text"]["body"] and "code" not in env.app.state.wa.sent[-1]["text"]["body"].lower()
+    assert "Smara for Windows" in env.app.state.wa.sent[-1]["text"]["body"] and "code" not in env.app.state.wa.sent[-1]["text"]["body"].lower()
     text = await build_system(env.app, env.t, "TRUSTED")
-    assert "cloud browser" in text and "suggest Smara Desktop (Settings > Browser)" not in text
+    assert "cloud browser" in text and "suggest Smara for Windows (Settings > Browser)" not in text
 
 
 # ------------------------------------------------------------------------------------------------ hourly error report

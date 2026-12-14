@@ -420,7 +420,7 @@ async def test_pair_browser_does_not_ask_again_when_a_pc_is_already_paired(env):
     assert "already paired" in body and "--code" not in body and "python" not in body            # offline: no commands
     await dispatch(env.app, owner("np3", "pair new browser"))
     body = env.app.state.wa.sent[-1]["text"]["body"]
-    assert "Smara Desktop > Settings > Browser" in body and "--code" in body                     # deliberate new PC: a code
+    assert "the Smara app > Settings > Browser" in body and "--code" in body                     # deliberate new PC: a code
 
 
 def test_activity_lines_never_include_typed_values():

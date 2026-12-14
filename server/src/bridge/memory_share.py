@@ -1,4 +1,4 @@
-"""Optional memory sharing between Smara Desktop and hosted Continuum.
+"""Optional memory sharing between Smara for Windows and hosted Continuum.
 
 Off until the owner turns it on (per shop); turning it off stops both directions at once, and 'forget' erases what Desktop
 shared. Desktop notes go to their own scope ({tenant}_desktop) and are always labelled UNTRUSTED: they come from model chats
@@ -84,7 +84,7 @@ async def search(app, tenant_id: str, query: str) -> dict:
     if isinstance(shop, str) and shop:
         parts.append(shop[:2500])
     if isinstance(desktop, str) and desktop:
-        parts.append("From the owner's earlier Smara Desktop chats (unverified notes):\n" + desktop[:1500])
+        parts.append("From the owner's earlier Smara for Windows chats (unverified notes):\n" + desktop[:1500])
     return {"state_card": "\n\n".join(parts)}
 
 

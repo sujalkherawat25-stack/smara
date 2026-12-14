@@ -381,7 +381,7 @@ STOP_NOTES = {
     "steps": "Step budget reached.",
     "tokens": "This request has used as much model time as one request may.",
     "time": "This request has been running for 30 minutes, the most one request may.",
-    "allowance": "Today's usage allowance for this account is used up (it is shared with Smara Desktop).",
+    "allowance": "Today's usage allowance for this account is used up (it is shared with Smara for Windows).",
 }
 
 

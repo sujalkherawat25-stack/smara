@@ -1,4 +1,4 @@
-"""Persistent Smara Desktop capability executor.
+"""Persistent Smara capability executor.
 
 The desktop process is deliberately a small capability runner. It never opens
 an inbound listener. In cloud mode it receives only hosted, paired leases; in
@@ -636,7 +636,7 @@ def _single_runner(state_path: Path):
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         handle.close()
-        raise RuntimeError("Smara Desktop is already running for this state file.") from exc
+        raise RuntimeError("Smara is already running for this state file.") from exc
     try:
         yield
     finally:
@@ -3299,7 +3299,7 @@ def _main(argv: list[str] | None = None) -> int:
     if args.pause:
         _pause_path(args.state).parent.mkdir(parents=True, exist_ok=True)
         _pause_path(args.state).write_text("paused\n", encoding="utf-8")
-        print("Smara Desktop is paused. No new local work will be claimed.")
+        print("Smara is paused. No new local work will be claimed.")
         return 0
     if args.credential_list:
         print(json.dumps(local_credential_summaries(), ensure_ascii=False))
@@ -3337,7 +3337,7 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     if args.resume:
         _pause_path(args.state).unlink(missing_ok=True)
-        print("Smara Desktop is active.")
+        print("Smara is active.")
         return 0
     if args.approve_task or args.deny_task:
         task_id = args.approve_task or args.deny_task
@@ -3361,7 +3361,7 @@ def _main(argv: list[str] | None = None) -> int:
                 response.raise_for_status()
         _pause_path(args.state).unlink(missing_ok=True)
         args.state.unlink(missing_ok=True)
-        print("Smara Desktop was revoked and local pairing state was removed.")
+        print("Smara was revoked and local pairing state was removed.")
         return 0
     if args.status:
         try:
@@ -3483,17 +3483,17 @@ def main(argv: list[str] | None = None) -> int:
             return serve_bootstrap()
         return _main(argv)
     except RuntimeError as exc:
-        print(f"Smara Desktop: {exc}", file=sys.stderr)
+        print(f"Smara: {exc}", file=sys.stderr)
         return 1
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in {401, 403}:
             message = "The selected Smara provider rejected its credentials; update the provider in Desktop Settings."
         else:
             message = f"The selected Smara provider rejected the request (HTTP {exc.response.status_code})."
-        print(f"Smara Desktop: {message}", file=sys.stderr)
+        print(f"Smara: {message}", file=sys.stderr)
         return 1
     except httpx.HTTPError:
-        print("Smara Desktop: the selected provider is temporarily unreachable; check its endpoint and try again.", file=sys.stderr)
+        print("Smara: the selected provider is temporarily unreachable; check its endpoint and try again.", file=sys.stderr)
         return 1
 
 

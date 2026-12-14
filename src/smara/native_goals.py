@@ -632,7 +632,7 @@ class GoalStore:
             db.execute("INSERT INTO goal_requests(id,goal_id,lease,native_id,method,params,created) VALUES(?,?,?,?,?,?,?)",
                 (identity, goal["id"], goal["lease"], json.dumps(message["id"]), message["method"], json.dumps(self._plain(message)), time.time()))
             db.execute("UPDATE goals SET state='awaiting_approval',detail='Waiting for your approval in the chat',updated=? WHERE id=? AND lease=? AND state='running'", (time.time(), goal["id"], goal["lease"]))
-            self.event(db, goal["id"], "awaiting_approval", {"summary": "Respond to the approval in Smara Desktop", "request_id": identity})
+            self.event(db, goal["id"], "awaiting_approval", {"summary": "Respond to the approval in Smara", "request_id": identity})
         return identity
 
     def respond(self, identity, request_id, allow=None, answers=None):

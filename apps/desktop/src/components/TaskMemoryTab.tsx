@@ -56,7 +56,7 @@ export function TaskMemoryTab({ onSetNotice }: { onSetNotice: (msg: string) => v
     if (!newContent.trim()) return;
     try {
       if (!isNativeDesktop) {
-        throw new Error("Memory actions require running inside the Smara Desktop native application.");
+        throw new Error("Memory actions require running inside the installed Smara app.");
       }
       const res = await desktop.addTaskMemoryEntry(newContent.trim(), activeTarget);
       if (res.status === "error") {
@@ -76,7 +76,7 @@ export function TaskMemoryTab({ onSetNotice }: { onSetNotice: (msg: string) => v
     if (!replaceOld.trim() || !replaceNew.trim()) return;
     try {
       if (!isNativeDesktop) {
-        throw new Error("Memory actions require running inside the Smara Desktop native application.");
+        throw new Error("Memory actions require running inside the installed Smara app.");
       }
       const res = await desktop.replaceTaskMemoryEntry(replaceOld.trim(), replaceNew.trim(), activeTarget);
       if (res.status === "error") {
@@ -97,7 +97,7 @@ export function TaskMemoryTab({ onSetNotice }: { onSetNotice: (msg: string) => v
     const sub = content.slice(0, 30);
     try {
       if (!isNativeDesktop) {
-        throw new Error("Memory actions require running inside the Smara Desktop native application.");
+        throw new Error("Memory actions require running inside the installed Smara app.");
       }
       const res = await desktop.removeTaskMemoryEntry(sub, activeTarget);
       if (res.status === "error") {
@@ -116,7 +116,7 @@ export function TaskMemoryTab({ onSetNotice }: { onSetNotice: (msg: string) => v
     setSearching(true);
     try {
       if (!isNativeDesktop) {
-        throw new Error("Memory search requires running inside the Smara Desktop native application.");
+        throw new Error("Memory search requires running inside the installed Smara app.");
       }
       const results = await desktop.searchTaskMemory(searchQuery.trim());
       setSearchResults(results || []);

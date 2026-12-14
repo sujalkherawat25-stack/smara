@@ -31,7 +31,7 @@ export class NativeRpc {
       const start = await invoke<{ generation: string }>("native_start", { workspace, profileId, toolsEnabled, workersEnabled, browserOrigins });
       this.generation = start.generation;
       for (const event of early) if (event.generation === this.generation) this.receive(event.message);
-      await this.request("initialize", { clientInfo: { name: "smara_desktop", title: "Smara Desktop", version: packageInfo.version }, capabilities: null });
+      await this.request("initialize", { clientInfo: { name: "smara_desktop", title: "Smara", version: packageInfo.version }, capabilities: null });
       await this.notify("initialized");
     } catch (error) {
       // Only stop a process this client actually owns; a failed start must

@@ -1002,7 +1002,7 @@ async def follow_new_tab(page, tabs_before: int):
 async def fill_secret(page, ref, value: str) -> None:
     """Type a login the owner saved for this site, or a one-time code the owner gave, into its field.
 
-    Only Smara Desktop's own login tools call this, on the owner's PC (``managed_browser.login``). It is not a ``handle``
+    Only Smara's own login tools call this, on the owner's PC (``managed_browser.login``). It is not a ``handle``
     action, so a command that arrives from the server can never type a password or a code."""
     loc, _ = await resolve(page, ref)
     await loc.fill(str(value))
@@ -1410,10 +1410,10 @@ async def open_browser(p, a):
 
 
 LOG = HOME / "bridge.log"
-STATUS = HOME / "status.json"       # heartbeat for Smara Desktop: last successful poll, last step, paused
-PAUSE = HOME / "paused"             # present = paused (Smara Desktop's Pause button creates/deletes it)
+STATUS = HOME / "status.json"       # heartbeat for Smara: last successful poll, last step, paused
+PAUSE = HOME / "paused"             # present = paused (Smara's Pause button creates/deletes it)
 PID = HOME / "bridge.pid"
-OVERVIEW = HOME / "overview.json"   # the paired shop's numbers for Smara Desktop: dues, approvals waiting, channels
+OVERVIEW = HOME / "overview.json"   # the paired shop's numbers for Smara: dues, approvals waiting, channels
 OVERVIEW_EVERY_S = 60
 _overview_at = 0.0
 TASK_NAME = "Smara Browser Bridge"
@@ -1458,7 +1458,7 @@ def signed_out_by_server(token: str) -> bool:
 
 
 def write_status(**fields) -> None:
-    """Small JSON file Smara Desktop reads to show On/Paused/last step. Never contains the token."""
+    """Small JSON file Smara reads to show On/Paused/last step. Never contains the token."""
     try:
         cur = json.loads(STATUS.read_text(encoding="utf-8")) if STATUS.exists() else {}
     except (OSError, ValueError):
@@ -1493,7 +1493,7 @@ def _audit_value(cmd: dict) -> str:
 
 
 def audit_step(job: dict, result: dict, shot: bytes | None = None) -> None:
-    """One line in the owner's local audit log (Smara Desktop shows it). Same format as smara.agent_audit."""
+    """One line in the owner's local audit log (Smara shows it). Same format as smara.agent_audit."""
     import datetime
     import uuid
     cmd = job.get("command") or {}
@@ -1639,8 +1639,8 @@ async def run(a) -> int:
         return 1
     if signed_out_by_server(cfg["token"]):
         # The server already refused this token (the owner signed out in chat, or the account was reset). Asking again
-        # every few minutes only fills the server log; Smara Desktop shows "Sign in again" until a new token arrives.
-        log("This PC is signed out of Smara. Open Smara Desktop and press Sign in to connect again.")
+        # every few minutes only fills the server log; Smara shows "Sign in again" until a new token arrives.
+        log("This PC is signed out of Smara. Open Smara and press Sign in to connect again.")
         return 1
     headers = {"Authorization": f"Bearer {cfg['token']}"}
     HOME.mkdir(parents=True, exist_ok=True)
@@ -1657,7 +1657,7 @@ async def run(a) -> int:
             try:
                 r = await http.post("/bridge/poll", params={"wait": 25})
                 if r.status_code == 401:
-                    log("This PC was disconnected from Smara (signed out). Sign in again from Smara Desktop to continue.")
+                    log("This PC was disconnected from Smara (signed out). Sign in again from Smara to continue.")
                     write_status(online=False, signed_out=True, signed_out_for=token_tag(cfg["token"]))
                     return 1
                 job = r.json() if r.status_code == 200 else {}
@@ -1670,11 +1670,11 @@ async def run(a) -> int:
             if not job:
                 await br.idle_check(a.idle_minutes)
                 continue
-            if PAUSE.exists():                     # paused from Smara Desktop: answer at once, do nothing
+            if PAUSE.exists():                     # paused from Smara: answer at once, do nothing
                 await http.post("/bridge/result", json={"job_id": job["job_id"], "result": {
-                    "error": "the owner paused Smara's browser in Smara Desktop; ask them to press Resume"}})
+                    "error": "the owner paused Smara's browser in the Smara app; ask them to press Resume"}})
                 log(f"step {job['command'].get('action')} refused: paused")
-                audit_step(job, {"error": "paused by the owner in Smara Desktop"})
+                audit_step(job, {"error": "paused by the owner in Smara"})
                 continue
             if job["command"].get("tool"):         # a PC tool, not a browser step: no browser window is opened for it
                 result = run_tool(job["command"])
@@ -1713,7 +1713,7 @@ async def run(a) -> int:
 
 
 async def maybe_overview(http) -> None:
-    """Refresh the shop numbers Smara Desktop shows, at most once a minute. Totals only, never the token.
+    """Refresh the shop numbers Smara shows, at most once a minute. Totals only, never the token.
     Best effort: an older server (404) or a network error leaves the last copy as it is."""
     global _overview_at
     import time
@@ -1792,8 +1792,8 @@ def real_install_path(path: Path) -> Path:
 
 
 def launcher() -> list[str]:
-    """The program (and leading arguments) that runs this helper. Inside Smara Desktop it is the app itself
-    (`Smara Desktop.exe --browser-bridge ...`, no window, no Python needed on the PC); from a source checkout it is
+    """The program (and leading arguments) that runs this helper. Inside Smara it is the app itself
+    (`smara-desktop.exe --browser-bridge ...`, no window, no Python needed on the PC); from a source checkout it is
     Python with this script."""
     if getattr(sys, "frozen", False):
         app = real_install_path(Path(sys.executable).resolve().parent.parent / "smara-desktop.exe")
@@ -1857,7 +1857,7 @@ def watchdog_state() -> str:
     settings = re.search(r"<settings>(.*?)</settings>", xml, re.S)
     if settings and "<enabled>false</enabled>" in settings.group(1):
         return "stale"                                # Desktop's setup pauses it; if setup was cut off, turn it on again
-    run = launcher()                                  # the script (source) or the app and its flag (Smara Desktop)
+    run = launcher()                                  # the script (source) or the app and its flag (Smara)
     wanted = run if getattr(sys, "frozen", False) else run[1:]
     return "current" if all(part.lower() in xml for part in wanted) else "stale"
 
@@ -2039,7 +2039,7 @@ def main() -> int:
         PAUSE.unlink(missing_ok=True)
         print("Resumed.")
         return 0
-    if a.cmd == "ensure":                       # what Smara Desktop / startup call: start it only if it is not running
+    if a.cmd == "ensure":                       # what Smara / startup call: start it only if it is not running
         if running_pid():
             print("Already running.")
             return 0

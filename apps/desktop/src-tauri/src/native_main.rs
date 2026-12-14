@@ -468,7 +468,7 @@ fn main() {
             control_bar::start(app.handle().clone(), state_path().parent().map(Path::to_path_buf).unwrap_or_else(app_data_dir));
             Ok(())
         })
-        .build(tauri::generate_context!()).expect("Could not build Smara Desktop")
+        .build(tauri::generate_context!()).expect("Could not build Smara")
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) { let _ = native_runtime::stop_current(); }
         });

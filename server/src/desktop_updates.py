@@ -1,4 +1,4 @@
-"""Smara Desktop updates, served by Smara itself.
+"""Smara for Windows updates, served by Smara itself.
 
 Each release puts the signed Windows installer and a small manifest (latest.json) in DESKTOP_RELEASES_DIR (a named volume,
 so releases of the server keep it). The app asks GET /desktop/update/windows/x86_64/<its version>; it gets 204 when it is
@@ -68,7 +68,7 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-INSTALL_SCRIPT = """# Smara Desktop for Windows: one-line install. Read it before you run it.
+INSTALL_SCRIPT = """# Smara for Windows: one-line install. Read it before you run it.
 # It downloads the current installer from {base}, checks it against the fingerprint below, and opens the normal installer.
 # It changes nothing else and sends nothing about you.
 $ErrorActionPreference = 'Stop'
@@ -76,14 +76,14 @@ $ProgressPreference = 'SilentlyContinue'
 $version = '{version}'
 $url = '{base}/desktop/windows'
 $sha256 = '{sha}'
-$file = Join-Path $env:TEMP ('Smara-Desktop-' + $version + '-setup.exe')
-Write-Host ('Downloading Smara Desktop ' + $version + ' ...')
+$file = Join-Path $env:TEMP ('Smara-' + $version + '-setup.exe')
+Write-Host ('Downloading Smara for Windows ' + $version + ' ...')
 Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
 $got = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLower()
 if ($got -ne $sha256) {{ Remove-Item $file -Force; throw 'The download did not match its fingerprint, so nothing was installed.' }}
 Write-Host 'Download checked.'
 if ($env:SMARA_INSTALL_CHECK_ONLY) {{ Remove-Item $file -Force; Write-Host 'Check only: nothing was installed.'; return }}
-Write-Host 'Opening the installer. When it finishes, open Smara Desktop and press Sign in.'
+Write-Host 'Opening the installer. When it finishes, open the Smara app and press Sign in.'
 Start-Process -FilePath $file -Wait
 Remove-Item $file -Force -ErrorAction SilentlyContinue
 """

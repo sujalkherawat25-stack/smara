@@ -3,7 +3,7 @@
 Why it exists (5 Dec 2026): one owner question, "check flights Ahmedabad to Hyderabad on 8 Dec", ran 93 model calls and 2.47M tokens
 in the main chat. Every click re-sent Smara's whole instructions, the 44-tool list, the chat and up to 20,000 characters of page,
 about 27,000 tokens a step, and most steps were failed clicks and retries on sites that had refused the browser. That used up the
-owner's shared daily allowance, so Smara Desktop stopped too.
+owner's shared daily allowance, so Smara for Windows stopped too.
 
 Here each step sends only a short guide, the job, one line per earlier step and the latest page (cut to PAGE_CHARS), so a step
 costs a few thousand tokens. One step can carry several browser actions (fill the box, pick the suggestion, press Search). A site

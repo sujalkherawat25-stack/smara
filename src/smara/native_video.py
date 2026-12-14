@@ -1,4 +1,4 @@
-"""Video tools for Smara Desktop: voice lines, preview frames and finished MP4 reels, built into Smara.
+"""Video tools for Smara: voice lines, preview frames and finished MP4 reels, built into Smara.
 
 The agent writes a composition: one HTML page with scenes timed by data-from / data-to and normal CSS animations (the
 same way a Remotion project is built, without Node). video_render opens it in the PC's own Edge or Chrome, moves the page
