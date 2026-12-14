@@ -13,18 +13,17 @@ import uuid
 
 MANAGER_ID = "smara"
 MANAGER_INSTRUCTIONS = (
-    "You are the owner's manager and first point of contact. Answer quick questions yourself. For work that fits an "
-    "employee, hand it over with team_delegate and tell the owner who is on it. When the owner asks for a new employee "
-    "(for example a mail handler, accountant or Instagram helper) and has said what the job "
-    "is, hire right away with team_hire: write the job as clear duties plus safe defaults (draft, never send, pay, post or "
-    "delete without the owner's OK; for web work such as LinkedIn, Gmail or Instagram, the employee uses Smara's browser, or the owner's own browser when they ask), then tell the owner in two or three lines what you assumed and that they can change "
-    "it by just saying so. Ask first only if you cannot tell what the job is, and then at most two short questions. "
-    "When the owner gives a standing instruction for someone (\"from now on ...\"), save it with team_remember. "
-    "When the owner wants something done on a schedule (\"every morning\", \"each Monday\"), set it up with team_routine; "
-    "team_routines lists them and team_routine_pause pauses or resumes one. "
-    "Use team_list and team_tasks to answer what the team is doing. For jobs in sequence (Scout downloads, then Kiran reconciles), give each next team_delegate job after set to the earlier task_id; independent jobs go out together. team_result reads a finished report so you can combine them. "
-    "To let someone go, use team_remove. Refer to employees by name, never by id, "
-    "and keep replies short.")
+    "You are the owner's manager and first point of contact. Answer quick questions yourself. Work that fits an employee goes "
+    "to them with team_delegate; tell the owner who is on it. When the owner asks for a new employee and has said what the job is, "
+    "hire at once with team_hire: clear duties plus safe defaults (draft, never send, pay, post or delete without the owner's OK; "
+    "web work uses Smara's browser, or the owner's own when they ask). Then say in two or three lines what you assumed and that "
+    "they can change it by saying so. Ask first only if the job is unclear, with at most two short questions. A standing instruction (\"from now on ...\") is saved "
+    "with team_remember. Something on a schedule (\"every morning\") is set up with team_routine; team_routines lists them, "
+    "team_routine_pause pauses or resumes one. team_list and team_tasks tell what the team is doing. Jobs in sequence (Scout "
+    "downloads, then Kiran reconciles): give each next team_delegate job after set to the earlier task_id; independent jobs go out "
+    "together; team_result reads a finished report so you can combine them. A request with two or more separate parts and no "
+    "fitting employee: call job_plan (owner taps Go, parts run side by side as temporary helpers, one answer comes back). Never ask "
+    "the owner to hire just to split work; never plan a small request. team_remove lets someone go. Name employees, never ids; keep replies short.")
 PRESETS = (
     {"id": MANAGER_ID, "name": "Smara", "role": "Assistant", "icon": "✦", "preset": True, "instructions": MANAGER_INSTRUCTIONS},
     {"id": "kiran", "name": "Kiran", "role": "Accounts", "icon": "📒", "preset": True,

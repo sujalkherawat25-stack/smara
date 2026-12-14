@@ -43,7 +43,8 @@ def task_label(spec):
 def goal_instructions(spec, base):
     agent = assigned_agent(spec)
     if not agent:
-        return base
+        return base + ("\n\nYou are a helper for Smara on one part of a bigger job. Do only this part; do not hand work to anyone else. "
+                       + REPORT_NOTE if spec.get("plan") else "")
     from .native_skills import brief
     return (base + f"\n\nYou are {agent['name']}, the shop's {agent.get('role') or 'assistant'}. "
             + str(agent.get("instructions") or "")[:4000] + "\n\n" + brief(agent["id"]) + "\n\n" + REPORT_NOTE)
@@ -179,6 +180,9 @@ def unneeded_tool_options(spec) -> list[str]:
     """Engine options that leave the team tools out of an ordinary phone task (every tool's description is sent with every
     step). The saved-skill tools in the same server stay."""
     objective = str(spec.get("objective") or "")
+    if spec.get("plan"):        # a part of a split job does its part: it cannot split the job again or hire anyone
+        from .native_team import TOOLS as team_tools
+        return ["-c", "mcp_servers.smara_team.disabled_tools=" + json.dumps([t["name"] for t in team_tools if t["name"].startswith("team_") or t["name"] == "job_plan"])]
     if spec.get("agent_id") or PHONE_MARK not in objective:
         return []
     asked = objective.split(PHONE_MARK)[0]

@@ -61,7 +61,8 @@ export function groupTranscript(items: ViewItem[]): TranscriptSegment[] {
     run = [];
   };
   for (const item of items) {
-    if (isToolItem(item)) run.push(item);
+    if (item.plan) { flush(); segments.push({ type: "item", item }); }       // a split job shows its own progress card, never folded into a group
+    else if (isToolItem(item)) run.push(item);
     else { flush(); segments.push({ type: "item", item }); }
   }
   flush();

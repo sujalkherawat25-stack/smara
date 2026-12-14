@@ -10,6 +10,10 @@ import HostedPanel from "./ui/HostedPanel";
 import WelcomeSignIn from "./ui/WelcomeSignIn";
 import { MODES, engineModeRequest, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
 import UpdateBanner from "./ui/UpdateBanner";
+import LearnedPanel from "./ui/LearnedPanel";
+import "./ui/learning.css";
+import { SKILL_OFFER_MESSAGE, skillOffer } from "./learning";
+import { plainError, type FixKind } from "./plainError";
 import BrowserHandoff from "./ui/BrowserHandoff";
 import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
 import { nothingRunning, whileClosing } from "./chatRelease";
@@ -91,7 +95,7 @@ function terminalError(reason: unknown): string {
 /** Right-pane tabs. The last one opened is saved in localStorage (for the next session's first open). */
 /** True while the window is minimised or in the background: polling pauses then. (Guarded for test environments without a document.) */
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
-type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach";
+type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned";
 const PANE_KEY = "smara.lastPane";
 
 const NATIVE_DEVELOPER_INSTRUCTIONS = [
@@ -338,6 +342,9 @@ export default function NativeApp() {
   const bottom = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const submitted = useRef("");
+  /** The saved skill that was handed to the model with the message now running, counted as a success when the turn finishes fine. */
+  const matchedSkillRef = useRef<{ agent: string; name: string } | null>(null);
+  const [dismissedOffer, setDismissedOffer] = useState("");
   const submittedFiles = useRef<ContextFile[]>([]);
   const submittedPictures = useRef<PendingPicture[]>([]);
   const projectDrafts = useRef<Record<string, string>>({});
@@ -685,11 +692,12 @@ export default function NativeApp() {
     if (problems.length) setError(problems.join(" "));
   };
   /** What goes to the model: the words, then each picture. A new picture is first saved in the project, so Smara can use the file too. */
-  const messageInput = async (words: string, files: ContextFile[], added: PendingPicture[]) => {
+  const messageInput = async (words: string, files: ContextFile[], added: PendingPicture[], skillBlock = "") => {
     const chosen = files.filter(file => !file.directory && isPicturePath(file.path)).slice(0, Math.max(0, MAX_PICTURES - added.length));
     for (const picture of added) picture.saved ??= await invoke<string>("native_save_picture", { workspace, picture: picture.dataUrl });
     const paths = [...added.map(picture => picture.saved!), ...chosen.map(file => file.path)];
-    return [textInput(contextMessage(words, files, new Set(chosen.map(file => file.path)))), ...paths.map(path => pictureInput(joinPath(workspace, path)))];
+    const text = contextMessage(words, files, new Set(chosen.map(file => file.path)));
+    return [textInput(skillBlock ? `${text}\n\n${skillBlock}` : text), ...paths.map(path => pictureInput(joinPath(workspace, path)))];
   };
   const accepted = () => {
     const text = submitted.current;
@@ -764,6 +772,8 @@ export default function NativeApp() {
       previousTurn.current = turn.id; activeTurnRef.current = ""; busyRef.current = false;
       setCanContinueTurn(turn.status === "interrupted" || turn.status === "failed");
       accepted(); setBusy(false); setTurnId("");
+      const usedSkill = matchedSkillRef.current; matchedSkillRef.current = null;
+      if (usedSkill && turn.status === "completed") void invoke("native_manage", { request: { operation: "agents", action: "skill_success", agent_id: usedSkill.agent, name: usedSkill.name } }).catch(() => undefined);
       // A parent completing must not discard a worker's outstanding request.
       // Native serverRequest/resolved is the authority for request lifetime.
       setApprovals(current => current.filter(item => !(item.params.threadId === params.threadId && item.params.turnId === turn.id)));
@@ -1047,7 +1057,17 @@ export default function NativeApp() {
         setThreads(current => [result.thread, ...current]);
       }
       // Saved before the snapshot below, so undoing a turn never takes the owner's own pictures away.
-      const input = await messageInput(words, filesToSend, added);
+      // A saved skill that fits the request is chosen here, by code, and handed to the model with the message.
+      let skillBlock = "";
+      matchedSkillRef.current = null;
+      if (!words.startsWith("Save how you did this") && !words.startsWith("Continue from where you left off")) {
+        const agentId = roster.assignments[id] || activeAgentId;
+        try {
+          const found = await invoke<{ match: { name: string; block: string } | null }>("native_manage", { request: { operation: "agents", action: "skills_match", agent_id: agentId, text: words } });
+          if (found.match) { skillBlock = found.match.block; matchedSkillRef.current = { agent: agentId, name: found.match.name }; }
+        } catch { /* a skill is a help, never a reason to hold back the message */ }
+      }
+      const input = await messageInput(words, filesToSend, added, skillBlock);
       setTurnDiff(""); setReviewNotice("");
       // Capture before acceptance, locally only. A non-Git workspace or an
       // unavailable snapshot must not prevent ordinary conversation.
@@ -1073,6 +1093,14 @@ export default function NativeApp() {
         if (submitted.current) { setUncertain(true); setStatus("Acceptance unknown — check status or recover chat before retrying. No automatic resend."); }
       } else { busyRef.current = false; setBusy(false); submitted.current = ""; submittedFiles.current = []; submittedPictures.current = []; turnSnapshot.current = null; }
     }
+  };
+  /** The one button an error offers: do the safe thing that most often fixes it. */
+  const fixError = (kind: FixKind) => {
+    setError("");
+    if (kind === "settings") void toggleSettings("models");
+    else if (kind === "newchat") newConversation();
+    else if (kind === "reconnect" || !connected) void recoverSession();
+    else if (kind === "again") { if (draft.trim()) void send(); else if (canContinueTurn) void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions."); }
   };
   const checkStatus = async () => {
     if (!threadRef.current) { setError("No confirmed conversation ID. Recover this chat; do not resend automatically."); return; }
@@ -1251,6 +1279,7 @@ export default function NativeApp() {
   const navigationLocked = busy || connecting || loadingThread || settingsSaving || reviewBusy || goalPending || approvals.length > 0 || workers.some(workerOutstanding);
   const transcriptItems: Item[] = [...earlier, ...items];
   const windowed = visibleWindow(transcriptItems, visibleLimit);
+  const offer = !approvals.length && !goalWorking && !goalPending && !uncertain ? skillOffer(transcriptItems, busy) : null;
   const agentThreads = chatsForAgent(threads, roster, selectedAgent || roster.default);
   const currentAgent = agentById(roster, selectedAgent || roster.default);
   const avatarInitial = currentAgent?.id === MANAGER_ID ? "S" : currentAgent ? initials(currentAgent.name) : "S";
@@ -1286,6 +1315,7 @@ export default function NativeApp() {
   const stableCopy = useCallback((item: Item) => { void copyRef.current(item); }, []);
   const stableEdit = useCallback((text: string) => editRef.current(text), []);
   const stablePreview = useCallback((path: string) => setPreviewPath(path), []);
+  const stableApprovals = useCallback(() => setPanel("inbox"), []);
   const toggleSettings = async (section: "models" | "memory" | "tools" | "browser" = "models") => {
     if (navigationLocked || lifecycleRef.current || settingsPendingRef.current) return;
     if (settingsOpen) { setSettingsOpen(false); return; }
@@ -1479,6 +1509,7 @@ export default function NativeApp() {
               <hr />
               {currentAgent && <button role="menuitem" aria-expanded={jobOpen} onClick={() => { setMorePanesOpen(false); setJobOpen(value => !value); }}>{currentAgent.id === MANAGER_ID ? "How Smara works" : "Job & rules"}</button>}
               <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach an employee</button>
+              <button role="menuitem" aria-pressed={panel === "learned"} onClick={() => { setMorePanesOpen(false); openPane("learned"); }}>What Smara has learned</button>
               <button role="menuitem" onClick={() => { setMorePanesOpen(false); openPane("hosted"); }}>{hosted.label}</button>
               {voiceAuto && <button role="menuitem" onClick={() => { saveVoiceAuto(window.localStorage, false); setVoiceAuto(false); setMorePanesOpen(false); }}>Ask before sending voice notes</button>}
               {currentThread && <>
@@ -1495,9 +1526,18 @@ export default function NativeApp() {
         void invoke("native_manage", { request: { operation: "computer_control", action: "stop", workspace } }).then(() => setSetup(current => current ? { ...current, computer: { enabled: false, expires: null } } : current)).catch(reason => setError(String(reason)));
       }}>Stop computer control</button></div>}
       {built === false && <div className="native-warning">Native runtime is missing. Build scripts/build-smara-native.ps1; no old-engine fallback is used.</div>}
-      {error && <div role="alert" className="native-error">{error}{!settingsOpen && !connected && (!busy || uncertain) && <button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Retry setup</button>}<button aria-label="Dismiss error" onClick={() => setError("")}>Dismiss</button></div>}
+      {error && (() => {
+        const plain = plainError(error);
+        const retryNow = !settingsOpen && !connected && (!busy || uncertain);
+        return <div role="alert" className="native-error">{plain.text}
+          {retryNow ? <button className="error-fix" disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Retry setup</button>
+            : plain.fix !== "none" && <button className="error-fix" disabled={connecting || loadingThread} onClick={() => fixError(plain.fix)}>{plain.fixLabel}</button>}
+          <button aria-label="Dismiss error" onClick={() => setError("")}>Dismiss</button>
+          {!!plain.details && plain.details !== plain.text && <details><summary>Details</summary>{plain.details}</details>}
+        </div>;
+      })()}
       {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={busy || connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
-      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" ? "with-board" : ""}`}>
+      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" ? "with-board" : ""}`}>
       <div className="native-chat-area">
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
@@ -1561,8 +1601,13 @@ export default function NativeApp() {
         {!transcriptItems.length && <EmptyChat agent={currentAgent} projectLabel={project?.label || "Smara"} hasModel={!!profile} connecting={connecting} onPick={pickStarter} />}
         {windowed.hidden > 0 && <button className="text-button show-earlier" onClick={() => setVisibleLimit(widenWindow)}>Show earlier ({windowed.hidden.toLocaleString()})</button>}
         {groupTranscript(windowed.visible).map(segment => segment.type === "item"
-          ? <TranscriptItem key={segment.item.id} item={segment.item} busy={busy} copied={copiedItemId === segment.item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />
-          : <ToolGroup key={segment.key} items={segment.items} running={segment.running}>{item => <TranscriptItem item={item} busy={busy} copied={copiedItemId === item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />}</ToolGroup>)}
+          ? <TranscriptItem key={segment.item.id} item={segment.item} busy={busy} copied={copiedItemId === segment.item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />
+          : <ToolGroup key={segment.key} items={segment.items} running={segment.running}>{item => <TranscriptItem item={item} busy={busy} copied={copiedItemId === item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />}</ToolGroup>)}
+        {offer && offer.key !== dismissedOffer && <div className="skill-offer" role="status">
+          <span>That took {offer.steps} steps. Want Smara to remember how, so next time is faster?</span>
+          <button className="primary" onClick={() => void send(SKILL_OFFER_MESSAGE)}>Save how I did this</button>
+          <button className="text-button" onClick={() => setDismissedOffer(offer.key)}>Not now</button>
+        </div>}
         {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, approvals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
         <div ref={bottom} />
       </div>
@@ -1603,6 +1648,7 @@ export default function NativeApp() {
       {panel === "board" && <NativeTaskBoard projects={setup?.preferences.projects ?? []} workspace={workspace} profile={profile} roster={roster} locked={navigationLocked} onClose={() => setPanel(null)} />}
       {panel === "tasks" && <NativeGoals workspace={workspace} profile={profile} locked={navigationLocked} onClose={() => setPanel(null)} onPreview={setPreviewPath} />}
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
+      {panel === "learned" && <LearnedPanel onClose={() => setPanel(null)} />}
       {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={navigationLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
       {panel === "hosted" && <HostedPanel snapshot={helper} locked={navigationLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}
       {panel === "terminal" && <NativeTerminal workspace={workspace} connected={connected} session={terminalSession} interactiveSupported={terminalPlatformSupported} onConnect={() => { void connect(); }} onStart={() => startTerminal()} onInput={value => { void writeTerminal(value); }} onInterrupt={interruptTerminal} onStop={() => { void stopTerminal(); }} onResize={resizeTerminal} onClear={() => setTerminalSession(current => current ? { ...current, output: "", truncated: false } : current)} onClose={() => setPanel(null)} />}
