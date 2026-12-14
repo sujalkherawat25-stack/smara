@@ -19,12 +19,14 @@ type Props = {
   agent: AgentRecord | undefined;
   projectLabel: string;
   hasModel: boolean;
+  /** A model is saved but none is picked yet (only possible with two or more saved models). */
+  modelsSaved?: boolean;
   connecting: boolean;
   onPick: (text: string) => void;
 };
 
 /** The first thing in an empty chat: who you are talking to, and what to ask them. */
-export function EmptyChat({ agent, projectLabel, hasModel, connecting, onPick }: Props) {
+export function EmptyChat({ agent, projectLabel, hasModel, modelsSaved, connecting, onPick }: Props) {
   const ready = hasModel && !connecting;
   const gallery = ready && (!agent || agent.id === "smara");
   const [role, setRole] = useState(() => { try { return roleOrDefault(window.localStorage.getItem(ROLE_KEY)); } catch { return roleOrDefault(null); } });
@@ -35,7 +37,7 @@ export function EmptyChat({ agent, projectLabel, hasModel, connecting, onPick }:
     <div className="empty-chat">
       <h1>{agent && agent.id !== "smara" ? `What should ${agent.name} work on?` : "What should we work on?"}</h1>
       <div className="empty-role">{agent?.role && agent.id !== "smara" ? `${agent.role} · ${projectLabel}` : projectLabel}</div>
-      {!hasModel && <p className="empty-hint">Add an AI service in Settings to get started.</p>}
+      {!hasModel && <p className="empty-hint">{modelsSaved ? "Pick your model in the box next to the message field to get started." : "Add an AI service in Settings to get started."}</p>}
       {hasModel && connecting && <p className="empty-hint">Getting things ready…</p>}
       {gallery && <>
         <p className="empty-hint">Pick the kind of work you do, then tap a job to start. You can change the words before you send.</p>

@@ -401,6 +401,10 @@ def manage(request):
             if context_window is not None:
                 clean["context_window"] = context_window
             saved["model_profiles"] = [{k: v for k, v in p.items() if k in PROFILE_FIELDS} for p in profiles if p.get("id") != identity] + [clean]
+            # The first model someone saves is the one they mean to use: select it, so a new person is not left with a model they
+            # must find in a dropdown before the first message works.
+            if not saved.get("active_model") and len(saved["model_profiles"]) == 1:
+                saved["active_model"] = identity
         elif operation == "agents":
             native_agents.apply(saved, request)
         else:
