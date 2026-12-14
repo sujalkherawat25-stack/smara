@@ -8,8 +8,8 @@ import ts from "typescript";
 const contact = (f, name) => f.nodes().find(node => node.type === "button" && node.props.className === "member-open" && f.text(node).includes(name));
 const openProjects = async (f) => { f.nodes().find(node => node.type === "button" && f.text(node).startsWith("Project:")).props.onClick(); await f.flush(); };
 
-function fixture({ olderChats = [], startupFailure = false, unknownTurn = false, sandboxReady = true, terminalPlatformSupported = true, projectOptions, backgroundGoal = false, agentRoster } = {}) {
-  const slots = [], calls = [], goalCalls = [], modeCalls = [], effects = [], timers = new Set();
+function fixture({ olderChats = [], startupFailure = false, unknownTurn = false, sandboxReady = true, terminalPlatformSupported = true, projectOptions, backgroundGoal = false, agentRoster, skillMatch = null } = {}) {
+  const slots = [], calls = [], goalCalls = [], modeCalls = [], manageCalls = [], effects = [], timers = new Set();
   let cursor = 0, dirty = true, tree, failResume = false, currentRpc, failMode = false;
   const setup = {
     preferences: { workspace: "C:/first", active_model: "one", projects: [{ workspace: "C:/first", label: "First" }, { workspace: "C:/second", label: "Second" }], search_provider: "tavily" },
@@ -112,6 +112,9 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("toolCards")) return toolCardsModule;
     assert.fail(`Unexpected import ${name}`);
   });
+  const learningModule = evaluate("../src/learning.ts", name => assert.fail(`Unexpected import ${name}`));
+  const galleryModule = evaluate("../src/gallery.ts", name => assert.fail(`Unexpected import ${name}`));
+  const plainErrorModule = evaluate("../src/plainError.ts", name => assert.fail(`Unexpected import ${name}`));
   const transcriptItem = evaluate("../src/TranscriptItem.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -121,11 +124,16 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/ToolCard")) return toolCard;
     if (name.endsWith("transcriptWindow")) return transcriptWindow;
     if (name.endsWith("ui/MessagePictures")) return { MessagePictures: Pictures };
+    if (name.endsWith("ui/PlanProgress")) return { default: () => null, __esModule: true };
+    if (name.endsWith("/learning")) return learningModule;
     assert.fail(`Unexpected import ${name}`);
   });
   const jobNoticesModule = evaluate("../src/jobNotices.ts", name => assert.fail(`Unexpected import ${name}`));
   const emptyChat = evaluate("../src/ui/EmptyChat.tsx", name => {
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
+    if (name === "react") return hooks;
+    if (name.endsWith("/gallery")) return galleryModule;
+    if (name.endsWith(".css")) return {};
     assert.fail(`Unexpected import ${name}`);
   });
   const rosterComponent = evaluate("../src/ui/AgentRoster.tsx", name => {
@@ -155,6 +163,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (name === "@tauri-apps/api/core") return { invoke: async (command, args) => {
       if (command === "native_save_picture") { calls.push({ method: command, workspace: args.workspace, picture: args.picture }); return "Smara pictures/picture-1.png"; }
+      if (command === "native_manage" && (args.request.action === "skills_match" || args.request.action === "skill_success")) { manageCalls.push(args.request); return args.request.action === "skills_match" ? { match: skillMatch } : { ok: true }; }
       if (command === "native_manage" && args.request.action === "mode") { modeCalls.push(args.request); if (failMode) throw new Error("Synthetic mode failure"); return { mode: args.request.mode }; }
       return { built: true, windowsTerminalBuild: terminalPlatformSupported };
     } };
@@ -190,6 +199,9 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name === "./askCard") return askCardModule;
     if (name.endsWith("/team")) return teamModule;
     if (name.endsWith("ui/JobPanel")) return { default: () => null, __esModule: true };
+    if (name.endsWith("ui/LearnedPanel")) return { default: () => null, __esModule: true };
+    if (name === "./learning") return learningModule;
+    if (name === "./plainError") return plainErrorModule;
     if (name.endsWith("NativeVoice")) return { default: () => null, ReadAloud: () => null, __esModule: true };
     if (name.endsWith("goalApi")) return { ...goal, goalRequest: async (action, values = {}) => {
       goalCalls.push({ action, values: JSON.parse(JSON.stringify(values)) });
@@ -233,7 +245,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   };
   const more = async () => { button("More").props.onClick(); await flush(); };
   const plus = async () => { button("Add to message").props.onClick(); await flush(); };
-  return { more, plus, calls, goalCalls, modeCalls, failModeSaves: value => { failMode = value; }, modePicker: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Mode"), flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
+  return { more, plus, calls, goalCalls, modeCalls, manageCalls, failModeSaves: value => { failMode = value; }, modePicker: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Mode"), flush, button, nodes, text, enter, tick: async () => { for (const callback of [...timers]) callback(); await flush(); }, contextPicker: () => nodes().find(node => node.type === ContextPicker)?.props, emit: message => currentRpc.receive(message), terminal: () => nodes().find(node => node.type === Terminal)?.props, changes: () => nodes().find(node => node.type === Changes)?.props, failResume: () => { failResume = true; }, settings: () => nodes().find(node => node.type === Settings).props, model: () => nodes().find(node => node.type === "select" && node.props["aria-label"] === "Model") };
 }
 
 test("workers continue status polling after parent completion and have an explicit owning-runtime Stop", async () => {
@@ -746,4 +758,57 @@ test("the simple view keeps approvals, secret paths and mode rules where they we
   assert.match(app, /approvals\.length > 0/);
   assert.match(app, /disabled=\{busy \|\| modePending\}/, "the mode picker is still locked while a reply runs");
   assert.match(app, /onChange=\{event => void changeMode\(/);
+});
+
+const BLOCK = '<smara-skill name="Monthly GST summary" version="2">\nFollow these steps.\n1. Read the file\n</smara-skill>';
+const sendNow = async f => { f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} }); await f.flush(); };
+
+test("a saved skill that fits is chosen by code, handed to the model with the message, and counted when the job finishes fine", async () => {
+  const f = fixture({ skillMatch: { name: "Monthly GST summary", block: BLOCK } }); await f.flush();
+  await f.enter("Make the monthly GST summary for November"); await sendNow(f);
+  const asked = f.manageCalls.find(call => call.action === "skills_match");
+  assert.equal(asked.agent_id, "kiran"); assert.equal(asked.text, "Make the monthly GST summary for November");
+  const sent = f.calls.find(call => call.method === "turn/start").params.input[0].text;
+  assert.ok(sent.startsWith("Make the monthly GST summary for November") && sent.includes(BLOCK), "the words first, then the skill block");
+  assert.equal(f.manageCalls.some(call => call.action === "skill_success"), false, "not counted until the job has finished");
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  const counted = f.manageCalls.filter(call => call.action === "skill_success");
+  assert.equal(counted.length, 1); assert.equal(counted[0].agent_id, "kiran"); assert.equal(counted[0].name, "Monthly GST summary");
+});
+
+test("a message with no matching skill goes out unchanged and counts nothing", async () => {
+  const f = fixture(); await f.flush();
+  await f.enter("Tell me a joke"); await sendNow(f);
+  assert.equal(f.calls.find(call => call.method === "turn/start").params.input[0].text, "Tell me a joke");
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  assert.equal(f.manageCalls.some(call => call.action === "skill_success"), false);
+});
+
+test("after a job of many steps Smara offers to save how it was done, and one tap sends the save request", async () => {
+  const f = fixture(); await f.flush();
+  await f.enter("Make the October report"); await sendNow(f);
+  for (let n = 1; n <= 4; n++) f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "c" + n, type: "commandExecution", command: "step " + n, status: "completed", exitCode: 0, aggregatedOutput: "" } } });
+  f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "done", type: "agentMessage", text: "The report is ready." } } });
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  const offer = f.nodes().find(node => node.props?.className === "skill-offer");
+  assert.ok(offer, "the offer shows under the finished answer");
+  const save = f.button("Save how I did this"); await save.props.onClick(); await f.flush();
+  const starts = f.calls.filter(call => call.method === "turn/start");
+  assert.match(starts.at(-1).params.input[0].text, /^Save how you did this as a skill/);
+  assert.equal(f.manageCalls.filter(call => call.action === "skills_match").length, 1, "the save request itself is not matched against skills");
+});
+
+test("a quick answer does not offer a skill, and Not now hides the offer", async () => {
+  const quick = fixture(); await quick.flush();
+  await quick.enter("What is GST?"); await sendNow(quick);
+  quick.emit({ method: "item/completed", params: { threadId: "new", item: { id: "a1", type: "agentMessage", text: "A tax." } } });
+  quick.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await quick.flush();
+  assert.equal(quick.nodes().some(node => node.props?.className === "skill-offer"), false);
+  const f = fixture(); await f.flush();
+  await f.enter("Make the October report"); await sendNow(f);
+  for (let n = 1; n <= 4; n++) f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "c" + n, type: "commandExecution", command: "step " + n, status: "completed", exitCode: 0, aggregatedOutput: "" } } });
+  f.emit({ method: "item/completed", params: { threadId: "new", item: { id: "done", type: "agentMessage", text: "Ready." } } });
+  f.emit({ method: "turn/completed", params: { threadId: "new", turn: { id: "running", status: "completed" } } }); await f.flush();
+  await f.button("Not now").props.onClick(); await f.flush();
+  assert.equal(f.nodes().some(node => node.props?.className === "skill-offer"), false);
 });

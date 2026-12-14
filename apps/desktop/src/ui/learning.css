@@ -1,0 +1,35 @@
+/* Skill chip, the "save how I did this" offer, the plan card, the learned page and the example-job gallery. */
+.native-app .skill-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 4px; padding: 2px 10px; border-radius: 999px; font-size: 12px; color: var(--smara-accent); background: color-mix(in srgb, var(--smara-accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--smara-accent) 35%, transparent); width: fit-content; }
+.native-app .skill-offer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 4px 40px; padding: 8px 12px; border: 1px dashed var(--smara-line); border-radius: var(--smara-radius); font-size: 13px; color: var(--smara-muted); }
+.native-app .skill-offer button.primary { margin-left: auto; }
+.native-app .plan-card { margin: 8px 0 8px 40px; padding: 12px 14px; border: 1px solid var(--smara-line); border-radius: var(--smara-radius); background: var(--smara-surface); display: grid; gap: 8px; max-width: 640px; }
+.native-app .plan-card[data-state="needs"] { border-color: var(--smara-warn); }
+.native-app .plan-card[data-state="done"] { border-color: var(--smara-ok); }
+.native-app .plan-card header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.native-app .plan-headline { font-size: 12px; color: var(--smara-muted); }
+.native-app .plan-bar { height: 4px; background: var(--smara-line); border-radius: 2px; overflow: hidden; }
+.native-app .plan-bar i { display: block; height: 100%; background: var(--smara-accent); transition: width .4s; }
+.native-app .plan-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.native-app .plan-parts li { display: grid; grid-template-columns: 18px 1fr auto; gap: 2px 8px; align-items: baseline; font-size: 13px; }
+.native-app .plan-parts li small { grid-column: 2; color: var(--smara-muted); }
+.native-app .plan-parts li button { grid-column: 3; grid-row: 1; }
+.native-app .plan-parts li[data-tone="done"] .plan-mark { color: var(--smara-ok); }
+.native-app .plan-parts li[data-tone="working"] .plan-mark { color: var(--smara-running); }
+.native-app .plan-parts li[data-tone="needs"] .plan-mark, .native-app .plan-parts li[data-tone="problem"] .plan-mark { color: var(--smara-warn); font-weight: 700; }
+.native-app .plan-parts li[data-tone="stopped"] { opacity: .6; }
+.native-app .plan-note, .native-app .plan-wait { margin: 0; font-size: 13px; color: var(--smara-muted); }
+.native-app .plan-actions { display: flex; justify-content: flex-end; }
+.native-app .plan-answer { border-top: 1px solid var(--smara-line); padding-top: 8px; }
+.native-app .plan-answer h4 { margin: 0 0 4px; font-size: 13px; }
+.native-app .learned-panel { padding: 16px 20px; overflow: auto; display: grid; gap: 12px; align-content: start; }
+.native-app .learned-panel > p { margin: 0; color: var(--smara-muted); font-size: 13px; max-width: 60ch; }
+.native-app .learned-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.native-app .learned-list > li { border: 1px solid var(--smara-line); border-radius: var(--smara-radius); background: var(--smara-surface); padding: 10px 12px; display: grid; gap: 4px; }
+.native-app .learned-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.native-app .learned-head small, .native-app .learned-list small { color: var(--smara-muted); }
+.native-app .learned-list ol { margin: 4px 0 0 18px; padding: 0; font-size: 13px; }
+.native-app .gallery-roles { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin: 12px 0 0; }
+.native-app .gallery-roles button { border-radius: 999px; padding: 4px 12px; font-size: 13px; border: 1px solid var(--smara-line); background: var(--smara-surface); color: var(--smara-ink); cursor: pointer; }
+.native-app .gallery-roles button[aria-pressed="true"] { background: var(--smara-accent); color: var(--smara-on-accent); border-color: var(--smara-accent); }
+.native-app .native-error .error-fix { margin-left: 8px; }
+.native-app .native-error details { font-size: 12px; margin-top: 4px; opacity: .8; }

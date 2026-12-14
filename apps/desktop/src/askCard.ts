@@ -11,7 +11,9 @@ export function connectorLabel(server: string): string {
 export const toolWords = (tool: string) => tool.replace(/^mcp__conn_[a-z0-9_]+__/, "").replace(/[_-]+/g, " ").trim();
 
 /** Plain-language wording for the approval card that takes the composer's place while Smara waits for the owner. */
-export type AskView = { title: string; summary: string; detail: string; kind: "command" | "files" | "browser" | "computer" | "access" | "tool" | "team"; risky: boolean };
+export type AskView = { title: string; summary: string; detail: string; kind: "command" | "files" | "browser" | "computer" | "access" | "tool" | "team"; risky: boolean;
+  /** Button words when "Allow" and "Don't allow" would not fit (a plan says Go, a skill says Save it). */
+  allow?: string; deny?: string };
 
 const RISKY = /\b(send|submit|pay|payment|delete|remove|publish|post|transfer|upload|sign in|login|log in|purchase|buy|confirm)\b/i;
 
@@ -31,12 +33,12 @@ function parseToolMessage(message: string): { tool: string; target: string } | n
   return match ? { tool: match[1], target: match[2].trim() } : null;
 }
 
-const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget" };
+const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget", "Plan a job": "job_plan" };
 function toolFromTitle(title: string): string { return TEAM_TITLES[title] ?? ""; }
 
 /** Team changes (hire, change, remember) in the owner's words: who, what, and the job text to check. */
 function teamView(server: string, tool: string, params: Record<string, unknown>): AskView | null {
-  if (server !== "smara_team" && !tool.startsWith("team_") && !tool.startsWith("skill_")) return null;
+  if (server !== "smara_team" && tool !== "job_plan" && !tool.startsWith("team_") && !tool.startsWith("skill_")) return null;
   const who = str(params.name) || str(params.employee);
   if (tool === "team_hire") return { kind: "team", title: `Hire ${who || "a new employee"}${str(params.role) ? ` as ${str(params.role)}` : ""}?`,
     summary: str(params.job), detail: "", risky: false };
@@ -47,6 +49,7 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
     const employee = id ? id.charAt(0).toUpperCase() + id.slice(1) : "";
     return skillView(tool, employee, params);
   }
+  if (tool === "job_plan") return planView(params);
   if (tool === "team_remove") return { kind: "team", title: `Remove ${who || "this employee"} from the team?`,
     summary: "Their past chats stay. You can hire someone again any time.", detail: "", risky: true };
   if (tool === "team_routine" && str(params.watch_for)) {
@@ -68,6 +71,23 @@ Checks every ${gap}.`,
   return null;
 }
 
+/** One big job split into parts, as the plan card: what each part does, what waits for what, and about how long. */
+function planView(params: Record<string, unknown>): AskView {
+  const parts = (Array.isArray(params.parts) ? params.parts : []).filter((part): part is Record<string, unknown> => !!part && typeof part === "object");
+  const title = (id: unknown) => str(parts.find(part => str(part.id) === str(id))?.title) || str(id);
+  const lines = parts.map((part, i) => {
+    const after = Array.isArray(part.after) ? part.after.map(title).filter(Boolean) : [];
+    return `${i + 1}. ${str(part.title) || str(part.task).slice(0, 70)}${after.length ? ` (after ${after.join(" and ")})` : ""}`;
+  });
+  const minutes = typeof params.minutes === "number" && params.minutes > 0 ? Math.round(params.minutes) : 0;
+  const together = parts.filter(part => !(Array.isArray(part.after) && part.after.length)).length;
+  return { kind: "team", title: `I'll do “${str(params.title) || "this"}” in ${parts.length} parts${minutes ? `, about ${minutes} minutes` : ""}. Go?`,
+    summary: lines.join("\n"),
+    detail: `${together > 1 ? `${together} parts start together. ` : ""}Parts that need another part's result wait for it. Smara puts everything into one answer at the end. `
+      + "Anything that sends, pays, posts or deletes still asks you first, and one Stop button ends the whole job.",
+    risky: false, allow: "Go", deny: "Not now" };
+}
+
 /** Teaching or forgetting a workflow: the owner checks the exact steps the employee will follow from now on. */
 function skillView(tool: string, who: string, params: Record<string, unknown>): AskView | null {
   if (tool === "skill_save") {
@@ -77,7 +97,7 @@ function skillView(tool: string, who: string, params: Record<string, unknown>): 
       str(params.change_note) && `Change: ${str(params.change_note)}`].filter(Boolean).join("\n");
     return { kind: "team", title: `Teach ${who || "this employee"} “${str(params.name) || "this workflow"}”?`,
       summary: [`Use when: ${str(params.when_to_use)}`, steps.map((step, i) => `${i + 1}. ${step}`).join("\n")].join("\n\n"),
-      detail: extra, risky: false };
+      detail: extra, risky: false, allow: "Save it", deny: "Not now" };
   }
   if (tool === "skill_forget") return { kind: "team", title: `Should ${who || "this employee"} forget “${str(params.name)}”?`,
     summary: "They will stop following this workflow. You can teach it again any time.", detail: "", risky: true };

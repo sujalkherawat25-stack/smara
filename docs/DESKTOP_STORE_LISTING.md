@@ -29,5 +29,10 @@ Windows will not install an unsigned `.msix`. Sign a copy with a throw-away loca
 - **Updates:** the Store replaces the app; the in-app updater is off for these copies. Two update paths exist while both the direct installer and the Store are offered.
 - **Signing in** goes through the same chat tap, unchanged.
 
+### What was checked on 14 Dec 2026 (Desktop 0.2.41 folder, dummy identity, nothing signed or submitted)
+- The first full pack **failed**: `makeappx` stopped with `0x8007007b` because python-docx ships an unzipped template folder holding a file literally named `[Content_Types].xml`, a name MSIX reserves. The script now drops that folder (only the zipped `default.docx` is used at run time) and stops with a clear message if the reserved name ever appears again. After the fix the pack succeeds: about 200 MB, 1,200 files.
+- The in-app updater is already off in a Store copy (`native_store_install` in `native_main.rs`: the program runs from `...\WindowsApps\`).
+- **Not done:** the Windows App Certification Kit (`appcert.exe`) and a trial install. Both need the package signed with a throw-away certificate trusted on the PC, which changes the PC's certificate store, so it is left for the owner on a clean Windows account.
+
 ## After it is live
 Point the website download button at the Store link (`ms-windows-store://pdp/?productid=<id>` or the web link) and keep the direct installer as a second link for people without the Store.
