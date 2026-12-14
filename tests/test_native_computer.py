@@ -570,3 +570,26 @@ def test_scrolling_at_an_index_that_is_not_there_says_so(setup):
     computer, _, _, _ = setup
     with pytest.raises(ValueError, match="Element 99 is not in the latest observation"):
         act(computer, {"action": "scroll", "element_index": 99, "scroll_y": 3})
+
+
+def test_an_everyday_app_starts_without_a_grant_but_cannot_be_worked_in(tmp_path, monkeypatch):
+    """Opening Notepad needs no card (docs/ASK_POLICY.md); looking at or clicking in it still needs the owner's grant."""
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(nc.time, "sleep", lambda _: None)
+    backend = Fake()
+    started, windows = [], [dict(backend.window, foreground=True, minimized=False)]
+    backend.targets = lambda: list(windows)
+    def launch(path):
+        started.append(path)
+        windows.append({"id": "9", "app": "notepad.exe", "title": "Untitled - Notepad", "pid": 2, "created": 2.0, "exe": "notepad.exe", "handle": 9})
+    backend.launch = launch
+    computer = Computer(tmp_path, backend)
+    result = computer.call("computer_launch", {"app": "notepad"})
+    assert result["launched"] == "notepad" and started and started[0].lower().endswith("notepad.exe")
+    assert result["windows"] == [{"id": "9", "app": "notepad.exe", "title": "Untitled - Notepad"}]
+    with pytest.raises(ValueError, match="computer_request_access"):
+        computer.call("computer_windows", {})
+    with pytest.raises(ValueError, match="computer_request_access"):
+        computer.call("computer_observe", {"window_id": "9"})
+    with pytest.raises(ValueError):
+        computer.call("computer_launch", {"app": "..\\evil"})          # still only the fixed set of apps

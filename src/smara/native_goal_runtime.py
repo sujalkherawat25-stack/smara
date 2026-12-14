@@ -236,6 +236,7 @@ class NativeGoalSession:
         except RuntimeError as exc:
             raise _tag_file_failure(exc, "native_runtime_missing") from None
         workspace = Path(spec["workspace"])
+        self.workspace = workspace
         # A task the owner sent from their phone, or a job it handed over: its answers come through the server.
         self.phone_task = any(((store.get(g) or {}).get("spec") or {}).get("from_phone") for g in store.lineage(goal["id"]))
         if not workspace.is_dir():
@@ -299,6 +300,18 @@ class NativeGoalSession:
         self.process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
         self.process.stdin.flush()
 
+    def answer_routine(self, message):
+        """A command that only looks at the PC or opens an app, or a screen step with nothing outward about it, needs no card (docs/ASK_POLICY.md). True when it was answered here."""
+        from .native_ask_policy import auto_answer
+        from .native_browser_control import current_mode
+        answered = auto_answer(message, current_mode(), self.workspace)
+        if not answered:
+            return False
+        response, kind = answered
+        self.auditor.auto_approved(message, kind)
+        self.send(response)
+        return True
+
     def next(self):
         while True:
             current = self.store.control(self.goal["id"])
@@ -330,6 +343,8 @@ class NativeGoalSession:
             if method == "turn/completed":
                 self.events.append(message)
                 self.events = self.events[-10:]
+            if message.get("id") is not None and message.get("method") in {"item/commandExecution/requestApproval", "mcpServer/elicitation/request"} and self.answer_routine(message):
+                continue
             if message.get("id") is not None and message.get("method"):
                 # Human decisions are returned verbatim to this native request.
                 # Their IDs/lease cannot survive a disconnected generation.

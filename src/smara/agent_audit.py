@@ -320,6 +320,20 @@ class RuntimeAuditor:
         except Exception:  # noqa: BLE001
             pass
 
+    def auto_approved(self, message: dict, kind: str) -> None:
+        """A request Smara answered without a card because nothing outward is in it (native_ask_policy, docs/ASK_POLICY.md)."""
+        if not self.enabled or not isinstance(message, dict):
+            return
+        try:
+            self.pending.pop(json.dumps(message.get("id")), None)         # answered here, so the owner-answer record will never come
+            params = message.get("params") or {}
+            command = params.get("command")
+            shown = (" ".join(command) if isinstance(command, list) else str(command or "")) if command else str(params.get("message") or "")
+            record("desktop", "approval", "auto_" + kind, task=self.task or params.get("threadId", ""), target=str(params.get("serverName") or params.get("cwd") or ""),
+                   detail={"asked": shown[:600], "reason": str(params.get("reason") or "")[:300]}, approval="auto")
+        except Exception:  # noqa: BLE001
+            pass
+
     def _new_downloads(self, task: str, report: bool = True) -> None:
         now = self._files()
         for name in sorted(now - self.seen_files) if report else ():
