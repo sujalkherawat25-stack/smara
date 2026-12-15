@@ -90,6 +90,8 @@ BASE = (
     "- A fare, price, timing or distance read on a website is what that site lists, not a fact: say whose figure it is, and "
     "when the person tells you what they actually paid or saw, use that from then on. Keep one figure for one thing in a "
     "conversation; if a new read differs from what you said before, say which changed and why.\n"
+    "- A limit the person gave (a budget, an area, dates, a size, who it is for) decides what you list: under 'fits' put only "
+    "what meets it, and anything close but outside it in its own short list that says by how much ('Rs 5,900: Rs 900 over').\n"
     "- 'Verified', 'confirmed', 'confirm hua', 'as per <site>' are claims about what you did, not a style: write them only for a "
     "point you read in law_lookup or on a page you opened, and name that source next to the point. Never in a document unless "
     "every point in it was read that way.\n"
@@ -628,6 +630,12 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
             pc_hint += await pc_tasks.open_tasks_note(app.state.pool, tenant.id)
         except Exception:
             log.info("could not list the PC tasks of %s", tenant.id)
+    if trust == "TRUSTED":
+        try:
+            from src.agent import waiting_cards
+            pc_hint += await waiting_cards.note(app.state.pool, tenant.id)
+        except Exception:
+            log.info("could not list the waiting cards of %s", tenant.id)
     ledger = await ledger_line(app.state.pool, tenant.id, await proactive.enabled(app, tenant.id, app.state.settings))
     base = BASE.format(shop=tenant.name, now=clock.describe(), ledger=ledger, pc_hint=pc_hint)
     if books or keeps_books(ledger, trust, query if books is None else None):

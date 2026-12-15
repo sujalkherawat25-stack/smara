@@ -288,7 +288,9 @@ def flagged_figures(messages: list[dict], reply: str, found: dict) -> list[dict]
 
 
 # Words that put an action in the past ("bhej di thi", "already sent", "this morning"): such a line speaks of an earlier send.
-_PAST = re.compile(r"\b(?:thi|tha|already|earlier|this morning|yesterday|subah|pehle hi|had (?:been )?sent|was sent|were sent|went out)\b", re.I)
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+_PAST = re.compile(r"\b(?:thi|tha|already|earlier|this morning|yesterday|last night|subah|pehle hi|had (?:been )?sent|was sent|"
+                   r"were sent|went out|(?:from|on|since) \d{1,2} " + _MONTH + r")\b", re.I)
 _SENT_LINE = re.compile(r"\] You: ")
 
 
