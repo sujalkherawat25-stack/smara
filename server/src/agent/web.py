@@ -123,7 +123,7 @@ async def read_anyway(app, args: dict, out: dict) -> dict:
     """15 Dec 2026: SBI Card and Zomato turned the cloud browser away, and a BMTC fare chart (a PDF) opened with no text, so a
     fare was quoted from a copy site and was wrong. A public page the browser could not read is read through Tavily instead
     (read-only: no clicking, no sign-in). Nothing is sent but the address."""
-    key = getattr(app.state.settings, "tavily_api_key", "")
+    key = getattr(getattr(app.state, "settings", None), "tavily_api_key", "")
     if not key or not needs_reading(args, out):
         return out
     url = str(args["url"])
