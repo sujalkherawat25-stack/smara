@@ -71,3 +71,43 @@ def test_an_outage_gives_up_after_the_tries(monkeypatch):
         raise ConnectionError("down")
     assert _run(prompt._resolve_once(_app(resolve), "scope", "q")) == ("", False)
     assert len(calls) == prompt.MEMORY_TRIES
+
+
+def test_a_failed_standing_read_keeps_the_last_good_notes_and_tries_again_soon(monkeypatch):
+    """A failed read of the person's general notes used to be kept as 'no notes' for the next 2 minutes."""
+    monkeypatch.setattr(prompt, "MEMORY_TIMEOUT_S", 0.3)
+    prompt._STANDING.clear()
+    state = {"down": False, "calls": 0}
+
+    async def resolve(**kw):
+        state["calls"] += 1
+        if state["down"]:
+            raise ConnectionError("down")
+        return {"resolution": {"state_card": "Owner closes the shop on Tuesdays."}}
+    app, tenant = _app(resolve), SimpleNamespace(id="t1")
+    assert _run(prompt.standing_notes(app, tenant)) == "Owner closes the shop on Tuesdays."
+    stamp, text = prompt._STANDING["t1"]
+    prompt._STANDING["t1"] = (stamp - prompt.STANDING_TTL_S - 1, text)          # the 2 minutes are over
+    state["down"] = True
+    assert _run(prompt.standing_notes(app, tenant)) == "Owner closes the shop on Tuesdays.", "last good notes kept"
+    calls = state["calls"]
+    assert _run(prompt.standing_notes(app, tenant)) == "Owner closes the shop on Tuesdays."
+    assert state["calls"] == calls, "not asked again at once"
+    stamp, text = prompt._STANDING["t1"]
+    prompt._STANDING["t1"] = (stamp - prompt.STANDING_RETRY_S - 1, text)        # the short retry wait is over
+    state["down"] = False
+    assert _run(prompt.standing_notes(app, tenant)) == "Owner closes the shop on Tuesdays."
+    assert state["calls"] == calls + 1, "asked again after the short wait"
+    prompt._STANDING.clear()
+
+
+def test_a_first_failed_standing_read_is_empty_and_retried_soon(monkeypatch):
+    monkeypatch.setattr(prompt, "MEMORY_TIMEOUT_S", 0.3)
+    prompt._STANDING.clear()
+
+    async def resolve(**kw):
+        raise ConnectionError("down")
+    assert _run(prompt.standing_notes(_app(resolve), SimpleNamespace(id="t2"))) == ""
+    stamp, _ = prompt._STANDING["t2"]
+    assert time.monotonic() - stamp >= prompt.STANDING_TTL_S - prompt.STANDING_RETRY_S - 1
+    prompt._STANDING.clear()

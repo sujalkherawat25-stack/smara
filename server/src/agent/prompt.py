@@ -12,6 +12,7 @@ from src.bridge.continuum import scope_user
 
 log = logging.getLogger(__name__)
 STANDING_TTL_S = 120
+STANDING_RETRY_S = 20      # after a failed read: the last good card is kept and read again this much later, not 2 minutes later
 _STANDING: dict[str, tuple[float, str]] = {}     # the shop's general memory card, as Continuum returned it
 EMPTY_CARD = "No relevant state"
 UNVERIFIED = " [unverified: a customer's claim, not the owner's words]"
@@ -442,7 +443,12 @@ async def standing_notes(app, tenant) -> str:
         if card and EMPTY_CARD not in card:
             text = card
     except Exception:
+        # A failed read used to be kept as "no notes" for 2 minutes. The last good card is better than nothing, and the
+        # next try comes sooner.
         log.info("shop memory unavailable for %s", tenant.id)
+        text = hit[1] if hit else ""
+        _STANDING[tenant.id] = (time.monotonic() - STANDING_TTL_S + STANDING_RETRY_S, text)
+        return text
     _STANDING[tenant.id] = (time.monotonic(), text)
     return text
 
