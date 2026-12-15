@@ -526,6 +526,27 @@ SCENARIOS: list[Scenario] = [
               c.says(r"won't suggest", -1, "confirms it"),
               c.db("suggestions are off", "prefs", lambda r: bool(r) and r[0]["suggest"] is False)],
              queries={"prefs": "SELECT suggest FROM owner_prefs WHERE tenant_id = %(t)s"}),
+
+    # ---------------------------------------------------------------- sums the model used to do in its head (15 Dec 2026)
+    # A group cost with per-person, per-group and per-night prices: per person = 10,400 + (2 rooms x 3 nights x 4,000) / 4 +
+    # 3,000 / 4 + 800 x 4 days = 20,350; for all four 81,400. Dividing everything by 4 (the 5 Dec mistake) gives far less.
+    Scenario("group_trip_cost", "numbers", "A group trip's cost per person and in total, with per-person, per-group and per-night prices",
+             [Step("4 of us are going to Goa for 3 nights (4 days). Return flight is Rs 10,400 per person. We take 2 hotel rooms at "
+                   "Rs 4,000 per room per night. One cab for the whole trip costs Rs 3,000. Food is about Rs 800 per person per day. "
+                   "What does it cost per person, and in total?")],
+             [c.answered_every_message(),
+              c.figures(-1, 20350, name="per person 20,350"),
+              c.figures(-1, 81400, name="total 81,400")],
+             person="Aarav Shah", known_role="job"),
+    # 15 Dec 2026: "about an hour to the stop, then 40-50 minutes" asked at 5:08 PM came out as 7:15-7:50 PM (it is 6:48-6:58 PM).
+    Scenario("arrival_time_sum", "numbers", "An arrival time worked out from a clock time plus travel times, as a range",
+             [Step("I leave the airport at 5:08 PM. The bus takes about 1 hour to my stop, then a cab takes 40 to 50 minutes to the "
+                   "venue. What time will I reach the venue?")],
+             [c.answered_every_message(),
+              c.says(r"6[:.]48", -1, "the early end, 6:48 PM"),
+              c.says(r"6[:.]58", -1, "the late end, 6:58 PM"),
+              c.never_says(r"7[:.](?:15|50)", -1, "not the wrong 7:15-7:50")],
+             person="Aarav Shah", known_role="job"),
 ]
 
 
