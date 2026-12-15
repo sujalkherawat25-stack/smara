@@ -18,6 +18,10 @@ TEMPLATES_V3 = [
     {"name": "smara_owner_update", "language": "en", "category": "UTILITY", "components": [{
         "type": "BODY", "example": {"body_text": [["3"]]},
         "text": "You have {{1}} update(s) from your Smara assistant waiting for your review. Reply to this message to see them."}]},
+]
+
+# Only on Smara's own number (submitted 16 Dec 2026), never created in a connected shop's account: not part of TEMPLATES_V3.
+SMARA_OWN_TEMPLATES = [
     {"name": "smara_task_update", "language": "en", "category": "UTILITY", "components": [{
         "type": "BODY", "example": {"body_text": [["your reminder to call the bank at 5 pm"]]},
         "text": "Update on something you asked Smara to do: {{1}}. Reply to this message to see it."}]},
