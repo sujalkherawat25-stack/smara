@@ -437,7 +437,7 @@ async def standing_notes(app, tenant) -> str:
     try:
         res = await asyncio.wait_for(app.state.continuum.resolve(
             user_id=scope_user(tenant.id, "shop"), query="the owner's standing instructions, preferences and rules",
-            max_claims=6), 3.0)
+            max_claims=6), MEMORY_TIMEOUT_S)
         card = ((res.get("resolution") or {}).get("state_card") or "").strip()
         if card and EMPTY_CARD not in card:
             text = card
@@ -451,8 +451,12 @@ def forget_standing(tenant_id: str) -> None:
     _STANDING.pop(tenant_id, None)
 
 
-MEMORY_TIMEOUT_S = 3.0
-MEMORY_TRIES = 2
+# Continuum bounds its own work: at most 1.5 s waiting for the ranker and 3 s ranking, then it answers with the results
+# unranked. So a healthy service always answers within about 5 s. Waiting only 3 s threw away answers on their way: Dec
+# 2026, the account with the most notes took 3.1-4.0 s on every lookup (64 notes to rank, 2.7 s), so its messages never
+# got their memory, after 6 s of waiting (a timed-out lookup was asked again, just as slowly).
+MEMORY_TIMEOUT_S = 5.5
+MEMORY_TRIES = 2             # only a quick failure (a dropped connection) is asked again, within the same MEMORY_TIMEOUT_S
 MEMORY_PAUSE_S = 60          # after every lookup failed, skip lookups for this long instead of waiting on each message
 MAX_MEMORY_PARTIES = 3
 _STATS = {"lookups": 0, "failed": 0}
@@ -487,13 +491,21 @@ async def _replaced(app, tenant_id: str) -> frozenset:
 
 
 async def _resolve_once(app, scope: str, query: str) -> tuple[str, bool]:
-    """(state card as returned, answered). Tries twice; an empty card is a good answer, a timeout or error is not."""
+    """(state card as returned, answered). An empty card is a good answer, a timeout or error is not. A quick failure is
+    asked again; a timeout is not (the service is slow, and asking again only doubles the wait). Never longer than
+    MEMORY_TIMEOUT_S in all."""
+    deadline = time.monotonic() + MEMORY_TIMEOUT_S
     for _ in range(MEMORY_TRIES):
+        left = deadline - time.monotonic()
+        if left <= 0.05:
+            break
         try:
             res = await asyncio.wait_for(
-                app.state.continuum.resolve(user_id=scope, query=query, max_claims=5), MEMORY_TIMEOUT_S)
+                app.state.continuum.resolve(user_id=scope, query=query, max_claims=5), left)
             card = ((res.get("resolution") or {}).get("state_card") or "").strip()
             return (card if card and EMPTY_CARD not in card else ""), True
+        except (TimeoutError, asyncio.TimeoutError):
+            break
         except Exception:
             continue
     return "", False
