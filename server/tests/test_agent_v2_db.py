@@ -666,3 +666,16 @@ async def test_a_real_client_error_from_the_provider_is_not_retried_forever(env,
     env.app.state.llm = ScriptLLM(httpx.HTTPStatusError("unauthorized", request=resp.request, response=resp), say("never reached"))
     await dispatch(env.app, owner("to2", "hello there friend"))
     assert (await one(env.pool, "select status from agent_sessions"))["status"] == "FAILED"
+
+
+async def test_owner_template_can_say_what_is_waiting_instead_of_a_count(env):
+    env.app.state.settings = Settings(wa_owner_template="task_update", wa_owner_param="topic")
+    async with env.pool.connection() as c:
+        await c.execute("update tenants set owner_last_inbound_at = now() - interval '30 hours' where id = %s", (env.t.id,))
+    env.app.state.llm = ScriptLLM(call("send_whatsapp_message", to="owner", text="Reminder:\n\tcall the bank   about the loan."), say("done"))
+    from src.agent_loop import start_session
+    tenant = await tenants.by_id(env.pool, env.t.id)
+    await start_session(env.app, tenant=tenant, trust="SYSTEM", trigger="scheduled_followup", content="tell the owner", background=False)
+    (nudge,) = env.app.state.wa.sent
+    assert nudge["template"]["name"] == "task_update"
+    assert nudge["template"]["components"][0]["parameters"] == [{"type": "text", "text": "Reminder: call the bank about the loan"}]

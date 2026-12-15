@@ -3,6 +3,8 @@
 # v3: names the business (one shared number can serve many shops), English + Hindi, plain account-update wording.
 # Server .env once approved: WA_REMINDER_TEMPLATE=smara_account_update  WA_REMINDER_PARAMS=customer,shop,invoice,amount,due
 #                            WA_OWNER_TEMPLATE=smara_owner_update
+# Meta re-classed smara_owner_update as MARKETING (generic "N updates"). The one to use instead names what is waiting:
+#                            WA_OWNER_TEMPLATE=smara_task_update  WA_OWNER_PARAM=topic
 _UPDATE_EXAMPLE = {"body_text": [["Ravi Kirana Store", "Sharma Traders", "INV-101", "Rs 12,500", "22 Oct"]]}
 TEMPLATES_V3 = [
     {"name": "smara_account_update", "language": "en", "category": "UTILITY", "components": [{
@@ -16,4 +18,7 @@ TEMPLATES_V3 = [
     {"name": "smara_owner_update", "language": "en", "category": "UTILITY", "components": [{
         "type": "BODY", "example": {"body_text": [["3"]]},
         "text": "You have {{1}} update(s) from your Smara assistant waiting for your review. Reply to this message to see them."}]},
+    {"name": "smara_task_update", "language": "en", "category": "UTILITY", "components": [{
+        "type": "BODY", "example": {"body_text": [["your reminder to call the bank at 5 pm"]]},
+        "text": "Update on something you asked Smara to do: {{1}}. Reply to this message to see it."}]},
 ]

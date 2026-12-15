@@ -69,6 +69,7 @@ class Settings:
     pc_browser_tenants: str = "*"
     # Approved template that tells the owner "N items waiting" when their 24h window is closed
     wa_owner_template: str = ""
+    wa_owner_param: str = "count"     # what fills the owner template's {{1}}: "count" (items waiting) or "topic" (what is waiting)
     wa_approved_template: str = ""   # approved template (one variable: the name) telling a waitlisted person they are in
     telegram_bot_token: str = ""
     # Python sandbox: container (prod, isolated smara_sandbox), local (dev/tests only), off
@@ -162,6 +163,7 @@ def load_settings() -> Settings:
         wa_reminder_lang=env.get("WA_REMINDER_LANG", "en"),
         wa_reminder_params=env.get("WA_REMINDER_PARAMS", "customer,invoice,amount,due"),
         wa_owner_template=env.get("WA_OWNER_TEMPLATE", ""),
+        wa_owner_param=env.get("WA_OWNER_PARAM", "count"),
         wa_approved_template=env.get("WA_APPROVED_TEMPLATE", ""),
         reminder_send_mode=reminder_mode(env.get("REMINDER_SEND_MODE", "own")),
         pc_browser_tenants=env.get("PC_BROWSER_TENANTS", ""),
