@@ -240,9 +240,9 @@ class NativeTools:
         # The model is told which argument was wrong (only names from the schema, never a value): a bare "ValueError" made it
         # guess, and it decided the search was rejecting its queries (13 Dec 2026).
         if extra := sorted(set(arguments) - set(schema["properties"])):
-            raise ReaderError(f"{name} does not take {', '.join(extra)}; it takes {', '.join(schema['properties'])}.")
+            raise ReaderError(f"Unexpected argument: {name} does not take {', '.join(extra)}; it takes {', '.join(schema['properties'])}.")
         if missing := sorted(set(schema["required"]) - set(arguments)):
-            raise ReaderError(f"{name} needs {', '.join(missing)}.")
+            raise ReaderError(f"Missing argument: {name} needs {', '.join(missing)}.")
         for key, value in arguments.items():
             kind = schema["properties"][key]["type"]
             if kind == "string" and (not isinstance(value, str) or not value.strip() or len(value) > 8_000):
