@@ -75,7 +75,32 @@ def profile_dir(tenant_id: str | None) -> Path | None:
         return None
     path = Path(base) / tenant_id
     path.mkdir(parents=True, exist_ok=True)
+    drop_metrics(path)
     return path
+
+
+# Chromium leaves a 4 MB usage-statistics file (BrowserMetrics-*.pma) in a kept profile on every start and, with
+# reporting off, moves the old ones to DeferredBrowserMetrics, where nothing ever removes them (Dec 2026: gigabytes
+# of them piled up). No launch flag stops it (tried), so the files go before each start.
+# Nothing a person saved is in these two folders: cookies and sign-ins live in Default/.
+METRICS_FOLDERS = ("BrowserMetrics", "DeferredBrowserMetrics")
+
+
+def drop_metrics(profile: Path) -> int:
+    """Remove Chromium's leftover statistics files from a kept profile; returns how many went. Never raises."""
+    gone = 0
+    for name in METRICS_FOLDERS:
+        folder = profile / name
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        for f in folder.glob("*.pma"):
+            try:
+                if f.is_file() and not f.is_symlink():
+                    f.unlink()
+                    gone += 1
+            except OSError:
+                pass
+    return gone
 
 
 def launch_options(headless: bool, proxy: dict | None = None) -> dict:
