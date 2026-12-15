@@ -108,6 +108,19 @@ TOOLS = [
     _fn("calculate", "Calculator. Use it for ANY arithmetic on money or quantities that has more than one step (GST, a discount and then GST, interest, a total, an average, a percentage of a total): pass ONE expression such as 84500*(1-2.5%)*(1+5%). Percent signs, commas and Rs are fine. Also clock times and dates: "
         "17:08 + 1h + 45min, 4:32 PM + 90min, 18:00 - 17:08 (the gap), 2026-12-15 + 8 days, 2026-12-23 - 2026-12-15 (put spaces round a "
         "minus). It returns the exact result and the rounded figure: quote it, never work the sum out yourself.", {"expression": _S, "round_to": {"type": "integer"}}, ["expression"]),
+    _fn("estimate_costs", "A total and per-person cost worked out from a list of prices: a trip, an event, a budget, a quote, shared bills. "
+        "List every cost ONCE with who pays it: per='person' when each person pays that price (a ticket, a meal), per='group' when one price "
+        "covers everyone together (a room, a cab, a hall). quantity = how many of them (rooms, cabs); times = how many nights, days or trips "
+        "(stays one after another must add up to the nights of the whole plan). It returns lines that add up to the per-person figure: give "
+        "those. One call per plan, each with its full list.",
+        {"people": {"type": "integer"}, "plan": _S, "currency": _S,
+         "items": {"type": "array", "items": {"type": "object", "properties": {
+             "name": _S, "price": {"type": "number"}, "up_to": {"type": "number", "description": "only for a range: the higher price"},
+             "per": {"type": "string", "enum": ["person", "group"]}, "quantity": {"type": "number"}, "times": {"type": "number"},
+             "source": {"type": "string", "description": "the page or file you read this price in, and the date or option it is for; "
+                                                          "leave out when the price is your assumption"}},
+             "required": ["name", "price", "per"]}}},
+        ["people", "items"]),
     _fn("check_gstin", "Validate a GSTIN's format and checksum (does not check live registration status).",
         {"gstin": _S}, ["gstin"]),
     _fn("build_payment_request", "Prepare the payment request text for an invoice: amount, the shop's UPI ID and a tap-to-pay "
