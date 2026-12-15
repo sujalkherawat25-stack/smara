@@ -79,7 +79,10 @@ def profile_dir(tenant_id: str | None) -> Path | None:
 
 
 def launch_options(headless: bool, proxy: dict | None = None) -> dict:
-    opts = {"headless": headless, "args": ["--lang=en-IN", "--window-size=1366,900"]}
+    # The plain automation marks a simple bot check reads (navigator.webdriver, the "controlled by automated software" switch) are
+    # left off; nothing else about the browser is faked.
+    opts = {"headless": headless, "args": ["--lang=en-IN", "--window-size=1366,900", "--disable-blink-features=AutomationControlled"],
+            "ignore_default_args": ["--enable-automation"]}
     if proxy:                                          # every request leaves through the egress proxy; WebRTC may not go around it
         opts["proxy"] = proxy
         opts["args"] += ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]

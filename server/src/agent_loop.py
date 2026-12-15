@@ -1226,6 +1226,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = {"advice": advice, **result}        # first, so the cut on long results never removes it
         limit = 6000
         if name == "browser_step":
+            from src.agent import web as _web
+            result = await _web.read_anyway(app, args, result)
             result = _note_fill(args, ctx, result, getattr(app.state, "browsers", None))
             limit = BROWSER_RESULT_CHARS
             if isinstance(result, dict) and not guide_given(messages):    # how to work a page, with the first page of the turn
