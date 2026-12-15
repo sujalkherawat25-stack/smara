@@ -105,7 +105,9 @@ TOOLS = [
         "the task whose text matches what they said, then call this with its task_id (ask first only if several match). The owner gets a "
         "card showing that reminder and it is deleted only when they tap Approve: do not say it is cancelled until the result says "
         "cancelled.", {"task_id": _S}, ["task_id"]),
-    _fn("calculate", "Calculator. Use it for ANY arithmetic on money or quantities that has more than one step (GST, a discount and then GST, interest, a total, an average, a percentage of a total): pass ONE expression such as 84500*(1-2.5%)*(1+5%). Percent signs, commas and Rs are fine. It returns the exact result and the rounded figure: quote it, never work the sum out yourself.", {"expression": _S, "round_to": {"type": "integer"}}, ["expression"]),
+    _fn("calculate", "Calculator. Use it for ANY arithmetic on money or quantities that has more than one step (GST, a discount and then GST, interest, a total, an average, a percentage of a total): pass ONE expression such as 84500*(1-2.5%)*(1+5%). Percent signs, commas and Rs are fine. Also clock times and dates: "
+        "17:08 + 1h + 45min, 4:32 PM + 90min, 18:00 - 17:08 (the gap), 2026-12-15 + 8 days, 2026-12-23 - 2026-12-15 (put spaces round a "
+        "minus). It returns the exact result and the rounded figure: quote it, never work the sum out yourself.", {"expression": _S, "round_to": {"type": "integer"}}, ["expression"]),
     _fn("check_gstin", "Validate a GSTIN's format and checksum (does not check live registration status).",
         {"gstin": _S}, ["gstin"]),
     _fn("build_payment_request", "Prepare the payment request text for an invoice: amount, the shop's UPI ID and a tap-to-pay "

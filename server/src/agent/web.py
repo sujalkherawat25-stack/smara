@@ -90,6 +90,54 @@ async def tavily_search(key: str, query: str, client=None) -> list[dict]:
             for x in rows if (x.get("url") or "").startswith("http")][:MAX_RESULTS]
 
 
+async def tavily_extract(key: str, url: str, client=None) -> str:
+    """The text of one public page (or PDF), fetched by Tavily's own servers, not Smara's browser."""
+    import httpx
+    http = client or httpx.AsyncClient(timeout=30)
+    try:
+        r = await http.post("https://api.tavily.com/extract", headers={"Authorization": f"Bearer {key}"},
+                            json={"urls": [url], "extract_depth": "advanced"})
+        r.raise_for_status()
+        rows = r.json().get("results") or []
+    finally:
+        if client is None:
+            await http.aclose()
+    return str((rows[0] if rows else {}).get("raw_content") or "").strip()
+
+
+READ_ANYWAY_CHARS = 12000
+
+
+def needs_reading(args: dict, out: dict) -> bool:
+    """The browser went to a public page and got nothing to read: the site turned it away, or a PDF showed no text."""
+    if not isinstance(out, dict) or not isinstance(args, dict) or args.get("action") != "navigate" or not args.get("url"):
+        return False
+    from src.agent.browse import refused
+    if refused(out) or "denied" in str(out.get("title") or "").lower():
+        return True
+    url = str(out.get("url") or args["url"]).lower().split("?")[0]
+    return url.endswith(".pdf") and len(str(out.get("text") or "").strip()) < 200
+
+
+async def read_anyway(app, args: dict, out: dict) -> dict:
+    """15 Dec 2026: SBI Card and Zomato turned the cloud browser away, and a BMTC fare chart (a PDF) opened with no text, so a
+    fare was quoted from a copy site and was wrong. A public page the browser could not read is read through Tavily instead
+    (read-only: no clicking, no sign-in). Nothing is sent but the address."""
+    key = getattr(getattr(app.state, "settings", None), "tavily_api_key", "")
+    if not key or not needs_reading(args, out):
+        return out
+    url = str(args["url"])
+    try:
+        text = await tavily_extract(key, url)
+    except Exception as e:
+        return {**out, "read_anyway": f"could not read it another way either ({type(e).__name__})"}
+    if len(text) < 80:
+        return out
+    return {"url": url, "title": out.get("title") or "", "text": text[:READ_ANYWAY_CHARS], "via": "reader",
+            "note": "Smara's browser could not read this page (the site turned it away, or it was a PDF), so this is its text "
+                    "read another way. It is read-only: you cannot click or sign in here. Quote it as what the page says."}
+
+
 async def web_search(app, ctx: SessionCtx, args: dict) -> dict:
     query = " ".join(str(args.get("query", "")).split())[:300]
     if len(query) < 2:

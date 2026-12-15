@@ -265,6 +265,12 @@ class Job:
             before = browsers.page(sid).get("url", "")
             out = await browsers.step(sid, a, tenant_id=str(self.row["tenant_id"])) if browsers else {"error": "no browser"}
             out = out if isinstance(out, dict) else {"error": "no answer from the browser"}
+            from src.agent import web as _web
+            read = await _web.read_anyway(self.app, a, out)
+            if read is not out:                          # read another way: the text is here, but the site stays off the browser
+                if a["action"] == "navigate" and refused(out):
+                    self.refused.add(host(a.get("url")))
+                out = read
             notes.append(one_line(a, out))
             self.steps.append(notes[-1])
             if a["action"] == "fill" and not out.get("error"):
@@ -317,6 +323,8 @@ class Job:
         A page that is plainly done (enough text, no spinner in view) is not waited on: that wait after every new page was about
         5 s of each helper step (measured on real chats, 5 Dec 2026)."""
         browsers, sid, tid = self.app.state.browsers, str(self.row["id"]), str(self.row["tenant_id"])
+        if out.get("via") == "reader":                   # read another way: the browser's own page is not this one
+            return out
         size = len(str(out.get("text") or ""))
         if not out.get("loading") and size >= THIN_PAGE:
             return out
