@@ -25,6 +25,24 @@ from urllib.parse import urljoin
 import httpx
 
 from .mcp_tool import MAX_BYTES, tool   # light module: the computer and browser servers use it without loading httpx
+
+# 13 Dec 2026, a real Desktop chat: pages of modern sites (a cinema listing, 1 MB+ of HTML) failed outright, and the model was only
+# told "Tool failed: ValueError". A page is now read up to FETCH_LIMIT and anything past it is cut and said so.
+FETCH_LIMIT = 6_000_000
+PDF_LIMIT = 15_000_000
+# Who is reading, with a way to reach us: sites such as Wikipedia refuse readers that do not say who they are.
+READER_AGENT = "SmaraDesktop/1.0 (research reader; +https://ai.syntarus.com)"
+
+
+def pdf_text(data: bytes) -> str:
+    """The text of a public PDF (fare charts, notices, circulars), read here; nothing is uploaded."""
+    import io
+    import pypdf
+    try:
+        reader = pypdf.PdfReader(io.BytesIO(data))
+        return "\n\n".join(f"[page {i}]\n{(p.extract_text() or '').strip()}" for i, p in enumerate(reader.pages[:200], 1)).strip()
+    except Exception:
+        raise ReaderError("This PDF could not be read here (damaged or protected). Find another copy of it, or another source.") from None
 PAGE_CHARS = 8_000
 
 
@@ -105,27 +123,38 @@ class NativeTools:
         try:
             for _ in range(5):
                 if not isinstance(current, str) or not _is_public_http_url(current):
-                    raise ValueError("Only publicly routable HTTP(S) pages without credentials are allowed")
-                async with client.stream("GET", current, headers={"User-Agent": "Smara research reader"}) as response:
+                    raise ReaderError("Only public http(s) pages without a login can be read with fetch_url.")
+                async with client.stream("GET", current, headers={"User-Agent": READER_AGENT}) as response:
                     if response.is_redirect:
                         location = response.headers.get("location")
                         if not location:
-                            raise ValueError("Redirect without location")
+                            raise ReaderError("The site sent a redirect with no address. Try the site's main page or another source.")
                         current = urljoin(current, location)
                         redirects.append(current)
                         continue
                     response.raise_for_status()
                     content_type = response.headers.get("content-type", "").lower()
-                    if not any(value in content_type for value in ("text/", "application/json", "application/xml", "application/xhtml")):
-                        raise ReaderError("Unsupported source type (PDFs/images are not text pages). Use document_ocr with upload approval, or find a public HTML/text alternative. Do not retry this URL with fetch_url.")
-                    body = bytearray()
+                    is_pdf = "application/pdf" in content_type or (current.lower().split("?")[0].endswith(".pdf")
+                                                                   and "octet-stream" in content_type)
+                    if not is_pdf and not any(value in content_type for value in ("text/", "application/json", "application/xml", "application/xhtml")):
+                        raise ReaderError("Unsupported source type (images, videos and other files are not text pages). Find a public HTML/text alternative. Do not retry this URL with fetch_url.")
+                    limit, body, cut = PDF_LIMIT if is_pdf else FETCH_LIMIT, bytearray(), False
                     async for chunk in response.aiter_bytes():
-                        if len(body) + len(chunk) > MAX_BYTES:
-                            raise ValueError("Source exceeds the 1 MB retrieval safety limit; not silently truncated")
+                        if len(body) + len(chunk) > limit:
+                            if is_pdf:
+                                raise ReaderError("This PDF is over 15 MB, too big to read here. Look for a smaller copy or another source.")
+                            body.extend(chunk[:limit - len(body)])
+                            cut = True
+                            break
                         body.extend(chunk)
-                    decoded = body.decode(response.encoding or "utf-8", errors="replace")
+                    decoded = "" if is_pdf else body.decode(response.encoding or "utf-8", errors="replace")
                 parser = _TextExtractor()
-                if "html" in content_type:
+                if is_pdf:
+                    text = pdf_text(bytes(body))
+                    if len(re.sub(r"\[page \d+\]|\s", "", text)) < 40:
+                        raise ReaderError("This PDF has no text layer (a scan). document_ocr can read it after the owner approves the upload, "
+                                          "or find the same information on a web page.")
+                elif "html" in content_type:
                     parser.feed(decoded)
                     text = " ".join(parser.parts)
                     if restricted_content_reason(text):
@@ -133,7 +162,10 @@ class NativeTools:
                 else:
                     text = decoded
                 if not text.strip():
-                    raise ValueError("No readable source text")
+                    raise ReaderError("This page has no text without JavaScript (it fills itself in, in a browser). Open it with "
+                                      "browser_open if the browser is on, or use another source.")
+                if cut:
+                    text += "\n\n[The page was longer than this reader takes; the rest was not read.]"
                 source_id = hashlib.sha256(body).hexdigest()
                 record = {"source_id": source_id, "url": url, "final_url": current, "redirect_chain": redirects,
                           "retrieved_at": datetime.now(timezone.utc).isoformat(), "published_at": parser.published_at,
@@ -149,8 +181,8 @@ class NativeTools:
                 self.sources.move_to_end(source_id)
                 while len(self.sources) > 32:
                     self.sources.popitem(last=False)
-                return {**{key: value for key, value in record.items() if key != "text"}, **page(text)}
-            raise ValueError("Source exceeded redirect limit")
+                return {**{key: value for key, value in record.items() if key != "text"}, **({"truncated": True} if cut else {}), **page(text)}
+            raise ReaderError("The site redirected more than five times. Try another source.")
         finally:
             if owns:
                 await client.aclose()
@@ -203,16 +235,20 @@ class NativeTools:
     async def _call(self, name, arguments):
         spec = next((entry for entry in self.tool_specs if entry["name"] == name), None)
         if spec is None or not isinstance(arguments, dict):
-            raise ValueError("Unknown tool or invalid arguments")
+            raise ReaderError("Unknown tool or invalid arguments")
         schema = spec["inputSchema"]
-        if set(arguments) - set(schema["properties"]) or set(schema["required"]) - set(arguments):
-            raise ValueError("Unexpected or missing tool arguments")
+        # The model is told which argument was wrong (only names from the schema, never a value): a bare "ValueError" made it
+        # guess, and it decided the search was rejecting its queries (13 Dec 2026).
+        if extra := sorted(set(arguments) - set(schema["properties"])):
+            raise ReaderError(f"Unexpected argument: {name} does not take {', '.join(extra)}; it takes {', '.join(schema['properties'])}.")
+        if missing := sorted(set(schema["required"]) - set(arguments)):
+            raise ReaderError(f"Missing argument: {name} needs {', '.join(missing)}.")
         for key, value in arguments.items():
             kind = schema["properties"][key]["type"]
             if kind == "string" and (not isinstance(value, str) or not value.strip() or len(value) > 8_000):
-                raise ValueError("Expected a nonempty bounded string")
+                raise ReaderError(f"{key} must be non-empty text of at most 8,000 characters.")
             if kind == "integer" and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
-                raise ValueError("Expected a non-negative integer")
+                raise ReaderError(f"{key} must be a whole number, 0 or more.")
         if name == "current_time":
             return {"utc": datetime.now(timezone.utc).isoformat(), "local": datetime.now().astimezone().isoformat()}
         if name == "outreach_draft":
@@ -226,9 +262,12 @@ class NativeTools:
             return inspect_workspace_pdf(self.workspace, arguments["path"], start_page=arguments.get("start_page", 1), max_pages=arguments.get("max_pages", 4))
         if name == "web_search":
             from .native_search import web_search
-            count = arguments.get("max_results", 5)
-            if not 1 <= count <= 8:
-                raise ValueError("max_results must be 1..8")
+            # 13 Dec 2026: the model asked for 10 results; every search then failed as "ValueError" and was cached, so even
+            # "PVR" kept failing and it decided the search was rejecting its queries. Any count is taken, within 1..8.
+            try:
+                count = min(8, max(1, int(arguments.get("max_results") or 5)))
+            except (TypeError, ValueError):
+                count = 5
             return await web_search(arguments["query"], count, self.client)
         if name == "academic_search":
             from .native_search import academic_search
