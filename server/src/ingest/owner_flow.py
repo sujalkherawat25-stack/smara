@@ -20,6 +20,7 @@ from src.ingest.reopen import parse_reopen_command, reopen_invoice
 from src.ingest.guides import EXPORT_GUIDE
 from src.ingest.telegram import link_message, unlink
 from src.ingest.sheet_mapper import SheetRow, map_sheet_detail, parse_amount_paise, parse_date, parse_phone
+from src.agent import waiting_cards
 from src.agent_loop import attach_to_running, resume, start_session
 from src.loop import review
 from src.loop.digest import build_digest
@@ -210,6 +211,13 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         return asked
     if msg.kind == "text" and cmd in ("yes", "haan", "ha", "no", "nahi") and await login.has_asked(app.state.pool, tenant_id):
         return await login.answer(app.state.pool, tenant_id, cmd in ("yes", "haan", "ha"))
+    if msg.kind == "text" and getattr(app.state, "pool", None) is not None and \
+            (answer := waiting_cards.typed_answer(msg.text)) is not None and \
+            (waiting := await waiting_cards.card_just_asked(app.state.pool, tenant_id)):
+        # a plain yes or no typed right under a card is that card's tap: the run that asked goes on with what it was doing
+        ok = await resume(app, tenant_id, sid=waiting, approved=answer, background=getattr(app.state, "agent_background", True))
+        if ok:
+            return None
     if msg.kind == "text" and (style := prefs.parse(msg.text)):
         return await _style(app, tenant_id, msg, *style)
     if msg.kind == "text" and getattr(app.state, "pool", None) is not None and \
