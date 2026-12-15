@@ -28,6 +28,25 @@ def test_each_shop_gets_its_own_profile_folder_and_odd_ids_get_none(tmp_path, mo
         assert tools.profile_dir(bad) is None, bad
 
 
+def test_a_kept_profile_loses_chromiums_leftover_statistics_files_but_nothing_else(tmp_path, monkeypatch):
+    """Dec 2026: each start of a kept profile left a 4 MB BrowserMetrics file behind; gigabytes had piled up."""
+    monkeypatch.setenv("BROWSER_PROFILE_ROOT", str(tmp_path))
+    prof = tmp_path / "shop-a"
+    for folder in ("BrowserMetrics", "DeferredBrowserMetrics"):
+        (prof / folder).mkdir(parents=True)
+        for i in range(3):
+            (prof / folder / f"BrowserMetrics-{i}.pma").write_bytes(b"x" * 10)
+    (prof / "Default").mkdir()
+    (prof / "Default" / "Cookies").write_bytes(b"signed in")
+    (prof / "Local State").write_text("{}")
+    (prof / "DeferredBrowserMetrics" / "notes.txt").write_text("not a statistics file")
+    assert tools.profile_dir("shop-a") == prof
+    assert not list(prof.rglob("*.pma"))
+    assert (prof / "Default" / "Cookies").read_bytes() == b"signed in", "sign-ins stay"
+    assert (prof / "Local State").exists() and (prof / "DeferredBrowserMetrics" / "notes.txt").exists()
+    assert tools.drop_metrics(prof) == 0 and tools.drop_metrics(tmp_path / "missing") == 0
+
+
 def test_profiles_are_off_unless_configured(monkeypatch):
     monkeypatch.delenv("BROWSER_PROFILE_ROOT", raising=False)
     assert tools.profile_dir("shop-a") is None
