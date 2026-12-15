@@ -125,14 +125,15 @@ def _clean(part: dict) -> dict:
 
 async def send_to_owner(app, tenant, payload: dict, *, kind: str, obligation_id=None, adjustment_id=None,
                         reply_channel: str | None = None, number_id: str | None = None,
-                        agent_session_id=None, requested: bool = False) -> str:
+                        agent_session_id=None, requested: bool = False, resend: dict | None = None) -> str:
     """Returns the channel used: 'telegram', 'whatsapp' or 'held'. What was delivered is also kept in the
     conversation log (a held card is logged when it is finally sent). `requested`: the owner asked for this message (their
     own reminder), so quiet hours do not hold it; the WhatsApp 24-hour window still does."""
     channel = await _deliver(app, tenant, payload, kind=kind, obligation_id=obligation_id, adjustment_id=adjustment_id,
                              reply_channel=reply_channel, number_id=number_id, agent_session_id=agent_session_id,
-                             requested=requested)
-    if channel != "held" and getattr(app.state, "pool", None) is not None:
+                             requested=requested, resend=resend)
+    if channel != "held" and resend is None and getattr(app.state, "pool", None) is not None:
+        # A message sent again is already in the conversation log from the first time: it is not logged once per try.
         await chatlog.record(app.state.pool, tenant.id, channel, "smara", chatlog.text_of(payload), kind=kind,
                              session_id=str(agent_session_id) if agent_session_id else chatlog.CURRENT_SESSION_ID.get())
     return channel
@@ -140,7 +141,7 @@ async def send_to_owner(app, tenant, payload: dict, *, kind: str, obligation_id=
 
 async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None, adjustment_id=None,
                    reply_channel: str | None = None, number_id: str | None = None, agent_session_id=None,
-                   requested: bool = False) -> str:
+                   requested: bool = False, resend: dict | None = None) -> str:
     reply_channel = effective_reply(reply_channel)
     pool, s, now = app.state.pool, app.state.settings, datetime.now(timezone.utc)
     tg = getattr(app.state, "tg", None)
@@ -181,7 +182,8 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
         if msg_id:       # WhatsApp can still refuse it later. A note keeps its words, so it can be sent again; cards are rebuilt
             await record(pool, msg_id, tenant_id=tenant.id, kind=kind, to_phone=tenant.owner_phone,
                          obligation_id=obligation_id, adjustment_id=adjustment_id, agent_session_id=agent_session_id,
-                         payload=out if kind in ("owner_note", "owner_text") else None)   # kept so a refused reply can go again
+                         payload=({**out, "_resend": resend} if resend else out)
+                         if kind in ("owner_note", "owner_text") else None)   # kept so a refused reply can go again
     return "whatsapp"
 
 
@@ -262,7 +264,7 @@ async def resend_undelivered(app, tenant, channel: str, only: list[str] | None =
             """UPDATE outbound_messages SET status = 'resent', updated_at = now()
                 WHERE tenant_id = %s AND kind = ANY(%s) AND (%s::text[] IS NULL OR msg_id = ANY(%s::text[]))
                   AND (status = 'held' OR (status = 'failed' AND (kind <> 'owner_text' OR
-                       (payload IS NOT NULL AND created_at > now() - interval '48 hours'))))
+                       (payload IS NOT NULL AND COALESCE((payload->'_resend'->>'first_at')::timestamptz, created_at) > now() - interval '48 hours'))))
             RETURNING msg_id, kind, obligation_id, adjustment_id, agent_session_id, payload, error_code, created_at""",
             (tenant.id, list(kinds or (*CARD_KINDS, "owner_text")), only, only))
         rows = sorted(await cur.fetchall(), key=lambda r: r["created_at"])
@@ -271,9 +273,11 @@ async def resend_undelivered(app, tenant, channel: str, only: list[str] | None =
         try:
             payload = await _rebuild(app, tenant, r)
             if payload:
-                await send_to_owner(app, tenant, _marked_late(payload, r), kind=r["kind"], obligation_id=r["obligation_id"],
-                                    adjustment_id=r["adjustment_id"], reply_channel=channel,
-                                    agent_session_id=r["agent_session_id"])
+                first = first_sent(r)
+                await send_to_owner(app, tenant, _marked_late(payload, {**r, "created_at": first}), kind=r["kind"],
+                                    obligation_id=r["obligation_id"], adjustment_id=r["adjustment_id"], reply_channel=channel,
+                                    agent_session_id=r["agent_session_id"],
+                                    resend={"first_at": first.isoformat(), "tries": tries(r) + 1} if r["error_code"] else None)
                 sent += 1
         except Exception as err:    # what was not sent is kept, never marked as sent
             log.warning("could not re-send what was waiting for account %s", tenant.id, exc_info=True)
@@ -293,6 +297,20 @@ REFUSED_MESSAGE = (400, 404, 413, 422)
 
 
 LATE_AFTER = timedelta(hours=1)
+
+
+def first_sent(r: dict) -> datetime:
+    """When a message was first meant to go: a copy sent again remembers it, so every later try is judged by that time."""
+    meta = (r.get("payload") or {}).get("_resend") if isinstance(r.get("payload"), dict) else None
+    try:
+        return datetime.fromisoformat(meta["first_at"]) if meta and meta.get("first_at") else r["created_at"]
+    except (TypeError, ValueError):
+        return r["created_at"]
+
+
+def tries(r: dict) -> int:
+    meta = (r.get("payload") or {}).get("_resend") if isinstance(r.get("payload"), dict) else None
+    return int(meta.get("tries") or 0) if meta else 0
 
 
 def _marked_late(payload: dict, r: dict) -> dict:

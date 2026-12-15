@@ -7,7 +7,13 @@ and nobody was told. Now:
   - The Smara team hears at once (ops chat) when WhatsApp refuses messages for an account-wide reason.
   - A person with Telegram linked gets the reply there straight away.
   - Otherwise the reply waits (its words are kept) and goes again: as soon as WhatsApp delivers anything again, and in any
-    case when the person next writes. While WhatsApp keeps refusing, one waiting reply is tried every PROBE_EVERY.
+    case when the person next writes. While WhatsApp keeps refusing, one waiting reply is tried every PROBE_EVERY, then
+    less and less often (up to every PROBE_MAX).
+
+14-15 Dec 2026: while the refusals went on, every probe made a fresh copy that counted as new, so nothing ever aged out:
+the same reply was tried every 10 minutes for over a day (60+ tries for one person), and each try was written into the
+chat history again. Now a copy keeps the time the reply was first meant to go (payload._resend.first_at): a reply stops
+being tried 24 hours after that, and tries are never written into the history.
 """
 from __future__ import annotations
 
@@ -19,6 +25,7 @@ from src.ops_alert import ops_alert
 
 log = logging.getLogger(__name__)
 PROBE_EVERY_S = 10 * 60
+PROBE_MAX_S = 2 * 60 * 60       # while WhatsApp keeps refusing, each probe waits twice as long as the last, up to this
 # Codes that say nothing about this one message, only that WhatsApp is not sending for now: worth sending again.
 ACCOUNT_CODES = {
     131042: "a payment problem on the WhatsApp Business account. Fix it in Meta Business Settings > Billing & payments "
@@ -71,7 +78,8 @@ async def retry_pass(app, now: datetime | None = None) -> int:
         waiting = await (await conn.execute(
             """SELECT msg_id, tenant_id, updated_at FROM outbound_messages
                 WHERE status = 'failed' AND kind LIKE 'owner%%' AND payload IS NOT NULL AND error_code = ANY(%s)
-                  AND created_at > now() - interval '24 hours' ORDER BY created_at""", (list(RETRY_CODES),))).fetchall()
+                  AND COALESCE((payload->'_resend'->>'first_at')::timestamptz, created_at) > now() - interval '24 hours'
+                ORDER BY COALESCE((payload->'_resend'->>'first_at')::timestamptz, created_at)""", (list(RETRY_CODES),))).fetchall()
         if not waiting:
             return 0
         last_fail = max(r["updated_at"] for r in waiting)
@@ -80,9 +88,14 @@ async def retry_pass(app, now: datetime | None = None) -> int:
                   AND updated_at > %s LIMIT 1""", (last_fail,))).fetchone()
     state = app.state
     if not works:
-        if time.monotonic() - getattr(state, "redeliver_probe_at", -1e9) < PROBE_EVERY_S:
+        gap = getattr(state, "redeliver_probe_gap", PROBE_EVERY_S)
+        if time.monotonic() - getattr(state, "redeliver_probe_at", -1e9) < gap:
             return 0
         state.redeliver_probe_at = time.monotonic()
+        state.redeliver_probe_gap = min(gap * 2, PROBE_MAX_S) if getattr(state, "redeliver_probe_used", False) else gap
+        state.redeliver_probe_used = True
+    else:
+        state.redeliver_probe_gap, state.redeliver_probe_used = PROBE_EVERY_S, False
     sent = 0
     for tid in dict.fromkeys(str(r["tenant_id"]) for r in waiting):
         t = await tenants.by_id(pool, tid)
