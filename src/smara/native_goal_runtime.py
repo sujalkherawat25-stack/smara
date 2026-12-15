@@ -745,6 +745,10 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                     checkpoint["decision"] = "continue"
                     checkpoint["next_step"] = "Resolve outcome evidence gaps: " + "; ".join(c["name"] for c in checkpoint["outcome"]["checks"] if not c["passed"])
                 state = {"continue": "queued", "blocked": "blocked", "ready_for_review": "ready_for_review"}[checkpoint["decision"]]
+                from .native_background import is_nothing_new, watch_run
+                if state != "blocked" and is_nothing_new(checkpoint) and watch_run(store, goal["id"]):
+                    # One check of a watch that found nothing is done: it does not take more rounds to look again.
+                    checkpoint["decision"], state = "ready_for_review", "completed"
             finally:
                 if sys.exc_info()[0] is None:
                     phase = "close_native_session"
@@ -762,7 +766,8 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
             wrote_notes = bool(wrote_up) and state == "queued"
             if wrote_notes:
                 checkpoint["notes"] = True
-            store.finish(goal, checkpoint, state, checkpoint["summary"], [item["id"] for item in feedback], allowance=wrote_notes)
+            store.finish(goal, checkpoint, state, "Nothing new; closed automatically" if state == "completed" else checkpoint["summary"],
+                         [item["id"] for item in feedback], allowance=wrote_notes)
     except InterruptedError:
         store.finish(goal, partial_checkpoint(session, goal, time.monotonic() - started), "paused", "Supervisor stopped; resume explicitly")
     except Exception as exc:

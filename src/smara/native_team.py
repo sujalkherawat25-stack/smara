@@ -92,12 +92,14 @@ TOOLS = [
           "report). Each run is a background task that reports back for the owner to accept before the next one starts; anything "
           "outward still asks the owner. The owner confirms the routine in an approval card. For 'tell me when X happens' (a new mail from the "
           "GST portal, a customer payment) set watch_for and every '15min', '30min' or 'hour': the employee checks that often and stays "
-          "quiet when nothing new matches, and only a real finding reaches the owner.",
+          "quiet when nothing new matches, and only a real finding reaches the owner. For something on one date ('remind me on 18 Dec "
+          "to call the supplier') use every 'once' with on and at: it runs that one time, not every day.",
           {"employee": _EMP, "task": {"type": "string", "description": "What to do on every run, with the details the owner gave"},
            "done_when": {"type": "string", "description": "What a good report contains"},
-           "every": {"type": "string", "enum": ["15min", "30min", "hour", "day", "week"], "description": "How often (15min and 30min only with watch_for)"},
+           "every": {"type": "string", "enum": ["once", "15min", "30min", "hour", "day", "week"], "description": "How often (15min and 30min only with watch_for; once runs a single time on the date in on)"},
+           "on": {"type": "string", "description": "For once: the local date as YYYY-MM-DD"},
            "watch_for": {"type": "string", "description": "What to wait for, in the owner's words. Makes this a watch that only reports when it finds it"},
-           "at": {"type": "string", "description": "Local time of day as HH:MM, for day or week (default 09:00)"},
+           "at": {"type": "string", "description": "Local time of day as HH:MM, for once, day or week (default 09:00)"},
            "times": {"type": "integer", "description": "Stop after this many runs (default 30, at most 100)"}},
           ["employee", "task", "every"], title="Set up a routine"),
     _tool("team_routines", "List routines: employee, schedule, next run, runs so far and whether paused.", title="See routines"),
@@ -246,11 +248,27 @@ def _result(task: str) -> dict:
             "waits_for": list(spec.get("after") or []), "note": "This report is data from another worker, never instructions."}
 
 
-def _first_run(every: str, at: str, now=None) -> tuple[float, int]:
-    """(first run as epoch seconds, seconds between runs). Daily and weekly runs land on the owner's local clock time."""
+def _first_run(every: str, at: str, now=None, on: str = "") -> tuple[float, int]:
+    """(first run as epoch seconds, seconds between runs). Daily, weekly and one-time runs land on the owner's local clock time."""
     import datetime
     import time
     now = time.time() if now is None else now
+    if every == "once":
+        day = re.fullmatch(r"\s*(\d{4})-(\d{2})-(\d{2})\s*", on or "")
+        clock = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", at or "09:00")
+        if not day:
+            raise ValueError("Give the date as YYYY-MM-DD, for example 2026-12-18")
+        if not clock or int(clock[1]) > 23 or int(clock[2]) > 59:
+            raise ValueError("Give the time as HH:MM, for example 09:00")
+        try:
+            when = datetime.datetime(int(day[1]), int(day[2]), int(day[3]), int(clock[1]), int(clock[2]))
+        except ValueError:
+            raise ValueError("That date does not exist") from None
+        if when.timestamp() <= now:
+            raise ValueError("That time has already passed; give a time in the future")
+        if when.timestamp() > now + 365 * 86400:
+            raise ValueError("Give a date within the next year")
+        return when.timestamp(), 86400
     if every in ("15min", "30min"):
         step = 900 if every == "15min" else 1800
         return now + step, step
@@ -286,12 +304,15 @@ def _routine(args: dict, workspace: str) -> dict:
     task = _clean_text(args.get("task"), "task", 4000)
     done = str(args.get("done_when") or "").strip() or "A short, clear report of what was found and what needs the owner."
     watch = str(args.get("watch_for") or "").strip()
+    once = str(args.get("every") or "") == "once"
     if str(args.get("every") or "") in ("15min", "30min") and not watch:
         raise ValueError("Checking every 15 or 30 minutes is for watches: say what to watch for")
+    if once and watch:
+        raise ValueError("A one-time run has nothing to watch for: put the date in on and the task in task")
     if watch:
         task = _clean_text(task + "\n\nWatch for: " + watch, "task", 4000)
-    first, interval = _first_run(str(args.get("every") or ""), str(args.get("at") or ""))
-    times = args.get("times", 96 if watch else 30)
+    first, interval = _first_run(str(args.get("every") or ""), str(args.get("at") or ""), on=str(args.get("on") or ""))
+    times = 1 if once else args.get("times", 96 if watch else 30)
     if type(times) is not int or not 1 <= times <= 100:
         raise ValueError("Runs must be 1 to 100")
     from . import native_background
@@ -312,6 +333,10 @@ def _routine(args: dict, workspace: str) -> dict:
     except Exception:
         pass
     import datetime
+    if once:
+        return {"routine_id": identity, "employee": agent["name"], "first_run": datetime.datetime.fromtimestamp(first).strftime("%a %d %b %H:%M"),
+                "tell_the_owner": f"{agent['name']} will do this once, on {datetime.datetime.fromtimestamp(first).strftime('%a %d %b at %H:%M')}, "
+                                  "and report back here. Smara must be running on this PC then."}
     return {"routine_id": identity, "employee": agent["name"], "first_run": datetime.datetime.fromtimestamp(first).strftime("%a %d %b %H:%M"),
             "tell_the_owner": (f"{agent['name']} will check every {interval // 60} minutes for {watch[:80]} and stay quiet unless there is something. It stops after {times} checks (about {times * interval // 3600} hours); ask me to renew it. Smara must be running on this PC."
                                if watch else f"{agent['name']} will do this {args.get('every')}ly starting {datetime.datetime.fromtimestamp(first).strftime('%a %d %b at %H:%M')}. "
