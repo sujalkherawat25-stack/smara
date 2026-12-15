@@ -92,3 +92,57 @@ async def test_a_refused_reminder_goes_again_once_whatsapp_delivers(env, monkeyp
     env.app.state.wa.sent.clear()
     assert await redeliver.retry_pass(env.app) == 1
     assert env.app.state.wa.sent[0]["text"]["body"].endswith("Morning news")
+
+
+async def _refuse_latest(env):
+    row = await one(env.pool, "select msg_id from outbound_messages where kind = 'owner_text' order by created_at desc limit 1")
+    await apply_status(env.app, StatusUpdate(row["msg_id"], "failed", OWNER, 131042, "Business eligibility payment issue"))
+    return row["msg_id"]
+
+
+async def test_a_reply_refused_again_and_again_stops_a_day_after_it_was_first_meant_to_go(env, monkeypatch):
+    """14-15 Dec 2026: every probe made a fresh copy that counted as new, so one reply was tried 60+ times and written into
+    the chat history each time. A copy now keeps the first time, tries are not logged again, and it stops after 24 hours."""
+    async def alert(app, key, text):
+        return True
+    monkeypatch.setattr(redeliver, "ops_alert", alert)
+    await tenants.touch_owner_inbound(env.pool, env.t.id, "whatsapp")
+    await _reply(env, "Your LIC news")
+    await _refuse_latest(env)
+    first = await one(env.pool, "select created_at from outbound_messages where kind = 'owner_text' order by created_at limit 1")
+    logged = await one(env.pool, "select count(*) n from chat_messages where tenant_id = %s and role = 'smara'", env.t.id)
+
+    for _ in range(3):                                            # WhatsApp keeps refusing every probe
+        env.app.state.redeliver_probe_at = -1e9
+        assert await redeliver.retry_pass(env.app) == 1
+        await _refuse_latest(env)
+    copy = await one(env.pool, "select payload from outbound_messages where kind = 'owner_text' order by created_at desc limit 1")
+    assert copy["payload"]["_resend"]["tries"] == 3
+    from datetime import datetime
+    assert abs((datetime.fromisoformat(copy["payload"]["_resend"]["first_at"]) - first["created_at"]).total_seconds()) < 1
+    after = await one(env.pool, "select count(*) n from chat_messages where tenant_id = %s and role = 'smara'", env.t.id)
+    assert after["n"] == logged["n"]                              # no extra history line per try
+    assert all("_resend" not in m for m in env.app.state.wa.sent)  # the bookkeeping never goes to WhatsApp
+
+    async with env.pool.connection() as c:                        # a day has passed since it was first meant to go
+        await c.execute("""update outbound_messages set payload = jsonb_set(payload, '{_resend,first_at}',
+                           to_jsonb((now() - interval '25 hours')::text)) where payload ? '_resend'""")
+    env.app.state.redeliver_probe_at = -1e9
+    assert await redeliver.retry_pass(env.app) == 0
+
+
+async def test_probes_get_further_apart_while_whatsapp_keeps_refusing(env, monkeypatch):
+    async def alert(app, key, text):
+        return True
+    monkeypatch.setattr(redeliver, "ops_alert", alert)
+    await tenants.touch_owner_inbound(env.pool, env.t.id, "whatsapp")
+    await _reply(env, "Still waiting")
+    await _refuse_latest(env)
+    gaps = []
+    for _ in range(6):
+        env.app.state.redeliver_probe_at = -1e9
+        await redeliver.retry_pass(env.app)
+        await _refuse_latest(env)
+        gaps.append(env.app.state.redeliver_probe_gap)
+    assert gaps[0] == redeliver.PROBE_EVERY_S and gaps[1] == 2 * redeliver.PROBE_EVERY_S
+    assert gaps[-1] == redeliver.PROBE_MAX_S and gaps == sorted(gaps)
