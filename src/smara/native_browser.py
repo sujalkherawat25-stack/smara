@@ -72,6 +72,7 @@ ANY_PUBLIC_SITE = "*"     # "any public website": private and local addresses ar
 # after it ("session bound reached; reconnect explicitly") and the email could not be sent from it. A pause this long (the
 # owner reading, answering a card or writing back) starts a new allowance; a model looping without a break still stops.
 FRESH_AFTER_PAUSE_S = 120
+OBS_MAX_AGE_S = 120         # a look at the page older than this is not acted on (an approved step re-checks it: see still_there)
 
 
 def configured_origins(values):
@@ -336,7 +337,7 @@ class NativeBrowser:
         if name == "browser_text_page":
             return page(self.latest["text"], arguments.get("offset", 0))
         observed = self.latest["observation"]
-        if self.engine.current_url(self.session) != observed["url"] or not self.allowed(observed["url"]) or time.time() - observed["timestamp"] > 120:
+        if self.engine.current_url(self.session) != observed["url"] or not self.allowed(observed["url"]) or time.time() - observed["timestamp"] > OBS_MAX_AGE_S:
             raise StaleObservation("Page changed or observation expired")
         if name in {"browser_login", "browser_fill_code"}:
             return self.secret_fill(name, arguments, observed)
@@ -384,10 +385,12 @@ class NativeBrowser:
             raise ValueError(PLAN_ONLY)
         if not confirmed and mode != "normal":
             raise ValueError(ASK_FIRST)
+        if confirmed:
+            arguments = self.still_there(arguments)
         if not self.latest or arguments["observation_id"] != self.latest["observation"]["observation_id"]:
             raise StaleObservation("Observation expired; observe again")
         observed = self.latest["observation"]
-        if self.engine.current_url(self.session) != observed["url"] or not self.allowed(observed["url"]) or time.time() - observed["timestamp"] > 120:
+        if self.engine.current_url(self.session) != observed["url"] or not self.allowed(observed["url"]) or time.time() - observed["timestamp"] > OBS_MAX_AGE_S:
             raise StaleObservation("Page changed or observation expired")
         action, value = arguments["action"], arguments.get("value")
         if action not in {"click", "fill", "select", "check"}:
@@ -426,6 +429,26 @@ class NativeBrowser:
         if host_of(result.get("url")) != note["host"]:
             note["outcome"] = "done, now on " + host_of(result.get("url"))
         return result
+
+    def still_there(self, arguments):
+        """The owner can take minutes to answer an approval card, so by the time the approved step runs the page it was planned on
+        can be older than OBS_MAX_AGE_S. If the tab is still on the same address and the control the owner was shown is on a fresh
+        look at the page exactly once, with the same role and name, the step runs on that fresh look instead of failing with
+        "Observation expired". Anything else (another address, the control gone or now ambiguous) still stops the step."""
+        latest = (self.latest or {}).get("observation") or {}
+        if latest.get("observation_id") != arguments["observation_id"] or time.time() - latest.get("timestamp", 0) <= OBS_MAX_AGE_S:
+            return arguments
+        shown = (latest.get("elements") or {}).get(str(arguments["ref"])) or {}
+        if not shown.get("name") or self.engine.current_url(self.session) != latest["url"]:
+            return arguments
+        fresh = self.engine.observe(self.session)
+        self.present(fresh)
+        same = [ref for ref, item in (fresh.get("elements") or {}).items()
+                if isinstance(item, dict) and item.get("role") == shown.get("role") and item.get("name") == shown.get("name")]
+        if len(same) != 1:
+            raise StaleObservation("The page changed while the owner was deciding, so the approved step was not run. Look at the page "
+                                   "again and ask again only if the step is still needed.")
+        return {**arguments, "observation_id": fresh["observation_id"], "ref": same[0]}
 
     def audit_act(self, name, note, outcome):
         try:
