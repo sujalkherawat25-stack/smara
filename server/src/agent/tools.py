@@ -172,9 +172,10 @@ TOOLS = [
         "Load the matching skill BEFORE starting that task, then follow it.", {"name": _S}, ["name"]),
     _fn("sign_in_link", "LAST resort for a site sign-in that needs a password or a CAPTCHA (for a phone/email + code sign-in use "
         "ask_for_code; for Gmail or Google Calendar use connect_account). Sends a one-time link that shows your browser on their "
-        "phone; they sign in themselves and tap Done. Give url = the site's sign-in page. Not for paying.",
+        "phone; they sign in themselves and tap Done. Always give url = the sign-in page of the site the person wants NOW (a new "
+        "link replaces any earlier one). Not for paying.",
         {"url": {"type": "string", "description": "the sign-in page of the site the person asked about"},
-         "why": {"type": "string", "description": "a few words: what you will do once they are signed in"}}, []),
+         "why": {"type": "string", "description": "a few words: what you will do once they are signed in"}}, ["url"]),
     _fn("ask_for_code", "Sign the person in to a site (Zomato, Swiggy, Zepto, Blinkit, Amazon, Luma...) with THEIR phone number or "
         "email and a one-time code, doing it yourself: open the site's login, type their number or email (the person approves "
         "that step), ask the site to send the code, CLICK the code box, then call this. They reply with the code in the chat and "

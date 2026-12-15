@@ -50,6 +50,14 @@ async def sign_in_link(app, ctx, args: dict) -> dict:
         return {"error": "no open page: give url (the site's sign-in page), or navigate there first"}
     if not getattr(server, "store", None):
         return {"error": "signing in through Smara's browser is not available on this server"}
+    # A new link ends the person's earlier one first, so its browser is free to open the new site. 13 Dec 2026: the owner
+    # asked for Google Calendar while a Luma link was open; the old link was ended only after, so the browser could not leave
+    # Luma and a fresh Luma link went out three times, even after "skip luma".
+    async with app.state.pool.connection() as conn:
+        old = await (await conn.execute("UPDATE signin_links SET ended_at = now(), outcome = 'replaced' WHERE tenant_id = %s "
+                                        "AND ended_at IS NULL RETURNING chat_id, site", (ctx.tenant_id,))).fetchall()
+    for r in old:                               # an earlier link's browser is free again
+        server.release(r["chat_id"])
     if args.get("url"):                         # the site's sign-in page, opened here so the link always shows that site
         out = await app.state.browsers.step(ctx.id, {"action": "navigate", "url": str(args["url"])}, tenant_id=ctx.tenant_id)
         if out.get("error"):
@@ -58,16 +66,15 @@ async def sign_in_link(app, ctx, args: dict) -> dict:
     site = site_of(url)
     if not site:
         return {"error": "the browser shows no site: navigate to the site's sign-in page first"}
+    if not args.get("url") and old and any(r["site"] == site for r in old):
+        return {"error": f"the browser still shows {site} from the earlier link, which has now ended. Give url = the sign-in page of "
+                         "the site the person wants now."}
     tenant = await tenants.by_id(app.state.pool, ctx.tenant_id)
     token = secrets.token_urlsafe(24)
     async with app.state.pool.connection() as conn:
-        old = await (await conn.execute("UPDATE signin_links SET ended_at = now(), outcome = 'replaced' WHERE tenant_id = %s "
-                                        "AND ended_at IS NULL RETURNING chat_id", (ctx.tenant_id,))).fetchall()
         await conn.execute("INSERT INTO signin_links (tenant_id, token_hash, chat_id, site, expires_at) VALUES (%s, %s, %s, %s, %s)",
                            (ctx.tenant_id, _hash(token), ctx.id, site,
                             datetime.now(timezone.utc) + timedelta(minutes=LINK_MINUTES)))
-    for r in old:                               # an earlier link's browser is free again
-        server.release(r["chat_id"])
     # The browser is not held yet: the agent may go on (another site, a web lookup) until the person taps Open on the link.
     link = f"{app.state.settings.public_base_url.rstrip('/')}/signin/{token}"
     why = " ".join(str(args.get("why", "")).split())[:200]
