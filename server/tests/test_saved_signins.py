@@ -187,3 +187,13 @@ async def test_the_browser_guard_follows_names_to_where_they_point(monkeypatch):
     assert await guard.resolves_private("169.254.169.254") and await guard.resolves_private("localhost")
     assert not await guard.resolves_private("shop.example") and not await guard.resolves_private("8.8.8.8")
     assert not await guard.resolves_private("unknown.example")       # the browser reports an unknown name itself
+
+
+async def test_a_sign_in_link_left_unused_stops_holding_the_browser_when_it_runs_out(monkeypatch):
+    """The browser was held past the link's end: step looked only at whether a hold existed, not at its end time."""
+    b, *_ = manager(monkeypatch, Store())
+    await b.step("chat", {"action": "navigate", "url": "https://lu.ma/signin"}, tenant_id="t1")
+    b.hold("chat", 600)
+    assert "signing in" in (await b.step("chat", {"action": "read"}, tenant_id="t1")).get("error", "")
+    b._held["chat"] = time.monotonic() - 1                     # the link's time is over
+    assert "signing in" not in (await b.step("chat", {"action": "read"}, tenant_id="t1")).get("error", "")

@@ -99,7 +99,7 @@ class BrowserSessions:
         await self._reap()
         if str(args.get("action", "")).startswith("person_") and not by_person:
             return {"error": "unknown action"}
-        if sid in self._held and not by_person and args.get("action") not in ("saved_state",):
+        if self._is_held(sid) and not by_person and args.get("action") not in ("saved_state",):   # a link left unused ends
             return {"error": "The person is signing in on this browser now, through the sign-in link Smara sent them. Do not use "
                              "the browser: stop and wait. You will get a message when they are done."}
         lock = self._locks.setdefault(sid, asyncio.Lock())

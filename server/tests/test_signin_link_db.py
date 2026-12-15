@@ -106,3 +106,45 @@ async def test_only_the_persons_own_chat_can_send_a_link(env, monkeypatch):
     for trust in ("SYSTEM", "UNTRUSTED"):
         out = await signin_link.sign_in_link(env.app, SimpleNamespace(trust=trust, id="c", tenant_id=str(env.t.id)), {})
         assert "error" in out
+
+
+async def test_a_new_site_replaces_the_open_link_before_the_browser_moves(env, monkeypatch):
+    """13 Dec 2026: Google Calendar was asked for while a Luma link was open; the old link ended only afterwards, so the browser
+    could not leave Luma and three more Luma links went out, even after "skip luma"."""
+    server, _, client = setup(env, monkeypatch)
+    await env.app.state.signin_ready
+    page = {"url": "https://lu.ma/signin"}
+    server.page = lambda sid: page
+    events = []
+
+    async def navigate(sid, args, tenant_id=None):
+        if sid in server.held:                       # the real browser refuses the agent while the person holds it
+            events.append("refused")
+            return {"error": "The person is signing in on this browser now"}
+        events.append(("navigate", args["url"]))
+        page["url"] = args["url"]
+        return {"ok": True}
+    env.app.state.browsers.step = navigate
+    ctx = SimpleNamespace(trust="TRUSTED", id="chat-9", tenant_id=str(env.t.id))
+    await signin_link.sign_in_link(env.app, ctx, {"url": "https://lu.ma/signin"})
+    token = env.app.state.wa.sent[-1]["text"]["body"].split("/signin/")[1].split()[0]
+    async with client() as phone:
+        await phone.post(f"/signin/{token}/open")    # the person opened the Luma link: the browser is held
+    assert "chat-9" in server.held
+
+    out = await signin_link.sign_in_link(env.app, ctx, {"url": "https://accounts.google.com/signin", "why": "Google Calendar"})
+    assert out["sent"] and out["site"] == "google.com" and "refused" not in events
+    assert "google.com" in env.app.state.wa.sent[-1]["text"]["body"] and "lu.ma" not in env.app.state.wa.sent[-1]["text"]["body"]
+    rows = await one(env.pool, "select count(*) filter (where outcome = 'replaced') r, count(*) filter (where ended_at is null) o "
+                               "from signin_links where tenant_id = %s", env.t.id)
+    assert rows["r"] == 1 and rows["o"] == 1
+
+
+async def test_without_url_a_new_link_is_not_sent_for_the_site_just_replaced(env, monkeypatch):
+    server, _, _ = setup(env, monkeypatch)
+    await env.app.state.signin_ready
+    ctx = SimpleNamespace(trust="TRUSTED", id="chat-8", tenant_id=str(env.t.id))
+    await signin_link.sign_in_link(env.app, ctx, {})                     # swiggy.com
+    sent = len(env.app.state.wa.sent)
+    out = await signin_link.sign_in_link(env.app, ctx, {"why": "Google Calendar"})
+    assert "error" in out and "url" in out["error"] and len(env.app.state.wa.sent) == sent
