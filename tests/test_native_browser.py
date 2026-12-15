@@ -116,8 +116,22 @@ def test_budget_still_ends_the_session_after_an_agent_close(tmp_path):
     browser.call("browser_open", {"url": "https://example.com/"})
     browser.call("browser_close", {})
     browser.deadline = 0.0  # time budget already spent
-    with pytest.raises(ValueError, match="bound reached"):
+    with pytest.raises(ValueError, match="without a break"):
         browser.call("browser_open", {"url": "https://example.com/"})
+
+
+def test_a_pause_starts_a_new_allowance_but_a_loop_without_one_still_stops(tmp_path):
+    """11 Dec 2026: the limits were counted from the chat's first page, so a long chat lost its browser for good."""
+    import time as _time
+    from smara.native_browser import FRESH_AFTER_PAUSE_S
+    browser = _fake_browser(tmp_path)
+    browser.call("browser_open", {"url": "https://example.com/"})
+    browser.actions = browser.options["max_actions"]          # the allowance is used up in one go
+    with pytest.raises(ValueError, match="tell the owner what is done"):
+        browser.call("browser_open", {"url": "https://example.com/"})
+    browser.last_step = _time.monotonic() - FRESH_AFTER_PAUSE_S - 1   # the owner read, answered, wrote back
+    browser.call("browser_open", {"url": "https://example.com/"})
+    assert browser.actions == 1 and browser.deadline > _time.monotonic()
 
 
 def test_closure_not_requested_by_the_agent_still_needs_an_explicit_reconnect(tmp_path):

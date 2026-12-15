@@ -270,7 +270,21 @@ class ManagedBrowser:
     async def _navigate(self, session_id: str, url: str) -> dict:
         session = self.sessions[session_id]
         page = self.page(session)
-        await page.goto(url, wait_until="domcontentloaded")
+        try:
+            await page.goto(url, wait_until="domcontentloaded")
+        except Exception as exc:
+            # 13 Dec 2026: Google Calendar links ("/r/month", an event editor link) were reported as failed, net::ERR_ABORTED,
+            # because the site moves itself to another address while loading. When the tab did land on a page, read that page
+            # on the same site (the caller still checks it is approved); anything else is raised as before.
+            if not ("ERR_ABORTED" in str(exc) or "interrupted by another navigation" in str(exc)):
+                raise
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=8000)
+            except Exception:
+                pass
+            from urllib.parse import urlsplit
+            if (urlsplit(page.url or "").hostname or "") != (urlsplit(url).hostname or "-"):
+                raise
         await mb.settle(page, max_ms=6000)
         session.generation += 1
         await self._save_logins()

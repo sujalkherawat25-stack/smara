@@ -67,6 +67,11 @@ def approval_mode(name):
 
 
 ANY_PUBLIC_SITE = "*"     # "any public website": private and local addresses are still refused
+# The step and time limits (Settings) bound one stretch of work, not a whole chat. 11 Dec 2026, a real chat: after LinkedIn,
+# an email draft and a reply, the browser hit 80 steps / 15 minutes counted from the chat's first page, refused every step
+# after it ("session bound reached; reconnect explicitly") and the email could not be sent from it. A pause this long (the
+# owner reading, answering a card or writing back) starts a new allowance; a model looping without a break still stops.
+FRESH_AFTER_PAUSE_S = 120
 
 
 def configured_origins(values):
@@ -132,6 +137,7 @@ class NativeBrowser:
         self.allow_writes = False
         self.actions = 0
         self.deadline = None
+        self.last_step = None      # when the browser was last used (time.monotonic())
         self.closed_by_agent = False  # A close the model asked for may be followed by a new open; a stop, timeout or budget end may not.
         self.download_allowed = False
         self.blocked_writes = []   # what the page tried to send while a routine step ran (see route)
@@ -275,8 +281,15 @@ class NativeBrowser:
                 raise ValueError("Browser stopped by user")
             if state.get("paused"): raise ValueError("Browser handed off; only the human can resume it, with the Resume button above the message box "
                                                       "in Smara. Tell them that; do not send them to Settings.")
-        if self.actions >= self.options["max_actions"] or (self.deadline is not None and time.monotonic() >= self.deadline):
-            raise ValueError("Browser session bound reached; reconnect explicitly")
+        now = time.monotonic()
+        if self.last_step is not None and now - self.last_step >= FRESH_AFTER_PAUSE_S:
+            self.actions = 0
+            self.deadline = None if self.deadline is None else now + self.options["seconds"]
+        self.last_step = now
+        if self.actions >= self.options["max_actions"] or (self.deadline is not None and now >= self.deadline):
+            raise ValueError(f"This browser has done {self.actions} steps without a break (the limit is {self.options['max_actions']} "
+                             f"steps or {self.options['seconds'] // 60} minutes, in Settings). Stop here: tell the owner what is done and "
+                             "what is left. When they answer, a new allowance starts.")
         if name == "browser_open":
             if not self.allowed(arguments["url"]):
                 raise ValueError("URL is outside approved public origins")
