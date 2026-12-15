@@ -59,6 +59,11 @@ export function routinesFor(all: Routine[], agentId: string): Routine[] {
 /** One line for the job panel: what, how often, and where it stands. */
 export function routineLine(item: Routine): string {
   const hours = (item.interval ?? 0) / 3600;
+  if (item.max_runs === 1 && !item.watch) {
+    const when = new Date(item.due * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    const state = !item.enabled ? "paused" : item.runs >= 1 ? (item.goal_state && item.goal_state !== "completed" ? "done, report waiting for you" : "done") : `on ${when}`;
+    return `${item.name.replace(/^[^:]+:\s*/, "")} · once · ${state}`;
+  }
   const every = hours >= 168 ? "every week" : hours >= 24 ? "every day" : hours >= 1 ? "every hour" : (item.interval ?? 0) >= 60 ? `every ${Math.round((item.interval ?? 0) / 60)} min` : "";
   const state = !item.enabled ? "paused" : item.goal_state && item.goal_state !== "completed" ? "waiting for you to accept the last report" : `next ${new Date(item.due * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
   return `${item.watch ? "Watch: " : ""}${item.name.replace(/^[^:]+:\s*/, "")}${every ? ` · ${every}` : ""} · ${state} · ${item.runs}/${item.max_runs} runs`;

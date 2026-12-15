@@ -67,6 +67,28 @@ def is_nothing_new(checkpoint) -> bool:
         return False
 
 
+def quiet_watch_leftover(prior) -> bool:
+    """A watch run whose last word was NOTHING_NEW and that is not working or held by the owner.
+
+    Before this, a quiet run that kept going until its allowance ran out sat paused for ever, and every later
+    check of that watch (a dated reminder included) waited behind it without telling anyone."""
+    if not is_nothing_new(prior["checkpoint"]):
+        return False
+    if prior["state"] == "ready_for_review":
+        return True
+    detail = str(prior["detail"] or "")
+    return prior["state"] in {"paused", "blocked"} and "by user" not in detail.lower()
+
+
+def watch_run(store, goal_id) -> bool:
+    """True when this goal is one check of a watch (a schedule with watch_for)."""
+    try:
+        with store.connect() as db:
+            return db.execute("SELECT 1 FROM goal_schedules WHERE goal_id=? AND watch=1", (goal_id,)).fetchone() is not None
+    except Exception:  # no schedules table yet
+        return False
+
+
 def watch_objective(task: str, since: float) -> str:
     """The standing task plus this run's window, so each wake looks only at what arrived since the last one."""
     import datetime
@@ -115,12 +137,12 @@ def enqueue_due(store, now=None):
             if row["runs"] >= row["max_runs"]:
                 db.execute("UPDATE goal_schedules SET enabled=0,detail='Wake allowance exhausted' WHERE id=?", (row["id"],)); continue
             if row["goal_id"]:
-                prior = db.execute("SELECT state,checkpoint FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
-                if row["watch"] and prior and prior["state"] == "ready_for_review" and is_nothing_new(prior["checkpoint"]):
+                prior = db.execute("SELECT state,checkpoint,detail FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
+                if row["watch"] and prior and quiet_watch_leftover(prior):
                     # A watch that found nothing closes itself, so a quiet inbox never piles up reviews. A report with
                     # anything in it still waits for the owner, and nothing here changes anything outside the PC.
-                    db.execute("UPDATE goals SET state='completed',updated=?,detail='Nothing new; closed automatically' WHERE id=? AND state='ready_for_review' AND lease IS NULL",
-                               (now, row["goal_id"]))
+                    db.execute("UPDATE goals SET state='completed',updated=?,detail='Nothing new; closed automatically' WHERE id=? AND state=? AND lease IS NULL",
+                               (now, row["goal_id"], prior["state"]))
                     store.event(db, row["goal_id"], "completed", {"summary": "Nothing new; closed automatically"})
                     prior = db.execute("SELECT state,checkpoint FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
                 if not prior or prior["state"] != "completed":

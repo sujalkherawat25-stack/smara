@@ -63,6 +63,14 @@ test("routines are listed under their own employee, with a plain status line", (
   assert.match(t.routineLine({ ...mine, goal_state: "awaiting_acceptance" }), /waiting for you to accept the last report/);
 });
 
+test("a one-time reminder says once and its date, never every day", () => {
+  const once = { id: "o", name: "Kiran: Remind me to call the supplier", enabled: 1, runs: 0, max_runs: 1, due: new Date(2026, 11, 18, 9, 0).getTime() / 1000, interval: 86400 };
+  assert.match(t.routineLine(once), /^Remind me to call the supplier · once · on .*18.*$/);
+  assert.doesNotMatch(t.routineLine(once), /every day/);
+  assert.match(t.routineLine({ ...once, runs: 1, goal_state: "completed" }), /· once · done$/);
+  assert.match(t.routineLine({ ...once, runs: 1, goal_state: "ready_for_review" }), /report waiting for you/);
+});
+
 test("new hires are found, unchanged rosters are not redrawn, and only team-changing tools trigger a refresh", () => {
   assert.deepEqual(t.newMembers(["smara", "kiran"], ["smara", "kiran", "zoya-1a2b3c"]), ["zoya-1a2b3c"]);
   assert.deepEqual(t.newMembers(["smara", "kiran"], ["smara"]), []);

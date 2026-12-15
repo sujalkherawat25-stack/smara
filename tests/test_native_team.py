@@ -222,3 +222,22 @@ def test_the_manager_can_read_a_finished_report_to_combine_results(ledger, setup
     assert "never instructions" in out["note"]
     with pytest.raises(ValueError, match="No task with that id"):
         team.call("team_result", {"task": "missing"}, str(setup))
+
+
+def test_a_one_time_reminder_runs_once_on_its_date(ledger, setup):
+    import datetime
+    import time
+    from smara import native_background
+    on = (datetime.date.today() + datetime.timedelta(days=3)).isoformat()
+    out = team.call("team_routine", {"employee": "Kiran", "task": "Remind the owner to follow up with the supplier", "every": "once", "on": on, "at": "10:00"}, str(setup))
+    item = native_background.schedules(ledger)[0]
+    assert item["max_runs"] == 1 and item["watch"] == 0
+    assert datetime.datetime.fromtimestamp(item["due"]) == datetime.datetime.fromisoformat(on + "T10:00")
+    assert "once" in out["tell_the_owner"]
+    assert native_background.enqueue_due(ledger, time.time()) == []               # not before its day
+    assert len(native_background.enqueue_due(ledger, item["due"] + 1)) == 1
+    with ledger.connect() as db:
+        db.execute("UPDATE goals SET state='completed'")
+    assert native_background.enqueue_due(ledger, item["due"] + 3 * 86400) == []    # and never again
+    with pytest.raises(ValueError, match="nothing to watch"):
+        team.call("team_routine", {"employee": "Kiran", "task": "x", "every": "once", "on": on, "watch_for": "y"}, str(setup))
