@@ -57,7 +57,15 @@ const longTurns = () => Array.from({ length: 150 }, (_, n) => ({ id: `long-${n}`
   { id: `lc${n}`, type: "commandExecution", command: `Get-Content supplier_${n % 3}.csv | Select-String "item ${n + 1}"`, cwd: WORKSPACE, status: "completed", exitCode: 0, durationMs: 300, aggregatedOutput: "row 1\nrow 2\nrow 3" },
   { id: `la${n}`, type: "agentMessage", text: `**Item ${n + 1}**: cheapest at supplier ${["A", "B", "C"][n % 3]}.\n\n| Supplier | Price |\n|---|---|\n| A | ${100 + n} |\n| B | ${101 + n} |\n| C | ${99 + n} |\n\n- Check delivery charges before ordering.\n- Prices include GST.` },
 ] }));
-const turnsFor = (id: string) => id === "t-long" ? longTurns() : id === "t-plan" ? [{ id: "turn-p", status: "completed", items: [
+/** What a background task's own saved conversation looks like: the engine's prompt, then each step it took. */
+const taskTurns = () => [{ id: "turn-task", status: "completed", items: [
+  { id: "tu", type: "userMessage", content: [{ type: "text", text: '{"task":{}}' }] },
+  { id: "t1", type: "mcpToolCall", server: "playwright", tool: "browser_navigate", status: "completed", arguments: { url: "https://services.gst.gov.in" }, result: { content: [] } },
+  { id: "t2", type: "mcpToolCall", server: "playwright", tool: "browser_click", status: "completed", arguments: { element: "Returns Dashboard" }, result: { content: [] } },
+  { id: "ta", type: "agentMessage", text: "I am on the returns page and will download the October statement next." },
+  { id: "t3", type: "commandExecution", command: "python read_purchases.py", cwd: WORKSPACE, status: "completed", exitCode: 0, durationMs: 900, aggregatedOutput: "212 invoices" },
+] }];
+const turnsFor = (id: string) => id.startsWith("task-") ? taskTurns() : id === "t-long" ? longTurns() : id === "t-plan" ? [{ id: "turn-p", status: "completed", items: [
   { id: "pu", type: "userMessage", content: [{ type: "text", text: "Do my October books: total sales, total purchases, and tell me the difference." }] },
   { id: "pj", type: "mcpToolCall", server: "smara_team", tool: "job_plan", status: "completed", arguments: {}, result: planResult },
   { id: "pa", type: "agentMessage", text: "I have started the plan. You can follow each part below." },
@@ -138,6 +146,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
     case "native_status": return { built: true, windowsTerminalBuild: true, sourceOwned: true } as T;
     case "native_start": return { generation: "preview-1", sourceOwned: true } as T;
     case "native_stop": return undefined as T;
+    case "native_startup_settings": return setup as T;
     case "native_send": {
       const message = args.message as { id?: number | string; method?: string; params?: Record<string, unknown> };
       if (message?.id !== undefined && message.method) {
@@ -229,7 +238,7 @@ function auditPreview(request: Record<string, unknown>) {
 
 // Sample tasks for the preview task board.
 const sampleGoal = (id: string, state: string, objective: string, agent: string, detail: string) => ({
-  id, state, session_id: null, lease: state === "running" || state === "awaiting_approval" ? "lease" : null, updated: Date.now() / 1000,
+  id, state, session_id: `task-${id}`, lease: state === "running" || state === "awaiting_approval" ? "lease" : null, updated: Date.now() / 1000,
   cycles: 2, requests: 5, token_estimate: 12000, detail,
   checkpoint: { summary: "Read the October purchase register (212 invoices).", next_step: "Open the GSTR-2B download page." },
   spec: { objective, success_criteria: "A sheet of mismatches", workspace: "C:/Users/owner/Documents/Sharma Traders", profile_id: "glm", sandbox: "read-only",
@@ -248,7 +257,7 @@ const sampleGoals = [
 let goalListCalls = 0;
 function goalsPreview(goal: Record<string, unknown>) {
   if (goal.action === "get") {
-    const found = sampleGoals.find(item => item.id === goal.id) ?? sampleGoals[0];
+    const found = [...sampleGoals, ...planGoals].find(item => item.id === goal.id) ?? sampleGoals[0];
     return { ...found, events: [{ seq: 1, kind: "activity", created: 0, body: { summary: "Starting cycle 2 of 8" } }, { seq: 2, kind: "activity", created: 0, body: { summary: found.detail || "Queued" } }],
       approvals: found.state === "awaiting_approval" ? [{ id: "r1", method: "mcpServer/elicitation/request", params: { mode: "form", serverName: "playwright",
         message: "Allow the playwright tool browser_click: Download GSTR-2B (JSON)?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" } } }] : [] };
