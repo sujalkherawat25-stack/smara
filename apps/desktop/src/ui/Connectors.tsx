@@ -9,12 +9,13 @@ export default function Connectors({ locked, send }: { locked: boolean; send: (o
   const latest = useRef(send); latest.current = send;
   const call = useCallback(async (action: string, values: Record<string, unknown> = {}) => await latest.current("connectors", { action, ...values }) as ConnectorList, []);
   const [list, setList] = useState<Connector[]>([]);
+  const [loaded, setLoaded] = useState(false);       // until the first read, say nothing rather than "Nothing connected yet"
   const [form, setForm] = useState(BLANK);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const refresh = useCallback(async () => { try { setList((await call("list")).connectors); } catch (reason) { setError(String(reason)); } }, [call]);
+  const refresh = useCallback(async () => { try { setList((await call("list")).connectors); } catch (reason) { setError(String(reason)); } finally { setLoaded(true); } }, [call]);
   useEffect(() => { void refresh(); }, [refresh]);
   const run = async (work: () => Promise<ConnectorList>, done: string) => {
     setBusy(true); setError(""); setNotice("");
@@ -39,7 +40,8 @@ export default function Connectors({ locked, send }: { locked: boolean; send: (o
     <p>Plug in a service that offers an MCP server (Gmail, Google Sheets, Notion, Slack and more) and your agents can use it as a tool. Smara asks you in the chat before every use, and only you can add or remove one here.</p>
     {error && <p role="alert" className="native-error">{error}</p>}
     {notice && <p role="status" className="settings-notice">{notice}</p>}
-    {list.length === 0 && !adding && <p className="inbox-empty">Nothing connected yet.</p>}
+    {!loaded && <p className="inbox-empty">Loading…</p>}
+    {loaded && list.length === 0 && !adding && <p className="inbox-empty">Nothing connected yet.</p>}
     <ul className="connector-list">{list.map(item => <li key={item.id} className="connector-row" data-off={item.enabled ? "false" : "true"}>
       <div><strong>{item.label}</strong><small>{connectorTarget(item)}{item.has_token ? " · access token saved" : ""}</small></div>
       <div className="connector-actions">
@@ -48,7 +50,7 @@ export default function Connectors({ locked, send }: { locked: boolean; send: (o
         <button className="danger-action" disabled={locked || busy} onClick={() => { if (window.confirm(`Remove ${item.label}? Agents lose its tools and the saved token is deleted.`)) void run(() => call("remove", { id: item.id }), "Removed."); }}>Remove</button>
       </div>
     </li>)}</ul>
-    {!hasSwiggy && !adding && <div className="connector-offer"><p><strong>Order food and groceries</strong> through your own Swiggy account, Cash on Delivery. Smara shows you the cart and asks before it places an order.</p>
+    {loaded && !hasSwiggy && !adding && <div className="connector-offer"><p><strong>Order food and groceries</strong> through your own Swiggy account, Cash on Delivery. Smara shows you the cart and asks before it places an order.</p>
       <button disabled={locked || busy} onClick={() => void run(() => call("add_swiggy"), "Swiggy added. Press Sign in on each one and sign in with your Swiggy number.")}>Add Swiggy</button></div>}
     {!adding ? <button className="primary" disabled={locked || busy} onClick={() => setAdding(true)}>Add a connector</button>
       : <form className="settings-form" onSubmit={event => { event.preventDefault(); if (!problem) void submit(); }}>

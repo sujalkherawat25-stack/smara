@@ -20,7 +20,7 @@ import { nothingRunning, whileClosing } from "./chatRelease";
 import { applyRun, badgeFor, badgeText, opened, strongest, waitingChats, workingElsewhere, type Runs } from "./chatRuns";
 import TeachPanel from "./ui/TeachPanel";
 import { EmptyChat } from "./ui/EmptyChat";
-import { jobNotices, type JobNotice } from "./jobNotices";
+import { jobNotices, reportBackText, reportsDue, type JobNotice } from "./jobNotices";
 import NativeBrowser from "./NativeBrowser";
 import NativeTaskBoard from "./NativeTaskBoard";
 import NativeApprovals from "./NativeApprovals";
@@ -215,6 +215,10 @@ export default function NativeApp() {
   const [roster, setRoster] = useState<RosterData>(EMPTY_ROSTER);
   /** "Kiran finished" notes above the message box; the first goal snapshot only sets the baseline. */
   const [finishedNotes, setFinishedNotes] = useState<JobNotice[]>([]);
+  // Jobs handed out in the open chat that just finished: the chat continues with each one once it is free.
+  const dueReportsRef = useRef<{ note: JobNotice; thread: string }[]>([]);
+  const reportedRef = useRef(new Set<string>());
+  const [reportTick, setReportTick] = useState(0);
   const goalStatesRef = useRef<Record<string, string> | null>(null);
   const rosterRef = useRef(roster);
   rosterRef.current = roster;
@@ -296,6 +300,7 @@ export default function NativeApp() {
   /** Opening an agent shows its most recent conversation, the way a chat app opens a contact. */
   const openAgent = (id: string) => {
     setSelectedAgent(id); setAgentDraft(null); setSettingsOpen(false); setJobOpen(false);
+    setPanel(current => current === "terminal" ? current : null);       // the board or a list would otherwise hide the chat just opened
     const latest = chatsNewestFirst(threads, roster, id)[0];
     if (latest) { if (latest.id !== threadId) void selectThread(latest.id); }
     else newConversation();
@@ -405,6 +410,9 @@ export default function NativeApp() {
   const mineApprovals = approvals.filter(belongsHere);
   const foreignApprovals = approvals.filter(approval => !belongsHere(approval));
   threadsRef.current = threads;
+  const itemsRef = useRef<Item[]>([]);
+  const lastSentRef = useRef<Record<string, number>>({});
+  itemsRef.current = items;
 
   const applyGoalSnapshot = (value: GoalList) => {
     const allGoals = value.goals || [];
@@ -421,6 +429,12 @@ export default function NativeApp() {
     setTeamGoals(allGoals);
     const seen = jobNotices(goalStatesRef.current, allGoals, id => agentById(rosterRef.current, id || "")?.name || "Smara");
     goalStatesRef.current = seen.states;
+    const due = reportsDue(seen.notices, itemsRef.current, reportedRef.current);
+    if (due.length) {
+      due.forEach(note => reportedRef.current.add(note.goalId));
+      dueReportsRef.current.push(...due.map(note => ({ note, thread: threadRef.current })));
+      setReportTick(value => value + 1);
+    }
     if (seen.notices.length) setFinishedNotes(current => [...current, ...seen.notices.filter(note => !current.some(old => old.id === note.id))].slice(-3));
     setGoalServiceRunning(!!value.service.running);
     if (value.service.running) {
@@ -1007,6 +1021,7 @@ export default function NativeApp() {
   };
   const send = async (overrideText?: string) => {
     const textToSend = overrideText ?? draft;
+    if (threadRef.current) lastSentRef.current[threadRef.current] = Date.now() / 1000;
     // Pictures belong to the message the owner is writing, never to a button that sends its own words.
     const added = overrideText === undefined ? [...pictures] : [];
     const words = textToSend.trim() ? textToSend : added.length ? PICTURE_ONLY_TEXT : "";
@@ -1313,7 +1328,7 @@ export default function NativeApp() {
   const waitingSet = waitingChats(approvals);
   /** The sidebar line of one employee: the strongest state among their chats. */
   const agentBadge = (agentId: string) => strongest(chatsForAgent(threads, roster, agentId).map(chat => badgeFor(chat.id, runs, waitingSet)));
-  const shownTask = chatTask(teamGoals, { threadId, agentId: selectedAgent || roster.default, defaultAgent: roster.default, opened: openedTask }, Date.now() / 1000);
+  const shownTask = chatTask(teamGoals, { threadId, agentId: selectedAgent || roster.default, defaultAgent: roster.default, opened: openedTask, lastSent: lastSentRef.current[threadId] }, Date.now() / 1000);
   const guiding = !!shownTask && !busy && takesGuidance(shownTask);
   const transcriptItems: Item[] = [...earlier, ...items].filter(item => !shownTask || (item.id !== `goal-user-${shownTask.id}` && item.id !== `goal-start-${shownTask.id}`));
   const windowed = visibleWindow(transcriptItems, visibleLimit);
@@ -1362,6 +1377,13 @@ export default function NativeApp() {
     setSettingsTab(section); setSettingsOpen(true);
   };
   /** Settings saves run while the chat stays connected. A change to the running model or its key stops the runtime first. */
+  useEffect(() => {
+    if (!dueReportsRef.current.length || busy || busyRef.current || !connected || mineApprovals.length || waitingToSend || goalWorking || goalPending || !profile) return;
+    const next = dueReportsRef.current.shift()!;
+    if (next.thread !== threadRef.current) return;       // the owner moved to another chat; the notice still shows
+    setFinishedNotes(current => current.filter(old => old.id !== next.note.id));
+    void send(reportBackText(next.note));
+  }, [reportTick, busy, connected, mineApprovals.length, waitingToSend, goalWorking, goalPending, profile]);
   const settingsCall = async (operation: string, values: Record<string, unknown>) => {
     const active = setup?.profiles.find(item => item.id === profile);
     const running = connected && active ? { profileId: active.id, credentialName: active.credential_name } : null;

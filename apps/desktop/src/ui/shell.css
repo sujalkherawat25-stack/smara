@@ -484,6 +484,7 @@
 .native-app .native-settings .set-advanced > summary::before { content: none; }
 .native-app .native-settings .set-advanced > summary::-webkit-details-marker { display: none; }
 .native-app .native-settings .set-advanced[open] > summary { border-bottom: 1px solid var(--smara-line); }
+.native-app .native-settings .set-advanced { padding: 0; }   /* the summary and rows carry their own padding, so text lines up with the card above */
 
 /* Form fields: one height, one radius, one focus ring. */
 .native-app .native-settings label { display: flex; flex-direction: column; gap: 6px; color: var(--smara-muted); font-size: 13px; }

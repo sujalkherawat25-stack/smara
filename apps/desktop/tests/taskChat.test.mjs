@@ -46,6 +46,8 @@ test("a chat shows its own task: the one opened, else the newest unfinished, els
   assert.equal(view.chatTask([part], { ...chat, agentId: "smara" }, 40), null);   // the job card shows the parts
   assert.equal(view.chatTask([part], { ...chat, agentId: "smara", opened: "part" }, 40).id, "part");
   assert.equal(view.chatTask([fromChat], { ...chat, threadId: "c2", agentId: "smara" }, 40).id, "goal");
+  assert.equal(view.chatTask([done], { ...chat, lastSent: done.updated + 1 }, 40), null);           // the owner wrote since it ended
+  assert.equal(view.chatTask([{ ...done, checkpoint: { summary: "NOTHING_NEW today" } }], chat, 40), null);  // a quiet routine check
 });
 
 function fixture(goal) {

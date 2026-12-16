@@ -31,3 +31,16 @@ export function jobNotices(previous: Record<string, string> | null, goals: Goal[
   }
   return { states, notices };
 }
+
+/** Jobs the manager handed out in this chat (team_delegate) and has not reported back on yet: the open chat continues with each
+ *  one when it finishes, so "tell me when Scout is done" is kept without the owner asking again. */
+export function reportsDue(notices: JobNotice[], items: { tool?: string; text: string }[], reported: Set<string>): JobNotice[] {
+  const handedHere = items.filter(item => item.tool === "team_delegate");
+  return notices.filter(note => note.tone === "done" && !reported.has(note.goalId) && handedHere.some(item => item.text.includes(note.goalId)));
+}
+
+/** The message that continues the chat. Short, in the owner's voice, and it names the task so the manager reads the right report. */
+export function reportBackText(note: JobNotice): string {
+  const who = note.text.split(" finished:")[0] || "The employee";
+  return `${who} is done (task ${note.goalId}). Read the report and give me the answer I asked for.`;
+}
