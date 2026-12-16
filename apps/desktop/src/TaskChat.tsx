@@ -30,6 +30,7 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [allAsked, setAllAsked] = useState(false);
+  const [change, setChange] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const read = useRef(readTurns);
   read.current = readTurns;
@@ -59,7 +60,7 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
     if (first) window.setTimeout(down, 800);       // once more, after the chat above it and any waiting card have taken their space
     opened.current = goalId;
   }, [goal?.id, goal?.state, steps.length]);
-  useEffect(() => { setGoal(null); setSteps([]); setError(""); stamp.current = ""; }, [goalId]);
+  useEffect(() => { setGoal(null); setSteps([]); setError(""); setChange(null); stamp.current = ""; }, [goalId]);
   useEffect(() => {
     let disposed = false, busy = false, timer: number | undefined;
     const poll = async () => {
@@ -80,10 +81,10 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
   }, [goalId, revision, !!readTurns]);
 
   const act = async (action: string, values: Record<string, unknown> = {}) => {
-    if (pending) return;
+    if (pending) return false;
     setPending(true); setError("");
-    try { await goalRequest(action, { id: goalId, ...values }); stamp.current = ""; await refresh(); onChanged(); }
-    catch (reason) { setError(String(reason)); }
+    try { await goalRequest(action, { id: goalId, ...values }); stamp.current = ""; await refresh(); onChanged(); return true; }
+    catch (reason) { setError(String(reason)); return false; }
     finally { setPending(false); }
   };
 
@@ -119,6 +120,10 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
       onAnswer={given => void act("respond", { request_id: request.id, answers: Object.fromEntries(Object.entries(given).map(([key, value]) => [key, { answers: [value] }])) })} />)}
     {canKeepGoing(goal) && <p className="task-chat-note" style={{ whiteSpace: "pre-line" }}>{keepGoingText(goal)}</p>}
     {error && <p className="native-error" role="alert">{error}</p>}
+    {change !== null && <form className="task-chat-change" onSubmit={event => { event.preventDefault(); const text = change.trim(); if (text) void act("feedback", { text }).then(sent => { if (sent) setChange(null); }); }}>
+      <input aria-label="What should change" placeholder="What should change?" autoFocus value={change} onChange={event => setChange(event.target.value)} />
+      <button type="submit" className="primary" disabled={pending || !change.trim()}>Send to task</button>
+    </form>}
     <div className="task-chat-bar" data-state={goal.state}>
       <span className="task-chat-dot" aria-hidden="true" />
       <span role="status">{goalLabel(goal.state)}{!taskEnded(goal) && goal.detail ? ` · ${goal.detail}` : ""}{goal.updated ? ` · ${ago(now - goal.updated)}` : ""}</span>
@@ -126,6 +131,7 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
         {!taskEnded(goal) && !serviceRunning && <button type="button" className="text-button" disabled={pending} onClick={onStartService}>Start background work</button>}
         {canKeepGoing(goal) && <button type="button" className="primary" disabled={pending} onClick={() => void act("keep_going")}>Keep going</button>}
         {goal.state === "ready_for_review" && <button type="button" className="primary" disabled={pending} onClick={() => void act("accept")}>Accept result</button>}
+        {["ready_for_review", "paused", "blocked"].includes(goal.state) && <button type="button" className="text-button" disabled={pending} onClick={() => setChange(value => value === null ? "" : null)}>{goal.state === "ready_for_review" ? "Ask for changes" : "Add a note"}</button>}
         {canResume(goal) && <button type="button" className="text-button" disabled={pending} onClick={() => void act("resume")}>Resume</button>}
         {canPause(goal) && <button type="button" className="text-button" disabled={pending} onClick={() => void act("pause")}>Pause</button>}
         {canStop(goal) && <button type="button" className="text-button" disabled={pending} onClick={() => { if (window.confirm("Stop this task? Its work so far is kept, but it will not continue.")) void act("stop"); }}>Stop</button>}

@@ -116,6 +116,8 @@
 .native-app .task-chat > * { width: 100%; }
 .native-app .task-chat-note { color: var(--smara-muted); font-size: 12.5px; margin-bottom: 4px; }
 .native-app .task-chat .ask-card { margin-top: 8px; margin-bottom: 8px; }
+.native-app .task-chat .task-chat-change { display: flex; gap: 8px; width: calc(100% - 38px); margin: 6px 0 6px 38px; }
+.native-app .task-chat-change input { flex: 1; min-width: 0; }
 .native-app .task-chat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 12px 38px; box-sizing: border-box; color: var(--smara-muted); font-size: 12.5px; }
 .native-app .task-chat-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--smara-muted); }
 .native-app .task-chat-bar[data-state="running"] .task-chat-dot, .native-app .task-chat-bar[data-state="queued"] .task-chat-dot { background: var(--smara-ok); animation: task-pulse 1.4s ease-in-out infinite; }

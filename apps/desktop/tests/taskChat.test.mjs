@@ -117,3 +117,11 @@ test("only a result ready for review can be accepted, and a used-up task offers 
   f.button("Keep going").props.onClick(); await f.flush();
   assert.ok(f.calls.some(call => call.action === "keep_going"));
 });
+
+test("a result can be sent back with what should change", async () => {
+  const f = fixture(task({ state: "ready_for_review", lease: null })); await f.flush();
+  f.button("Ask for changes").props.onClick(); await f.flush();
+  f.nodes().find(node => node.type === "input").props.onChange({ target: { value: "Add GST too" } }); await f.flush();
+  f.nodes().find(node => node.type === "form").props.onSubmit({ preventDefault() {} }); await f.flush();
+  assert.equal(JSON.stringify(f.calls.find(call => call.action === "feedback").values), JSON.stringify({ id: "g1", text: "Add GST too" }));
+});
