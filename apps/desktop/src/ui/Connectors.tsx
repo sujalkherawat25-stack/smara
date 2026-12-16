@@ -22,6 +22,12 @@ export default function Connectors({ locked }: { locked: boolean }) {
     try { setList((await work()).connectors); setNotice(done); } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   };
   const problem = connectorProblem(form);
+  const runNotice = async (action: string, values: Record<string, unknown>) => {
+    setBusy(true); setError(""); setNotice("");
+    try { const result = await call(action, values) as ConnectorList & { notice?: string }; setList(result.connectors); setNotice(result.notice ?? "Done."); }
+    catch (reason) { setError(String(reason)); } finally { setBusy(false); }
+  };
+  const hasSwiggy = list.some(item => item.id.startsWith("swiggy_"));
   const submit = () => run(async () => {
     const env = form.kind === "stdio" && form.envName.trim() ? { [form.envName.trim()]: form.envValue } : {};
     const result = await call("save", { label: form.label, kind: form.kind, url: form.url, command: form.command, args: splitArgs(form.args), env, token: form.token });
@@ -38,10 +44,13 @@ export default function Connectors({ locked }: { locked: boolean }) {
     <ul className="connector-list">{list.map(item => <li key={item.id} className="connector-row" data-off={item.enabled ? "false" : "true"}>
       <div><strong>{item.label}</strong><small>{connectorTarget(item)}{item.has_token ? " · access token saved" : ""}</small></div>
       <div className="connector-actions">
+        {item.sign_in && <button disabled={locked || busy} onClick={() => void runNotice("sign_in", { id: item.id })}>Sign in</button>}
         <button disabled={locked || busy} onClick={() => void run(() => call("toggle", { id: item.id, enabled: !item.enabled }), item.enabled ? "Turned off." : "Turned on.")}>{item.enabled ? "Turn off" : "Turn on"}</button>
         <button className="danger-action" disabled={locked || busy} onClick={() => { if (window.confirm(`Remove ${item.label}? Agents lose its tools and the saved token is deleted.`)) void run(() => call("remove", { id: item.id }), "Removed."); }}>Remove</button>
       </div>
     </li>)}</ul>
+    {!hasSwiggy && !adding && <div className="connector-offer"><p><strong>Order food and groceries</strong> through your own Swiggy account, Cash on Delivery. Smara shows you the cart and asks before it places an order.</p>
+      <button disabled={locked || busy} onClick={() => void run(() => call("add_swiggy"), "Swiggy added. Press Sign in on each one and sign in with your Swiggy number.")}>Add Swiggy</button></div>}
     {!adding ? <button className="primary" disabled={locked || busy} onClick={() => setAdding(true)}>Add a connector</button>
       : <form className="settings-form" onSubmit={event => { event.preventDefault(); if (!problem) void submit(); }}>
         <label>Name<input value={form.label} autoComplete="off" placeholder="Gmail" onChange={event => setForm({ ...form, label: event.target.value })} /></label>

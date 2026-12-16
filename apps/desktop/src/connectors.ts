@@ -1,6 +1,6 @@
 /** Connectors the owner plugged in (Settings > Connectors): view helpers and the ask card for their tools. */
 
-export type Connector = { id: string; label: string; kind: "http" | "stdio"; url: string; command: string; args: string[]; enabled: boolean; has_token: boolean; env_names: string[] };
+export type Connector = { id: string; label: string; kind: "http" | "stdio"; url: string; command: string; args: string[]; enabled: boolean; has_token: boolean; sign_in?: boolean; env_names: string[] };
 export type ConnectorList = { connectors: Connector[]; limit: number };
 
 /** What a connector's address or command looks like in the list. */

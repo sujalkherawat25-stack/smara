@@ -633,7 +633,9 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
     from src.config import pc_allowed
     pc_hint = ("Smara's own cloud browser does every web search and page, whether or not the owner's PC is on. Never say browsing "
                "needs their PC. Work on the owner's own PC (their files, apps, or sites they are signed in to there) goes through "
-               "run_on_pc: Smara for Windows does it there, with its own approvals."
+               "run_on_pc: Smara for Windows does it there, with its own approvals. Food and grocery orders (Swiggy, Instamart, Zomato, "
+               "Blinkit, Zepto) go through run_on_pc too: those sites refuse the cloud browser, and Smara for Windows orders through "
+               "the owner's own Swiggy account (Settings > Connectors > Add Swiggy), Cash on Delivery, after the owner OKs the cart."
                if pc_allowed(app.state.settings, tenant.id) else
                "Smara's own cloud browser does every web search and page. This account has no PC connected: never suggest pairing "
                "a PC, Smara for Windows or 'pair browser'.")

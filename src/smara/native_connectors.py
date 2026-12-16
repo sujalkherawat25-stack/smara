@@ -35,6 +35,12 @@ def _save(items: list[dict]) -> None:
     write_object(store_path(), {"connectors": items})
 
 
+# Swiggy's own connectors (food and groceries, Cash on Delivery). They sign in with the owner's Swiggy number and OTP in the
+# browser; the sign-in comes back to this PC (Swiggy allows that for apps on the owner's own computer), so no token is pasted here.
+SWIGGY = (("swiggy_food", "Swiggy Food", "https://mcp.swiggy.com/food"),
+          ("swiggy_instamart", "Swiggy Instamart", "https://mcp.swiggy.com/im"))
+
+
 def server_name(identity: str) -> str:
     return "conn_" + identity
 
@@ -47,7 +53,7 @@ def public(item: dict) -> dict:
     """What the UI may see: never a token or an env value."""
     return {"id": item["id"], "label": item.get("label", item["id"]), "kind": item["kind"], "url": item.get("url", ""),
             "command": item.get("command", ""), "args": item.get("args", []), "enabled": bool(item.get("enabled", True)),
-            "has_token": bool(item.get("token")), "env_names": sorted((item.get("env") or {}))}
+            "has_token": bool(item.get("token")), "env_names": sorted((item.get("env") or {})), "sign_in": bool(item.get("sign_in"))}
 
 
 def listing() -> dict:
@@ -136,6 +142,39 @@ def toggle(identity: str, enabled: bool) -> dict:
     return listing()
 
 
+def add_swiggy() -> dict:
+    """Adds Swiggy Food and Instamart (an existing one is kept as it is). Signing in is a separate tap per service."""
+    items = _load()
+    have = {item["id"] for item in items}
+    for identity, label, url in SWIGGY:
+        if identity in have:
+            continue
+        if len(items) >= MAX_CONNECTORS:
+            raise ValueError(f"At most {MAX_CONNECTORS} connectors; remove one first")
+        items.append({"id": identity, "label": label, "kind": "http", "enabled": True, "url": url, "sign_in": True})
+    _save(sorted(items, key=lambda i: i["id"]))
+    return listing()
+
+
+def sign_in(identity: str) -> dict:
+    """Opens the service's own sign-in page in the owner's browser; the engine keeps what comes back, never this app or the chat."""
+    import subprocess
+    from .native_runtime import native_binary, runtime_home
+    item = next((item for item in _load() if item["id"] == identity), None)
+    if not item or item["kind"] != "http":
+        raise ValueError("Only a web-address connector signs in this way")
+    name = server_name(identity)
+    home = runtime_home()
+    home.mkdir(parents=True, exist_ok=True)
+    environment = {**os.environ, "CODEX_HOME": str(home.resolve())}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen([str(native_binary()), "mcp", "login", name, "-c", f"mcp_servers.{name}.url=" + __import__("json").dumps(_url(item["url"]))],
+                     env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+    result = listing()
+    result["notice"] = f"{item.get('label', identity)} sign-in opened in your browser. Sign in there; then it works in your next message."
+    return result
+
+
 def runtime_settings() -> tuple[dict, dict]:
     """Dotted runtime settings and the environment values for every enabled connector. A broken record is skipped."""
     settings: dict = {}
@@ -171,11 +210,17 @@ def runtime_settings() -> tuple[dict, dict]:
 
 def prompt_line() -> str:
     """One line for the agent's prompt naming the connected services, or '' when there are none."""
-    names = [item.get("label", item["id"]) for item in _load() if item.get("enabled", True)]
-    if not names:
+    enabled = [item for item in _load() if item.get("enabled", True)]
+    if not enabled:
         return ""
-    return ("Connected services the owner added: " + ", ".join(names) + ". Their tools are named mcp__conn_<name>__<tool>. "
-            "Use them for that service instead of the browser. Every call asks the owner first.")
+    line = ("Connected services the owner added: " + ", ".join(item.get("label", item["id"]) for item in enabled) + ". Their tools are "
+            "named mcp__conn_<name>__<tool>. Use them for that service instead of the browser. Every call asks the owner first.")
+    if any(item["id"].startswith("swiggy_") for item in enabled):
+        line += (" Food and grocery orders go through the Swiggy tools, on the owner's own Swiggy account, Cash on Delivery only. "
+                 "Searching, menus and the cart need no OK; before placing the order, show the cart in one short message: each item "
+                 "with quantity and price, the total with fees, the delivery address and that payment is cash on delivery. Placing "
+                 "the order asks the owner, and a placed order cannot be cancelled from here.")
+    return line
 
 
 def manage(request: dict) -> dict:
@@ -188,6 +233,10 @@ def manage(request: dict) -> dict:
         return save(request)
     if action == "remove":
         return remove(str(request.get("id") or ""))
+    if action == "add_swiggy":
+        return add_swiggy()
+    if action == "sign_in":
+        return sign_in(str(request.get("id") or ""))
     if action == "toggle":
         return toggle(str(request.get("id") or ""), request.get("enabled") is True)
     raise ValueError("Unsupported connector action")
