@@ -74,15 +74,18 @@ def test_the_task_board_flag_follows_the_reason_it_stopped(tmp_path):
     assert store.get(identity)["spec"]["max_requests"] == 30
 
 
-def test_one_task_may_not_go_past_the_ceiling(tmp_path):
+def test_at_the_ceiling_keep_going_starts_a_new_run_from_what_was_saved(tmp_path):
     store = GoalStore(tmp_path / "goals.sqlite")
     identity = create(store, tmp_path, max_token_estimate=CEILING_BYTES)
     goal = store.claim()
     store.reserve(goal, CEILING_BYTES - 100_000)
     store.finish(goal, notes(notes=True), "queued", "x", allowance=True)
-    with pytest.raises(ValueError, match="all the work one task is allowed"):
-        store.action({"action": "keep_going", "id": identity})
-    assert store.get(identity)["state"] == "paused"
+    store.action({"action": "keep_going", "id": identity})
+    after = store.get(identity)
+    assert after["state"] == "queued" and after["session_id"] is None and after["checkpoint"]["notes"]
+    assert (after["requests"], after["cycles"], after["token_estimate"]) == (0, 0, 0)
+    assert after["spec"]["max_requests"] == MORE_REQUESTS and after["spec"]["max_token_estimate"] == MORE_BYTES
+    assert store.claim()                                                       # it works again
 
 
 def _session(log, thread_reads):

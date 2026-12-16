@@ -163,6 +163,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   function Terminal() {}
   function Command() {}
   function ContextPicker() {}
+  function TaskChat() {}
   const App = evaluate("../src/NativeApp.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -198,7 +199,8 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("nativeSettingsPolicy")) return settingsPolicy;
     if (name.endsWith("NativeSettings")) return { default: Settings, __esModule: true };
     if (name.endsWith("NativeMemorySettings")) return { default: () => null, memoryShouldBeOn: () => false, __esModule: true };
-    if (name.endsWith("NativeGoals")) return { default: () => null, __esModule: true };
+    if (name === "./TaskChat") return { default: TaskChat, __esModule: true };
+    if (name === "./taskChatView") return { chatTask: goals => goals.find(goal => !["completed", "stopped"].includes(goal.state)) ?? null, takesGuidance: goal => ["queued", "running", "awaiting_approval"].includes(goal.state) };
     if (name.endsWith("NativeTaskBoard")) return { default: () => null, __esModule: true };
     if (name.endsWith("NativeApprovals")) return { default: () => null, __esModule: true };
     if (name.endsWith("NativeAskCard")) return askCard;
@@ -214,7 +216,6 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
       if (action === "list") return { goals: goalRecord ? [goalRecord] : [], current_goal: goalRecord, service: { running: !!goalRecord } };
       return { id: values.id ?? goalRecord?.id };
     } };
-    if (name === "./taskBoardView") return { keepGoingText: () => "Keep going?" };
     if (name.endsWith("NativeMarkdown")) return { default: () => null, __esModule: true };
     if (name.endsWith("NativeFilePreview")) return { default: () => null, __esModule: true };
     if (name.endsWith("NativeContextPicker")) return { default: ContextPicker, __esModule: true };
@@ -323,34 +324,20 @@ test("a pasted screenshot is saved in the project and sent as a picture, with or
   assert.equal(waiting(), 0, "sent pictures leave the message box");
 });
 
-test("an active background goal blocks a new foreground turn", async () => {
-  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.tick(); await f.enter("Another task in the same project");
-  assert.equal(f.button("Send message").props.disabled, true);
+test("a message typed while a background task runs goes to that task, not to a new turn", async () => {
+  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.tick(); await f.enter("Also check the second sheet");
+  assert.equal(f.button("Send message").props.disabled, false);
   f.nodes().find(node => node.type === "form" && node.props.className === "native-composer").props.onSubmit({ preventDefault() {} });
   await f.flush();
   assert.equal(f.calls.some(call => call.method === "turn/start"), false);
+  assert.deepEqual(f.goalCalls.find(call => call.action === "feedback")?.values, { id: "fixturegoal", text: "Also check the second sheet" });
 });
 
-test("an active goal cannot be dismissed from chat while it owns its worker lease", async () => {
-  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.tick(); await f.enter("Another task");
-  assert.equal(f.nodes().some(node => node.props?.["aria-label"] === "Dismiss goal"), false);
-  assert.equal(f.button("Send message").props.disabled, true);
-  assert.equal(f.goalCalls.some(call => call.action === "delete"), false);
-});
-
-test("autonomous goals can answer native user-input requests in the same chat", async () => {
-  const f = fixture({ backgroundGoal: {
-    id: "fixturegoal", state: "awaiting_approval", lease: "synthetic-active-goal", updated: Date.now() / 1000, cycles: 1, requests: 1, token_estimate: 100,
-    detail: "Waiting for your response", session_id: "synthetic-goal-session", spec: { objective: "Synthetic goal", success_criteria: "Evidence", workspace: "C:/first", profile_id: "one", sandbox: "read-only", max_cycles: 8, max_requests: 30, max_token_estimate: 500000 },
-    checkpoint: {}, events: [], approvals: [{ id: "question-receipt", method: "item/tool/requestUserInput", params: { questions: [{ id: "choice", question: "Choose the synthetic mode", options: [{ label: "safe", description: "Use safe mode" }] }] } }],
-  } });
-  await f.flush(); await f.tick();
-  const input = f.nodes().find(node => node.type === "input" && node.props.type === "text");
-  assert.ok(input);
-  input.props.onChange({ target: { value: "safe" } }); await f.flush();
-  f.button("Continue").props.onClick(); await f.flush();
-  const response = f.goalCalls.find(call => call.action === "respond");
-  assert.deepEqual(response.values, { id: "fixturegoal", request_id: "question-receipt", answers: { choice: { answers: ["safe"] } } });
+test("a background task is shown in the chat itself, with no separate goal panel", async () => {
+  const f = fixture({ backgroundGoal: true }); await f.flush(); await f.tick();
+  const chat = f.nodes().find(node => node.type?.name === "TaskChat");
+  assert.equal(chat?.props.goalId, "fixturegoal");
+  assert.equal(f.nodes().some(node => String(node.props?.className ?? "").includes("native-goal-status")), false);
 });
 
 test("coding goals get workspace-scoped write access while research goals stay read-only", async () => {
@@ -721,7 +708,7 @@ test("the calm default view: one top bar with a status dot and More, and the too
   assert.match(dot.props["aria-label"], /^Hosted: /, "the dot keeps its words for hover and screen readers");
   assert.equal(f.text(dot), "", "no connection sentence in the bar itself");
   await f.more();
-  for (const label of ["Approvals", "Task board", "Changes", "Terminal", "Browser", "Tasks", "Files", "Teach an employee"]) assert.ok(f.button(label), `${label} is reachable from More`);
+  for (const label of ["Approvals", "Task board", "Changes", "Terminal", "Browser", "Files", "Teach an employee"]) assert.ok(f.button(label), `${label} is reachable from More`);
   assert.ok(buttonsNamed(f, "How Smara works").length + buttonsNamed(f, "Job & rules").length === 1, "the job and rules sheet is reachable");
 });
 

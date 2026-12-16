@@ -427,11 +427,17 @@ class GoalStore:
             room = (spec["max_requests"] - row["requests"] >= MORE_REQUESTS // 2 and spec["max_cycles"] > row["cycles"]
                     and spec["max_token_estimate"] - used >= MORE_BYTES // 2 and not self.low_on_room(row))
             if not room:
-                if CEILING_BYTES - used < MIN_ROOM_BYTES:
-                    raise ValueError("This task has used all the work one task is allowed. What it found is saved; ask again to start a fresh task from it.")
-                limits = {"max_requests": min(500, max(spec["max_requests"], row["requests"]) + MORE_REQUESTS),
-                          "max_cycles": min(100, max(spec["max_cycles"], row["cycles"]) + MORE_CYCLES),
-                          "max_token_estimate": min(CEILING_BYTES, max(spec["max_token_estimate"], used) + MORE_BYTES)}
+                if CEILING_BYTES - used < MIN_ROOM_BYTES or row["requests"] > 500 - MORE_REQUESTS // 2 or row["cycles"] >= 100:
+                    # One run may not grow past this. The owner asked for more, so the same job starts a new run from what it
+                    # saved, in a new session and with its counters at zero, and is never a dead end.
+                    checkpoint = {**row["checkpoint"], **({"notes": True} if row["checkpoint"].get("summary") else {})}
+                    db.execute("UPDATE goals SET requests=0,cycles=0,token_estimate=0,session_id=NULL,turn_id=NULL,checkpoint=? WHERE id=?",
+                               (json.dumps(checkpoint), identity))
+                    limits = {"max_requests": MORE_REQUESTS, "max_cycles": MORE_CYCLES + 1, "max_token_estimate": MORE_BYTES}
+                else:
+                    limits = {"max_requests": min(500, max(spec["max_requests"], row["requests"]) + MORE_REQUESTS),
+                              "max_cycles": min(100, max(spec["max_cycles"], row["cycles"]) + MORE_CYCLES),
+                              "max_token_estimate": min(CEILING_BYTES, max(spec["max_token_estimate"], used) + MORE_BYTES)}
                 self.action({"action": "extend", "id": identity, **limits}, db)
             self.set_meta(db, "budget_blocked:" + identity, None)
             self.event(db, identity, "limits", {"summary": "Kept going"})

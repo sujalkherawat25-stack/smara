@@ -106,3 +106,20 @@
 .native-app .composer-toolbar .voice-review-actions button, .native-app .composer-toolbar .voice-error button, .native-app .composer-toolbar .voice-cancel { width: auto; height: auto; flex-shrink: 1; }
 .native-app .rail-scrim { display: none; }
 @media (max-width: 860px) { .native-app .rail-scrim { display: block; position: absolute; inset: 0; z-index: 35; background: var(--smara-scrim); } }
+
+/* --- a background task shown as part of the chat ---------------------------------------------------------------- */
+/* Steps line up with the words above and below them: the same column, inset past the avatar. */
+.native-app .native-transcript > .tool-card, .native-app .native-transcript > .tool-group { width: min(702px, 100% - 38px); margin-left: auto; margin-right: auto; position: relative; left: 19px; box-sizing: border-box; }
+.native-app .task-chat .tool-card, .native-app .task-chat .tool-group, .native-app .task-chat .ask-card, .native-app .task-chat .goal-outcome { width: calc(100% - 38px); margin-left: 38px; box-sizing: border-box; }
+.native-app .task-chat-note { padding-left: 38px; box-sizing: border-box; }
+.native-app .task-chat { display: flex; flex-direction: column; flex-shrink: 0; }
+.native-app .task-chat > * { width: 100%; }
+.native-app .task-chat-note { color: var(--smara-muted); font-size: 12.5px; margin-bottom: 4px; }
+.native-app .task-chat .ask-card { margin-top: 8px; margin-bottom: 8px; }
+.native-app .task-chat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 12px 38px; box-sizing: border-box; color: var(--smara-muted); font-size: 12.5px; }
+.native-app .task-chat-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--smara-muted); }
+.native-app .task-chat-bar[data-state="running"] .task-chat-dot, .native-app .task-chat-bar[data-state="queued"] .task-chat-dot { background: var(--smara-ok); animation: task-pulse 1.4s ease-in-out infinite; }
+.native-app .task-chat-bar[data-state="awaiting_approval"] .task-chat-dot, .native-app .task-chat-bar[data-state="blocked"] .task-chat-dot { background: var(--smara-warn); }
+.native-app .task-chat-actions { display: flex; gap: 10px; margin-left: auto; align-items: center; }
+@keyframes task-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .native-app .task-chat-dot { animation: none !important; } }

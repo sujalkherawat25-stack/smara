@@ -49,7 +49,7 @@ test("the board creates tasks with an agent and the owner's choices, and asks be
   assert.match(board, /sandbox: form\.edit \? "workspace-write" : "read-only"/);
   assert.match(board, /window\.confirm\("Stop this task\?/);
   assert.match(board, /act\("set_parallel", \{ max_parallel:/);
-  assert.match(board, /operation: "audit", action: "list", task: open/);
+  assert.match(board, /onOpen\(goal\)/);                                 // a task opens as a chat
   const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
   assert.match(app, /panel === "board" && <NativeTaskBoard/);
 });
@@ -70,7 +70,6 @@ test("a task that used up what it was given offers one plain tap, with no engine
   assert.match(board, /act\("keep_going", \{ id: goal\.id \}\)/);
   assert.match(board, />Keep going<\/button>/);
   const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
-  assert.match(app, /goalAction\("keep_going", \{ id: currentGoal\.id \}\)/);
+  assert.match(readFileSync(new URL("../src/TaskChat.tsx", import.meta.url), "utf8"), /act\("keep_going"\)/);
   assert.doesNotMatch(app, /Extend budget/);
-  assert.doesNotMatch(readFileSync(new URL("../src/NativeGoals.tsx", import.meta.url), "utf8"), /Extend work limits/);
 });
