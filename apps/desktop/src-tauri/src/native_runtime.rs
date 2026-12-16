@@ -39,7 +39,7 @@ pub fn needs_runtime_restart(operation: &str, request: &Value, running: Option<(
         "select_model" | "select_project" | "save_project_options" => true,
         "save_model" => request["profile"]["id"].as_str() == Some(active_profile),
         "save_credential" | "delete_credential" => request["name"].as_str() == Some(active_credential),
-        "connectors" => matches!(request["action"].as_str(), Some("save" | "remove" | "toggle")),
+        "connectors" => matches!(request["action"].as_str(), Some("save" | "remove" | "toggle" | "add_swiggy")),
         // The browser helper reads its settings (such as whether its window is shown) when it starts.
         "browser_control" => request["action"].as_str() == Some("save"),
         _ => false,
@@ -601,6 +601,8 @@ mod transport_tests {
         assert!(needs_runtime_restart("select_model", &req(json!({"id": "local:other"})), running));
         assert!(needs_runtime_restart("select_project", &req(json!({})), running));
         assert!(needs_runtime_restart("connectors", &req(json!({"action": "save"})), running));
+        assert!(needs_runtime_restart("connectors", &req(json!({"action": "add_swiggy"})), running));
+        assert!(!needs_runtime_restart("connectors", &req(json!({"action": "sign_in"})), running));
         assert!(!needs_runtime_restart("connectors", &req(json!({"action": "list"})), running));
         assert!(needs_runtime_restart("browser_control", &req(json!({"action": "save"})), running));
         assert!(needs_runtime_restart("save_project_options", &req(json!({})), running));

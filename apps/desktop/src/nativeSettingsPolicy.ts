@@ -10,6 +10,7 @@ const RESTART_OPERATIONS = new Set(["select_model", "select_project", "save_proj
 export function runtimeRestartNeeded(operation: string, values: Record<string, unknown>, running: RunningProfile | null): boolean {
   if (!running) return false;
   if (RESTART_OPERATIONS.has(operation)) return true;
+  if (operation === "connectors") return ["save", "remove", "toggle", "add_swiggy"].includes(String(values.action));
   if (operation === "save_model") return (values.profile as { id?: unknown } | undefined)?.id === running.profileId;
   if (operation === "save_credential" || operation === "delete_credential") return values.name === running.credentialName;
   return false;

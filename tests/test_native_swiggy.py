@@ -5,8 +5,8 @@ from smara.native_ask_policy import auto_answer
 
 def ask(tool, server="conn_swiggy_food"):
     return {"id": 7, "method": "mcpServer/elicitation/request", "params": {
-        "serverName": server, "mode": "form", "message": "Allow?", "requestedSchema": {"type": "object", "properties": {}},
-        "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": tool}}}
+        "serverName": server, "mode": "form", "message": f'Allow the {server} MCP server to run tool "{tool}"?', "requestedSchema": {"type": "object", "properties": {}},
+        "_meta": {"codex_approval_kind": "mcp_tool_call"}}}
 
 
 def test_looking_and_the_cart_run_without_a_card():
@@ -16,7 +16,8 @@ def test_looking_and_the_cart_run_without_a_card():
 
 
 def test_ordering_paying_booking_and_unknown_tools_ask():
-    for tool in ("place_food_order", "create_order", "checkout", "apply_coupon", "book_table", "cancel_order", "do_something"):
+    for tool in ("place_food_order", "create_order", "checkout", "apply_coupon", "book_table", "cancel_order", "do_something",
+                 "delete_address", "create_address"):
         assert auto_answer(ask(tool), "normal") is None, tool
     assert auto_answer(ask("search_restaurants", server="conn_gmail"), "normal") is None        # only Swiggy's own tools
     assert auto_answer(ask("search_restaurants"), "ask") is None                                 # "Ask every step" asks

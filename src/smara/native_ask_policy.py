@@ -270,13 +270,20 @@ ENTER_KEYS = {"return", "control+return", "shift+return", "alt+return", "control
 # Swiggy: looking up restaurants, menus and products, and building the cart, change nothing outside the cart. Placing an order,
 # paying, booking or cancelling asks. A tool name that matches neither list asks too.
 SWIGGY_SERVERS = {"conn_swiggy_food", "conn_swiggy_instamart"}
-SWIGGY_COMMIT = re.compile(r"checkout|place|pay|book|reserve|cancel|confirm|submit|coupon|tip|^(?!(?:get|track|list|fetch|show|view)_).*order", re.I)
+SWIGGY_COMMIT = re.compile(r"checkout|place|pay|book|reserve|cancel|confirm|submit|coupon|tip|delete|remove|create|report|^(?!(?:get|track|list|fetch|show|view)_).*order", re.I)
 SWIGGY_LOOK = re.compile(r"search|find|get|list|fetch|show|view|menu|detail|cart|address|location|track|status|recommend|suggest|item|product|restaurant", re.I)
+
+
+def asked_tool(params: dict) -> str:
+    """The tool an engine approval is about. The engine sends no name field, only its own fixed question, so read that."""
+    server = re.escape(str(params.get("serverName") or ""))
+    match = re.fullmatch(rf'Allow the {server} MCP server to run tool "([A-Za-z0-9_.-]+)"\?', str(params.get("message") or ""))
+    return match.group(1) if match else ""
 
 
 def routine_shop_step(params: dict) -> str:
     """"look" for a Swiggy tool that only looks or edits the cart, else "" (it asks)."""
-    tool = str((params.get("_meta") or {}).get("tool_name") or "")
+    tool = asked_tool(params)
     if not tool or SWIGGY_COMMIT.search(tool) or not SWIGGY_LOOK.search(tool):
         return ""
     return "look"
@@ -301,7 +308,7 @@ def auto_answer(message: dict, mode: str, workspace=None):
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, tool + "_" + kind) if kind else None
         if method == "mcpServer/elicitation/request" and params.get("serverName") in SWIGGY_SERVERS and _plain_tool_request(params):
             kind = routine_shop_step(params)
-            tool = str((params.get("_meta") or {}).get("tool_name") or "")
+            tool = asked_tool(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "swiggy_" + tool) if kind else None
     except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
         return None
