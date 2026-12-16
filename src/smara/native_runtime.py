@@ -425,6 +425,38 @@ def configure_protocol_stdio(input_stream, output_stream) -> None:
             stream.reconfigure(encoding="utf-8", errors="strict", newline="\n")
 
 
+class ConnectorReload:
+    """A connector signed in while the engine is running only works after the engine reconnects it.
+
+    The engine saves connector sign-ins in one file in its home. When that file has changed, ask the engine to reconnect
+    just before the owner's next message. (Adding or removing a connector restarts the engine instead.)"""
+
+    PREFIX = "smara-connector-reload-"
+
+    def __init__(self, home: Path):
+        self.path, self.count = Path(home) / ".credentials.json", 0
+        self.seen = self._stamp()
+
+    def _stamp(self):
+        try:
+            return self.path.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def before(self, message: dict) -> str:
+        """The request to send ahead of ``message``, or ""."""
+        if message.get("method") != "turn/start":
+            return ""
+        stamp = self._stamp()
+        if stamp == self.seen:
+            return ""
+        self.seen, self.count = stamp, self.count + 1
+        return json.dumps({"id": self.PREFIX + str(self.count), "method": "config/mcpServer/reload"}) + "\n"
+
+    def answers(self, message: dict) -> bool:
+        return "method" not in message and str(message.get("id", "")).startswith(self.PREFIX)
+
+
 def serve_bootstrap(input_stream=None, output_stream=None) -> int:
     """First stdin line is private launch configuration; subsequent lines are RPC.
 
@@ -474,6 +506,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                             pass
 
         threading.Thread(target=activity, daemon=True).start()
+        reload_connectors = ConnectorReload(home)
         def forward_input():
             try:
                 for line in input_stream:
@@ -496,6 +529,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                             project_activity.request(message)
                     auditor.from_owner(message)
                     with input_lock:
+                        process.stdin.write(reload_connectors.before(message))
                         process.stdin.write(line)
                         process.stdin.flush()
             except (BrokenPipeError, OSError, ValueError):
@@ -517,6 +551,8 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         try:
             for line in process.stdout:
                 message = json.loads(line)
+                if reload_connectors.answers(message):
+                    continue                    # our own request; the app never asked for it
                 auditor.from_runtime(message)
                 with activity_lock:
                     project_activity.observe(message)

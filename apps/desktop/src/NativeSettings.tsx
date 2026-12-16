@@ -131,7 +131,7 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
 
       {tab === "memory" && <NativeMemorySettings setup={setup} locked={disabled} onUpdate={onUpdate} onPendingChange={integrationBusy} />}
 
-      {tab === "connectors" && <div className="set-page"><Connectors locked={disabled} /></div>}
+      {tab === "connectors" && <div className="set-page"><Connectors locked={disabled} send={call ?? nativeSettings} /></div>}
 
       {tab === "browser" && <div className="set-page">
         <header><h2>Browser & computer</h2><p>You don't need to set anything up here. When Smara needs a website or an app, it asks you in the chat and you tap Allow. This page shows what is on and lets you stop it.</p></header>

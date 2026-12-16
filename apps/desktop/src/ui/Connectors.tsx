@@ -1,21 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { connectorProblem, connectorTarget, splitArgs, type Connector, type ConnectorList } from "../connectors";
-
-const call = (action: string, values: Record<string, unknown> = {}) =>
-  invoke<ConnectorList>("native_manage", { request: { operation: "connectors", action, ...values } });
 
 const BLANK = { label: "", kind: "http" as "http" | "stdio", url: "", command: "", args: "", token: "", envName: "", envValue: "" };
 
 /** Services the owner plugs in. Each one is an extra set of tools; every call still asks in the chat. */
-export default function Connectors({ locked }: { locked: boolean }) {
+export default function Connectors({ locked, send }: { locked: boolean; send: (operation: string, values: Record<string, unknown>) => Promise<unknown> }) {
+  // Sent through the settings call, so a change the running engine cannot pick up restarts it first.
+  const latest = useRef(send); latest.current = send;
+  const call = useCallback(async (action: string, values: Record<string, unknown> = {}) => await latest.current("connectors", { action, ...values }) as ConnectorList, []);
   const [list, setList] = useState<Connector[]>([]);
   const [form, setForm] = useState(BLANK);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const refresh = useCallback(async () => { try { setList((await call("list")).connectors); } catch (reason) { setError(String(reason)); } }, []);
+  const refresh = useCallback(async () => { try { setList((await call("list")).connectors); } catch (reason) { setError(String(reason)); } }, [call]);
   useEffect(() => { void refresh(); }, [refresh]);
   const run = async (work: () => Promise<ConnectorList>, done: string) => {
     setBusy(true); setError(""); setNotice("");
