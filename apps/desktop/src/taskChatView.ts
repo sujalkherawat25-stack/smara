@@ -25,8 +25,12 @@ export const taskEnded = (goal: Pick<Goal, "state">) => goal.state === "complete
 /** While these are the state, a message typed in the chat goes to the task as guidance. */
 export const takesGuidance = (goal: Pick<Goal, "state">) => ["queued", "running", "awaiting_approval"].includes(goal.state);
 
-/** The task a chat shows: the one the owner opened, else its newest unfinished one, else one that ended in the last day. */
-export function chatTask(goals: Goal[], chat: { threadId: string; agentId: string; defaultAgent: string; opened?: string }, nowSeconds: number): Goal | null {
+/** A routine check that found nothing to report: not worth a place in the chat. */
+const quietCheck = (goal: Goal) => /^NOTHING_NEW/i.test(String(goal.checkpoint?.summary || "").trim());
+
+/** The task a chat shows: the one the owner opened, else its newest unfinished one, else one that ended in the last day,
+ *  unless the owner has written in this chat since (then it would sit under their newer messages) or it was a quiet check. */
+export function chatTask(goals: Goal[], chat: { threadId: string; agentId: string; defaultAgent: string; opened?: string; lastSent?: number }, nowSeconds: number): Goal | null {
   // A part of a planned job is shown by the job's own card in the manager's chat, not as that chat's task.
   const mine = goals.filter(goal => goal.id === chat.opened || !(goal.spec.plan && chat.agentId === chat.defaultAgent))
     .filter(goal => goal.spec.origin_thread_id ? goal.spec.origin_thread_id === chat.threadId
@@ -34,7 +38,7 @@ export function chatTask(goals: Goal[], chat: { threadId: string; agentId: strin
   const newest = [...mine].sort((a, b) => b.updated - a.updated);
   return newest.find(goal => goal.id === chat.opened)
     ?? newest.find(goal => !taskEnded(goal))
-    ?? newest.find(goal => goal.state === "completed" && nowSeconds - goal.updated < 86_400)
+    ?? newest.find(goal => goal.state === "completed" && nowSeconds - goal.updated < 86_400 && !quietCheck(goal) && !((chat.lastSent ?? 0) > goal.updated))
     ?? null;
 }
 

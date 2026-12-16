@@ -51,3 +51,14 @@ test("a job that stopped only for its work allowance says it waits for the Keep 
   const out = jobNotices({ a: "running" }, [goal("a", "paused", { detail: "Taking a break", needs_more: true })], name);
   assert.deepEqual(plain(out.notices.map(n => n.text)), ["Kiran's job is waiting for you to tap Keep going"]);
 });
+
+const { reportsDue, reportBackText } = load("jobNotices.ts");
+test("a job handed out in this chat is reported back once when it finishes; others are not", () => {
+  const done = { id: "g1:ready_for_review", goalId: "g1", tone: "done", text: "Scout finished: gold rate found" };
+  const elsewhere = { id: "g2:ready_for_review", goalId: "g2", tone: "done", text: "Kiran finished: sales" };
+  const stuck = { id: "g1:blocked", goalId: "g1", tone: "attention", text: "Scout needs attention: login" };
+  const items = [{ tool: "team_delegate", text: 'Handed a job to an employee\n\n{"task_id": "g1"}' }, { tool: "team_tasks", text: "g2" }];
+  assert.deepEqual(plain(reportsDue([done, elsewhere, stuck], items, new Set())).map(n => n.goalId), ["g1"]);
+  assert.deepEqual(plain(reportsDue([done], items, new Set(["g1"]))), []);
+  assert.match(reportBackText(done), /^Scout is done \(task g1\)\./);
+});

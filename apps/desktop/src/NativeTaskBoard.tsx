@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
 import type { AgentRoster } from "./agents";
 import { supportsApproval } from "./nativeView";
-import { commandWarning, uploadWarning } from "./askCard";
+import { commandWarning, uploadWarning, askView } from "./askCard";
 import { approvalText, byColumn, canDismiss, canKeepGoing, canPause, canResume, canStop, inputLine, title, type Column } from "./taskBoardView";
 
 type Props = {
@@ -19,6 +19,13 @@ const SECTIONS: { id: string; label: string; columns: Column[] }[] = [
 const DONE_SHOWN = 5;
 
 /** Every background task in one short list: what needs you first. Opening a task shows it as a chat. */
+/** A tool request in the same plain words as the chat's card ("Let Smara click Download in the browser?"), not the engine's raw question. */
+function boardAsk(request: { method: string; params: Record<string, unknown> }): string {
+  if (request.method !== "mcpServer/elicitation/request") return approvalText(request);
+  const view = askView(request);
+  return [view.title, view.summary !== view.title ? view.summary : ""].filter(Boolean).join("\n").slice(0, 400) || approvalText(request);
+}
+
 export default function NativeTaskBoard({ projects, workspace, profile, roster, locked, onOpen, onClose }: Props) {
   const [list, setList] = useState<GoalList>({ goals: [], service: {} });
   const [details, setDetails] = useState<Record<string, Goal>>({});
@@ -86,7 +93,7 @@ export default function NativeTaskBoard({ projects, workspace, profile, roster, 
         {canDismiss(goal) && <button className="link" disabled={pending} onClick={() => void act("dismiss", { id: goal.id })}>Remove</button>}
       </div>
       {full?.approvals?.map(request => <div key={request.id} className="task-approval">
-        <p style={{ whiteSpace: "pre-line" }}>{uploadWarning(request) || commandWarning(request) || approvalText(request)}</p>
+        <p style={{ whiteSpace: "pre-line" }}>{uploadWarning(request) || commandWarning(request) || boardAsk(request)}</p>
         {commandWarning(request) && <details><summary>Show the command</summary><pre>{String(request.params.command ?? "")}</pre></details>}
         <button className="primary" disabled={pending || !supportsApproval(request.method, request.params)} onClick={() => void act("respond", { id: goal.id, request_id: request.id, allow: true })}>Approve</button>
         <button disabled={pending || !supportsApproval(request.method, request.params)} onClick={() => void act("respond", { id: goal.id, request_id: request.id, allow: false })}>Deny</button>
