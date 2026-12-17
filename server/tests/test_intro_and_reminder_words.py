@@ -27,8 +27,8 @@ STRANGER = "919000000077"
 def test_the_same_description_before_and_after_joining():
     for text in (onboarding.INVITE_ONLY, telegram_onboarding.NOT_INVITED, owner_flow.HELP):
         assert identity.ABOUT in text
-    welcome = onboarding.welcome_done("Asha")
-    assert identity.WHAT_I_AM in welcome and identity.CAN_DO in welcome
+    welcome = onboarding.welcome_done("Asha")          # the welcome is now a short hello that asks about them (17 Dec 2026)
+    assert "I'm Smara" in welcome and identity.CAN_DO not in welcome
     assert identity.ABOUT in identity.prompt_block()
 
 

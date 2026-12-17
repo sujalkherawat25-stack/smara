@@ -113,7 +113,9 @@ def test_the_page_shows_the_one_line_with_the_real_address(tmp_path):
     assert "Download for Windows" in page
 
 
-def test_the_chat_word_gives_the_one_line_too(tmp_path):
+def test_the_chat_word_gives_the_store_link_first_then_the_page(tmp_path):
     import asyncio
+    from src import identity
     reply = asyncio.run(desktop_download.reply_for(client(tmp_path).app, "t"))
-    assert "irm https://ai.example.com/smara/desktop/install.ps1 | iex" in reply
+    assert identity.STORE_URL in reply and "https://ai.example.com/smara/windows" in reply
+    assert reply.index(identity.STORE_URL) < reply.index("/windows")

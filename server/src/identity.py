@@ -50,17 +50,16 @@ def greeting_name(name: str | None) -> str:
 
 
 def welcome(first: str = "", *, after_wait: bool = False) -> str:
-    """The first message to someone new. It asks for nothing private and ends with the one question that lets Smara fit its help
-    to this person. Under 1,000 characters, so it fits the body of a WhatsApp button message."""
+    """The first message to someone new: a hello like a person's, not a feature list. 17 Dec 2026, the owner: the old welcome
+    (about 900 characters: what I am, five things I do, languages, approvals) read like an AI and was too long. Smara learns
+    who they are first and then suggests what fits them (see the newcomer instructions), so this only says hello and asks.
+    It asks for nothing private. Short enough for the body of a WhatsApp button message."""
     name = f" {first}" if first else ""
-    opener = (f"🎉 Hi{name}! Your wait is over: you now have access to Smara. No code needed.\n\n{WHAT_I_AM}" if after_wait
-              else f"Hi{name}! {WHAT_I_AM}")
-    return (f"{opener}\n\nWhat people use me for:\n{CAN_DO}\n\n"
-            "Write in any language, or send a voice note. I answer in the language you write in (say English, Hindi or "
-            "Hinglish and I'll keep to it).\n\n"
-            "I only act with your OK: nothing goes to anyone until you approve it. I never move money and never need your "
-            "passwords.\n\n"
-            "What do you do? Tap one, or just tell me what you're working on.")
+    opener = (f"🎉 Hey{name}, you're in! No code needed." if after_wait else f"Hey{name}! 👋")
+    return (f"{opener} I'm Smara.\n\n"
+            "Before anything else, I'd love to know a bit about you 😊 What do you do, and what's taking up most of your "
+            "time these days?\n\n"
+            "Tap one below or just tell me. Type or send a voice note, in English, Hindi, Hinglish or any language 🎙️")
 
 
 def role_card(to: str, body: str) -> dict:
@@ -77,6 +76,8 @@ def role_card(to: str, body: str) -> dict:
 MAKER = "Syntarus, a company in India"
 SITE = "ai.syntarus.com"
 EMAIL = "hello@syntarus.com"
+# Smara for Windows in the Microsoft Store (live since 16 Dec 2026): installs with no blue SmartScreen warning and updates itself.
+STORE_URL = "https://apps.microsoft.com/detail/9NB88VLQKHGL"
 
 COMMANDS = ("• 'files': the files you sent me, by number ('delete 3', then 'yes delete 3', removes one; 'restore 3' brings it back within 30 days)\n"
             "• 'delete all files', then DELETE ALL FILES: empties your file space\n"
@@ -99,7 +100,10 @@ def self_knowledge() -> str:
         "\nAbout Smara itself (who makes it, its website, privacy, deleting data, price, what it cannot do): answer from these "
         "facts, in their language. Never search the web about yourself and never guess.\n"
         f"- Made and run by {MAKER}. Website: {SITE} (privacy {SITE}/privacy, terms {SITE}/terms). Contact: {EMAIL}.\n"
-        "- Works in WhatsApp and Telegram, and as Smara for Windows, a Windows app for working on the person's own PC.\n"
+        "- Works in WhatsApp and Telegram, and as Smara for Windows, a Windows app for working on the person's own PC (their "
+        f"files, apps and signed-in sites, with its own team of helpers). Get it from the Microsoft Store: {STORE_URL} (the "
+        "easiest way, no warning). When they ask for the app, the download or the Windows version, give that link, and say "
+        "that after installing they press Sign in in the app and send the code it shows here, then tap Yes.\n"
         "- Free during early access, with daily usage limits. No price for later has been announced and you do not know one: "
         "never name a figure or promise a plan; say that, and that hello@syntarus.com is the place to ask.\n"
         "- Regular messages: they can ask for a summary that comes by itself, every morning or every week (a study plan, new "

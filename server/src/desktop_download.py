@@ -5,6 +5,7 @@ installer. Signing in is what is private: the app shows a code that only the per
 Writing "desktop" in chat gets the page's address and those steps. (The one-time links of the first beta are gone; their table stays,
 empty of use, and is erased with the rest of a person's data.)
 """
+from src import identity
 from src.desktop_updates import manifest
 
 COMMANDS = frozenset({"desktop", "download desktop", "desktop download", "smara desktop", "download smara desktop",
@@ -23,7 +24,7 @@ async def reply_for(app, tenant_id: str) -> str:
     if manifest(app) is None:
         return NOT_READY
     base = app.state.settings.public_base_url.rstrip("/")
-    return (f"Install Smara for Windows with no warning: open PowerShell and paste this line:\nirm {base}/desktop/install.ps1 | iex\n\n"
-            f"Or download it here: {base}/windows\n\n{UNSIGNED}\n\n"
+    return (f"Here you go 💻 Get Smara for Windows from the Microsoft Store:\n{identity.STORE_URL}\n\n"
             "Then open it, press Sign in, tap Open WhatsApp (or Telegram), send the message it fills in, and tap Yes when I ask. "
-            "Nobody can sign in to your account without that tap.")
+            "Nobody can sign in to your account without that tap 🔒\n\n"
+            f"No Store on your PC? Download it here instead: {base}/windows\n{UNSIGNED}")
