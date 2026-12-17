@@ -307,6 +307,9 @@ export default function NativeApp() {
   const openTask = (goal: Goal) => {
     setPanel(null); setOpenedTask(goal.id);
     if (goal.spec.origin_thread_id) { if (goal.spec.origin_thread_id !== threadId) void selectThread(goal.spec.origin_thread_id); setSettingsOpen(false); }
+    // A task from the phone has no chat of its own: show it in a fresh Smara chat. Smara's newest chat can be another
+    // background task's own working conversation (its raw brief and checkpoints).
+    else if (goal.spec.from_phone) { setSelectedAgent(roster.default); setAgentDraft(null); setSettingsOpen(false); setJobOpen(false); newConversation(); }
     else openAgent(goal.spec.agent_id || roster.default);
   };
   /** Opening an agent shows its most recent conversation, the way a chat app opens a contact. */

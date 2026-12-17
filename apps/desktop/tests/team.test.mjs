@@ -27,6 +27,13 @@ test("status says who needs the owner first, then who is working, then the last 
   assert.equal(t.memberStatus("smara", [goal("", "queued", "Plan the week")], "", "").text, "Up next · Plan the week");
 });
 
+test("a phone task that already reported to the phone does not say Needs you on the PC", () => {
+  const reported = { ...goal("", "blocked", "Update the email draft"), spec: { objective: "Update the email draft", from_phone: true } };
+  assert.equal(t.memberStatus("smara", [reported], "Last chat", "").text, "Last chat");
+  const running = { ...reported, state: "running" };
+  assert.equal(t.memberStatus("smara", [running], "", "").text, "Working · Update the email draft");
+});
+
 test("only a task that edits project files keeps the chat from sending", () => {
   assert.equal(t.blocksChat([goal("meera", "running", "Read mail", "read-only", "lease")]), false);
   assert.equal(t.blocksChat([goal("kiran", "running", "Fix the sheet", "workspace-write", "lease")]), true);
