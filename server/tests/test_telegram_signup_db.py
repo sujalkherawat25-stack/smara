@@ -41,7 +41,7 @@ async def test_an_invite_link_creates_the_account_at_once_and_asks_for_nothing(p
     taps = [b["callback_data"] for row in welcome["reply_markup"]["inline_keyboard"] for b in row]
     assert taps == ["role:student", "role:job", "role:business"]                     # the one easy question, as three taps
     assert "UPI ID" not in welcome["text"] and "phone number" not in welcome["text"].lower()
-    assert "What do you do?" in welcome["text"] and "which language" not in welcome["text"].lower()
+    assert "What do you do" in welcome["text"] and "which language" not in welcome["text"].lower()
     shop = await tenants.by_owner_phone(pool, tgo.owner_key(CHAT))
     assert shop and shop.name == "Ramesh" and shop.upi_vpa is None                  # the name Telegram already shows
     assert shop.telegram_chat_id == CHAT and shop.owner_last_channel == "telegram" and not shop.limits_exempt

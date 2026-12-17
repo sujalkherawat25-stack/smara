@@ -14,17 +14,18 @@ def test_every_way_in_is_welcomed_with_the_same_words():
     plain = identity.welcome("Asha")
     assert onboarding.welcome_done("Asha Verma") == plain                       # only the first name is used
     waited = admin_wa.approved_message("Asha Verma")
-    assert waited == identity.welcome("Asha", after_wait=True) and waited.startswith("🎉 Hi Asha! Your wait is over")
+    assert waited == identity.welcome("Asha", after_wait=True) and waited.startswith("🎉 Hey Asha, you're in!")
     for text in (plain, waited):
-        assert identity.WHAT_I_AM in text and identity.CAN_DO in text
-        assert text.rstrip().endswith("What do you do? Tap one, or just tell me what you're working on.")
+        assert "I'm Smara" in text and "What do you do" in text and "Tap one below" in text
 
 
-def test_the_welcome_fits_the_body_of_a_button_message_even_with_a_long_name():
+def test_the_welcome_is_a_short_hello_that_asks_about_them_not_a_feature_list():
+    # 17 Dec 2026, the owner: the old welcome (about 900 characters) was too long and read like an AI
     for text in (identity.welcome(""), identity.welcome("A" * 40), identity.welcome("A" * 40, after_wait=True)):
-        assert len(text) < 1000
+        assert len(text) < 400
+        assert identity.CAN_DO not in text and "•" not in text
     card = identity.role_card("919000000001", identity.welcome("A" * 40, after_wait=True))
-    assert card["interactive"]["body"]["text"].endswith("working on.")           # nothing was cut off
+    assert card["interactive"]["body"]["text"] == identity.welcome("A" * 40, after_wait=True)    # nothing was cut off
 
 
 def test_the_three_taps_are_the_same_on_whatsapp_and_telegram_and_each_has_words_of_its_own():
@@ -41,7 +42,7 @@ def test_the_three_taps_are_the_same_on_whatsapp_and_telegram_and_each_has_words
 def test_the_language_is_never_a_gate_but_a_named_one_is_still_kept_to():
     for text in (identity.welcome("Asha"), identity.welcome("Asha", after_wait=True)):
         assert "which language" not in text.lower() and "First," not in text
-        assert "English, Hindi or Hinglish" in text
+        assert "English, Hindi, Hinglish or any language" in text
         # a bare 'Hindi' after the welcome is still taken as the choice: prefs.choose looks for both words in Smara's last message
         assert all(word in text.lower() for word in ("hinglish", "english"))
     fresh = " ".join(newcomer_block(1, language_chosen=False).split())
@@ -50,17 +51,21 @@ def test_the_language_is_never_a_gate_but_a_named_one_is_still_kept_to():
 
 def test_a_bare_greeting_is_answered_with_the_welcomes_own_question_not_a_second_pitch():
     block = " ".join(newcomer_block(1).split())
-    assert "only a greeting" in block and "ask the question the welcome ended on" in block
-    assert "do not list it again" in block and "'what would you like to do today'" in block
+    assert "only a greeting" in block and "what they do or what is keeping them busy" in block
+    assert "Do not list what you can do" in block and "'what would you like to do today'" in block
 
 
-def test_the_welcome_is_for_anyone_and_names_only_things_smara_does_today():
+def test_the_welcome_is_for_anyone():
     text = identity.welcome("Asha")
-    for word in ("GST", "Tally", "ledger", "invoice", "dues", "baaki", "udhaar"):
+    for word in ("GST", "Tally", "ledger", "invoice", "dues", "baaki", "udhaar", "business", "shop"):
         assert word.lower() not in text.lower(), word
-    for use in ("Excel", "CVs", "every morning", "Study plans", "Remind"):
-        assert use in text, use
-    assert "OK" in text and "never move money" in text and "passwords" in text
+
+
+def test_once_smara_knows_them_it_suggests_concrete_things_that_fit_and_offers_to_start_one():
+    block = " ".join(newcomer_block(2).split())
+    assert "suggest two or three specific things" in block and "offer to start one right now" in block
+    assert "never generic" in block and "Only things your tools really do today" in block
+    assert identity.STORE_URL in block                              # the Windows app, when their work lives on a PC
 
 
 def test_the_waitlist_replies_say_the_same_thing_as_the_welcome():

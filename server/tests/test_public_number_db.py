@@ -47,7 +47,7 @@ async def test_an_invite_code_creates_the_account_at_once_without_any_questions(
     await dispatch(env.app, msg)
     shop = await tenants.by_owner_phone(env.pool, NEW)
     assert shop and shop.name == "Ramesh" and shop.upi_vpa is None                  # the name WhatsApp already shows
-    assert "I'm Smara" in last(env) and "What do you do?" in last(env)
+    assert "I'm Smara" in last(env) and "What do you do" in last(env)
     assert (await one(env.pool, "select uses from invite_codes where code = %s", code))["uses"] == 1
     assert (await one(env.pool, "select joined_with_code c from tenants where owner_phone = %s", NEW))["c"] == code
     # now they are an owner: their next message goes to the assistant

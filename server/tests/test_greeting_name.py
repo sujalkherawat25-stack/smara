@@ -50,14 +50,14 @@ def test_both_welcomes_greet_by_the_name_after_the_title():
     for shown, first in (("Dr Asha Verma", "Asha"), ("CA Rohan Mehta", "Rohan"), ("Adv. Meera Iyer", "Meera"), ("Asha", "Asha")):
         assert onboarding.welcome_done(shown) == identity.welcome(first)
         assert admin_wa.approved_message(shown) == identity.welcome(first, after_wait=True)
-        assert f"Hi {first}!" in onboarding.welcome_done(shown) and f"Hi {first}!" in admin_wa.approved_message(shown)
+        assert f"Hey {first}!" in onboarding.welcome_done(shown) and f"Hey {first}," in admin_wa.approved_message(shown)
 
 
 def test_a_person_with_only_a_title_is_welcomed_with_no_name_in_both_welcomes():
     for shown in ("Dr", "CA.", "Friend", "", None):
         assert onboarding.welcome_done(shown) == identity.welcome("")
         assert admin_wa.approved_message(shown) == identity.welcome("", after_wait=True)
-    assert onboarding.welcome_done("Dr").startswith("Hi! ")
-    assert admin_wa.approved_message("CA").startswith("🎉 Hi! Your wait is over")
+    assert onboarding.welcome_done("Dr").startswith("Hey! ")
+    assert admin_wa.approved_message("CA").startswith("🎉 Hey, you're in!")
     for text in (onboarding.welcome_done("Dr"), admin_wa.approved_message("CA")):
-        assert "Hi Dr" not in text and "Hi CA" not in text and "Hi !" not in text
+        assert "Hey Dr" not in text and "Hey CA" not in text and "Hey !" not in text and "Hey ," not in text

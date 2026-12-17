@@ -123,8 +123,8 @@ async def test_one_tap_makes_the_account_and_tells_the_person_the_wait_is_over(e
     assert await accounts(env, STRANGER) == 1
     assert (await one(env.pool, "select name from tenants where owner_phone = %s", STRANGER))["name"] == "Meera K"
     told = said(env, STRANGER)[-1]
-    assert "Hi Meera! Your wait is over" in told and "No code needed" in told and "JOIN" not in told
-    assert identity.CAN_DO in told and told.rstrip().endswith("Tap one, or just tell me what you're working on.")
+    assert "Hey Meera, you're in!" in told and "No code needed" in told and "JOIN" not in told
+    assert "What do you do" in told and "Tap one below" in told
     assert buttons(env, STRANGER)[-1] == ["role:student", "role:job", "role:business"]    # the one easy question, as three taps
     assert "Meera K" in texts(env, ADMIN)[-1] and "bhej diya" in texts(env, ADMIN)[-1] and "wa.me" not in texts(env, ADMIN)[-1]
     before = len(said(env, STRANGER))
@@ -141,9 +141,9 @@ async def test_after_a_day_of_silence_the_message_waits_for_their_next_one(env):
     assert await accounts(env, STRANGER) == 1 and len(said(env, STRANGER)) == before     # WhatsApp would drop it
     assert "https://wa.me/916375168132?text=Hi" in texts(env, ADMIN)[-1]
     await dispatch(env.app, say(STRANGER, "Hi"))
-    assert sum("Your wait is over" in t for t in said(env, STRANGER)) == 1
+    assert sum("you're in!" in t for t in said(env, STRANGER)) == 1
     await dispatch(env.app, say(STRANGER, "hello again"))
-    assert sum("Your wait is over" in t for t in said(env, STRANGER)) == 1              # once
+    assert sum("you're in!" in t for t in said(env, STRANGER)) == 1              # once
     assert not any("waitlist" in t.lower() for t in said(env, STRANGER)[before:])
 
 
