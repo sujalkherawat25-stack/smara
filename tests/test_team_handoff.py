@@ -150,7 +150,9 @@ def test_the_team_tools_record_the_handing_task_and_tell_it_not_to_wait(tmp_path
 
     monkeypatch.delenv("SMARA_TASK_ID", raising=False)                # a chat: no task to wait with
     chat = native_team.call("team_delegate", {"employee": "Kiran", "task": "Total the dues"}, str(tmp_path))
-    assert "important" not in chat and "parent" not in store.get(chat["task_id"])["spec"]
+    assert "Do not wait" not in chat["important"] and "parent" not in store.get(chat["task_id"])["spec"]
+    assert "comes back into this chat by itself" in chat["important"]              # so the chat does not poll team_result
+    assert "Do not check on it" in native_team.call("team_result", {"task": chat["task_id"]})["important"]
 
     monkeypatch.setenv("SMARA_TASK_ID", owner)
     first = native_team.call("team_delegate", {"employee": "Kiran", "task": "Total the dues"}, str(tmp_path))

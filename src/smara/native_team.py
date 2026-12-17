@@ -30,6 +30,9 @@ DONT_WAIT = ("You handed this job over, and it may not start until your task end
              "over any remaining steps now with 'after', then end your turn with a short note. Smara runs you again with the "
              "reports when they are in, and the owner gets your answer then.")
 FINISHED = {"completed", "ready_for_review", "stopped", "blocked"}
+# Said in a chat about a job still running. 17 Dec 2026: Smara called team_result 25 times in a row while Scout worked.
+COMES_BACK = ("The report comes back into this chat by itself when the job is done, and you then answer the owner from it. "
+              "Do not check on it or wait: end your turn now with one short line saying who has the job.")
 
 
 def _tool(name, description, properties=None, required=None, title=""):
@@ -241,7 +244,9 @@ def _result(task: str) -> dict:
         raise ValueError("No task with that id. Use team_tasks to see the ids.")
     spec, checkpoint = goal.get("spec") or {}, goal.get("checkpoint") or {}
     files = [str(o.get("path") if isinstance(o, dict) else o) for o in (checkpoint.get("outputs") or [])][:20]
-    waiting = {"important": DONT_WAIT} if _caller() and spec.get("parent") == _caller() and goal.get("state") not in FINISHED else {}
+    running = goal.get("state") not in FINISHED
+    waiting = {"important": DONT_WAIT} if _caller() and spec.get("parent") == _caller() and running else \
+        {"important": "Still working. " + COMES_BACK} if not _caller() and running else {}
     from .native_goals import employee_name
     return {**waiting, "task_id": goal.get("id"), "employee": employee_name(spec), "state": goal.get("state"),
             "task": str(spec.get("objective", ""))[:500], "report": str(checkpoint.get("summary") or "")[:6000],
@@ -553,7 +558,7 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
             pass
         wait = " It starts when the job it waits for has reported." if after else ""
         return {"task_id": goal.get("id"), "employee": agent["name"], "state": goal.get("state"),
-                **({"important": DONT_WAIT} if caller else {}),
+                "important": DONT_WAIT if caller else COMES_BACK,
                 "tell_the_owner": f"{agent['name']} has the job.{wait} It shows on the task board; approvals it needs come to you."}
     if name.startswith("skill_"):
         from . import native_skills
