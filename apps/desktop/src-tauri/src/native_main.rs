@@ -12,6 +12,7 @@ use std::sync::{Mutex, OnceLock};
 mod native_runtime;
 mod browser_bridge;
 mod control_bar;
+mod checkin;
 use native_runtime::{native_send, native_start, native_status, native_stop};
 
 fn app_data_dir() -> PathBuf {
@@ -460,9 +461,10 @@ fn main() {
         // Updates come from Smara's server and install only if signed with Smara's update key (public key in tauri.conf).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_startup_settings, native_review, native_open_url, native_store_install, native_preview_file, native_open_workspace_file, native_project_files, native_save_picture, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components, control_bar::computer_bar_state, control_bar::computer_bar_pause, control_bar::computer_bar_stop])
+        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_startup_settings, native_review, native_open_url, native_store_install, checkin::native_usage_count, checkin::native_set_usage_count, native_preview_file, native_open_workspace_file, native_project_files, native_save_picture, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components, control_bar::computer_bar_state, control_bar::computer_bar_pause, control_bar::computer_bar_stop])
         .setup(|app| {
             browser_bridge::ensure_on_startup();
+            checkin::start();
             keep_background_worker();
             // The on-screen "Smara is controlling your PC" bar and the Ctrl+Alt+Esc stop key.
             control_bar::start(app.handle().clone(), state_path().parent().map(Path::to_path_buf).unwrap_or_else(app_data_dir));

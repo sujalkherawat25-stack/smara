@@ -100,3 +100,27 @@ async def test_a_feed_count_never_breaks_an_update_check():
             raise RuntimeError("database down")
     await desktop_updates._count(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=Broken()))), "update_check", "0.2.53")
     await desktop_updates._count(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())), "update_check", "0.2.53")
+
+
+async def test_the_anonymous_install_count_counts_each_install_once_a_day_and_ignores_bad_input(env):
+    from src import desktop_updates
+    from src.main import app
+    app.state.pool = env.pool
+    one_id, other = "a" * 32, "b" * 32
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://smara.test") as http:
+        for body in ({"install_id": one_id, "version": "0.2.54", "channel": "direct"},
+                     {"install_id": one_id, "version": "0.2.54", "channel": "direct"},          # twice in a day = once
+                     {"install_id": other.upper(), "version": "0.2.54", "channel": "store"},
+                     {"install_id": "short", "version": "0.2.54", "channel": "direct"},
+                     {"install_id": "c" * 32, "version": "1.2", "channel": "direct"},
+                     {"install_id": "d" * 32, "version": "0.2.54", "channel": "android"}, ["not", "a", "dict"]):
+            r = await http.post("/desktop/checkin", json=body)
+            assert r.status_code == 204
+        r = await http.post("/desktop/checkin", content=b"not json", headers={"content-type": "application/json"})
+        assert r.status_code == 204
+    assert desktop_updates.INSTALL_ID.match(one_id)
+    out = await ops_summary.build(env.pool, 30, {"ok": True})
+    inst = out["desktop"]["installs"]
+    assert inst["total"] == 2 and inst["today"] == 2 and inst["week"] == 2 and inst["new_installs"] == 2
+    assert inst["store"] == 1 and inst["direct"] == 1 and inst["versions_week"] == [{"version": "0.2.54", "installs": 2}]
+    assert out["daily"][-1]["desktop_installs"] == 2
