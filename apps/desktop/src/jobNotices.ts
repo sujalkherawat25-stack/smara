@@ -39,7 +39,8 @@ export function reportsDue(notices: JobNotice[], items: { tool?: string; text: s
   return notices.filter(note => note.tone === "done" && !reported.has(note.goalId) && handedHere.some(item => item.text.includes(note.goalId)));
 }
 
-/** The message that continues the chat. Short, in the owner's voice, and it names the task so the manager reads the right report. */
+/** The message that continues the chat. Short, in the owner's voice, and it names the task so the manager reads the right report.
+ *  The chat shows it as a "<who> finished the job" line (nativeView REPORT_BACK), so change both together. */
 export function reportBackText(note: JobNotice): string {
   const who = note.text.split(" finished:")[0] || "The employee";
   return `${who} is done (task ${note.goalId}). Read the report and give me the answer I asked for.`;

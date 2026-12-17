@@ -121,6 +121,8 @@ export function routeMessage(message: { id?: number | string; method?: string; p
   const thread = message.params?.threadId;
   return thread && thread !== selectedThread ? "ignore" : "notification";
 }
+/** Matches jobNotices.reportBackText; keep the two in step. */
+const REPORT_BACK = /^(.{1,60}) is done \(task [A-Za-z0-9_-]{1,64}\)\. Read the report and give me the answer I asked for\.$/;
 export function displayItem(item: Record<string, unknown>): ViewItem {
   const kind = String(item.type ?? "tool");
   const content = item.content;
@@ -153,6 +155,9 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
       return [];
     }).join("\n")
     : item.text ?? item.aggregatedOutput ?? item.command ?? content ?? item;
+  // The message the app sends for the owner when a teammate's job finishes: shown as a quiet line, not as words the owner typed.
+  const finished = kind === "userMessage" && typeof value === "string" ? REPORT_BACK.exec(value.trim()) : null;
+  if (finished) return { id: String(item.id), kind: "separator", text: `${finished[1]} finished the job` };
   const spoken = kind === "userMessage" && typeof value === "string" ? splitSkillBlock(value) : null;
   return { id: String(item.id), kind: kind === "agentMessage" ? "assistant" : kind === "userMessage" ? "user" : kind,
     text: spoken ? spoken.text : typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,
