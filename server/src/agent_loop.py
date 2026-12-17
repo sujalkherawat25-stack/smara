@@ -314,7 +314,8 @@ def _ctx(row, call_id: str = "", browsers=None) -> SessionCtx:
                       last_fill=last_fill(row.get("messages") or [])[0], last_fill_value=last_fill(row.get("messages") or [])[1],
                       last_fill_box=fill_place(row.get("messages") or [])[0], last_fill_url=fill_place(row.get("messages") or [])[1],
                       url=str((browsers.page(sid) or {}).get("url", "")) if browsers else "",
-                      owner_words=owner_words(row.get("messages") or []), confirmed=answered_question(row.get("messages") or []),
+                      owner_words=owner_words(row.get("messages") or []), owner_last=owner_words(row.get("messages") or [], 1)[-1500:],
+                      confirmed=answered_question(row.get("messages") or []),
                       asked_by_owner=row.get("trigger") == "owner_reminder")
 
 

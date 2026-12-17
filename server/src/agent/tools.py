@@ -354,8 +354,17 @@ TOOLS = [
         "sent here when done. This is the only way to get a file (PDF, Excel, photo...) from their PC into this chat: say in the "
         "task that they want the file here, and after the task they get a Send button for it; do not ask the task to copy it "
         "into any shared folder for that. Do not use it for things you can do here (web search, browsing public websites with "
-        "browser_step, reading files they sent, documents).",
-        {"task": _S}, ["task"]),
+        "browser_step, reading files they sent, documents). The PC knows nothing of this chat: put in the task and facts everything it "
+        "needs (names, dates, amounts, addresses, links, what was already done). Ask the owner here first anything only they can "
+        "answer; never send a task whose job is to ask them something. To change or add to a task that is still on the PC, set "
+        "follow_up=true and give only the change: it goes into that task instead of a second one working on the same thing.",
+        {"task": {"type": "string", "description": "What to do, where, and how, in plain words, complete on its own"},
+         "facts": {"type": "array", "items": {"type": "string"}, "description": "Facts from this chat the PC needs, one per item "
+                   "(e.g. 'Email to: hello@example.com', 'Visit before 20 Dec')"},
+         "files": {"type": "array", "items": {"type": "string"}, "description": "Files on the PC to use or make, by name or folder"},
+         "send_back": {"type": "string", "description": "What the result sent to the chat must contain, e.g. 'the draft text, not sent'"},
+         "follow_up": {"type": "boolean", "description": "true when this only changes or adds to the task already on the PC"}},
+        ["task"]),
     _fn("set_proactive_messages", "Turn on or off the messages Smara starts by itself for the OWNER: the daily reminder cards for "
         "overdue invoices (each still needs their tap) and the morning summary. Only when the owner asks in their own words "
         "('roz reminder bhejna', 'morning summary chalu karo', 'ye sab band karo'); they are OFF until then. Never turn them on "

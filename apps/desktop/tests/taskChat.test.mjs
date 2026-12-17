@@ -50,6 +50,15 @@ test("a chat shows its own task: the one opened, else the newest unfinished, els
   assert.equal(view.chatTask([{ ...done, checkpoint: { summary: "NOTHING_NEW today" } }], chat, 40), null);  // a quiet routine check
 });
 
+test("a task from the phone does not take over an open Smara chat; it shows when opened, in the owner's words", () => {
+  const chat = { threadId: "c1", agentId: "smara", defaultAgent: "smara" };
+  const phone = task({ id: "p1", spec: { objective: "Find the GST bill\n\n(Sent by the owner from their phone. Do it on this PC.)", from_phone: true } });
+  assert.equal(view.chatTask([phone], chat, 40), null);               // typing here still goes to the chat, not the phone task
+  assert.equal(view.chatTask([phone], { ...chat, opened: "p1" }, 40).id, "p1");
+  assert.equal(view.askedWords(phone), "Find the GST bill");
+  assert.equal(view.askedWords(task({ spec: { objective: "Total the sales" } })), "Total the sales");
+});
+
 function fixture(goal) {
   const slots = [], effects = [], calls = [];
   let cursor = 0, dirty = true, tree;

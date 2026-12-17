@@ -52,13 +52,52 @@ test("a job that stopped only for its work allowance says it waits for the Keep 
   assert.deepEqual(plain(out.notices.map(n => n.text)), ["Kiran's job is waiting for you to tap Keep going"]);
 });
 
-const { reportsDue, reportBackText } = load("jobNotices.ts");
-test("a job handed out in this chat is reported back once when it finishes; others are not", () => {
-  const done = { id: "g1:ready_for_review", goalId: "g1", tone: "done", text: "Scout finished: gold rate found" };
-  const elsewhere = { id: "g2:ready_for_review", goalId: "g2", tone: "done", text: "Kiran finished: sales" };
-  const stuck = { id: "g1:blocked", goalId: "g1", tone: "attention", text: "Scout needs attention: login" };
-  const items = [{ tool: "team_delegate", text: 'Handed a job to an employee\n\n{"task_id": "g1"}' }, { tool: "team_tasks", text: "g2" }];
-  assert.deepEqual(plain(reportsDue([done, elsewhere, stuck], items, new Set())).map(n => n.goalId), ["g1"]);
-  assert.deepEqual(plain(reportsDue([done], items, new Set(["g1"]))), []);
-  assert.equal(reportBackText(done), "Scout is done (task g1). Read the report and give me the answer I asked for.");   // nativeView REPORT_BACK matches this exact text
+const { reportsDue, reportBackText, handedIn, taskWords } = load("jobNotices.ts");
+const delegated = id => ({ tool: "team_delegate", text: `Handed a job to an employee\n\n{"task_id": "${id}", "employee": "Scout"}` });
+const scoutName = id => ({ scout: "Scout", kiran: "Kiran" })[id] || "Smara";
+
+test("the jobs a chat handed out are remembered with that chat, and old entries are dropped", () => {
+  const handed = handedIn([delegated("g1"), { tool: "team_tasks", text: '"task_id": "g9"' }], "c1", { old: { thread: "c0", at: 1 } }, 1000_000);
+  assert.deepEqual(plain(handed), { g1: { thread: "c1", at: 1000_000 } });
+  assert.deepEqual(plain(handedIn([delegated("g1")], "c2", handed, 1000_100)), plain(handed));        // first chat keeps it
+});
+
+test("a finished job reports to the chat that handed it out, even after a switch or a restart, and only once", () => {
+  const handed = { g1: { thread: "c1", at: 100 }, g2: { thread: "c2", at: 100 } };
+  const goals = [goal("g1", "ready_for_review", { updated: 500, spec: { agent_id: "scout", objective: "gold rate" }, checkpoint: { summary: "Gold 7,210/g" } }),
+    goal("g2", "completed", { updated: 500, spec: { agent_id: "kiran", objective: "sales" } })];
+  const here = reportsDue(goals, handed, "c1", new Set(), [], scoutName);
+  assert.deepEqual(plain(here.due.map(n => [n.goalId, n.tone, n.who])), [["g1", "done", "Scout"]]);   // g2 waits for its own chat
+  assert.deepEqual(plain(reportsDue(goals, handed, "c2", new Set(), [], scoutName).due.map(n => n.goalId)), ["g2"]);
+  assert.deepEqual(plain(reportsDue(goals, handed, "c1", new Set(["g1"]), [], scoutName).due), []);
+  assert.equal(reportBackText(here.due[0]), "Scout is done (task g1). Read the report and give me the answer I asked for.");   // nativeView REPORT_BACK matches this exact text
+});
+
+test("a stuck job also reports back; a running one, a quiet watch or an old one does not", () => {
+  const handed = { a: { thread: "c1", at: 100 }, b: { thread: "c1", at: 100 }, c: { thread: "c1", at: 100 }, d: { thread: "c1", at: 1000 } };
+  const goals = [goal("a", "blocked", { updated: 500, spec: { agent_id: "scout" }, detail: "The portal wants a CAPTCHA" }), goal("b", "running", { updated: 500 }),
+    goal("c", "completed", { updated: 500, checkpoint: { summary: "NOTHING_NEW" } }), goal("d", "completed", { updated: 200 })];
+  const { due } = reportsDue(goals, handed, "c1", new Set(), [], scoutName);
+  assert.deepEqual(plain(due.map(n => [n.goalId, n.tone])), [["a", "attention"]]);
+  assert.equal(reportBackText(due[0]), "Scout is stuck (task a). Read the report and tell me what is needed to finish it.");
+});
+
+test("a report the manager already read in the chat counts as told", () => {
+  const handed = { g1: { thread: "c1", at: 100 } };
+  const goals = [goal("g1", "ready_for_review", { updated: 500 })];
+  const read = [{ tool: "team_result", text: 'Read a task\'s report\n\n{"task_id": "g1", "state": "ready_for_review"}' }];
+  assert.deepEqual(plain(reportsDue(goals, handed, "c1", new Set(), read, scoutName)), { due: [], read: ["g1"] });
+  const stillRunning = [{ tool: "team_result", text: '{"task_id": "g1", "state": "running"}' }];
+  assert.equal(reportsDue(goals, handed, "c1", new Set(), stillRunning, scoutName).due.length, 1);
+});
+
+test("a task from the phone is announced when it arrives and when it is done, in the owner's words", () => {
+  const objective = "Draft the email to the supplier\n\nWhat the owner wrote on WhatsApp: \"mail them\"\n\n(Sent by the owner from their phone. Do it on this PC by yourself.)";
+  const phone = (state, extra = {}) => goal("p1", state, { spec: { objective, from_phone: true }, ...extra });
+  assert.equal(taskWords(phone("running")), 'Draft the email to the supplier\n\nWhat the owner wrote on WhatsApp: "mail them"');
+  assert.deepEqual(plain(jobNotices(null, [phone("queued")], name).notices), []);                       // the first look is a baseline
+  const arrived = jobNotices({}, [phone("queued")], name);
+  assert.deepEqual(plain(arrived.notices.map(n => [n.tone, n.text])), [["phone", 'New task from your phone: Draft the email to the supplier What the owner wrote on WhatsApp: "mail them"']]);
+  const done = jobNotices(arrived.states, [phone("ready_for_review", { checkpoint: { summary: "Draft saved, not sent" } })], name);
+  assert.deepEqual(plain(done.notices.map(n => n.text)), ["Your phone task is done: Draft saved, not sent"]);
 });

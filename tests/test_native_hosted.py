@@ -355,3 +355,50 @@ def test_near_the_ceiling_it_writes_up_instead_of_asking_for_more_it_cannot_get(
     assert len(server.sent("/t-1/ask")) == 1                                 # no second question it could not honour
     assert store.get(goal["id"])["state"] == "queued" and not server.sent("/t-1/result")
     assert store.get(goal["id"])["spec"]["max_token_estimate"] <= native_hosted.TOKEN_CAP
+
+
+def test_a_follow_up_from_the_chat_reaches_the_running_task(tmp_path, monkeypatch):
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+    server.answers = [{"task_id": "t-1", "request_id": "note:abc", "kind": "approval",
+                       "answer": "Added by the owner after sending: also add the website link"}]
+    conn.apply_answers()
+    assert [f["text"] for f in store.feedback(goal["id"])] == ["From the owner's chat: Added by the owner after sending: also add the website link"]
+    server.answers = [{"task_id": "t-1", "request_id": "note:abc", "kind": "approval", "answer": "again"}]
+    conn.apply_answers()                                          # the same note twice is kept once
+    assert len(store.feedback(goal["id"])) == 1
+    assert server.sent("/t-1/result") == []                      # a note is not an answer that ends anything
+
+
+def test_a_task_that_leaves_the_last_step_to_the_owner_is_not_called_a_failure(tmp_path, monkeypatch):
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+    store.finish(store.get(goal["id"]) | {"lease": goal["lease"]},
+                 {"decision": "blocked", "summary": "The email draft is ready in your Gmail, NOT sent.",
+                  "next_step": "Read the draft and say send it"}, "blocked", "")
+    conn.relay()
+    result = server.sent("/t-1/result")[0]
+    assert result["state"] == "done" and result["needs_owner"] is True
+    assert "NOT sent" in result["summary"] and "What you need to do: Read the draft and say send it" in result["summary"]
+
+
+def test_stopping_a_phone_task_on_the_pc_says_so_in_plain_words(tmp_path, monkeypatch):
+    store, server, conn = setup(tmp_path, monkeypatch)
+    conn.pick_up(wait=0)
+    goal = store.claim()
+    store.action({"action": "stop", "id": goal["id"]})
+    conn.relay()
+    result = server.sent("/t-1/result")[0]
+    assert result["state"] == "failed" and "you stopped it in Smara on your PC" in result["summary"]
+    assert "needs_owner" not in result
+
+
+def test_the_pc_asks_for_tasks_saying_it_takes_follow_ups(tmp_path, monkeypatch):
+    store, server, conn = setup(tmp_path, monkeypatch)
+    seen = []
+    real = conn.post
+    monkeypatch.setattr(conn, "post", lambda path, body=None, timeout=15: (seen.append(path), real(path, body, timeout))[1])
+    conn.pick_up(wait=0)
+    assert "notes=1" in seen[0] and "files=1" in seen[0]

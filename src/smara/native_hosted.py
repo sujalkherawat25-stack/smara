@@ -45,7 +45,9 @@ WRAP_UP = ("Your work allowance is used up. Do not open, click or search anythin
            "what you have already found: the actual results (names, prices, times, numbers), one per line, and say plainly "
            "what you could not check. Then give your final checkpoint with that answer as the summary.")
 BUDGET = "budget:"
+OWN_WORDS = {"Stopped by user": "you stopped it in Smara on your PC", "Paused by user": "you paused it in Smara on your PC"}
 CANCEL = "cancel:"               # the server's answer when the owner stopped the task from the chat
+NOTE = "note:"                   # a change or addition the owner gave in the chat for a task already running here
 FILES = "files:"                 # the owner's Send / Don't send for the files a finished task offered
 UPLOAD_S = 180
 ASK_CHARS = 960                  # an Allow/Deny card holds about 1,000 characters
@@ -247,7 +249,8 @@ class HostedConnector:
         return {"workspace": phone_project(), "profile_id": active}
 
     def pick_up(self, wait: int = POLL_S) -> bool:
-        got = self.post(f"/bridge/tasks/next?wait={wait}&files=1", timeout=wait + 15)   # files=1: this PC can send files
+        # files=1: this PC can send files; notes=1: a follow-up from the chat goes into the running task (see apply_answers)
+        got = self.post(f"/bridge/tasks/next?wait={wait}&files=1&notes=1", timeout=wait + 15)
         if not got.get("task_id"):
             return False
         task_id, task = got["task_id"], got["task"]
@@ -409,6 +412,16 @@ class HostedConnector:
                                "max_cycles": max(spec.get("max_cycles", CYCLES), goal.get("cycles", 0)) + 2})
         self.store.action({"action": "resume", "id": goal_id})
 
+    def add_note(self, goal_id: str, request_id: str, text: str) -> None:
+        """The owner's follow-up goes to the running task as guidance, read at its next step. A task that already finished
+        cannot take it (the server then has its result, and the owner asks again)."""
+        if not text.strip():
+            return
+        try:
+            self.store.action({"action": "feedback", "id": goal_id, "feedback_id": request_id, "text": "From the owner's chat: " + text.strip()})
+        except ValueError:
+            pass
+
     def cancel(self, task_id: str, goal_id: str) -> None:
         """The owner said stop in the chat: the task and every job it handed over stop now, on this PC too. The server has
         already told the owner, so the closing report is only bookkeeping (it is not sent to the chat again)."""
@@ -449,10 +462,20 @@ class HostedConnector:
         goal = self.store.get(goal_id) or {}
         checkpoint = goal.get("checkpoint") or {}
         summary = str(checkpoint.get("summary") or body.get("summary") or goal.get("detail") or "").strip()
-        if DONE[state] == "failed" and (stopped or not summary or summary.startswith("Cycle interrupted")):
+        # The task decided the rest is the owner's (approve a draft, sign in, pay): its answer is a result, not a failure.
+        # 17 Dec 2026: a finished Gmail draft reached the phone as "Your PC could not finish this".
+        needs_owner = (state == "blocked" and not stopped and checkpoint.get("decision") == "blocked" and bool(summary)
+                       and not summary.startswith("Cycle interrupted"))
+        if needs_owner:
+            state = "ready_for_review"
+            step = str(checkpoint.get("next_step") or "").strip()
+            if step and step[:60] not in summary:
+                summary += f"\n\nWhat you need to do: {step}"
+        if DONE[state] == "failed" and (stopped or not summary or summary.startswith("Cycle interrupted") or summary in OWN_WORDS):
             # The runtime's own wording ("Cycle interrupted before the final checkpoint ...") means nothing on a phone.
-            reason = stopped or str(goal.get("detail") or "it stopped before finishing").strip()
-            known = "" if summary.startswith("Cycle interrupted") else summary
+            reason = stopped or OWN_WORDS.get(str(goal.get("detail") or "").strip(), "") or \
+                str(goal.get("detail") or "it stopped before finishing").strip()
+            known = "" if summary.startswith("Cycle interrupted") or summary in OWN_WORDS else summary
             earlier = str(checkpoint.get("last_answer") or "").strip()
             so_far = f"\n\n{SO_FAR}\n{earlier}" if not known and earlier else (f"\n\nSo far: {known}" if known else "")
             summary = (f"It stopped because {reason}." + so_far +
@@ -484,7 +507,7 @@ class HostedConnector:
             if paused:
                 files += f"\n\nNot finished, now paused on your PC: the job of {', '.join(paused)}."
         reply = phone_text(summary, files, workspace, goal_id)
-        report = {"state": DONE[state], "summary": reply}
+        report = {"state": DONE[state], "summary": reply, **({"needs_owner": True} if needs_owner else {})}
         if offers:            # saved before it is sent: the owner's tap must find it even if this PC restarts meanwhile
             self.save_offer(task_id, {"folder": str(box), "files": offers, "at": time.time()})
             report["files"] = offers
@@ -620,6 +643,9 @@ class HostedConnector:
                 continue
             if str(a.get("request_id") or "").startswith(CANCEL):    # the owner stopped the whole task from the chat
                 self.cancel(a["task_id"], root_id)
+                continue
+            if str(a.get("request_id") or "").startswith(NOTE):      # the owner added to the task from the chat
+                self.add_note(root_id, a["request_id"], str(a.get("answer") or ""))
                 continue
             # The answer may belong to a job the phone task handed over; it must be one of this task's own.
             request_id = str(a.get("request_id") or "")
