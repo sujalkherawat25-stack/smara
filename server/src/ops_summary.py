@@ -16,6 +16,9 @@ MAX_RUNS = 40
 PRICE_IN, PRICE_CACHED, PRICE_OUT = 126.0, 20.0, 390.0
 COST_INR = (f"(((l.prompt_tokens - l.cached_tokens) * {PRICE_IN} + l.cached_tokens * {PRICE_CACHED} "
             f"+ l.completion_tokens * {PRICE_OUT}) / 1000000.0)")
+# Model calls Smara for Windows made through this server (people signed in to Smara with no AI key of their own). Every other
+# call is Smara hosted: WhatsApp, Telegram and the jobs behind them.
+DESKTOP_CALL = "l.caller IN ('desktop', 'desktop-picture')"
 
 
 def _tail(phone: str | None) -> str:
@@ -23,6 +26,13 @@ def _tail(phone: str | None) -> str:
     if not phone or re.match(r"^tg\d+$", phone):
         return "Telegram only"
     return "…" + re.sub(r"\D", "", phone)[-4:]
+
+
+def _surface(rows, name: str) -> dict:
+    row = next((dict(r) for r in rows if r["surface"] == name), None) or {
+        "calls": 0, "accounts": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_inr": 0}
+    row.pop("surface", None)
+    return {**row, "cost_inr": float(row["cost_inr"])}
 
 
 async def build(pool, days: int, health: dict) -> dict:
@@ -72,15 +82,21 @@ async def build(pool, days: int, health: dict) -> dict:
         daily = await many(f"""
             SELECT d::date AS day,
                    coalesce(m.owner_messages, 0) AS owner_messages, coalesce(m.smara_messages, 0) AS smara_messages,
-                   coalesce(m.active, 0) AS active_accounts, coalesce(u.tokens, 0) AS tokens, coalesce(u.calls, 0) AS calls
+                   coalesce(m.active, 0) AS active_accounts, coalesce(u.tokens, 0) AS tokens, coalesce(u.calls, 0) AS calls,
+                   coalesce(u.desktop_tokens, 0) AS desktop_tokens, coalesce(f.checks, 0) AS desktop_update_checks,
+                   coalesce(p.jobs, 0) AS pc_jobs
               FROM generate_series(date_trunc('day', now()) - make_interval(days => {days - 1}), date_trunc('day', now()), '1 day') d
               LEFT JOIN (SELECT date_trunc('day', created_at) AS day,
                                 count(*) FILTER (WHERE role = 'owner') AS owner_messages,
                                 count(*) FILTER (WHERE role = 'smara') AS smara_messages,
                                 count(DISTINCT tenant_id) FILTER (WHERE role = 'owner') AS active
                            FROM chat_messages WHERE created_at > {window} GROUP BY 1) m ON m.day = d
-              LEFT JOIN (SELECT date_trunc('day', created_at) AS day, sum(total_tokens) AS tokens, count(*) AS calls
-                           FROM llm_usage WHERE created_at > {window} GROUP BY 1) u ON u.day = d
+              LEFT JOIN (SELECT date_trunc('day', created_at) AS day, sum(total_tokens) AS tokens, count(*) AS calls,
+                                sum(total_tokens) FILTER (WHERE {DESKTOP_CALL}) AS desktop_tokens
+                           FROM llm_usage l WHERE created_at > {window} GROUP BY 1) u ON u.day = d
+              LEFT JOIN (SELECT day, sum(n) AS checks FROM desktop_feed_counts WHERE kind = 'update_check' GROUP BY 1) f ON f.day = d::date
+              LEFT JOIN (SELECT date_trunc('day', created_at) AS day, count(*) AS jobs
+                           FROM pc_tasks WHERE created_at > {window} GROUP BY 1) p ON p.day = d
              ORDER BY d""")
         accounts = await many(f"""
             SELECT t.id, t.name, t.owner_phone, t.owner_last_channel AS channel, t.joined_with_code, t.created_at,
@@ -89,6 +105,11 @@ async def build(pool, days: int, health: dict) -> dict:
                    (SELECT count(*) FROM chat_messages c WHERE c.tenant_id = t.id AND c.role = 'owner' AND c.created_at > {window}) AS messages,
                    (SELECT count(*) FROM chat_messages c WHERE c.tenant_id = t.id AND c.role = 'owner') AS messages_total,
                    (SELECT coalesce(sum(total_tokens), 0) FROM llm_usage l WHERE l.tenant_id = t.id AND l.created_at > {window}) AS tokens,
+                   (SELECT coalesce(sum(total_tokens), 0) FROM llm_usage l WHERE l.tenant_id = t.id AND l.created_at > {window}
+                       AND {DESKTOP_CALL}) AS desktop_tokens,
+                   (SELECT count(*) FROM owner_desktop_tokens d WHERE d.tenant_id = t.id AND d.revoked_at IS NULL) AS desktop_apps,
+                   (SELECT max(last_seen_at) FROM owner_desktop_tokens d WHERE d.tenant_id = t.id AND d.revoked_at IS NULL) AS desktop_last_seen,
+                   (SELECT count(*) FROM pc_tasks p WHERE p.tenant_id = t.id AND p.created_at > {window}) AS pc_jobs,
                    (SELECT round(coalesce(sum({COST_INR}), 0)::numeric, 2) FROM llm_usage l WHERE l.tenant_id = t.id AND l.created_at > {window}) AS cost_inr,
                    coalesce(nullif((SELECT role FROM owner_prefs p WHERE p.tenant_id = t.id), ''), 'unknown') AS person_role,
                    (SELECT count(*) FROM agent_sessions s WHERE s.tenant_id = t.id AND s.trust = 'TRUSTED' AND s.created_at > {window}) AS runs,
@@ -122,6 +143,34 @@ async def build(pool, days: int, health: dict) -> dict:
               FROM per GROUP BY route ORDER BY joined DESC""")
         cost = await one(f"""SELECT round(coalesce(sum({COST_INR}), 0)::numeric, 2) AS cost_inr FROM llm_usage l
                               WHERE l.created_at > {window}""")
+        by_surface = await many(f"""
+            SELECT CASE WHEN {DESKTOP_CALL} THEN 'desktop' ELSE 'hosted' END AS surface, count(*) AS calls,
+                   count(DISTINCT l.tenant_id) AS accounts,
+                   coalesce(sum(l.prompt_tokens), 0) AS prompt_tokens, coalesce(sum(l.completion_tokens), 0) AS completion_tokens,
+                   coalesce(sum(l.total_tokens), 0) AS total_tokens, round(coalesce(sum({COST_INR}), 0)::numeric, 2) AS cost_inr
+              FROM llm_usage l WHERE l.created_at > {window} GROUP BY 1""")
+        desktop = await one(f"""
+            SELECT (SELECT count(*) FROM owner_desktop_tokens WHERE revoked_at IS NULL) AS signed_in_apps,
+                   (SELECT count(DISTINCT tenant_id) FROM owner_desktop_tokens WHERE revoked_at IS NULL) AS accounts,
+                   (SELECT count(*) FROM owner_desktop_tokens WHERE revoked_at IS NULL AND last_seen_at > now() - interval '1 day') AS seen_today,
+                   (SELECT count(*) FROM owner_desktop_tokens WHERE revoked_at IS NULL AND last_seen_at > now() - interval '7 days') AS seen_week,
+                   (SELECT count(*) FROM owner_desktop_tokens WHERE created_at > {window}) AS new_sign_ins,
+                   (SELECT count(*) FROM bridge_devices WHERE revoked_at IS NULL) AS linked_pcs,
+                   (SELECT count(*) FROM bridge_devices WHERE revoked_at IS NULL AND last_seen_at > now() - interval '1 day') AS pcs_seen_today,
+                   (SELECT count(*) FROM pc_tasks WHERE created_at > {window}) AS pc_jobs,
+                   (SELECT count(*) FROM pc_tasks WHERE created_at > {window} AND status = 'done') AS pc_jobs_done,
+                   (SELECT count(*) FROM pc_tasks WHERE created_at > {window} AND status IN ('failed', 'expired')) AS pc_jobs_failed,
+                   (SELECT count(*) FROM desktop_voice_clips WHERE created_at > {window}) AS voice_clips""")
+        feed = await many(f"""SELECT kind, coalesce(sum(n), 0) AS n FROM desktop_feed_counts
+                               WHERE day > (now() - make_interval(days => {days}))::date GROUP BY kind""")
+        feed_today = await many("""SELECT kind, coalesce(sum(n), 0) AS n FROM desktop_feed_counts WHERE day = current_date GROUP BY kind""")
+        versions = await many("""SELECT version, sum(n) AS checks FROM desktop_feed_counts
+                                  WHERE kind = 'update_check' AND day > current_date - 7 GROUP BY version
+                                  ORDER BY string_to_array(version, '.')::int[] DESC LIMIT 8""")
+        desktop_apps = await many(f"""
+            SELECT d.name, d.created_at, d.last_seen_at, t.name AS account, t.owner_phone, d.revoked_at IS NOT NULL AS signed_out
+              FROM owner_desktop_tokens d JOIN tenants t ON t.id = d.tenant_id
+             ORDER BY d.revoked_at IS NOT NULL, d.last_seen_at DESC NULLS LAST LIMIT {MAX_ACCOUNTS}""")
         recent = await many(f"""
             SELECT s.created_at, s.updated_at, s.channel, s.trigger, s.trust, s.status, s.steps, t.name,
                    (SELECT coalesce(sum(total_tokens), 0) FROM llm_usage l WHERE l.session_id = s.id) AS tokens
@@ -135,7 +184,15 @@ async def build(pool, days: int, health: dict) -> dict:
         "scope": "operator_metadata_only",
         "days": days,
         "totals": dict(totals),
-        "llm": {**dict(llm), "cost_inr": float(cost["cost_inr"]), "by_model": [dict(r) for r in by_model]},
+        "llm": {**dict(llm), "cost_inr": float(cost["cost_inr"]), "by_model": [dict(r) for r in by_model],
+                "by_surface": {s: _surface(by_surface, s) for s in ("hosted", "desktop")}},
+        "desktop": {**dict(desktop),
+                    "feed": {r["kind"]: int(r["n"]) for r in feed},
+                    "feed_today": {r["kind"]: int(r["n"]) for r in feed_today},
+                    "versions_week": [{"version": r["version"], "checks": int(r["checks"])} for r in versions],
+                    "apps": [{"name": a["name"], "account": a["account"], "contact": _tail(a["owner_phone"]),
+                              "created_at": a["created_at"], "last_seen": a["last_seen_at"], "signed_out": a["signed_out"]}
+                             for a in desktop_apps]},
         "by_role": [{"role": r["role"], "accounts": r["accounts"], "returned": r["returned"],
                      "return_rate": round(r["returned"] / r["accounts"], 2), "messages": r["messages"],
                      "cost_inr": float(r["cost_inr"]), "cost_per_account_inr": round(float(r["cost_inr"]) / r["accounts"], 2)}

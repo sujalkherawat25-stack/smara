@@ -51,3 +51,52 @@ async def test_a_new_person_gets_the_getting_to_know_you_instructions_and_an_old
         await chatlog.record(env.pool, env.t.id, "telegram", "owner", f"message {i}")
     assert "This person is new to you" not in await build_system(env.app, env.t, "TRUSTED")
     assert "This person is new to you" not in await build_system(env.app, env.t, "UNTRUSTED")
+
+
+async def test_the_summary_splits_hosted_and_desktop_use_and_counts_desktop_apps(env):
+    """Smara for Windows talks to this server: sign-ins, PC jobs, model calls on Smara's key, update checks. The dashboard shows
+    them next to the WhatsApp/Telegram numbers, with each account's model use split between the two."""
+    from types import SimpleNamespace
+
+    from src import desktop_updates
+    async with env.pool.connection() as c:
+        await c.execute("INSERT INTO llm_usage (tenant_id, model, prompt_tokens, completion_tokens, total_tokens) "
+                        "VALUES (%s, 'm', 100, 20, 120)", (env.t.id,))
+        await c.execute("INSERT INTO llm_usage (tenant_id, model, prompt_tokens, completion_tokens, total_tokens, caller) "
+                        "VALUES (%s, 'm', 300, 50, 350, 'desktop'), (%s, 'm', 10, 5, 15, 'desktop-picture')", (env.t.id, env.t.id))
+        await c.execute("INSERT INTO owner_desktop_tokens (tenant_id, name, token_hash, last_seen_at) VALUES (%s, 'Shop PC', 'h1', now())",
+                        (env.t.id,))
+        await c.execute("INSERT INTO owner_desktop_tokens (tenant_id, name, token_hash, revoked_at) VALUES (%s, 'Old PC', 'h2', now())",
+                        (env.t.id,))
+        await c.execute("INSERT INTO pc_tasks (tenant_id, task, status) VALUES (%s, 'sort the invoices', 'done'), "
+                        "(%s, 'print', 'failed')", (env.t.id, env.t.id))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=env.pool)))
+    for kind, version in (("update_check", "0.2.53"), ("update_check", "0.2.53"), ("update_check", "0.2.52"), ("site_download", "0.2.53")):
+        await desktop_updates._count(request, kind, version)
+    out = await ops_summary.build(env.pool, 30, {"ok": True})
+    hosted, desk = out["llm"]["by_surface"]["hosted"], out["llm"]["by_surface"]["desktop"]
+    assert hosted["total_tokens"] == 120 and desk["total_tokens"] == 365 and desk["calls"] == 2 and desk["accounts"] == 1
+    d = out["desktop"]
+    assert d["signed_in_apps"] == 1 and d["accounts"] == 1 and d["seen_today"] == 1 and d["new_sign_ins"] == 2
+    assert d["pc_jobs"] == 2 and d["pc_jobs_done"] == 1 and d["pc_jobs_failed"] == 1
+    assert d["feed"] == {"update_check": 3, "site_download": 1} and d["feed_today"]["update_check"] == 3
+    assert d["versions_week"] == [{"version": "0.2.53", "checks": 2}, {"version": "0.2.52", "checks": 1}]
+    assert [a["name"] for a in d["apps"]] == ["Shop PC", "Old PC"] and d["apps"][1]["signed_out"] is True
+    assert OWNER not in str(d)                                    # last four digits only
+    mine = next(a for a in out["accounts"] if a["name"] == env.t.name)
+    assert mine["tokens"] == 485 and mine["desktop_tokens"] == 365 and mine["desktop_apps"] == 1 and mine["pc_jobs"] == 2
+    assert mine["desktop_last_seen"] is not None
+    today = out["daily"][-1]
+    assert today["desktop_tokens"] == 365 and today["desktop_update_checks"] == 3 and today["pc_jobs"] == 2
+
+
+async def test_a_feed_count_never_breaks_an_update_check():
+    from types import SimpleNamespace
+
+    from src import desktop_updates
+
+    class Broken:
+        def connection(self):
+            raise RuntimeError("database down")
+    await desktop_updates._count(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=Broken()))), "update_check", "0.2.53")
+    await desktop_updates._count(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())), "update_check", "0.2.53")
