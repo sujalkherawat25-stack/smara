@@ -35,27 +35,27 @@ def test_changing_the_team_always_asks_the_owner_and_reading_does_not():
 
 
 def test_hire_in_chat_adds_an_employee_who_shows_in_the_roster(setup):
-    out = team.call("team_hire", {"name": "Meera", "role": "Mail handler", "job": "You read the shop inbox and draft replies. Never send without asking."})
-    assert out["hired"]["name"] == "Meera" and out["hired"]["role"] == "Mail handler"
-    assert names()[-1] == "Meera"
-    with pytest.raises(ValueError, match="(?i)already someone called meera"):
-        team.call("team_hire", {"name": "meera", "role": "x", "job": "y"})
+    out = team.call("team_hire", {"name": "Tara", "role": "Mail handler", "job": "You read the shop inbox and draft replies. Never send without asking."})
+    assert out["hired"]["name"] == "Tara" and out["hired"]["role"] == "Mail handler"
+    assert names()[-1] == "Tara"
+    with pytest.raises(ValueError, match="(?i)already someone called tara"):
+        team.call("team_hire", {"name": "tara", "role": "x", "job": "y"})
     with pytest.raises(ValueError, match="job description"):
         team.call("team_hire", {"name": "Raj", "role": "Accountant", "job": ""})
 
 
 def test_rules_are_remembered_once_and_kept_apart_from_the_job(setup):
-    team.call("team_hire", {"name": "Meera", "role": "Mail handler", "job": "You read the shop inbox."})
-    team.call("team_remember", {"employee": "Meera", "rule": "Always cc the owner on replies to GST officers."})
-    out = team.call("team_remember", {"employee": "meera", "rule": "always cc the owner on replies to GST officers."})
+    team.call("team_hire", {"name": "Tara", "role": "Mail handler", "job": "You read the shop inbox."})
+    team.call("team_remember", {"employee": "Tara", "rule": "Always cc the owner on replies to GST officers."})
+    out = team.call("team_remember", {"employee": "tara", "rule": "always cc the owner on replies to GST officers."})
     assert out["employee"]["rules"] == ["Always cc the owner on replies to GST officers."]
     assert out["employee"]["job"] == "You read the shop inbox."
     listed = {e["name"]: e for e in team.call("team_list", {})["team"]}
-    assert listed["Meera"]["rules"] == ["Always cc the owner on replies to GST officers."]
+    assert listed["Tara"]["rules"] == ["Always cc the owner on replies to GST officers."]
     # Rewriting the job keeps the rules.
-    team.call("team_update", {"employee": "Meera", "job": "You handle the inbox and the calendar."})
+    team.call("team_update", {"employee": "Tara", "job": "You handle the inbox and the calendar."})
     listed = {e["name"]: e for e in team.call("team_list", {})["team"]}
-    assert listed["Meera"]["job"] == "You handle the inbox and the calendar." and len(listed["Meera"]["rules"]) == 1
+    assert listed["Tara"]["job"] == "You handle the inbox and the calendar." and len(listed["Tara"]["rules"]) == 1
 
 
 def test_the_manager_can_be_renamed_and_stays_the_manager(setup):
@@ -173,9 +173,9 @@ def test_fast_checks_are_only_for_watches(ledger, setup):
 
 
 def test_a_second_person_for_the_same_role_is_refused_with_who_already_does_it(setup):
-    team.call("team_hire", {"name": "Arjun", "role": "LinkedIn manager", "job": "You draft LinkedIn posts. Never post without asking."})
-    with pytest.raises(ValueError, match="Arjun is already your LinkedIn manager"):
-        team.call("team_hire", {"name": "Dev", "role": "linkedin manager", "job": "x"})
+    team.call("team_hire", {"name": "Arjun", "role": "YouTube manager", "job": "You draft YouTube descriptions. Never post without asking."})
+    with pytest.raises(ValueError, match="Arjun is already your YouTube manager"):
+        team.call("team_hire", {"name": "Dev", "role": "youtube manager", "job": "x"})
 
 
 def test_removing_a_hired_employee_keeps_smara_and_built_ins(setup):

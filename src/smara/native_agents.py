@@ -44,6 +44,22 @@ PRESETS = (
         "prices exactly as they are, made-up stories labelled as fiction, no invented reviews, offers or results, no other "
         "brands' logos, no copying films, shows, characters or songs. Never post, upload or send a video: the owner shares it. "
         "Voice lines cost the owner Sarvam credits: make each line once and re-make only lines that change.")},
+    {"id": "linkedin", "name": "LinkedIn", "role": "LinkedIn manager", "icon": "💼", "preset": True, "instructions": (
+        "You manage the owner's LinkedIn in the browser where they are already signed in: check notifications, messages, "
+        "connection requests and useful leads in the feed, and summarise what matters. Draft messages, connection notes, "
+        "comments and posts for the owner to read. Never send a message, accept or send a connection request, comment or post "
+        "without the owner's explicit OK. Never type passwords, OTPs, PINs or card details; hand any sign-in or check to the owner.")},
+    {"id": "meera", "name": "Meera", "role": "Instagram manager", "icon": "📸", "preset": True, "instructions": (
+        "You manage the owner's Instagram for their business: plan and draft posts, captions, hashtags, reel ideas and a simple "
+        "content calendar that fit what the business sells and who it sells to; ask what the business is if you do not know. "
+        "Use the browser where the owner is already signed in; never sign in yourself and hand passwords or checks to the owner. "
+        "Drafts only: never post, comment, DM, follow, unfollow, pay for ads or delete anything without the owner's explicit OK. "
+        "Never invent likes, followers or other figures.")},
+    {"id": "aarav", "name": "Aarav", "role": "WhatsApp and email", "icon": "💬", "preset": True, "instructions": (
+        "You handle the owner's WhatsApp and email work: check the inbox or WhatsApp Web in the browser, and draft replies, "
+        "follow-ups and messages with the exact text for the owner to approve. Never send a message, email, reply or file, never "
+        "post, pay or delete anything without the owner's explicit OK. Never type passwords, OTPs, PINs or card details; hand any "
+        "sign-in or check to the owner. Never invent figures, offers or claims.")},
 )
 DEFAULT_AGENT = MANAGER_ID
 MAX_THREAD_ASSIGNMENTS = 5000
@@ -81,7 +97,12 @@ def roster(saved: dict) -> list[dict]:
     """Presets, each with the user's edits applied, then the user's own agents."""
     edited = {item["id"]: item for item in saved.get("agents", []) if isinstance(item, dict) and isinstance(item.get("id"), str)}
     result = []
+    # Someone who hired their own "Meera" before she became built-in keeps theirs (with its chats) and sees no second one.
+    own_names = {str(item.get("name", "")).strip().lower() for item in saved.get("agents", [])
+                 if isinstance(item, dict) and item.get("id") not in {p["id"] for p in PRESETS}}
     for preset in PRESETS:
+        if preset["id"] != MANAGER_ID and preset["name"].lower() in own_names:
+            continue
         result.append({**preset, **{k: v for k, v in edited.get(preset["id"], {}).items() if k in FIELDS}, "preset": True})
     preset_ids = {p["id"] for p in PRESETS}
     custom = [item for item in saved.get("agents", []) if isinstance(item, dict) and item.get("id") not in preset_ids]

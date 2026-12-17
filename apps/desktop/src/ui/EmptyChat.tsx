@@ -10,6 +10,9 @@ const STARTERS: Record<string, string[]> = {
   scout: ["Find the public price of a product on a shop's site", "List the contact details on a public business page"],
   kavya: ["Make a 30-second reel for my Diwali offer", "Make an emotional story reel about my shop", "Make a short how-to video from these screenshots",
     "Which voices can you use for Hindi?"],
+  linkedin: ["Check my LinkedIn notifications and messages and tell me what matters", "Draft a LinkedIn post about what my business does", "Find people I should connect with for my business"],
+  meera: ["Plan a week of Instagram posts for my business", "Write a caption and hashtags for this product photo", "Give me five reel ideas for my shop"],
+  aarav: ["Check my email and tell me what needs a reply today", "Draft a polite follow-up to a customer who has not replied", "Draft a WhatsApp message announcing my new offer"],
   nisha: ["Make a one-page poster as a PDF and a picture for WhatsApp", "Make a Word report from this sheet", "Make a short PowerPoint from these figures", "Read the attached PDF and list the key figures"],
 };
 const GENERAL = ["What can you help me with?", "Read the file I attach and tell me what it says"];
