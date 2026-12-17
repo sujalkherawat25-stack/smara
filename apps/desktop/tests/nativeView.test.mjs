@@ -168,6 +168,8 @@ test("screenshot and compaction steps read in plain words, never raw JSON", () =
 test("the app's own report-back message shows as a quiet line, not as the owner's words", () => {
   const sent = { type: "userMessage", id: "u1", content: [{ type: "text", text: "Scout is done (task 73eba604). Read the report and give me the answer I asked for." }] };
   assert.deepEqual(plain(displayItem(sent)), { id: "u1", kind: "separator", text: "Scout finished the job" });
+  const stuck = { type: "userMessage", id: "u3", content: [{ type: "text", text: "Scout is stuck (task 73eba604). Read the report and tell me what is needed to finish it." }] };
+  assert.deepEqual(plain(displayItem(stuck)), { id: "u3", kind: "separator", text: "Scout is stuck on the job" });
   const typed = { type: "userMessage", id: "u2", content: [{ type: "text", text: "Scout is done. What did Scout find?" }] };
   assert.equal(displayItem(typed).kind, "user");
 });

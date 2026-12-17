@@ -61,6 +61,15 @@ def _thing(kind: str, name: str) -> str:
 
 
 def _computer(tool: str, args: dict) -> str:
+    if tool == "computer_request_access":
+        # Seen on the phone as 'Allow the smara_computer MCP server to run tool "computer_request_access"?'
+        apps = [APP_NAMES.get(str(a).lower().removesuffix(".exe") + ".exe", str(a).title()) for a in (args.get("apps") or []) if str(a).strip()][:6]
+        try:
+            minutes = max(5, min(120, int(args.get("minutes") or 30)))
+        except (TypeError, ValueError):
+            minutes = 30
+        line = f"Let Smara use {', '.join(_words(a, 40) for a in apps) if apps else 'your apps'} on your PC for {minutes} minutes."
+        return line + (f"\nWhy: {_words(args.get('reason'), 300)}" if args.get("reason") else "")
     if tool not in {"computer_act", "computer_act_confirmed"}:
         return ""
     view = load(args.get("observation_id"))

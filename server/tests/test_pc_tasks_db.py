@@ -140,7 +140,8 @@ async def test_a_job_sent_to_the_pc_is_not_also_done_here(env):
     assert len(llm.seen) == 2                       # no self-check turned the reply back
     assert texts(env)[-1] == "Your laptop is on it. The result will come here."
     async with api(env) as http:
-        assert (await http.post("/bridge/tasks/next?wait=0", headers=headers)).json()["task"] == "make the dues PDF on the laptop"
+        task = (await http.post("/bridge/tasks/next?wait=0", headers=headers)).json()["task"]
+        assert task.startswith("make the dues PDF on the laptop\n\nWhat the owner wrote")   # the PC also gets the owner's own words
 
 
 async def test_doing_it_here_after_the_hand_off_is_turned_back(env):
@@ -252,3 +253,45 @@ async def test_the_agent_is_told_what_is_on_the_pc(env):
     note = await pc_tasks.open_tasks_note(env.pool, env.t.id)
     assert "cinema halls" in note and "click Book tickets" in note and "stop_pc_task" in note
     assert policy.pre_tool_use(ctx(env, "UNTRUSTED"), "stop_pc_task", {}, tools.TOOL_NAMES).verdict == "deny"
+
+
+def test_the_pc_gets_a_plain_brief_with_what_the_owner_said_and_the_task_before():
+    text = pc_tasks.brief("Draft an email to the supplier asking for the October bill. Do not send it.",
+                          {"facts": ["Email to: bills@example.com", "Bill number 4411"], "files": ["Downloads/oct.pdf"],
+                           "send_back": "the draft text, not sent"},
+                          said="mail the supplier for the oct bill, dont send yet", channel="whatsapp",
+                          earlier={"task": "Find the October bill", "status": "done", "result": "Found oct.pdf in Downloads"})
+    first, *rest = text.split("\n\n")
+    assert first.startswith("Draft an email")                         # the chat quotes the first line
+    assert 'What the owner wrote on WhatsApp: "mail the supplier' in text
+    assert "- Email to: bills@example.com" in text and "Files: Downloads/oct.pdf" in text
+    assert "What to send back: the draft text, not sent" in text
+    assert "context only" in text and "Found oct.pdf in Downloads" in text
+    assert pc_tasks.brief("Organise my Downloads folder", {}) == "Organise my Downloads folder"
+
+
+async def test_a_follow_up_goes_into_the_task_already_on_the_pc(env):
+    headers = await pc(env)
+    async with api(env) as http:
+        await http.post("/bridge/tasks/next?wait=0&files=1&notes=1", headers=headers)
+        first = await pc_tasks.run_on_pc(env.app, ctx(env), {"task": "Draft an email to the supplier; do not send"})
+        # still waiting for the PC: the words are added to it, no second task
+        out = await pc_tasks.run_on_pc(env.app, ctx(env), {"task": "Also add the website link", "follow_up": True})
+        assert out["task_id"] == first["task_id"] and "no second task" in out["note"]
+        assert (await one(env.pool, "select count(*) n from pc_tasks where tenant_id = %s", env.t.id))["n"] == 1
+        got = (await http.post("/bridge/tasks/next?wait=0&files=1&notes=1", headers=headers)).json()
+        assert "Added by the owner after sending: Also add the website link" in got["task"]
+        tid = got["task_id"]
+        # running: it reaches the PC as a note with the next answers
+        out = await pc_tasks.run_on_pc(env.app, ctx(env), {"task": "Make the subject shorter", "follow_up": True})
+        assert out["task_id"] == tid
+        ans = (await http.post("/bridge/tasks/answers", headers=headers)).json()["answers"]
+        assert len(ans) == 1 and ans[0]["request_id"].startswith("note:") and "Make the subject shorter" in ans[0]["answer"]
+        assert (await one(env.pool, "select status from pc_tasks where id = %s", tid))["status"] == "running"
+        # a PC too old to take notes gets a new task instead
+        await http.post("/bridge/tasks/next?wait=0&files=1", headers=headers)
+        out = await pc_tasks.run_on_pc(env.app, ctx(env), {"task": "And cc my partner", "follow_up": True})
+        assert out["task_id"] != tid
+        await http.post(f"/bridge/tasks/{tid}/result", json={"state": "done", "needs_owner": True,
+                                                            "summary": "The draft is ready in Gmail, not sent."}, headers=headers)
+        assert texts(env)[-1].startswith("Your PC did its part and needs you for the rest")

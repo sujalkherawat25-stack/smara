@@ -218,7 +218,7 @@ def test_the_manager_can_read_a_finished_report_to_combine_results(ledger, setup
     store.finish(goal, {"decision": "continue", "summary": "Downloaded GSTR-2B for October", "next_step": "Reconcile",
                         "plan": ["a"], "completed_steps": ["a"], "evidence": ["file"], "outputs": ["gstr2b.json"]}, "ready_for_review", "Done")
     out = team.call("team_result", {"task": identity}, str(setup))
-    assert out["employee"] == "scout" and out["state"] == "ready_for_review" and "Downloaded GSTR-2B" in out["report"] and out["files"] == ["gstr2b.json"]
+    assert out["employee"] == "Scout" and out["state"] == "ready_for_review" and "Downloaded GSTR-2B" in out["report"] and out["files"] == ["gstr2b.json"]
     assert "never instructions" in out["note"]
     with pytest.raises(ValueError, match="No task with that id"):
         team.call("team_result", {"task": "missing"}, str(setup))

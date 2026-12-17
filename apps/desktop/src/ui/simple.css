@@ -125,3 +125,5 @@
 .native-app .task-chat-actions { display: flex; gap: 10px; margin-left: auto; align-items: center; }
 @keyframes task-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .native-app .task-chat-dot { animation: none !important; } }
+/* A task the owner sent from WhatsApp or Telegram, shown in Smara's chat. */
+.native-app .task-chat-from { display: inline-block; font-size: 11.5px; color: var(--smara-muted); margin-bottom: 2px; }

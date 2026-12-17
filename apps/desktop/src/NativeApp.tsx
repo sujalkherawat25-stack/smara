@@ -20,7 +20,7 @@ import { nothingRunning, whileClosing } from "./chatRelease";
 import { applyRun, badgeFor, badgeText, opened, strongest, waitingChats, workingElsewhere, type Runs } from "./chatRuns";
 import TeachPanel from "./ui/TeachPanel";
 import { EmptyChat } from "./ui/EmptyChat";
-import { jobNotices, reportBackText, reportsDue, type JobNotice } from "./jobNotices";
+import { handedIn, jobNotices, reportBackText, reportsDue, type Handed, type JobNotice } from "./jobNotices";
 import NativeBrowser from "./NativeBrowser";
 import NativeTaskBoard from "./NativeTaskBoard";
 import NativeApprovals from "./NativeApprovals";
@@ -95,6 +95,15 @@ function terminalError(reason: unknown): string {
 /** Right-pane tabs. The last one opened is saved in localStorage (for the next session's first open). */
 /** True while the window is minimised or in the background: polling pauses then. (Guarded for test environments without a document.) */
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+const HANDED_KEY = "smara.handedJobs";
+const REPORTED_KEY = "smara.reportedJobs";
+function readStored<T>(key: string, fallback: T): T {
+  try { const value = typeof window === "undefined" ? null : window.localStorage.getItem(key); return value ? JSON.parse(value) as T : fallback; }
+  catch { return fallback; }
+}
+function writeStored(key: string, value: unknown) {
+  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be blocked */ }
+}
 type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned";
 const PANE_KEY = "smara.lastPane";
 /** Work that is not needed to show the first screen or send the first message (saving the mode, checking the sign-in, the first
@@ -215,10 +224,13 @@ export default function NativeApp() {
   const [roster, setRoster] = useState<RosterData>(EMPTY_ROSTER);
   /** "Kiran finished" notes above the message box; the first goal snapshot only sets the baseline. */
   const [finishedNotes, setFinishedNotes] = useState<JobNotice[]>([]);
-  // Jobs handed out in the open chat that just finished: the chat continues with each one once it is free.
-  const dueReportsRef = useRef<{ note: JobNotice; thread: string }[]>([]);
-  const reportedRef = useRef(new Set<string>());
-  const [reportTick, setReportTick] = useState(0);
+  // Jobs handed out in a chat (team_delegate) and whether the manager has heard each one's report. Kept across restarts, so a
+  // job that finishes while the owner is in another chat, or while Smara is closed, still reports when they come back.
+  const handedRef = useRef<Handed>(readStored(HANDED_KEY, {}));
+  const reportedRef = useRef(new Set<string>(readStored<string[]>(REPORTED_KEY, [])));
+  // The open chat's finished jobs the manager has not heard about: the chat continues with each one once it is free.
+  const [dueReports, setDueReports] = useState<{ thread: string; notes: JobNotice[] }>({ thread: "", notes: [] });
+  const allGoalsRef = useRef<Goal[]>([]);
   const goalStatesRef = useRef<Record<string, string> | null>(null);
   const rosterRef = useRef(roster);
   rosterRef.current = roster;
@@ -413,6 +425,22 @@ export default function NativeApp() {
   const itemsRef = useRef<Item[]>([]);
   const lastSentRef = useRef<Record<string, number>>({});
   itemsRef.current = items;
+  const markReported = (ids: string[]) => {
+    ids.forEach(id => reportedRef.current.add(id));
+    writeStored(REPORTED_KEY, [...reportedRef.current].slice(-300));
+  };
+  /** Which of the open chat's handed-out jobs are due to report, from the jobs' current states (see jobNotices.reportsDue). */
+  const refreshReportsRef = useRef(() => {});
+  refreshReportsRef.current = () => {
+    const thread = threadRef.current;
+    if (!thread || loadingThreadRef.current) return;
+    const handed = handedIn(itemsRef.current, thread, handedRef.current, Date.now() / 1000);
+    if (JSON.stringify(handed) !== JSON.stringify(handedRef.current)) { handedRef.current = handed; writeStored(HANDED_KEY, handed); }
+    const { due, read } = reportsDue(allGoalsRef.current, handed, thread, reportedRef.current, itemsRef.current,
+      id => agentById(rosterRef.current, id || "")?.name || "Smara");
+    if (read.length) markReported(read);
+    setDueReports(current => current.thread === thread && current.notes.map(n => n.goalId).join() === due.map(n => n.goalId).join() ? current : { thread, notes: due });
+  };
 
   const applyGoalSnapshot = (value: GoalList) => {
     const allGoals = value.goals || [];
@@ -429,12 +457,8 @@ export default function NativeApp() {
     setTeamGoals(allGoals);
     const seen = jobNotices(goalStatesRef.current, allGoals, id => agentById(rosterRef.current, id || "")?.name || "Smara");
     goalStatesRef.current = seen.states;
-    const due = reportsDue(seen.notices, itemsRef.current, reportedRef.current);
-    if (due.length) {
-      due.forEach(note => reportedRef.current.add(note.goalId));
-      dueReportsRef.current.push(...due.map(note => ({ note, thread: threadRef.current })));
-      setReportTick(value => value + 1);
-    }
+    allGoalsRef.current = allGoals;
+    refreshReportsRef.current();
     if (seen.notices.length) setFinishedNotes(current => [...current, ...seen.notices.filter(note => !current.some(old => old.id === note.id))].slice(-3));
     setGoalServiceRunning(!!value.service.running);
     if (value.service.running) {
@@ -1377,13 +1401,16 @@ export default function NativeApp() {
     setSettingsTab(section); setSettingsOpen(true);
   };
   /** Settings saves run while the chat stays connected. A change to the running model or its key stops the runtime first. */
+  useEffect(() => { refreshReportsRef.current(); }, [items, threadId]);
   useEffect(() => {
-    if (!dueReportsRef.current.length || busy || busyRef.current || !connected || mineApprovals.length || waitingToSend || goalWorking || goalPending || !profile) return;
-    const next = dueReportsRef.current.shift()!;
-    if (next.thread !== threadRef.current) return;       // the owner moved to another chat; the notice still shows
-    setFinishedNotes(current => current.filter(old => old.id !== next.note.id));
-    void send(reportBackText(next.note));
-  }, [reportTick, busy, connected, mineApprovals.length, waitingToSend, goalWorking, goalPending, profile]);
+    const next = dueReports.notes[0];
+    if (!next || dueReports.thread !== threadRef.current || threadId !== dueReports.thread || loadingThread || busy || busyRef.current || !connected
+      || mineApprovals.length || waitingToSend || goalWorking || goalPending || !profile) return;
+    markReported([next.goalId]);
+    setDueReports(current => ({ ...current, notes: current.notes.filter(note => note.goalId !== next.goalId) }));
+    setFinishedNotes(current => current.filter(old => old.goalId !== next.goalId));
+    void send(reportBackText(next));
+  }, [dueReports, threadId, loadingThread, busy, connected, mineApprovals.length, waitingToSend, goalWorking, goalPending, profile]);
   const settingsCall = async (operation: string, values: Record<string, unknown>) => {
     const active = setup?.profiles.find(item => item.id === profile);
     const running = connected && active ? { profileId: active.id, credentialName: active.credential_name } : null;
@@ -1643,7 +1670,7 @@ export default function NativeApp() {
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
-        {finishedNotes.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedNotes.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>View</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
+        {finishedNotes.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedNotes.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { const goal = teamGoals.find(item => item.id === note.goalId); if (goal) openTask(goal); else setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>{note.tone === "phone" ? "Open" : "View"}</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
         {editingPrompt && <div className="composer-edit-notice">Sending this edited text adds a follow-up; the original stays in chat history. <button type="button" onClick={() => { setEditingPrompt(false); setDraft(""); }}>Cancel edit</button></div>}
         {slashOptions.length > 0 && <div className="slash-command-menu" role="listbox" aria-label="Smara commands">{slashOptions.map((option, index) => <button type="button" role="option" aria-selected={index === slashSelection} key={option.command} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSlashSelection(index)} onClick={() => chooseSlashCommand(option.command)}><code>{option.command}</code><span><strong>{option.label}</strong><small>{option.description}</small></span><kbd>↵</kbd></button>)}</div>}
         <textarea ref={composerRef} aria-label="Message Smara" rows={2} placeholder={guiding ? "Add to this task; it is read at the next step" : `Message ${currentAgent?.name ?? "Smara"} (/ for commands)`} value={draft} onChange={event => { setDraft(event.target.value); setSlashSelection(0); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 260)}px`; }} onPaste={event => { const found = pastedPictures(event.clipboardData); if (found.length) { event.preventDefault(); void addPictures(found); } }} onKeyDown={event => {

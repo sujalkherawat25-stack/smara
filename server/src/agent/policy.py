@@ -45,6 +45,7 @@ class SessionCtx:
     url: str = ""                  # the page the browser is on right now
     controls: str = ""             # the numbered controls of the current page ('[12] button "Add to cart"' per line)
     owner_words: str = ""          # the owner's last few messages: what a file edit may touch is what they named
+    owner_last: str = ""           # the owner's latest message on its own (run_on_pc quotes it to the PC)
     confirmed: bool = False        # the owner's latest message answers a question ask_owner put to them
     asked_by_owner: bool = False   # a reminder the owner asked for is running: its message to them is not held at night
 

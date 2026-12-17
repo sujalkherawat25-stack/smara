@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { goalLabel, goalRequest, type Goal } from "./goalApi";
 import { supportsApproval, type NativeTurn, type ViewItem } from "./nativeView";
 import { canKeepGoing, canPause, canResume, canStop, keepGoingText } from "./taskBoardView";
-import { ago, taskEnded, taskSteps } from "./taskChatView";
+import { ago, askedWords, taskEnded, taskSteps } from "./taskChatView";
 import { groupTranscript } from "./toolCards";
 import { TranscriptItem } from "./TranscriptItem";
 import { ToolGroup } from "./ui/ToolCard";
@@ -89,7 +89,7 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
   };
 
   if (!goal || goal.id !== goalId) return null;
-  const asked = goal.spec.objective;
+  const asked = askedWords(goal);
   const long = asked.length > 260;
   const events = goal.events ?? [];
   const guidance = events.filter(event => event.kind === "feedback");
@@ -104,6 +104,7 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
   return <section className="task-chat" aria-label={`${agentName}'s task`}>
     <article className="native-item user">
       <div className="message-main">
+        {goal.spec.from_phone && <span className="task-chat-from">From your phone</span>}
         <pre>{long && !allAsked ? `${asked.slice(0, 240).trimEnd()}…` : asked}</pre>
         {long && <button type="button" className="text-button" onClick={() => setAllAsked(value => !value)}>{allAsked ? "Show less" : "Show all"}</button>}
       </div>

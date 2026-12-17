@@ -62,6 +62,78 @@ class Result(BaseModel):
     state: str = Field(pattern="^(done|failed)$")
     summary: str = Field(default="", max_length=6000)
     files: list = Field(default_factory=list, max_length=20)     # names, sizes and fingerprints only; see pc_send
+    needs_owner: bool = False      # it did what it could and the rest is the owner's (approve a draft, sign in, pay)
+
+
+NOTE = "note:"            # request_id of an answer that carries a follow-up the owner gave for a task already on the PC
+EARLIER_HOURS = 3         # a PC task that ended this recently travels with the next one as context
+CHANNELS = {"whatsapp": "WhatsApp", "telegram": "Telegram"}
+
+
+def _lines(value, limit: int, each: int) -> list[str]:
+    items = value if isinstance(value, list) else [value] if value else []
+    out = [clip(v, each) for v in items if str(v or "").strip()]
+    return out[:limit]
+
+
+def brief(task: str, args: dict, said: str = "", channel: str = "", earlier: dict | None = None) -> str:
+    """What the PC is given: the task first (the chat quotes its first line), then, in plain words, what the owner wrote,
+    what is already known, the files, what to send back and the PC task just before it. The PC knows nothing of this chat,
+    so a bare tool line ('fix the draft') left it guessing."""
+    parts = [task]
+    said = " ".join(str(said or "").split())
+    if said and said.lower() not in task.lower():
+        parts.append(f"What the owner wrote{' on ' + CHANNELS[channel] if channel in CHANNELS else ''}: \"{clip(said, 700)}\"")
+    facts = _lines(args.get("facts"), 12, 300)
+    if facts:
+        parts.append("What Smara already knows:\n" + "\n".join(f"- {f}" for f in facts))
+    files = _lines(args.get("files"), 10, 200)
+    if files:
+        parts.append("Files: " + "; ".join(files))
+    if str(args.get("send_back") or "").strip():
+        parts.append("What to send back: " + clip(args["send_back"], 500))
+    if earlier:
+        state = {"done": "finished", "failed": "did not finish", "cancelled": "was stopped by the owner",
+                 "expired": "was dropped"}.get(earlier["status"], earlier["status"])
+        result = f" What it reported: {clip(earlier['result'], 900)}" if str(earlier.get("result") or "").strip() else ""
+        parts.append(f"The PC task before this one (context only; do not do it again unless this task says so): "
+                     f"\"{clip(earlier['task'], 300)}\", which {state}.{result}")
+    return "\n\n".join(parts)
+
+
+async def _earlier(pool, tenant_id: str) -> dict | None:
+    async with pool.connection() as conn:
+        return await (await conn.execute(
+            """SELECT task, status, result FROM pc_tasks WHERE tenant_id = %s AND status NOT IN ('queued', 'running', 'waiting')
+                  AND updated_at > now() - make_interval(hours => %s) ORDER BY updated_at DESC LIMIT 1""",
+            (tenant_id, EARLIER_HOURS))).fetchone()
+
+
+async def add_to_open(app, tenant_id: str, change: str) -> dict | None:
+    """A change or addition for the task already on the PC goes into that task, so two tasks never work on the same thing at
+    once (17 Dec 2026: 'also add the website links' became a second task editing the same Gmail draft, and the draft came
+    back with its text twice). A task the PC has not picked up yet just gets the words added. None when nothing is open or
+    the PC's Smara is too old to take a follow-up: then it goes as a new task."""
+    tasks = await open_tasks(app.state.pool, tenant_id)
+    if not tasks:
+        return None
+    target = tasks[-1]
+    added = f"Added by the owner after sending: {change}"
+    async with app.state.pool.connection() as conn:
+        if target["status"] == "queued":
+            row = await (await conn.execute(
+                """UPDATE pc_tasks SET task = task || %s, updated_at = now() WHERE id = %s AND status = 'queued' RETURNING id""",
+                ("\n\n" + added, target["id"]))).fetchone()
+            if row is not None:
+                return {"task_id": str(target["id"]), "added_to": "the task waiting for the PC"}
+        if not _note_takers(app).get(str(tenant_id)):
+            return None
+        import uuid
+        await conn.execute(
+            """INSERT INTO pc_task_asks (tenant_id, task_id, request_id, kind, summary, answer, answered_at)
+               VALUES (%s, %s, %s, 'approval', %s, %s, now())""",
+            (tenant_id, target["id"], f"{NOTE}{uuid.uuid4().hex}", clip(change, 200), added[:4000]))
+    return {"task_id": str(target["id"]), "added_to": "the task running on the PC"}
 
 
 # ------------------------------------------------------------------ the hosted agent's side
@@ -75,7 +147,7 @@ async def queue(pool, tenant_id: str, task: str) -> dict:
 
 async def run_on_pc(app, ctx, args: dict) -> dict:
     """Agent tool: send the whole task to the owner's own PC."""
-    task = " ".join(str(args.get("task") or "").split())
+    task = str(args.get("task") or "").strip()
     if not 3 <= len(task) <= 4000:
         return {"error": "describe the task for the PC in 3-4000 characters"}
     pool = app.state.pool
@@ -85,13 +157,19 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
     if await device.paired_device(pool, ctx.tenant_id) is None:
         return {"error": "no PC is connected to this account. Tell the owner: open the Smara app on the laptop and press "
                          "Sign in (one tap in this chat). Then ask again."}
+    if args.get("follow_up") is True and (added := await add_to_open(app, ctx.tenant_id, task)):
+        return {**added, "note": f"Added to {added['added_to']}; no second task was started. Tell the owner in one line that "
+                                 "their PC got the change and the result will come here."}
     async with pool.connection() as conn:
         busy = (await (await conn.execute(
             "SELECT count(*) n FROM pc_tasks WHERE tenant_id = %s AND status IN ('queued', 'running', 'waiting')",
             (ctx.tenant_id,))).fetchone())["n"]
     if busy >= 3:
         return {"error": "three PC tasks are already waiting or running; tell the owner to wait for those first"}
-    out = await queue(pool, ctx.tenant_id, task)
+    owner = await _owner(app, ctx.tenant_id)
+    out = await queue(pool, ctx.tenant_id, brief(task, args, getattr(ctx, "owner_last", ""),
+                                                  (owner.owner_last_channel or "") if owner else "",
+                                                  await _earlier(pool, ctx.tenant_id)))
     # Online here means the PC's task worker is asking for work, not just that the device token was used: the browser
     # helper shares the token, so it kept the PC "online" while no worker was there to start the task.
     online = worker_online(app, ctx.tenant_id)
@@ -243,6 +321,8 @@ async def open_tasks_note(pool, tenant_id: str) -> str:
     return ("\nTasks on the owner's PC right now (Smara for Windows is doing them; approvals and the result come to this chat):\n"
             + "\n".join(lines) +
             "\nDo not do the same job here as well: the owner would get two results. If they ask about it, say it is on their PC. "
+            "To change or add to a task that is on the PC, call run_on_pc with follow_up=true and only the change: it goes into "
+            "that task instead of starting a second one on the same thing. "
             "If they want it stopped, or want you to do it here instead, call stop_pc_task first. A typed Allow is not an "
             "answer to the PC: tell them to tap Allow or Deny on the card.\n")
 
@@ -311,6 +391,13 @@ def worker_online(app, tenant_id: str) -> bool:
     return seen is not None and time.monotonic() - seen < WORKER_SEEN_S
 
 
+def _note_takers(app) -> dict:
+    """Which shops' PCs take a follow-up into a running task (they ask with notes=1)."""
+    if not hasattr(app.state, "pc_note_takers"):
+        app.state.pc_note_takers = {}
+    return app.state.pc_note_takers
+
+
 def _file_senders(app) -> dict:
     if not hasattr(app.state, "pc_file_senders"):
         app.state.pc_file_senders = {}
@@ -327,11 +414,13 @@ FILE_NOTES = {
 
 
 @router.post("/next")
-async def next_task(request: Request, authorization: str | None = Header(default=None), wait: int = POLL_S, files: int = 0):
+async def next_task(request: Request, authorization: str | None = Header(default=None), wait: int = POLL_S, files: int = 0,
+                    notes: int = 0):
     dev = await _device(request, authorization)
     app, tid = request.app, str(dev["tenant_id"])
     _worker_polls(app)[tid] = time.monotonic()
     _file_senders(app)[tid] = files == 1
+    _note_takers(app)[tid] = notes == 1
     try:
         await expire_unanswered(app, tid)
     except Exception:
@@ -436,7 +525,8 @@ async def result(task_id: str, body: Result, request: Request, authorization: st
         await conn.execute("UPDATE pc_tasks SET status = %s, result = %s, updated_at = now() WHERE id::text = %s",
                            (body.state, body.summary[:6000], task_id))
         await conn.execute("UPDATE pc_task_asks SET answered_at = now() WHERE task_id::text = %s AND answered_at IS NULL", (task_id,))
-    head = "Done on your PC" if body.state == "done" else "Your PC could not finish this"
+    head = ("Your PC did its part and needs you for the rest" if body.state == "done" and body.needs_owner
+            else "Done on your PC" if body.state == "done" else "Your PC could not finish this")
     await _say(app, tid, f"{head}: \"{clip(row['task'], 120)}\"\n\n{body.summary[:3500] or '(no details)'}")
     asked = bool(body.files) and body.state == "done" and await pc_send.offer(app, tid, task_id, body.files)
     return {"ok": True, "files_offered": asked}
