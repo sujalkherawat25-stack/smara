@@ -402,3 +402,19 @@ def test_the_pc_asks_for_tasks_saying_it_takes_follow_ups(tmp_path, monkeypatch)
     monkeypatch.setattr(conn, "post", lambda path, body=None, timeout=15: (seen.append(path), real(path, body, timeout))[1])
     conn.pick_up(wait=0)
     assert "notes=1" in seen[0] and "files=1" in seen[0]
+
+
+_real_operate = native_goals.operate                          # setup() swaps operate for a stub
+
+
+def test_the_window_of_another_project_sees_phone_tasks_but_they_never_become_its_current_goal(tmp_path, monkeypatch):
+    store, server, conn = setup(tmp_path, monkeypatch)
+    own = tmp_path / "own"
+    own.mkdir()
+    conn.pick_up(wait=0)                                       # the phone task runs in its own folder (here tmp_path)
+    phone = store.claim()
+    plain = _real_operate({"action": "list", "workspace": str(own)}, store=store)
+    assert plain["goals"] == []                                # unchanged without with_phone
+    seen = _real_operate({"action": "list", "workspace": str(own), "with_phone": True}, store=store)
+    assert [g["id"] for g in seen["goals"]] == [phone["id"]] and seen["goals"][0]["spec"]["from_phone"] is True
+    assert seen["current_goal"] is None                        # it never holds this window's chat
