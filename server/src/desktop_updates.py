@@ -6,6 +6,7 @@ current, else the version, notes, download address and the installer's signature
 the public key built into it before installing, so a changed file on this server cannot be installed."""
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse
 
 router = APIRouter(prefix="/desktop")
+logger = logging.getLogger(__name__)
 FILE = re.compile(r"^[A-Za-z0-9 ._-]{1,120}\.exe$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 DEFAULT_BASE = "https://ai.syntarus.com/smara"
@@ -38,11 +40,32 @@ def manifest(app) -> dict | None:
     return data
 
 
+async def _count(request: Request, kind: str, version: str) -> None:
+    """Add one to today's count for this kind and version (for the operator dashboard). Never fails the request."""
+    pool = getattr(request.app.state, "pool", None)
+    if pool is None:
+        return
+    try:
+        async with pool.connection() as conn:
+            await conn.execute(
+                """INSERT INTO desktop_feed_counts (day, kind, version, n) VALUES (current_date, %s, %s, 1)
+                   ON CONFLICT (day, kind, version) DO UPDATE SET n = desktop_feed_counts.n + 1""", (kind, version))
+    except Exception:
+        logger.warning("[desktop] feed count failed", exc_info=True)
+
+
+def _file_version(name: str) -> str:
+    found = re.search(r"\d+\.\d+\.\d+", name or "")
+    return found.group(0) if found else "unknown"
+
+
 @router.get("/update/{target}/{arch}/{current}")
 async def update(target: str, arch: str, current: str, request: Request):
     app = request.app
     latest = manifest(app)
     have = _version(current)
+    if have is not None and have > (0, 0, 1):          # 0.0.1 is the server's own release check, not an app
+        await _count(request, "update_check", current)
     if latest is None or have is None or target != "windows" or arch != "x86_64" or _version(latest["version"]) <= have:
         return Response(status_code=204)
     base = (getattr(app.state.settings, "public_base_url", "") or DEFAULT_BASE).rstrip("/")
@@ -96,6 +119,7 @@ async def install_script(request: Request):
     latest = manifest(request.app)
     if latest is None:
         raise HTTPException(status_code=404)
+    await _count(request, "install_script", latest["version"])
     base = (getattr(request.app.state.settings, "public_base_url", "") or DEFAULT_BASE).rstrip("/")
     body = INSTALL_SCRIPT.format(base=base, version=latest["version"], sha=sha256_of(releases_dir(request.app) / latest["file"]))
     return PlainTextResponse(body, headers={"Cache-Control": "no-cache"})
@@ -107,6 +131,7 @@ async def latest_installer(request: Request):
     latest = manifest(request.app)
     if latest is None:
         raise HTTPException(status_code=404)
+    await _count(request, "site_download", latest["version"])
     return FileResponse(releases_dir(request.app) / latest["file"], media_type="application/octet-stream", filename=latest["file"],
                         headers={"Cache-Control": "no-cache"})
 
@@ -118,4 +143,5 @@ async def download(name: str, request: Request):
     path = releases_dir(request.app) / name
     if not path.is_file():
         raise HTTPException(status_code=404)
+    await _count(request, "update_download", _file_version(name))
     return FileResponse(path, media_type="application/octet-stream", filename=name)
