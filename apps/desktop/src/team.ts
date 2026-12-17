@@ -7,7 +7,7 @@ export const RULES_HEADING = "Standing rules from the owner:";
 /** What "Hire" puts in the manager's composer: hiring is explained to Smara in chat, in the owner's own words. */
 export const HIRE_STARTER = "I want to hire someone to ";
 
-type GoalLike = { id: string; state: string; spec: { agent_id?: string; objective: string; sandbox?: string }; lease?: string | null };
+type GoalLike = { id: string; state: string; spec: { agent_id?: string; objective: string; sandbox?: string; from_phone?: boolean }; lease?: string | null };
 
 export function splitRoster(roster: AgentRoster): { manager: AgentRecord | undefined; employees: AgentRecord[] } {
   return { manager: roster.roster.find(agent => agent.id === MANAGER_ID), employees: roster.roster.filter(agent => agent.id !== MANAGER_ID) };
@@ -31,7 +31,9 @@ export type MemberStatus = { tone: "needs" | "working" | "idle"; text: string };
 
 /** What the sidebar says under a name: waiting for the owner first, then working, then the latest chat or the role. */
 export function memberStatus(agentId: string, goals: GoalLike[], latestChat: string, role: string): MemberStatus {
-  const mine = goals.filter(goal => (goal.spec.agent_id || MANAGER_ID) === agentId && OPEN.has(goal.state));
+  // A phone task that stopped or got stuck has already reported to the phone; it is not waiting for the owner here.
+  const mine = goals.filter(goal => (goal.spec.agent_id || MANAGER_ID) === agentId && OPEN.has(goal.state)
+    && !(goal.spec.from_phone && (goal.state === "blocked" || goal.state === "paused")));
   const waiting = mine.find(goal => goal.state === "awaiting_approval" || goal.state === "blocked");
   if (waiting) return { tone: "needs", text: `Needs you · ${shortTask(waiting.spec.objective)}` };
   const working = mine.find(goal => goal.state === "running") ?? mine.find(goal => goal.state === "queued");
