@@ -140,7 +140,8 @@ async def test_a_job_sent_to_the_pc_is_not_also_done_here(env):
     assert len(llm.seen) == 2                       # no self-check turned the reply back
     assert texts(env)[-1] == "Your laptop is on it. The result will come here."
     async with api(env) as http:
-        assert (await http.post("/bridge/tasks/next?wait=0", headers=headers)).json()["task"] == "make the dues PDF on the laptop"
+        task = (await http.post("/bridge/tasks/next?wait=0", headers=headers)).json()["task"]
+        assert task.startswith("make the dues PDF on the laptop\n\nWhat the owner wrote")   # the PC also gets the owner's own words
 
 
 async def test_doing_it_here_after_the_hand_off_is_turned_back(env):
