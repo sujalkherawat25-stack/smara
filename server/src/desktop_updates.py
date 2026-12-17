@@ -59,6 +59,37 @@ def _file_version(name: str) -> str:
     return found.group(0) if found else "unknown"
 
 
+INSTALL_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+@router.post("/checkin", status_code=204)
+async def checkin(request: Request):
+    """The app's anonymous daily "this install is open" (see the app's checkin.rs). Takes a random install id, the version
+    and store/direct; keeps one row per install and one per install per day. Bad input is ignored without an error."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return Response(status_code=204)
+    if not isinstance(body, dict):
+        return Response(status_code=204)
+    install_id, version, channel = str(body.get("install_id") or "").lower(), str(body.get("version") or ""), body.get("channel")
+    pool = getattr(request.app.state, "pool", None)
+    if pool is None or not INSTALL_ID.match(install_id) or not VERSION.match(version) or channel not in ("store", "direct"):
+        return Response(status_code=204)
+    try:
+        async with pool.connection() as conn:
+            await conn.execute(
+                """INSERT INTO desktop_installs (install_id, version, channel) VALUES (%s, %s, %s)
+                   ON CONFLICT (install_id) DO UPDATE SET last_seen = current_date, version = EXCLUDED.version,
+                                                          channel = EXCLUDED.channel""", (install_id, version, channel))
+            await conn.execute(
+                """INSERT INTO desktop_install_days (day, install_id, version, channel) VALUES (current_date, %s, %s, %s)
+                   ON CONFLICT (day, install_id) DO NOTHING""", (install_id, version, channel))
+    except Exception:
+        logger.warning("[desktop] check-in failed", exc_info=True)
+    return Response(status_code=204)
+
+
 @router.get("/update/{target}/{arch}/{current}")
 async def update(target: str, arch: str, current: str, request: Request):
     app = request.app

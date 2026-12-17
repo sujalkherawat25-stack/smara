@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { nativeProbe, nativeSettings, type NativeSetup, type SiteLogin } from "./nativeApi";
 import type { LocalModelProfile } from "./types";
 import { ANY_SITE, BYOK_RULE, browsesAnySite, isSmaraModel, longContext, modelPayload, profileId } from "./settingsModel";
@@ -194,6 +194,7 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
           <div className="set-row stack"><strong>Changes and commands</strong>
             <small>Open <strong>Changes</strong> above the chat to inspect diffs. Stage and unstage affect the Git index; Revert changes working files. <strong>Undo</strong> in <strong>Last turn</strong> reverses supported file changes from the last run, not chat history; Revert and Undo keep a local recovery copy.</small>
             <small><strong>Terminal</strong> starts PowerShell in the Windows MXC sandbox: writes stay inside the project and the network is off. Hosts without MXC fail closed; there is no weaker fallback.</small></div>
+          <UsageCountSwitch />
           <div className="set-row stack"><strong>Access and privacy</strong>
             <small><strong>Autonomous work:</strong> type <code>/goal</code> followed by the outcome. Goals pause at limits and need your acceptance before completion; Telegram controls the same goals.</small>
             <small><strong>Voice:</strong> records locally for up to 25 seconds, uploads to Sarvam only when you press Transcribe, and never sends a chat by itself.</small>
@@ -205,6 +206,16 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
       </div>}
     </div>
   </section>;
+}
+
+/** The anonymous daily install count (see src-tauri/src/checkin.rs). On by default; the choice is stored on this PC. */
+function UsageCountSwitch() {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => { void import("@tauri-apps/api/core").then(({ invoke }) => invoke<boolean>("native_usage_count")).then(setOn).catch(() => setOn(null)); }, []);
+  const change = (next: boolean) => { setOn(next); void import("@tauri-apps/api/core").then(({ invoke }) => invoke<boolean>("native_set_usage_count", { on: next })).then(setOn).catch(() => setOn(!next)); };
+  if (on === null) return null;
+  return <div className="set-row"><div><strong>Count this install</strong><small>Once a day Smara tells its server that this install is open: a random install number made on this PC, the app version and whether it came from the Microsoft Store. No name, account, files, chats or address. It helps us see how many people use Smara.</small></div>
+    <label className="set-switch"><input type="checkbox" aria-label="Count this install" checked={on} onChange={event => change(event.target.checked)} /><span /></label></div>;
 }
 
 /** Logins Smara may type for you on their own site (only that site; the password never reaches the AI or the server). */

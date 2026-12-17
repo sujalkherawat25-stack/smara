@@ -84,7 +84,7 @@ async def build(pool, days: int, health: dict) -> dict:
                    coalesce(m.owner_messages, 0) AS owner_messages, coalesce(m.smara_messages, 0) AS smara_messages,
                    coalesce(m.active, 0) AS active_accounts, coalesce(u.tokens, 0) AS tokens, coalesce(u.calls, 0) AS calls,
                    coalesce(u.desktop_tokens, 0) AS desktop_tokens, coalesce(f.checks, 0) AS desktop_update_checks,
-                   coalesce(p.jobs, 0) AS pc_jobs
+                   coalesce(p.jobs, 0) AS pc_jobs, coalesce(i.installs, 0) AS desktop_installs
               FROM generate_series(date_trunc('day', now()) - make_interval(days => {days - 1}), date_trunc('day', now()), '1 day') d
               LEFT JOIN (SELECT date_trunc('day', created_at) AS day,
                                 count(*) FILTER (WHERE role = 'owner') AS owner_messages,
@@ -95,6 +95,7 @@ async def build(pool, days: int, health: dict) -> dict:
                                 sum(total_tokens) FILTER (WHERE {DESKTOP_CALL}) AS desktop_tokens
                            FROM llm_usage l WHERE created_at > {window} GROUP BY 1) u ON u.day = d
               LEFT JOIN (SELECT day, sum(n) AS checks FROM desktop_feed_counts WHERE kind = 'update_check' GROUP BY 1) f ON f.day = d::date
+              LEFT JOIN (SELECT day, count(*) AS installs FROM desktop_install_days GROUP BY 1) i ON i.day = d::date
               LEFT JOIN (SELECT date_trunc('day', created_at) AS day, count(*) AS jobs
                            FROM pc_tasks WHERE created_at > {window} GROUP BY 1) p ON p.day = d
              ORDER BY d""")
@@ -167,6 +168,18 @@ async def build(pool, days: int, health: dict) -> dict:
         versions = await many("""SELECT version, sum(n) AS checks FROM desktop_feed_counts
                                   WHERE kind = 'update_check' AND day > current_date - 7 GROUP BY version
                                   ORDER BY string_to_array(version, '.')::int[] DESC LIMIT 8""")
+        installs = await one(f"""
+            SELECT (SELECT count(*) FROM desktop_installs) AS total,
+                   (SELECT count(*) FROM desktop_installs WHERE first_seen > (now() - make_interval(days => {days}))::date) AS new_installs,
+                   (SELECT count(*) FROM desktop_install_days WHERE day = current_date) AS today,
+                   (SELECT count(DISTINCT install_id) FROM desktop_install_days WHERE day > current_date - 7) AS week,
+                   (SELECT count(DISTINCT install_id) FROM desktop_install_days
+                     WHERE day > (now() - make_interval(days => {days}))::date) AS in_window,
+                   (SELECT count(*) FROM desktop_installs WHERE channel = 'store') AS store,
+                   (SELECT count(*) FROM desktop_installs WHERE channel = 'direct') AS direct""")
+        install_versions = await many("""SELECT version, count(*) AS installs FROM desktop_installs
+                                          WHERE last_seen > current_date - 7 GROUP BY version
+                                          ORDER BY string_to_array(version, '.')::int[] DESC LIMIT 8""")
         desktop_apps = await many(f"""
             SELECT d.name, d.created_at, d.last_seen_at, t.name AS account, t.owner_phone, d.revoked_at IS NOT NULL AS signed_out
               FROM owner_desktop_tokens d JOIN tenants t ON t.id = d.tenant_id
@@ -189,6 +202,8 @@ async def build(pool, days: int, health: dict) -> dict:
         "desktop": {**dict(desktop),
                     "feed": {r["kind"]: int(r["n"]) for r in feed},
                     "feed_today": {r["kind"]: int(r["n"]) for r in feed_today},
+                    "installs": {**dict(installs),
+                                 "versions_week": [{"version": r["version"], "installs": r["installs"]} for r in install_versions]},
                     "versions_week": [{"version": r["version"], "checks": int(r["checks"])} for r in versions],
                     "apps": [{"name": a["name"], "account": a["account"], "contact": _tail(a["owner_phone"]),
                               "created_at": a["created_at"], "last_seen": a["last_seen_at"], "signed_out": a["signed_out"]}

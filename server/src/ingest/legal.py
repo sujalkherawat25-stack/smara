@@ -13,7 +13,7 @@ from src.ingest.site_pages import EMAIL
 
 router = APIRouter()
 CONTACT = "Message 'delete my data' to Smara on WhatsApp (or Telegram, if you use Smara there), then confirm with DELETE MY ACCOUNT"
-UPDATED = "December 2026"
+UPDATED = "17 December 2026"
 
 
 def _doc(request: Request, title: str, content: str) -> HTMLResponse:
@@ -98,6 +98,10 @@ remains a message in the owner's own chat app.</li>
 owner's Smara memory, after secrets, card numbers, OTPs and PINs that Smara recognises are removed, so Smara can recall it later on the PC and in the
 chat. The owner can turn this off in the Smara app (Settings, Memory) or by sending "stop sharing desktop memory", and have those notes erased. The Smara app's record of
 what it did on the PC stays on that PC, where the owner can view and delete it.</li>
+<li><strong>An anonymous install count from Smara for Windows:</strong> once a day the app sends our server a random install number
+it made on that PC, the app version and whether it came from the Microsoft Store. It carries no name, account, phone number, files or chats, and
+we do not keep the PC's address with it. We use it only to count how many copies are in use. Turn it off in the Smara app (Settings, Help,
+Count this install). The app's update check also tells our server the installed version.</li>
 <li><strong>A file from the owner's PC, only when they ask for it:</strong> after a task on the PC, Smara shows the file's name and size. Only if the
 owner taps Send does the file pass through our server to the owner's own chat. Our server keeps its name and size, not a copy of the file.</li>
 <li><strong>About the owner's customers and suppliers:</strong> the name, phone number, bill amounts and dates the owner shares, and messages those
