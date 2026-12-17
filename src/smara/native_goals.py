@@ -803,8 +803,12 @@ def operate(request, *, store=None):
     action = request.get("action", "list")
     if action == "list":
         raw_goals = store.list(request.get("workspace"))
+        # Tasks from the owner's phone run in their own project, so a window showing another project never saw them. They come
+        # along (the last week's, top-level only) for the chat and the board, but never become this window's current goal.
+        phone = [g for g in store.list() if request.get("with_phone") and g["spec"].get("from_phone") and not g["spec"].get("parent")
+                 and g["created"] > time.time() - 7 * 86400 and g["id"] not in {r["id"] for r in raw_goals}] if request.get("workspace") else []
         goals = [{**g, "spec": {**g["spec"], "objective": g["spec"]["objective"][:500], "success_criteria": g["spec"]["success_criteria"][:500]},
-            "checkpoint": {k: str(g["checkpoint"].get(k, ""))[:2000] for k in ("summary", "next_step")}} for g in raw_goals]
+            "checkpoint": {k: str(g["checkpoint"].get(k, ""))[:2000] for k in ("summary", "next_step")}} for g in raw_goals + phone]
         selected = next((goal for goal in raw_goals if goal["lease"]),
             next((goal for goal in raw_goals if goal["state"] not in TERMINAL), None))
         current = store.get(selected["id"]) if selected else None

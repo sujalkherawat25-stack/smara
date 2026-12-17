@@ -453,7 +453,8 @@ export default function NativeApp() {
         ? goals.find(g => g.id === currentGoalRef.current?.id) ?? null
         : null
     );
-    setGoalWorking(blocksChat(allGoals) || (!!value.current_goal?.lease && value.current_goal.spec.sandbox === "workspace-write"));
+    // A task from the phone runs in its own project folder, so it never holds this chat.
+    setGoalWorking(blocksChat(allGoals.filter(goal => !goal.spec.from_phone)) || (!!value.current_goal?.lease && value.current_goal.spec.sandbox === "workspace-write"));
     setTeamGoals(allGoals);
     const seen = jobNotices(goalStatesRef.current, allGoals, id => agentById(rosterRef.current, id || "")?.name || "Smara");
     goalStatesRef.current = seen.states;
@@ -503,7 +504,7 @@ export default function NativeApp() {
       if (pageHidden()) { timer = setTimeout(() => void poll(), 15_000); return; }     // nobody is looking: do not start a helper process every few seconds
       pending = true;
       try {
-        const value = await goalRequest<GoalList>("list", { workspace });
+        const value = await goalRequest<GoalList>("list", { workspace, with_phone: true });
         if (!disposed) { applyGoalSnapshot(value); setGoalPollError(""); }
       } catch {
         if (!disposed) setGoalPollError("Could not refresh task status. The saved task is safe; Smara will retry.");
@@ -544,7 +545,7 @@ export default function NativeApp() {
         setGoalServiceError(service.running || service.starting ? "" : "Background worker is not running.");
         goalServiceStartedAtRef.current = service.starting ? Date.now() : 0;
       } else await goalRequest(action, values);
-      const value = await goalRequest<GoalList>("list", { workspace });
+      const value = await goalRequest<GoalList>("list", { workspace, with_phone: true });
       applyGoalSnapshot(value);
       setError("");
       return true;
@@ -605,7 +606,7 @@ export default function NativeApp() {
         setGoalServiceStarting(!!service.starting);
         setGoalServiceError(service.running || service.starting ? "" : "Background worker is not running.");
         goalServiceStartedAtRef.current = service.starting ? Date.now() : 0;
-        applyGoalSnapshot(await goalRequest<GoalList>("list", { workspace }));
+        applyGoalSnapshot(await goalRequest<GoalList>("list", { workspace, with_phone: true }));
         setError("");
       } catch (reason) {
         setGoalServiceRunning(false); setGoalServiceStarting(false);
@@ -1656,7 +1657,7 @@ export default function NativeApp() {
         {shownTask && <TaskChat key={shownTask.id} goalId={shownTask.id} agentName={currentAgent?.name ?? "Smara"} agentInitial={avatarInitial} agentTone={avatarTone} workspace={workspace}
           serviceRunning={goalServiceRunning || goalServiceStarting} revision={taskRevision}
           readTurns={connected ? async id => (await clientRef.current!.request<{ thread: { turns?: NativeTurn[] } }>("thread/read", { threadId: id, includeTurns: true })).thread.turns ?? [] : undefined}
-          onStartService={() => void goalAction("start_service")} onChanged={() => void goalRequest<GoalList>("list", { workspace }).then(applyGoalSnapshot).catch(() => {})}
+          onStartService={() => void goalAction("start_service")} onChanged={() => void goalRequest<GoalList>("list", { workspace, with_phone: true }).then(applyGoalSnapshot).catch(() => {})}
           onPreviewFile={stablePreview} />}
         {(goalServiceError || goalPollError) && <div className="task-chat-note" role="status">{goalServiceError || goalPollError}</div>}
         {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, mineApprovals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
