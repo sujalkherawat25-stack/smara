@@ -60,5 +60,5 @@ test("a job handed out in this chat is reported back once when it finishes; othe
   const items = [{ tool: "team_delegate", text: 'Handed a job to an employee\n\n{"task_id": "g1"}' }, { tool: "team_tasks", text: "g2" }];
   assert.deepEqual(plain(reportsDue([done, elsewhere, stuck], items, new Set())).map(n => n.goalId), ["g1"]);
   assert.deepEqual(plain(reportsDue([done], items, new Set(["g1"]))), []);
-  assert.match(reportBackText(done), /^Scout is done \(task g1\)\./);
+  assert.equal(reportBackText(done), "Scout is done (task g1). Read the report and give me the answer I asked for.");   // nativeView REPORT_BACK matches this exact text
 });
