@@ -122,3 +122,37 @@ def test_smara_voice_failures_are_plain(monkeypatch, status, body, expect):
         with pytest.raises(VoiceError, match=expect) as error:
             operate({"action": "transcribe", "audio": wav(), "mime": "audio/wav"}, http=client)
     assert "private" not in str(error.value)
+
+
+def test_signed_in_without_a_speech_key_hears_replies_through_smara(monkeypatch):
+    _no_key(monkeypatch)
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: ("https://smara.test/x", {"Authorization": "Bearer sma_test"}))
+    seen = []
+    def transport(request):
+        seen.append(request)
+        assert request.url.host == "smara.test" and request.url.path == "/x/bridge/tts" and request.headers["authorization"] == "Bearer sma_test"
+        assert json.loads(request.content) == {"text": "Ho gaya!", "language": "hi-IN"}
+        return httpx.Response(200, json={"audio": wav(), "mime": "audio/wav"})
+    with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        got = operate({"action": "synthesize", "text": "Ho gaya!", "language": "hi-IN"}, http=client)
+    assert got["mime"] == "audio/wav" and base64.b64decode(got["audio"]).startswith(b"RIFF") and len(seen) == 1
+
+
+@pytest.mark.parametrize("status,body,expect", [(401, {}, "Sign in again"), (429, {"error": {"message": "today's speaking allowance"}}, "allowance"),
+                                                 (502, {"error": {"message": "private provider text"}}, "did not work"),
+                                                 (200, {"audio": base64.b64encode(b"not audio").decode()}, "no playable audio")])
+def test_smara_speech_failures_are_plain(monkeypatch, status, body, expect):
+    _no_key(monkeypatch)
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: ("https://smara.test", {"Authorization": "Bearer sma_test"}))
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(status, json=body))) as client:
+        with pytest.raises(VoiceError, match=expect) as error:
+            operate({"action": "synthesize", "text": "hello", "language": "en-IN"}, http=client)
+    assert "private" not in str(error.value)
+
+
+def test_speaking_without_a_key_or_sign_in_sends_nothing(monkeypatch):
+    _no_key(monkeypatch)
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: None)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail("Unexpected upload"))) as client:
+        with pytest.raises(VoiceError, match="Sign in to Smara"):
+            operate({"action": "synthesize", "text": "hello", "language": "en-IN"}, http=client)

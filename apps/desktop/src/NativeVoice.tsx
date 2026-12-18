@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { VOICE_LIMIT_S, afterStop, loadVoiceAuto, saveVoiceAuto, voiceHint, type VoiceStage } from "./voiceFlow";
+import { VOICE_LIMIT_S, afterStop, loadVoiceAuto, saveVoiceAuto, speechLanguage, voiceHint, type VoiceStage } from "./voiceFlow";
 
 export const voiceRequest = <T,>(action: string, values: Record<string, unknown> = {}) =>
   invoke<T>("native_manage", { request: { operation: "voice", voice: { action, ...values } } });
@@ -23,6 +23,34 @@ export function speechChunks(text: string): string[] {
   return chunks;
 }
 
+/**
+ * Plays text out loud, one Sarvam clip per chunk. `live()` turning false stops it between and during clips; `hold` receives a
+ * function that ends the clip now playing. Shared by "Read aloud" and voice mode.
+ */
+export async function playSpeech(text: string, live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void): Promise<void> {
+  const language = speechLanguage(text);
+  for (const chunk of speechChunks(text)) {
+    if (!live()) return;
+    const response = await voiceRequest<{ audio: string }>("synthesize", { text: chunk, language });
+    if (!live()) return;
+    const raw = Uint8Array.from(atob(response.audio), char => char.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([raw], { type: "audio/wav" }));
+    const audio = new Audio(url);
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (reason?: unknown) => {
+        if (settled) return;
+        settled = true; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
+        if (reason) reject(reason); else resolve();
+      };
+      hold(() => { audio.pause(); finish(); }, audio); audio.onended = () => finish();
+      audio.onerror = () => finish(new Error("Audio playback is unavailable"));
+      void audio.play().catch(reason => finish(reason));
+    });
+    hold(null, null);
+  }
+}
+
 export function ReadAloud({ text, disabled = false }: { text: string; disabled?: boolean }) {
   const [playing, setPlaying] = useState(false), [error, setError] = useState("");
   const generation = useRef(0), player = useRef<HTMLAudioElement | null>(null);
@@ -32,31 +60,12 @@ export function ReadAloud({ text, disabled = false }: { text: string; disabled?:
   const speak = async () => {
     if (playing) { stop(); return; }
     const chunks = speechChunks(text);
-    if (!chunks.length || !window.confirm(`Read aloud sends this response to Sarvam in ${chunks.length} speech request(s). Speech is billed separately. Continue?`)) return;
+    if (!chunks.length || !window.confirm(`Read aloud sends this response to Smara's speech service (Sarvam) in ${chunks.length} speech request(s). Continue?`)) return;
     const run = ++generation.current; setPlaying(true); setError("");
     try {
-      for (const chunk of chunks) {
-        if (generation.current !== run) break;
-        const response = await voiceRequest<{ audio: string }>("synthesize", { text: chunk, language: "en-IN" });
-        if (generation.current !== run) break;
-        const raw = Uint8Array.from(atob(response.audio), char => char.charCodeAt(0));
-        const url = URL.createObjectURL(new Blob([raw], { type: "audio/wav" }));
-        const audio = new Audio(url); player.current = audio;
-        await new Promise<void>((resolve, reject) => {
-          let settled = false;
-          const finish = (reason?: unknown) => {
-            if (settled) return;
-            settled = true; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
-            if (reason) reject(reason); else resolve();
-          };
-          release.current = () => finish(); audio.onended = () => finish();
-          audio.onerror = () => finish(new Error("Audio playback is unavailable"));
-          void audio.play().catch(reason => finish(reason));
-        });
-        release.current = null;
-      }
+      await playSpeech(text, () => generation.current === run, (done, audio) => { release.current = done; player.current = audio; });
     } catch (reason) { if (generation.current === run) setError(String(reason)); }
-    finally { if (generation.current === run) { setPlaying(false); player.current = null; } }
+    finally { if (generation.current === run) { setPlaying(false); player.current = null; release.current = null; } }
   };
   return <span className="voice-read"><button type="button" className="text-button" disabled={!playing && (disabled || !text.trim())} onClick={() => void speak()}>{playing ? "Stop audio" : "Read aloud"}</button>{error && <small role="alert">{error}</small>}</span>;
 }
@@ -64,11 +73,20 @@ export function ReadAloud({ text, disabled = false }: { text: string; disabled?:
 const MicIcon = () => <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>;
 
 /** One mic button. Tap to talk, tap again to stop; the text lands in the message box for one more tap on Send. */
-export default function NativeVoice({ disabled, hidden = false, onTranscript, onAuto }: { disabled: boolean; hidden?: boolean; onTranscript: (text: string) => void; onAuto?: (on: boolean) => void }) {
+export default function NativeVoice({ disabled, hidden = false, instant = false, onTranscript, onAuto, onStart }: { disabled: boolean; hidden?: boolean; instant?: boolean; onTranscript: (text: string) => void; onAuto?: (on: boolean) => void; onStart?: () => void }) {
   const [stage, setStage] = useState<VoiceStage>("idle"), [clip, setClip] = useState<Blob | null>(null), [error, setError] = useState(""), [seconds, setSeconds] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null), stream = useRef<MediaStream | null>(null), generation = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(), ticker = useRef<ReturnType<typeof setInterval>>();
   const release = () => { clearTimeout(timer.current); clearInterval(ticker.current); stream.current?.getTracks().forEach(track => track.stop()); stream.current = null; };
   const cancel = () => { generation.current++; if (recorder.current?.state === "recording") recorder.current.stop(); recorder.current = null; release(); setStage("idle"); setClip(null); setError(""); setSeconds(0); };
+  // Ctrl+Space starts and stops talking anywhere in the window (voice mode or not), like tapping the mic.
+  const shortcut = useRef<() => void>(() => undefined);
+  shortcut.current = () => { if (stage === "recording" || (!disabled && !hidden && (stage === "idle" || stage === "error"))) void record(); };
+  useEffect(() => {
+    if (typeof window.addEventListener !== "function") return;
+    const onKey = (event: KeyboardEvent) => { if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === "Space" && !event.repeat) { event.preventDefault(); shortcut.current(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => () => { generation.current++; if (recorder.current?.state === "recording") recorder.current.stop(); release(); }, []);
   const transcribe = async (blob: Blob, run: number, remember = false) => {
     if (remember) { saveVoiceAuto(window.localStorage, true); onAuto?.(true); }
@@ -82,7 +100,7 @@ export default function NativeVoice({ disabled, hidden = false, onTranscript, on
   };
   const record = async () => {
     if (stage === "recording") { recorder.current?.stop(); return; }
-    const run = ++generation.current; setError(""); setClip(null); setSeconds(0);
+    const run = ++generation.current; setError(""); setClip(null); setSeconds(0); onStart?.();
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("Microphone recording is unavailable in this window. Use smara voice transcribe for an audio file.");
       const media = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -97,7 +115,7 @@ export default function NativeVoice({ disabled, hidden = false, onTranscript, on
       instance.onstop = () => {
         release();
         if (generation.current !== run) return;
-        const next = afterStop(loadVoiceAuto(window.localStorage), size > 2 * 1024 * 1024);
+        const next = afterStop(instant || loadVoiceAuto(window.localStorage), size > 2 * 1024 * 1024);
         if (next === "too-large") { setStage("error"); setError("Recording is too large. Record a shorter clip."); return; }
         const blob = new Blob(parts, { type: mime }); setClip(blob);
         if (next === "transcribe") void transcribe(blob, run); else setStage("ask");
@@ -111,7 +129,7 @@ export default function NativeVoice({ disabled, hidden = false, onTranscript, on
   };
   const run = generation.current;
   return <div className="voice-input" data-stage={stage} hidden={hidden && stage === "idle"}>
-    <button type="button" className="mic-button" disabled={stage !== "recording" && (disabled || stage === "working" || stage === "ask")} onClick={() => void record()} aria-label={stage === "recording" ? "Stop and use this recording" : "Record voice"} title={stage === "recording" ? "Tap to stop" : "Tap to talk. Nothing is sent until you stop."}>{stage === "recording" ? <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></svg> : <MicIcon />}</button>
+    <button type="button" className="mic-button" disabled={stage !== "recording" && (disabled || stage === "working" || stage === "ask")} onClick={() => void record()} aria-label={stage === "recording" ? "Stop and use this recording" : "Record voice"} title={stage === "recording" ? "Tap to stop (Ctrl+Space)" : instant ? "Tap to talk (Ctrl+Space). It sends when you stop." : "Tap to talk (Ctrl+Space). Nothing is sent until you stop."}>{stage === "recording" ? <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></svg> : <MicIcon />}</button>
     {(stage === "recording" || stage === "working") && <div className="voice-bar" role="status"><span className="voice-dot" aria-hidden="true" /><span className="voice-hint">{voiceHint(stage, seconds)}</span>{stage === "recording" && <button type="button" className="voice-cancel" aria-label="Cancel recording" onClick={cancel}>Cancel</button>}</div>}
     {stage === "ask" && clip && <div className="voice-review" role="dialog" aria-label="Turn this recording into text">
       <p>Your recording is sent only now, after you stopped. It goes to Smara and its speech service (Sarvam) to be turned into text, and is not kept. You can read the text before sending your message.</p>

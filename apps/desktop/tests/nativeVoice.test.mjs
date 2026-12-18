@@ -8,7 +8,7 @@ const source = readFileSync(new URL("../src/NativeVoice.tsx", import.meta.url), 
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
 const flowCode = ts.transpileModule(readFileSync(new URL("../src/voiceFlow.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const flowModule = { exports: {} }; vm.runInNewContext(flowCode, { module: flowModule, exports: flowModule.exports });
-function fixture({ readAloud = false, failRecorder = false, playbackError = false, auto = false } = {}) {
+function fixture({ readAloud = false, failRecorder = false, playbackError = false, auto = false, instant = false } = {}) {
   const saved = new Map(auto ? [["smara.voiceAutoTranscribe", "1"]] : []);
   const storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) };
   const slots = [], effects = [], calls = []; let cursor = 0, dirty = true, tree, cleanup;
@@ -34,7 +34,7 @@ function fixture({ readAloud = false, failRecorder = false, playbackError = fals
   const require = name => name === "react" ? hooks : name === "react/jsx-runtime" ? { jsx, jsxs: jsx } : name === "./voiceFlow" ? flowModule.exports : { invoke: async (_name, { request }) => { calls.push(request); return { transcript: "Synthetic voice transcript", audio: btoa("synthetic audio") }; } };
   vm.runInNewContext(code, { module, exports: module.exports, require, setInterval: () => 0, clearInterval() {}, navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() { stoppedTracks++; } }] }) } }, MediaRecorder: Recorder, Audio, URL: { createObjectURL: () => "blob:synthetic", revokeObjectURL() {} }, Blob, Uint8Array, btoa, atob, window: { confirm: () => readAloud, localStorage: storage }, setTimeout: () => 1, clearTimeout() {} });
   let transcript = "";
-  const flush = async () => { for (let i = 0; i < 25; i++) { if (dirty) { dirty = false; cursor = 0; tree = readAloud ? module.exports.ReadAloud({ text: "Synthetic sentence. ".repeat(200) }) : module.exports.default({ disabled: false, onTranscript: text => { transcript = text; } }); while (effects.length) cleanup = effects.shift()(); } await Promise.resolve(); } };
+  const flush = async () => { for (let i = 0; i < 25; i++) { if (dirty) { dirty = false; cursor = 0; tree = readAloud ? module.exports.ReadAloud({ text: "Synthetic sentence. ".repeat(200) }) : module.exports.default({ disabled: false, instant, onTranscript: text => { transcript = text; } }); while (effects.length) cleanup = effects.shift()(); } await Promise.resolve(); } };
   const nodes = () => { const result = []; function walk(n) { if (Array.isArray(n)) n.forEach(walk); else if (n && typeof n === "object") { result.push(n); walk(n.props.children); } } walk(tree); return result; };
   const button = label => nodes().find(n => n.type === "button" && (n.props.children === label || n.props["aria-label"] === label));
   return { saved, module, calls, flush, button, nodes, close: () => cleanup(), transcript: () => transcript, stop: () => instance.stop(), stoppedTracks: () => stoppedTracks };
@@ -98,4 +98,15 @@ test("with the saved choice, stopping sends the clip without a review card", asy
   const f = fixture({ auto: true }); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0].voice.language, "unknown", "language is detected, never a setting in the default flow");
   assert.equal(f.button("Turn into text"), undefined);
+});
+
+test("voice mode: stopping the recording turns it into text at once, with no extra question", async () => {
+  const f = fixture({ instant: true }); await f.flush(); await f.button("Record voice").props.onClick(); await f.flush(); f.stop(); await f.flush();
+  assert.equal(f.button("Turn into text"), undefined);
+  assert.equal(f.calls.length, 1); assert.equal(f.transcript(), "Synthetic voice transcript");
+});
+test("read aloud picks the Hindi voice for Devanagari and the Indian English voice otherwise", async () => {
+  const play = async (text) => { const f = fixture({ readAloud: true }); await f.module.exports.playSpeech(text, () => true, release => release?.()).catch(() => undefined); return f.calls.map(c => c.voice.language); };
+  assert.deepEqual(await play("नमस्ते, आपका काम हो गया।"), ["hi-IN"]);
+  assert.deepEqual(await play("Done, bhej diya. Kuch aur?"), ["en-IN"]);
 });
