@@ -84,6 +84,7 @@ class _FakeEngine:
     def __init__(self): self.created = 0; self.shut = 0; self.sessions = {}
     def create(self, _options, _configure): self.created += 1; return "s%d" % self.created
     def navigate(self, _session, _url): return _fake_observation()
+    def has_window(self, _session): return True
     def shutdown(self): self.shut += 1
 
 

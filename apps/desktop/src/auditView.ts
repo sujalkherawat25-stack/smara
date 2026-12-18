@@ -10,6 +10,7 @@ const ACTION_WORDS: Record<string, string> = {
   browser_click: "Clicked", browser_type: "Typed", browser_fill_form: "Filled a form", browser_press_key: "Pressed a key",
   browser_select_option: "Chose an option", browser_hover: "Pointed at", browser_drag: "Dragged", browser_drop: "Dropped",
   browser_tabs: "Tabs", browser_file_upload: "Uploaded a file", browser_take_screenshot: "Took a screenshot",
+  browser_act: "Worked on a page", browser_steps: "Did several steps on a page", browser_act_confirmed: "Worked on a page (approved)",
   browser_close: "Closed the browser", download_saved: "Downloaded a file",
   navigate: "Opened a page", read: "Read the page", text: "Read the page text", click: "Clicked", fill: "Typed",
   select: "Chose an option", press: "Pressed a key", scroll: "Scrolled", back: "Went back", hover: "Pointed at",

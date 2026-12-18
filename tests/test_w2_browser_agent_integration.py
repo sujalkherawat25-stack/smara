@@ -4,6 +4,7 @@ from urllib.parse import unquote,urlparse
 
 import pytest
 
+from smara import smara_bridge
 from smara.autonomous_agent import SmaraAutonomousAgent
 from smara.harness import Budget,SessionEngine
 from smara.research import RetrievedSource
@@ -93,6 +94,9 @@ def test_w2_search_open_and_cite_through_canonical_agent(tmp_path,monkeypatch,re
 @pytest.mark.parametrize("repeat",range(3))
 def test_w2_multi_tab_comparison_and_switch(tmp_path,monkeypatch,repeat):
     main,second=fixture_pages(tmp_path);agent,session=make_agent(tmp_path,f"tabs-{repeat}");state={}
+    # The engine closes a tab on a local address, and a closed tab is not a tab: let it open this test's own second page.
+    allowed=smara_bridge.url_allowed
+    monkeypatch.setattr(smara_bridge,"url_allowed",lambda url,private=False:None if url==second.as_uri() else allowed(url,private))
     def script(agent,index):
         if index==1:
             obs=latest(agent);state["first"]=obs["tab_id"];return tool("browser_act",{"observation_id":obs["observation_id"],"ref":element(obs,text="Compare"),"action":"click"},index)

@@ -40,10 +40,10 @@ BANNER_JS = """() => {
     b.id = 'smara-agent-banner';
     b.style.cssText = 'position:fixed;z-index:2147483647;top:0;left:50%;transform:translateX(-50%);background:#0b5fff;color:#fff;' +
       'font:600 13px system-ui,sans-serif;padding:6px 14px;border-radius:0 0 10px 10px;display:flex;gap:12px;align-items:center;' +
-      'box-shadow:0 2px 10px rgba(0,0,0,.3)';
+      'box-shadow:0 2px 10px rgba(0,0,0,.3);pointer-events:none';
     const t = document.createElement('span'); t.textContent = 'Smara is working on this page';
     const s = document.createElement('button'); s.textContent = 'Stop';
-    s.style.cssText = 'background:#fff;color:#0b5fff;border:0;border-radius:6px;padding:3px 10px;font-weight:700;cursor:pointer';
+    s.style.cssText = 'background:#fff;color:#0b5fff;border:0;border-radius:6px;padding:3px 10px;font-weight:700;cursor:pointer;pointer-events:auto';
     s.onclick = () => { window.__smaraPaused = !window.__smaraPaused;
       s.textContent = window.__smaraPaused ? 'Resume' : 'Stop';
       t.textContent = window.__smaraPaused ? 'Smara is paused' : 'Smara is working on this page';
@@ -51,6 +51,17 @@ BANNER_JS = """() => {
     b.append(t, s); document.body.appendChild(b);
   };
   add(); document.addEventListener('DOMContentLoaded', add); setInterval(add, 1500);
+}"""
+# The bar sits at the top centre, where most sites keep their search box and button, and it caught Smara's own clicks there (18 Dec
+# 2026: the Search button on Wikipedia). It lets clicks through, and its Stop button steps aside for the moment of Smara's own press:
+# until the mouse button is up again, or 1.5 s. The owner can press Stop at any other time.
+BANNER_ASIDE_JS = """() => {
+  const s = document.querySelector('#smara-agent-banner button');
+  if (!s) return;
+  s.style.pointerEvents = 'none';
+  const back = () => { s.style.pointerEvents = 'auto'; };
+  window.addEventListener('mouseup', back, {once: true, capture: true});
+  setTimeout(back, 1500);
 }"""
 # The page's size, whether it shows it is still loading (a spinner, a skeleton, a progress bar or aria-busy in view), and whether
 # the document itself is still being parsed. Read every few hundred milliseconds while a page settles.
@@ -287,6 +298,13 @@ async def human_move(page, x: float, y: float) -> None:
     _MOUSE[id(page)] = (x, y)
 
 
+async def banner_aside(page) -> None:
+    try:
+        await page.evaluate(BANNER_ASIDE_JS)
+    except Exception:
+        pass
+
+
 async def human_click(page, target) -> bool:
     """Real pointer travel, a short hover, then press and release. False if the point is covered by something else."""
     await target.scroll_into_view_if_needed(timeout=3000)
@@ -295,8 +313,10 @@ async def human_click(page, target) -> bool:
         return False
     for fx, fy in ((random.uniform(0.3, 0.7), random.uniform(0.35, 0.65)), (0.5, 0.5)):
         x, y = box["x"] + box["width"] * fx, box["y"] + box["height"] * fy
+        await banner_aside(page)
         if await target.evaluate(HIT_JS, [x, y]):
             await human_move(page, x, y)
+            await banner_aside(page)                                  # again: the pointer may have travelled for a while
             await page.wait_for_timeout(random.randint(70, 190))      # hover: menus and "enable on hover" widgets react
             await page.mouse.down()
             try:
@@ -909,6 +929,7 @@ async def press_once(page, loc) -> None:
     except Exception:
         pressed = False
     if not pressed:
+        await banner_aside(page)
         try:
             await loc.click(timeout=6000)
         except Exception as e:
@@ -1010,6 +1031,17 @@ async def fill_secret(page, ref, value: str) -> None:
 
 TEXT_BOX_JS = ("e => e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && "
                "!/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/i.test(e.type))")
+BOX_NAME_JS = "e => (e.getAttribute('aria-label') || e.placeholder || e.getAttribute('name') || '').trim().toLowerCase()"
+
+
+async def swapped_box(page, name: str):
+    """The box a site put in place of the one that was clicked (18 Dec 2026: Wikipedia's search box is replaced the moment it is
+    clicked, and every fill of it ended in a 15 s time-out). Only a text box that has the cursor and the same name, and is not a
+    secret one, is taken for it."""
+    now = page.locator(":focus").first
+    if not name or not await now.count() or not await now.evaluate(TEXT_BOX_JS) or await now.evaluate(BOX_NAME_JS) != name:
+        return None
+    return None if secret_field(await now.evaluate(SECRET_TYPES_JS)) else now
 
 
 async def type_into(page, box, value: str) -> None:
@@ -1030,7 +1062,13 @@ async def type_into(page, box, value: str) -> None:
     if kind == "plain" and len(value) > 300:
         await box.fill(value, timeout=10000)
         return
+    name = await box.evaluate(BOX_NAME_JS)
     await human_type(page, box, value)
+    if not await box.count():
+        box = await swapped_box(page, name)
+        if box is None:
+            raise RuntimeError("SWAPPED")
+        kind = "suggest"
     if kind == "suggest":
         await page.wait_for_timeout(1200)               # suggestion lists appear a moment after typing
     got = ((await box.evaluate(BOX_TEXT_JS)) or "").strip()
@@ -1092,6 +1130,9 @@ def failure(e: BaseException, action: str) -> dict:
     if msg == "NOT_A_BOX":
         return {"error": f"could not {action}: that control is not a text box, and clicking it opened no box to type in. "
                          "Read the page below: it may now show a list to pick from, or a text box with its own ref."}
+    if msg == "SWAPPED":
+        return {"error": f"could not {action}: the site replaced that box while it was being typed in. Read the page below and "
+                         "type again in the box that is there now."}
     if msg == "DISABLED":
         return {"error": f"could not {action}: that control is disabled. The page wants something first (a required "
                          "field, an option, a size or a delivery pincode), or it is not available. Look at the page for "
