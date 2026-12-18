@@ -53,8 +53,11 @@ def sarvam_key(credential_name="SMARA_OCR_API_KEY"):
 def read_document(workspace, file_path, *, image_only=False):
     root = Path(workspace).resolve(strict=True)
     target = (root / file_path).resolve(strict=True)
-    if not target.is_relative_to(root) or any(part in {".git", ".smara"} for part in target.relative_to(root).parts):
+    if not target.is_relative_to(root) or any(part.lower() in {".git", ".smara", ".codex"} for part in target.relative_to(root).parts):
         raise DocumentError("Document path must remain inside the selected workspace, outside internal state folders.")
+    from .native_secret_paths import refuse_secret, refuse_stream_name
+    refuse_stream_name(file_path, DocumentError)
+    refuse_secret(target, DocumentError)
     suffix = target.suffix.lower()
     mimes = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
     if image_only:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 PROFILE = "smara"
@@ -73,3 +74,54 @@ def profile_flags(parent: str = ":workspace", runtime_home: Path | None = None) 
     rules = ", ".join(json.dumps(str(path), ensure_ascii=False) + ' = "deny"' for path in denied_paths(runtime_home))
     return ["-c", f'default_permissions="{PROFILE}"',
             "-c", f'permissions.{PROFILE}={{extends = "{parent}", filesystem = {{{rules}}}}}']
+
+
+# ---- Smara's own file tools -----------------------------------------------------------------------------------------
+# doc_read, doc_make, upload_file, read_document, inspect_workspace_pdf and the Excel tools run in the engine's helper,
+# outside the sandbox, so the sandbox's deny list does not cover them. They stay inside the project folder, but the
+# owner may pick a folder that holds secrets (their whole home folder, a drive, a folder with a copied key), so they
+# check this too, at call time (a folder made after the engine started is covered).
+_SECRET_NAME = re.compile(
+    r"(?i)^(?:\.env(?:\..+)?|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|credentials\.json"
+    r"|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.\w+)?|.+-logins\.dat|hosted-approvals\.json|connectors\.json)$"
+    r"|(?i:\.(?:pem|key|pfx|p12|kdbx|ppk|jks|keystore)$)")
+
+
+def _norm(path: Path) -> str:
+    try:
+        return os.path.normcase(str(path.resolve()))
+    except OSError:
+        return os.path.normcase(os.path.abspath(path))
+
+
+def _under(path: str, base: str) -> bool:
+    return path == base or path.startswith(base.rstrip("\\/") + os.sep)
+
+
+def secret_reason(path: Path) -> str:
+    """Why a file tool that runs outside the sandbox must not touch `path` ("" when it may)."""
+    from .native_profiles import state_path
+    here = _norm(path)
+    protected = [_norm(p) for p in denied_paths()] + [_norm(state_path().parent)]
+    if any(_under(here, base) for base in protected):
+        return "That file belongs to Smara or holds keys or saved sign-ins, so the agent cannot open it."
+    if _SECRET_NAME.search(path.name):
+        return "That looks like a key or a password file, so the agent cannot open it."
+    return ""
+
+
+def refuse_secret(path: Path, error=ValueError) -> None:
+    reason = secret_reason(path)
+    if reason:
+        raise error(reason)
+
+
+def refuse_stream_name(name, error=ValueError) -> None:
+    """A ':' after the drive is an NTFS alternate data stream (hidden bytes attached to a file), never a real file name.
+
+    Check the name as the model wrote it: once resolved, Windows drops a default-stream suffix like ``::$DATA``.
+    """
+    text = str(name)
+    drive = Path(text).drive
+    if ":" in text[len(drive):]:
+        raise error("File names cannot contain ':'.")

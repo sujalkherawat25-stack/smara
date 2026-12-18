@@ -13,6 +13,8 @@ def upload_file(workspace, name):
     if not path.is_absolute(): path = root / path
     path = path.resolve(strict=True)
     if not path.is_relative_to(root) or not path.is_file(): raise ValueError("Choose an existing project file")
+    from .native_secret_paths import refuse_secret, refuse_stream_name
+    refuse_stream_name(name); refuse_secret(path)
     parts = path.relative_to(root).parts
     if any(part.startswith(".") for part in parts) or path.suffix.lower() not in EXTENSIONS:
         raise ValueError("Hidden/credential/executable files cannot be uploaded")

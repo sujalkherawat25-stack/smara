@@ -100,11 +100,13 @@ def _root(workspace: str) -> Path:
 
 def _inside(root: Path, value: str, must_exist: bool) -> Path:
     text = str(value or "").strip().replace("\\", "/")
-    if not text or text.startswith("/") or re.match(r"^[A-Za-z]:", text) or ".." in Path(text).parts:
+    if not text or text.startswith("/") or ":" in text or ".." in Path(text).parts:
         raise DocsError("Use a path inside the project folder, like reports/october.docx")
     target = (root / text).resolve()
     if not target.is_relative_to(root) or any(part.lower() in INTERNAL for part in target.relative_to(root).parts):
         raise DocsError("Files stay inside the project folder, outside Smara's own state folders")
+    from .native_secret_paths import refuse_secret
+    refuse_secret(target, DocsError)
     if must_exist and not target.is_file():
         raise DocsError("That file was not found in the project folder")
     return target
