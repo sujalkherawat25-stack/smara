@@ -116,6 +116,7 @@ def test_only_one_agent_drives_the_mouse_and_keyboard(env, monkeypatch):
     first, backend, tmp = env
     monkeypatch.setenv("SMARA_AGENT_LABEL", "Kiran: Tally day book")
     second = Computer(tmp, backend)
+    monkeypatch.setattr(nc, "INPUT_WAIT_S", 0)
     first.call("computer_observe", {"window_id": "7"})                       # the chat takes the input
     assert control.input_holder()["label"] == "Smara chat"
     with pytest.raises(ValueError, match=r"Another agent \(Smara chat\) is using the mouse and keyboard"):
@@ -166,3 +167,28 @@ def test_a_task_works_as_its_agent():
     assert text.startswith("BASE") and "You are Kiran, the shop's Accounts" in text and "Tally" in text
     assert goal_instructions({"agent_id": "", "objective": "x"}, "BASE") == "BASE"
     assert goal_instructions({"agent_id": "nobody", "objective": "x"}, "BASE") == "BASE"
+
+
+def test_a_background_task_keeps_the_screen_between_its_steps(env):
+    import time
+    control.take_input("meera", "Meera", "task-1")
+    assert control.input_holder(time.time() + 60)["label"] == "Meera"      # another task cannot slip in while it thinks
+    with pytest.raises(ValueError, match="Another agent"):
+        control.take_input("linkedin", "LinkedIn", "task-2")
+    control.release_input("meera")
+    control.take_input("chat", "Smara chat")
+    assert control.input_holder(time.time() + 60) is None                  # a chat keeps the short hold
+
+
+def test_a_second_agent_waits_for_the_screen_then_looks_again(env, monkeypatch, tmp_path):
+    from smara import native_computer
+    computer = native_computer.Computer(tmp_path, backend=object())
+    control.take_input("meera", "Meera", "task-1")
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 3: control.release_input("meera")
+    monkeypatch.setattr(native_computer.time, "sleep", sleep)
+    assert computer.take_input() is True and len(waits) == 3
+    assert computer.take_input() is False

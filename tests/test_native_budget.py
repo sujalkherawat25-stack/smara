@@ -169,3 +169,47 @@ def test_targeted_claim_cannot_take_another_due_goal(tmp_path):
     assert store.claim(second)["id"] == second
     assert store.get(first)["state"] == "queued"
     assert store.claim(first) is None  # Same-project ownership remains enforced.
+
+
+def offline_client(tmp_path, monkeypatch, failures, error=None):
+    import httpx
+    from smara import native_admission
+    waits, calls = [], []
+
+    @contextmanager
+    def stream(**kwargs):
+        calls.append(kwargs)
+        if len(calls) <= failures:
+            raise error or httpx.ConnectError("getaddrinfo failed")
+        yield "answer"
+    clock = [0.0]
+    monkeypatch.setattr(native_admission.Cancellation, "wait", lambda self, seconds: (waits.append(seconds), clock.__setitem__(0, clock[0] + seconds)))
+    monkeypatch.setattr(native_admission, "time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: 1000 + clock[0], sleep=lambda s: None))
+    return AdmissionClient(SimpleNamespace(stream=stream, close=lambda: None), ProviderAdmission(tmp_path / "a.sqlite", "synthetic")), calls, waits
+
+
+def test_a_message_sent_while_the_wifi_is_away_goes_through_when_it_returns(tmp_path, monkeypatch):
+    client, calls, waits = offline_client(tmp_path, monkeypatch, failures=13)
+    with client.stream(json={}) as answer:
+        assert answer == "answer"
+    assert len(calls) == 14 and sum(waits) >= 81          # 18 Dec 2026: away for 81 seconds
+
+
+def test_a_long_outage_ends_with_a_plain_reason(tmp_path, monkeypatch):
+    from smara.native_admission import OFFLINE_WAIT_S, OfflineError
+    client, _, waits = offline_client(tmp_path, monkeypatch, failures=10_000)
+    with pytest.raises(OfflineError, match="No internet connection"):
+        with client.stream(json={}): pass
+    assert sum(waits) <= OFFLINE_WAIT_S
+
+
+def test_a_request_that_may_have_been_received_is_never_sent_again(tmp_path, monkeypatch):
+    import httpx
+    client, calls, _ = offline_client(tmp_path, monkeypatch, failures=10, error=httpx.ReadError("cut off"))
+    with pytest.raises(httpx.ReadError):
+        with client.stream(json={}): pass
+    assert len(calls) == 1
+    client, calls, _ = offline_client(tmp_path, monkeypatch, failures=0)
+    with pytest.raises(httpx.ConnectError):                # raised by whoever reads the answer, after it began
+        with client.stream(json={}): raise httpx.ConnectError("later")
+    assert len(calls) == 1

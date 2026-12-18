@@ -81,6 +81,9 @@ for entry in TOOLS:
     entry["annotations"].update(readOnlyHint=entry["name"] in READONLY, destructiveHint=entry["name"] in PROMPTED, idempotentHint=False, openWorldHint=True)
 
 
+INPUT_WAIT_S = 25     # well inside the 60 seconds a computer_* call may take
+
+
 def approval_mode(name): return "prompt" if name in PROMPTED else "approve"
 
 
@@ -276,7 +279,17 @@ class Computer:
         self.task = os.environ.get("SMARA_TASK_ID", "")
 
     def take_input(self):
-        control.take_input(self.holder, self.label, self.task)
+        """Take the mouse and keyboard, waiting a little for another agent to finish: each refusal costs a whole model step.
+        True when it had to wait, so the screen is no longer what this agent last saw."""
+        deadline, waited = time.monotonic() + INPUT_WAIT_S, False
+        while True:
+            try:
+                control.take_input(self.holder, self.label, self.task)
+                return waited
+            except ValueError:
+                if time.monotonic() >= deadline: raise
+            waited = True
+            time.sleep(1)
 
     @property
     def backend(self):
@@ -536,7 +549,7 @@ class Computer:
         if not prior or grant["id"] != prior["grant_id"] or args["observation_id"] != prior["observation_id"] or time.monotonic() - prior["created"] > OBSERVATION_TTL:
             raise ValueError("Stale observation; call computer_observe again")
         if grant.get("actions", 0) >= ACTION_LIMIT: raise ValueError("Computer action allowance reached; grant a fresh session explicitly")
-        self.take_input()
+        if self.take_input(): raise ValueError("Another agent was using the screen until now; call computer_observe again, then do this step")
         action = args["action"]
         if "element_index" in args and not any(e["index"] == args["element_index"] for e in prior["elements"]): raise ValueError("Unknown element index")
         focused = prior["focused"]

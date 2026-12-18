@@ -197,6 +197,9 @@ def view() -> dict:
 # INPUT_LEASE_S after the last step, or at once when its process is gone. Reading a file, Excel through COM, Tally's
 # XML port and the browsers (they run on their own pages) do not need it.
 INPUT_LEASE_S = 20
+# A background task thinks for 5 to 50 seconds between two steps on one page. With the short lease another task took the same
+# browser in that gap and both lost their place, so a task keeps the screen a little longer (it is freed when the task ends).
+TASK_INPUT_LEASE_S = 90
 
 
 def input_path() -> Path:
@@ -276,7 +279,7 @@ def take_input(holder: str, label: str = "", task: str = "") -> None:
                              f"Wait about {left} seconds and try again, or do work that does not need them (files, excel_live, "
                              "tally_read, the browser). Never fight over the screen.")
         _write(input_path(), {"holder": holder, "label": str(label)[:80], "task": str(task)[:80], "pid": os.getpid(),
-                              "until": time.time() + INPUT_LEASE_S})
+                              "until": time.time() + (TASK_INPUT_LEASE_S if task else INPUT_LEASE_S)})
 
 
 def release_input(holder: str) -> None:

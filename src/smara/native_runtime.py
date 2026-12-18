@@ -324,7 +324,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
     for entry in video_tools:
         settings[f'mcp_servers.smara_video.tools.{entry["name"]}.approval_mode'] = video_approval(entry["name"])
     if interactive or computer:
-        # Chats always get the app tools; a background task only when the owner ticked "may use my apps" for it.
+        # Chats always get the app tools; so do jobs handed to an employee and tasks from the phone. A task the owner adds on the
+        # board has them when they ticked "may use my apps"; a routine, which runs with nobody watching, never does.
         # Either way every call still needs a live grant, the allowed-apps list and the one-at-a-time input lock.
         from .native_computer import selected, approval_mode, TOOLS as computer_tools
         # Always offered in interactive chats: every call re-checks the owner's grant, so without one each tool only returns the
