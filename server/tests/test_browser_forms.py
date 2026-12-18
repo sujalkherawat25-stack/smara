@@ -180,3 +180,36 @@ def test_a_choice_under_a_clear_backdrop_is_picked_with_the_keys_from_the_box_be
         loop.run_until_complete(go())
     finally:
         loop.close()
+
+
+SWAP = """<!doctype html><title>Swap</title><p>""" + "A box that changes when you click it. " * 12 + """</p>
+<input aria-label="Search all" type="search" onfocus="swap(this,'search')"><input aria-label="Nickname" onfocus="swap(this,'password')">
+<script>function swap(old,type){if(old.dataset.done)return;setTimeout(()=>{const n=document.createElement('input');n.type=type;n.dataset.done=1;
+n.setAttribute('aria-label',old.getAttribute('aria-label'));n.setAttribute('role','combobox');old.replaceWith(n);n.focus()},120)}</script>"""
+
+
+def test_a_box_the_site_replaces_when_it_is_clicked_is_still_filled(tmp_path):
+    """18 Dec 2026: Wikipedia puts a new search box in place of the clicked one; every fill of it timed out after 15 s."""
+    page_file = tmp_path / "swap.html"
+    page_file.write_text(SWAP, encoding="utf-8")
+
+    async def go():
+        async with playwright.async_playwright() as p:
+            options = {"executable_path": found} if (found := mb.find_browser("auto")) else {}
+            browser = await p.chromium.launch(headless=True, **options)
+            page = await browser.new_page()
+            await page.goto(page_file.as_uri())
+            await mb.observe(page)
+            done = await mb.handle(page, {"action": "fill", "selector": "Search all", "value": "Amber Fort"})
+            typed = await page.evaluate("() => document.querySelector('[aria-label=\"Search all\"]').value")
+            secret = await mb.handle(page, {"action": "fill", "selector": "Nickname", "value": "Ravi the great"})
+            await browser.close()
+            return done, typed, secret
+
+    loop = asyncio.ProactorEventLoop() if sys.platform == "win32" else asyncio.new_event_loop()
+    try:
+        done, typed, secret = loop.run_until_complete(go())
+    finally:
+        loop.close()
+    assert "error" not in done and typed == "Amber Fort"
+    assert "replaced that box" in secret["error"]             # it never carries on in a box that became a secret one

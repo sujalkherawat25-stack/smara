@@ -231,11 +231,11 @@ COMPUTER_SERVERS = {"smara_computer"}
 # Servers that write their own, richer entries (window, screenshot): the stream hook does not repeat them.
 SELF_AUDITED = {"smara_computer"}
 # Single tools that write their own entry, with the control's name and the site (the browser's routine and confirmed steps).
-SELF_AUDITED_TOOLS = {("smara_browser", "browser_act"), ("smara_browser", "browser_act_confirmed")}
+SELF_AUDITED_TOOLS = {("smara_browser", "browser_act"), ("smara_browser", "browser_steps"), ("smara_browser", "browser_act_confirmed")}
 # Steps that can start a download (all of them ask the owner first). Screenshots and snapshots the browser tool
 # writes to the same folder are its own output files, not downloads.
 DOWNLOAD_TRIGGERS = {"browser_click", "browser_press_key", "browser_type", "browser_fill_form", "browser_select_option",
-                     "browser_drop", "browser_navigate", "browser_act", "browser_act_confirmed", "browser_download"}
+                     "browser_drop", "browser_navigate", "browser_act", "browser_steps", "browser_act_confirmed", "browser_download"}
 NOT_DOWNLOADS = {".yml", ".yaml", ".md", ".log"}
 
 

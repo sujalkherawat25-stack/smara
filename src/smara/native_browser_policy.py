@@ -24,6 +24,8 @@ IDENTITY_WORDS = re.compile(r"(?<![a-z])pan(?![a-z])|permanent.?account|ifsc|(?<
 # Boxes the owner types into: clicking or filling them is routine, so their names are not tested for "send", "email" and so on.
 ENTRY_TYPES = {"", "text", "search", "email", "tel", "url", "number", "date", "time", "datetime-local", "month", "week", "range", "color"}
 TOGGLE_TYPES = {"checkbox", "radio"}
+# Controls whose own text is what was typed or chosen, so their name may change while they stay the same control.
+ENTRY_ROLES = {"textbox", "searchbox", "combobox", "spinbutton", "slider", "checkbox", "radio", "switch"}
 
 
 def host_of(url) -> str:

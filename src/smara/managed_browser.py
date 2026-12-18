@@ -59,6 +59,16 @@ class StaleObservation(RuntimeError):
     pass
 
 
+class WindowClosed(ValueError):
+    """The browser window (or its last tab) is gone: the owner closed it, or it crashed."""
+    def __init__(self):
+        super().__init__("Smara's browser window was closed, so there is no page to work on. If the owner closed it to stop you, stop and say where "
+                         "things stand. Otherwise open the page again with browser_open: sign-ins are kept, but anything typed and not saved is gone.")
+
+
+KEEP_LOOKS = 12          # looks at a page kept for a session: enough to know what an older ref was
+
+
 @dataclass
 class BrowserSession:
     id: str
@@ -166,6 +176,32 @@ class ManagedBrowser:
     def create(self, context_options=None, configure_context=None) -> str:
         return self._call(self._create(context_options, configure_context))
 
+    def reopen(self, session_id: str, context_options=None, configure_context=None) -> str:
+        """A new window after the old one was closed or crashed, on the same profile (so the owner's sign-ins are kept)."""
+        return self._call(self._reopen(session_id, context_options, configure_context))
+
+    async def _reopen(self, session_id, context_options, configure_context) -> str:
+        self.sessions.pop(session_id, None)
+        try:
+            return await self._create(context_options, configure_context)      # only the tab was gone: the browser still runs
+        except BrowserUnavailable:
+            raise
+        except Exception:  # noqa: BLE001 - the browser itself is gone
+            await self._drop()
+            if self.profile_dir is not None:
+                await asyncio.sleep(1)                                         # the closing browser lets go of the profile a moment later
+            return await self._create(context_options, configure_context)
+
+    async def _drop(self) -> None:
+        """Forget a browser that is no longer there."""
+        self.sessions.clear()
+        runtime, self.runtime, self.shared, self.browser = self.runtime, None, None, None
+        if runtime is not None:
+            try:
+                await asyncio.wait_for(runtime.stop(), 5)
+            except Exception:  # noqa: BLE001 - it is gone already
+                pass
+
     async def _create(self, context_options, configure_context) -> str:
         if self.browser is None:
             await self._start()
@@ -226,12 +262,32 @@ class ManagedBrowser:
         session.generation += 1
         page.set_default_timeout(15000)
         page.on("dialog", lambda dialog: asyncio.ensure_future(self._dialog(session, dialog)))
+        page.on("close", lambda *_: self._tab_closed(session, tab))
+
+    @staticmethod
+    def _tab_closed(session: BrowserSession, tab: str) -> None:
+        """A closed tab is never the current one. 12 Dec 2026: after a tab closed, every step and every new address failed with
+        TargetClosedError, because the closed tab stayed the current one."""
+        session.pages.pop(tab, None)
+        if session.active_tab == tab:
+            session.active_tab = next(reversed(session.pages), "")
+        session.generation += 1
+
+    def has_window(self, session_id: str) -> bool:
+        """True while this session still has a tab to work in."""
+        return self._call(self._has_window(session_id))
+
+    async def _has_window(self, session_id: str) -> bool:
+        session = self.sessions.get(session_id)
+        return bool(session and session.active_tab and not session.pages[session.active_tab].is_closed())
 
     async def _dialog(self, session: BrowserSession, dialog) -> None:
         session.dialogs.append({"type": dialog.type, "message": dialog.message})
         await dialog.dismiss()
 
     def page(self, session: BrowserSession):
+        if not session.active_tab:
+            raise WindowClosed()
         return session.pages[session.active_tab]
 
     def tabs(self, session_id: str) -> list[dict]:
@@ -293,7 +349,9 @@ class ManagedBrowser:
     def observe(self, session_id: str) -> dict:
         return self._call(self._observe(session_id))
 
-    async def _observe(self, session_id: str) -> dict:
+    async def _observe(self, session_id: str, quick: bool = False) -> dict:
+        """The page as numbered controls, its text and a picture. ``quick`` leaves out the text and the picture: it is the look
+        between two steps of one call, which only this program reads."""
         session = self.sessions[session_id]
         page = self.page(session)
         session.generation += 1
@@ -309,21 +367,28 @@ class ManagedBrowser:
                 if flag in item:
                     entry[flag] = item[flag]
             elements[str(ref)] = entry
+        # The engine finds a control the site re-drew by the role and name of the look it was seen in: tell it about this look.
+        mb._SEEN[id(page)] = {ref: mb._line(item) for ref, item in snap["items"].items()}
+        mb._RN[id(page)] = {ref: (item["role"], item["name"]) for ref, item in snap["items"].items()}
         body_text = ""
         try:
-            if await page.locator("body").count():
+            if not quick and await page.locator("body").count():
                 body_text = await page.locator("body").inner_text()
         except Exception:
             pass
         ident = f"obs_{uuid.uuid4().hex[:20]}"
         screenshot = self.root / f"{ident}.png"
-        await page.screenshot(path=str(screenshot), full_page=False)
+        if not quick:
+            await page.screenshot(path=str(screenshot), full_page=False)
         observation = {"observation_id": ident, "session_id": session_id, "tab_id": session.active_tab,
                        "url": page.url, "title": await page.title(), "timestamp": time.time(),
                        "generation": session.generation, "elements": elements, "listing": mb.render(snap),
                        "total_controls": snap["total"], "body_text": body_text,
-                       "screenshot": str(screenshot), "screenshot_sha256": hashlib.sha256(screenshot.read_bytes()).hexdigest()}
+                       "screenshot": "" if quick else str(screenshot),
+                       "screenshot_sha256": "" if quick else hashlib.sha256(screenshot.read_bytes()).hexdigest()}
         session.observations[ident] = observation
+        for old in list(session.observations)[:-KEEP_LOOKS]:
+            del session.observations[old]
         return observation
 
     def _bound(self, session: BrowserSession, observation_id: str) -> dict:
@@ -360,10 +425,10 @@ class ManagedBrowser:
         return await self._observe(session_id)
 
     # ------------------------------------------------------------------ actions on an observed control
-    def act(self, session_id: str, observation_id: str, ref: str, action: str, value: str | None = None) -> dict:
-        return self._call(self._act(session_id, observation_id, ref, action, value))
+    def act(self, session_id: str, observation_id: str, ref: str, action: str, value: str | None = None, quick: bool = False) -> dict:
+        return self._call(self._act(session_id, observation_id, ref, action, value, quick))
 
-    async def _act(self, session_id: str, observation_id: str, ref: str, action: str, value=None) -> dict:
+    async def _act(self, session_id: str, observation_id: str, ref: str, action: str, value=None, quick: bool = False) -> dict:
         session = self.sessions[session_id]
         self._bound(session, observation_id)
         verb = {"check": "click"}.get(action, action)        # a checkbox or radio is toggled by a click
@@ -374,13 +439,24 @@ class ManagedBrowser:
             cmd["value"] = "" if value is None else str(value)
         attempt = {"observation_id": observation_id, "ref": ref, "action": action, "started_at": time.time(), "status": "attempted"}
         session.actions.append(attempt)
-        out = await mb.handle(self.page(session), cmd, allow_private=False)
+        page = self.page(session)
+        try:
+            out = await mb.handle(page, cmd, allow_private=False)
+        except Exception:
+            if not page.is_closed():
+                raise
+            out = {}
+        if page.is_closed():                                 # a pop-up that closes itself after its last step, or the owner closed it
+            attempt.update(status="tab closed", finished_at=time.time())
+            if not session.active_tab:
+                raise WindowClosed()
+            out = {"note": "The tab this step was on closed during the step, and this is the tab that is still open. Read it to see whether the step did what was needed."}
         if out.get("error"):
             attempt.update(status="failed", error=str(out["error"])[:200], finished_at=time.time())
             raise ValueError(str(out["error"]))
         attempt.update(status="completed", finished_at=time.time())
         session.generation += 1
-        observed = await self._observe(session_id)
+        observed = await self._observe(session_id, quick)
         for key in ("changes", "changed", "note", "opened_new_tab"):   # what the step did, as the owner's agent sees it
             if key in out:
                 observed[key] = out[key]
@@ -454,6 +530,14 @@ class ManagedBrowser:
     def close(self, session_id: str) -> None:
         self._call(self._close(session_id))
 
+    @staticmethod
+    async def _quietly(closing) -> None:
+        """Close something that may be gone already: closing a visible window's last tab closes the browser with it."""
+        try:
+            await closing
+        except Exception:  # noqa: BLE001 - closed is what was wanted
+            pass
+
     async def _close(self, session_id: str) -> None:
         session = self.sessions.pop(session_id, None)
         if session is None:
@@ -461,13 +545,13 @@ class ManagedBrowser:
         if session.context is self.shared:
             for page in list(session.pages.values()):      # the shared profile stays open; only this session's tabs close
                 if not page.is_closed():
-                    await page.close()
+                    await self._quietly(page.close())
             if not self.sessions:
                 await self._save_logins(force=True)
-                await self.shared.close()                   # last session: release the profile for other Smara tasks
+                await self._quietly(self.shared.close())    # last session: release the profile for other Smara tasks
                 self.shared = self.browser = None
             return
-        await session.context.close()
+        await self._quietly(session.context.close())
 
     def cancel(self, session_id: str) -> None:
         self.close(session_id)
@@ -489,10 +573,10 @@ class ManagedBrowser:
         for ident in list(self.sessions):
             await self._close(ident)
         if self.shared is not None:
-            await self.shared.close()
+            await self._quietly(self.shared.close())
             self.shared = self.browser = None
         if self.browser is not None:
-            await self.browser.close()
+            await self._quietly(self.browser.close())
             self.browser = None
         if self.runtime is not None:
             await self.runtime.stop()
