@@ -85,3 +85,18 @@ Found from a real run: the managed browser (`browser_open`, Playwright) is block
 * No vision loop: screenshots are saved locally; `share_screenshots` grant flag returns the PNG inline to the model but Settings has no toggle yet.
 * Codex-style `perform_secondary_action`, menu invoke and `list_apps` for not-running installed apps.
 * Runtime `approve` mode string for `default_tools_approval_mode` follows Codex's `AppToolApproval` (`auto|prompt|approve`); not exercised against the bundled Codex binary in this session.
+
+## Steadier and faster steps (18 Dec 2026)
+53 of 297 screen steps failed on 16-18 Dec. Causes and what changed:
+* **Page boxes taken for the address bar.** The rule compared rectangles, and a long text box runs on below the visible page. `in_page` now comes from the element's
+  parents (is it inside a Document?); rectangles are only the fallback. The refusal itself is unchanged, and the live focus is judged on its own, even when the step named a page field.
+* **Clicks aimed at the middle of something partly out of view.** The click goes to the part that is visible, at a spot that really reaches the element.
+* **Another window on top.** The error names it. A named control under it is pressed through UI Automation (Invoke / Toggle / Select / Expand) without the pointer.
+* **Old looks.** After a long answer, a moved window or the owner's own hand, Smara looks again and goes on only if exactly one control has the same type and name
+  (and, for an approved step, the window the same title). A bare point is never reused. A step that failed before any input keeps its look.
+* **`press_key` takes `element_index`**: the keyboard goes to that field first.
+* **`computer_steps`**: up to 8 routine steps per model turn. The answer lists what changed since the model's own last look.
+* **Reading a window** uses one cached UI Automation call per parent instead of one per property.
+* **The owner comes first.** A hand on the mouse makes Smara let go and wait until it is still; Esc twice stops it (the Esc key is polled only while Smara works; there is no keyboard hook).
+
+Ideas came from reading OpenSky, openSkydive, OpenDive and Windows-MCP (reading controls in bulk, pressing by control, chained actions, yielding to the owner). No code was copied.

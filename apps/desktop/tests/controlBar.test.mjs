@@ -21,6 +21,8 @@ test("the bar says plainly who is in control and what it just did", () => {
   assert.equal(v.lastStep(state({ app: "tallyprime.exe", action: "press_key" }), 1001), "pressing a key in TallyPrime");
   assert.equal(v.lastStep(state(), 1000 + 121), "");                         // old news is not shown
   assert.match(v.untilLabel(state()), /^until \d\d:\d\d$/);
+  assert.match(v.stopHint(state()), /Esc twice .*Ctrl\+Alt\+Esc/);
+  assert.doesNotMatch(v.stopHint(state({ hotkey_ok: false })), /Ctrl/);
   assert.equal(v.isControlBar("#control-bar"), true);
   assert.equal(v.isControlBar(""), false);
 });

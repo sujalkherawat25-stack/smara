@@ -125,6 +125,7 @@ fn hide_bar(app: &AppHandle) {
 pub fn start(app: AppHandle, dir: PathBuf) {
     let _ = FOLDER.set(dir);
     start_hotkey();
+    start_double_esc();
     std::thread::spawn(move || {
         let mut shown = false;
         loop {
@@ -156,6 +157,51 @@ fn start_hotkey() {
 
 #[cfg(not(windows))]
 fn start_hotkey() {}
+
+/// Two quick presses of Esc by a person. Smara's own Esc lasts about 12 ms, a finger's at least 40: only a key seen down
+/// on two looks in a row counts, so Smara closing a menu never stops itself.
+#[derive(Default)]
+pub struct DoubleEsc { looks: u32, first: Option<u64> }
+
+impl DoubleEsc {
+    /// `down`: whether Esc is down at this look; `at`: milliseconds. True on the second press within 600 ms of the first.
+    pub fn look(&mut self, down: bool, at: u64) -> bool {
+        if !down { self.looks = 0; return false; }
+        self.looks += 1;
+        if self.looks != 2 { return false; }
+        if self.first.is_some_and(|first| at.saturating_sub(first) <= 600) { self.first = None; return true; }
+        self.first = Some(at);
+        false
+    }
+}
+
+/// Esc twice only means "stop Smara" while Smara is really working: a step in the last 20 seconds.
+pub fn working(state: &BarState, at: f64) -> bool { state.active && !state.paused && at - state.last_ts <= 20.0 }
+
+/// Looks at the Esc key alone, and only while Smara works. Not a keyboard hook: no other key is ever seen.
+#[cfg(windows)]
+fn start_double_esc() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    std::thread::spawn(|| {
+        let mut presses = DoubleEsc::default();
+        let begun = std::time::Instant::now();
+        loop {
+            if !working(&computer_bar_state(), now()) {
+                presses = DoubleEsc::default();
+                std::thread::sleep(Duration::from_millis(400));
+                continue;
+            }
+            for _ in 0..20 {
+                let down = unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0;
+                if presses.look(down, begun.elapsed().as_millis() as u64) { let _ = write_control(&folder(), None, true, "esc-esc"); break; }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn start_double_esc() {}
 
 #[cfg(test)]
 mod tests {
@@ -193,6 +239,32 @@ mod tests {
         assert_eq!(control(&dir), (false, stop_at));
         fs::write(dir.join("computer-control.json"), "{oops").unwrap();
         assert!(control(&dir).0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn esc_twice_by_a_person_stops_but_smaras_own_esc_does_not() {
+        let press = |esc: &mut DoubleEsc, at: u64, looks: u64| (0..looks).any(|n| esc.look(true, at + n * 20)) | esc.look(false, at + looks * 20);
+        let mut esc = DoubleEsc::default();
+        assert!(!press(&mut esc, 0, 4));
+        assert!(press(&mut esc, 250, 4));                                  // twice, quickly
+        assert!(!press(&mut esc, 500, 4));                                 // a third press starts again
+        assert!(!press(&mut esc, 2000, 4));                                // too late to be the second one
+        let mut own = DoubleEsc::default();
+        assert!(!(0..6).any(|n| press(&mut own, n * 200, 1)));             // seen on one look only: too short for a finger
+        let mut held = DoubleEsc::default();
+        assert!(!press(&mut held, 0, 60));                                 // one long press is one press
+    }
+
+    #[test]
+    fn esc_twice_is_watched_only_while_smara_is_working() {
+        let dir = temp();
+        let at = now();
+        fs::write(dir.join("computer-activity.json"), json!({"ts": at - 5.0, "app": "brave.exe", "action": "click"}).to_string()).unwrap();
+        assert!(!working(&state_in(&dir, at), at));                        // no access granted
+        fs::write(dir.join("computer-grants/a.json"), json!({"enabled": true, "created": at - 9.0, "expires": at + 600.0}).to_string()).unwrap();
+        assert!(working(&state_in(&dir, at), at));
+        assert!(!working(&state_in(&dir, at + 30.0), at + 30.0));          // access is on, but Smara has not done anything for a while
         fs::remove_dir_all(dir).unwrap();
     }
 

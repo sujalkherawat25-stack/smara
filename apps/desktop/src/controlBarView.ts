@@ -36,6 +36,11 @@ export function untilLabel(state: BarState): string {
   return `until ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** Other ways to stop, on the Stop button. Esc twice works while Smara is working; the long shortcut always does. */
+export function stopHint(state: BarState): string {
+  return "Or press Esc twice while it works" + (state.hotkey_ok ? `, or ${state.hotkey} at any time` : "") + ". Move the mouse and Smara waits for you.";
+}
+
 export function isControlBar(hash: string): boolean {
   return hash === "#control-bar";
 }

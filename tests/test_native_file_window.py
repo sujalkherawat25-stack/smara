@@ -183,5 +183,5 @@ def test_refusals_say_how_to_fix_the_call(setup):
     first = computer.observe("7")["observation_id"]
     with pytest.raises(ValueError, match="needs x and y"):
         computer.call("computer_act", {"observation_id": first, "action": "scroll", "scroll_y": 1})
-    with pytest.raises(ValueError, match="click that element first"):
-        computer.call("computer_act", {"observation_id": first, "action": "press_key", "key": "Return", "element_index": 0})
+    with pytest.raises(ValueError, match="Unexpected arguments for press_key: x"):
+        computer.call("computer_act", {"observation_id": first, "action": "press_key", "key": "Return", "x": 3})
