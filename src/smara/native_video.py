@@ -523,7 +523,8 @@ def new_composition(root: Path, arguments: dict) -> dict:
     out.write_text(TEMPLATE_HTML.replace("__TITLE__", title).replace("__W__", str(width)).replace("__H__", str(height)), encoding="utf-8")
     _remember(root, out)
     return {"path": _rel(root, out), "size": f"{width}x{height}",
-            "next": "Read it, then rewrite the shots for your script (keep the timing rules at the top). Check with video_stills."}
+            "next": "Read it, then write your whole page with one apply_patch that has only '*** Add File' for this same path: it replaces "
+                    "this starter. Do not delete the file first. Keep the timing rules at the top. Check with video_stills."}
 
 
 def call(name: str, arguments: dict, workspace: str) -> dict:

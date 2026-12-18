@@ -173,3 +173,12 @@ test("the app's own report-back message shows as a quiet line, not as the owner'
   const typed = { type: "userMessage", id: "u2", content: [{ type: "text", text: "Scout is done. What did Scout find?" }] };
   assert.equal(displayItem(typed).kind, "user");
 });
+
+test("a dropped internet connection is said in plain words", () => {
+  for (const raw of ["unexpected status 502 Bad Gateway: Provider connection failed, url: http://127.0.0.1:62112/v1/responses",
+    '{"error":{"message":"No internet connection, so the model could not be reached"}}']) {
+    const message = displayRuntimeError(raw);
+    assert.match(message, /internet connection may have dropped/);
+    assert.doesNotMatch(message, /502|127\.0\.0\.1/);
+  }
+});

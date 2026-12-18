@@ -53,7 +53,10 @@ def sarvam_key(credential_name="SMARA_OCR_API_KEY"):
 def read_document(workspace, file_path, *, image_only=False):
     root = Path(workspace).resolve(strict=True)
     target = (root / file_path).resolve(strict=True)
-    if not target.is_relative_to(root) or any(part in {".git", ".smara"} for part in target.relative_to(root).parts):
+    # Smara's own screenshots (computer_observe) live in .smara/computer and are handed to the agent by path, to be looked at.
+    inside = target.relative_to(root).parts if target.is_relative_to(root) else ()
+    screenshot = image_only and len(inside) == 3 and inside[:2] == (".smara", "computer") and target.suffix.lower() == ".png"
+    if not inside or (any(part in {".git", ".smara"} for part in inside) and not screenshot):
         raise DocumentError("Document path must remain inside the selected workspace, outside internal state folders.")
     suffix = target.suffix.lower()
     mimes = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}

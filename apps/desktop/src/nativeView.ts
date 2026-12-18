@@ -18,6 +18,9 @@ export function displayRuntimeError(value: unknown): string {
   if (/context.{0,12}(length|window)|maximum context|too many tokens|prompt is too long|exceeds? the (model|context)|context_length_exceeded/i.test(message)) {
     return "This conversation filled the model's context window. Smara compacts older turns automatically, but this request was still too large. Use Continue to resume from the summary, or start a new chat; if your model has a larger window, set it under Settings → Models → Context window.";
   }
+  if (/No internet connection, so the model|Provider connection failed/i.test(message)) {
+    return "Smara could not reach the model. The internet connection may have dropped. Nothing was lost: check the connection, then send your message again.";
+  }
   return message;
 }
 export function workerSnapshot(workers: WorkerView[], id: string, turn: NativeTurn, now: number): WorkerView[] {

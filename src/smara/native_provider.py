@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 import httpx
 from .native_limits import ResearchGuard, ResearchLimitError, stop_refusal_loop
 from .native_limits import research_tool
-from .native_admission import AdmissionError, peer_context
+from .native_admission import AdmissionError, OfflineError, keepalive_options, peer_context
 from .native_budget import BudgetLimitError
 
 
@@ -544,7 +544,8 @@ class ResponsesAdapter:
         self.research_guard = ResearchGuard()
         self.token = secrets.token_urlsafe(32)
         from .native_admission import AdmissionClient, provider_admission
-        self.client = AdmissionClient(httpx.Client(timeout=httpx.Timeout(300, connect=15), follow_redirects=False, trust_env=False), provider_admission(endpoint))
+        self.client = AdmissionClient(httpx.Client(timeout=httpx.Timeout(300, connect=15), follow_redirects=False, trust_env=False,
+            transport=httpx.HTTPTransport(trust_env=False, socket_options=keepalive_options())), provider_admission(endpoint))
         self.memory = None
         self.checkpoint_thread_id = None
         self.checkpoint_required = None
@@ -629,6 +630,9 @@ class ResponsesAdapter:
                     # A native 4xx ends this turn rather than retrying a 502.
                     # Never expose a guard's exception text or private payload.
                     self._json_error(400, "Approved inference budget reached; extend its limits before resuming")
+                except OfflineError as exc:
+                    # Already waited and tried again here; a 4xx ends the turn instead of starting that wait over.
+                    self._json_error(400, str(exc))
                 except AdmissionError as exc:
                     self._json_error(429, str(exc))
                 except (BrokenPipeError, ConnectionResetError):

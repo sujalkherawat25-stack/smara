@@ -21,9 +21,13 @@ MAX_BYTES = 256 * 1024
 MANAGER_ID = native_agents.MANAGER_ID
 RULES_HEADING = "Standing rules from the owner:"
 MAX_RULES = 30
-# The goal budget reserves each request's payload bytes plus its maximum output (about 70k on a tool-using turn), so
-# the 500k default stopped a 24-request job after ~7 requests. Size it to the request allowance instead.
-JOB_TOKEN_ESTIMATE = 24 * 100_000
+# The goal budget reserves each request's payload bytes plus its maximum output. Measured 18 Dec 2026 over 17 handed-over
+# jobs: 184k a step in the middle, 241k at most, so an allowance of 100k a step stopped every job after 10 to 13 of its 24
+# steps (one lost the files it was working on). Size it to what a step really takes.
+STEP_ESTIMATE = 240_000
+JOB_TOKEN_ESTIMATE = 24 * STEP_ESTIMATE      # routines, and the parts of a split job
+# A job on a real site takes more: posting one reel through the owner's browser took 41 steps. Same room as a task from the phone.
+HANDED_STEPS, HANDED_CYCLES = 50, 8
 # Said to a task about a job it handed over. A task that edits files keeps the project to itself while it runs, so a
 # job it waits for may not even start: it used to spend all its steps checking and sleeping.
 DONT_WAIT = ("You handed this job over, and it may not start until your task ends. Do not wait, sleep or check on it. Hand "
@@ -66,7 +70,9 @@ TOOLS = [
           ["employee", "rule"], title="Remember a rule"),
     _tool("team_delegate", "Hand a job to one employee. It runs in the background as that employee's task (visible on the task board) "
           "and reports back when done. Use it for work that takes several steps; answer quick questions yourself. Inside a "
-          "background task, never wait for the job: hand over every step, end your turn, and you are run again with the reports.",
+          "background task, never wait for the job: hand over every step, end your turn, and you are run again with the reports. "
+          "The employee can work in the owner's own browser (Brave, Chrome) and Windows apps; the owner gets one card to allow it. "
+          "There is one screen: when two jobs both need the owner's own browser or apps, give the second one 'after' the first.",
           {"employee": _EMP, "task": {"type": "string", "description": "What to do, with the details the owner gave"},
            "done_when": {"type": "string", "description": "How the employee knows the job is finished"},
            "after": {"type": "array", "items": {"type": "string"}, "description": "Task ids (from earlier team_delegate calls) this job must wait for. "
@@ -393,6 +399,7 @@ def _plan(args: dict, workspace: str) -> dict:
     import uuid
     plan = uuid.uuid4().hex[:12]
     common = {**({"parent": caller} if caller else {}), "action": "create", "workspace": target, "profile_id": prefs.get("active_model") or "",
+              "use_apps": True,    # as in team_delegate: every use of the screen still needs the owner's own OK
               "sandbox": "read-only", "max_cycles": 6, "max_requests": 24, "max_token_estimate": JOB_TOKEN_ESTIMATE, "plan": plan, "plan_title": title}
     made, leaves = {}, {part["id"] for part in parts}
     for part in parts:
@@ -551,7 +558,10 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
                 caller = ""
         goal = operate({**({"parent": caller} if caller else {}), "action": "create", "workspace": target, "profile_id": prefs.get("active_model") or "",
                         "objective": task, "success_criteria": done, "agent_id": agent["id"], "sandbox": "read-only",
-                        "max_cycles": 6, "max_requests": 24, "max_token_estimate": JOB_TOKEN_ESTIMATE, "after": list(after)})
+                        # The employee's instructions tell them to use the owner's own browser and apps when asked, so they must
+                        # have those tools. Nothing opens without the owner's Allow card, and each outward step still asks.
+                        "use_apps": True, "max_cycles": HANDED_CYCLES, "max_requests": HANDED_STEPS,
+                        "max_token_estimate": HANDED_STEPS * STEP_ESTIMATE, "after": list(after)})
         try:
             operate({"action": "start_service"})          # the background worker picks the job up
         except Exception:

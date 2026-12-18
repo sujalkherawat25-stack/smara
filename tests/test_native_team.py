@@ -83,8 +83,11 @@ def test_delegating_creates_a_background_task_for_that_employee(setup, monkeypat
     assert out["task_id"] == "g1" and out["employee"] == "Kiran"
     create = created[0]
     assert create["action"] == "create" and create["agent_id"] == "kiran" and create["sandbox"] == "read-only"
-    assert create["objective"] == "Total the October sales from Tally" and create["max_cycles"] == 6
-    assert create["max_token_estimate"] == create["max_requests"] * 100_000
+    assert create["objective"] == "Total the October sales from Tally" and create["max_cycles"] == 8
+    # 18 Dec 2026: posting a reel took 41 steps of about 184k each; the job had room for 10 to 13
+    assert create["max_requests"] >= 41 and create["max_token_estimate"] >= 41 * 184_000
+    # ... and no handed-over job had the tools for the owner's own browser, which its instructions tell it to use
+    assert create["use_apps"] is True
     assert created[1] == {"action": "start_service"}
 
 
@@ -241,3 +244,33 @@ def test_a_one_time_reminder_runs_once_on_its_date(ledger, setup):
     assert native_background.enqueue_due(ledger, item["due"] + 3 * 86400) == []    # and never again
     with pytest.raises(ValueError, match="nothing to watch"):
         team.call("team_routine", {"employee": "Kiran", "task": "x", "every": "once", "on": on, "watch_for": "y"}, str(setup))
+
+
+def test_a_handed_over_job_really_gets_the_screen_tools(ledger, setup, monkeypatch, tmp_path):
+    """The whole way: team_delegate -> saved task -> the options the engine is started with."""
+    import smara.native_goals as goals
+    from smara import native_goal_runtime
+    saved = []
+    monkeypatch.setattr(goals, "operate", lambda request, store=None: {"id": "x", "state": "ok"} if request["action"] != "create"
+                        else saved.append(ledger.action(request)) or ledger.get(saved[-1]))
+    team.call("team_delegate", {"employee": "Kiran", "task": "Post the reel in my Brave"}, str(setup))
+    team.call("job_plan", {"title": "Two posts", "parts": [{"id": "a", "title": "One", "task": "x"}, {"id": "b", "title": "Two", "task": "y", "after": ["a"]}]}, str(setup))
+    assert len(saved) == 3 and all(ledger.get(i)["spec"]["use_apps"] for i in saved)
+    seen = {}
+
+    def options(adapter, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("far enough")
+    import smara.native_runtime as runtime
+    monkeypatch.setattr(runtime, "launch_options", options)
+    engine = tmp_path / "engine.exe"; engine.write_bytes(b"x")
+    with pytest.raises(RuntimeError, match="far enough"):
+        native_goal_runtime.NativeGoalSession(None, ledger.get(saved[0]), ledger, binary=engine)
+    assert seen["computer"] is True
+
+
+def test_a_routine_still_runs_without_the_screen(ledger, setup):
+    from smara import native_background
+    team.call("team_routine", {"employee": "Kiran", "task": "Check the dues", "every": "day"}, str(setup))
+    spec = native_background.schedules(ledger)[0]["spec"]
+    assert not spec.get("use_apps")
