@@ -161,7 +161,8 @@ async def build(pool, days: int, health: dict) -> dict:
                    (SELECT count(*) FROM pc_tasks WHERE created_at > {window}) AS pc_jobs,
                    (SELECT count(*) FROM pc_tasks WHERE created_at > {window} AND status = 'done') AS pc_jobs_done,
                    (SELECT count(*) FROM pc_tasks WHERE created_at > {window} AND status IN ('failed', 'expired')) AS pc_jobs_failed,
-                   (SELECT count(*) FROM desktop_voice_clips WHERE created_at > {window}) AS voice_clips""")
+                   (SELECT count(*) FROM desktop_voice_clips WHERE created_at > {window}) AS voice_clips,
+                   (SELECT coalesce(sum(chars), 0) FROM desktop_voice_speech WHERE created_at > {window} AND ok) AS voice_spoken_chars""")
         feed = await many(f"""SELECT kind, coalesce(sum(n), 0) AS n FROM desktop_feed_counts
                                WHERE day > (now() - make_interval(days => {days}))::date GROUP BY kind""")
         feed_today = await many("""SELECT kind, coalesce(sum(n), 0) AS n FROM desktop_feed_counts WHERE day = current_date GROUP BY kind""")

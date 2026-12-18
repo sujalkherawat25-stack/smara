@@ -9,7 +9,7 @@ const code = ts.transpileModule(readFileSync(new URL("../src/voiceFlow.ts", impo
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 vm.runInNewContext(code, { module, exports: module.exports });
-const { VOICE_LIMIT_S, formatClock, loadVoiceAuto, saveVoiceAuto, afterStop, voiceHint } = module.exports;
+const { VOICE_LIMIT_S, formatClock, loadVoiceAuto, saveVoiceAuto, afterStop, voiceHint, loadVoiceMode, saveVoiceMode, speechLanguage, spokenSummary, lastReply, SPOKEN_LIMIT } = module.exports;
 const memory = () => { const data = new Map(); return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k), data }; };
 
 test("the recording clock reads like 0:07 and never goes negative or breaks on junk", () => {
@@ -49,4 +49,34 @@ test("the 'don't ask again' choice is remembered, can be turned back off, and bl
   assert.doesNotThrow(() => saveVoiceAuto(broken, true));
   storage.setItem("smara.voiceAutoTranscribe", "yes");
   assert.equal(loadVoiceAuto(storage), false, "only an exact saved choice counts");
+});
+
+test("voice mode is off until turned on, and is remembered", () => {
+  const store = memory();
+  assert.equal(loadVoiceMode(store), false);
+  saveVoiceMode(store, true); assert.equal(loadVoiceMode(store), true);
+  saveVoiceMode(store, false); assert.equal(loadVoiceMode(store), false);
+  assert.equal(loadVoiceMode({ getItem() { throw new Error("blocked"); } }), false);
+});
+
+test("the spoken answer is the start of the reply, without code, links or Markdown marks", () => {
+  const reply = "**Done!** I saved the file.\n\n```js\nconsole.log(1)\n```\n- See [the report](https://x.example/r) for more.\n# Next\nAnything else?";
+  const said = spokenSummary(reply);
+  assert.equal(said, "Done! I saved the file. See the report for more. Next Anything else?");
+  const long = "This is one sentence that goes on. ".repeat(30);
+  const cut = spokenSummary(long);
+  assert(cut.length <= SPOKEN_LIMIT && cut.endsWith("."));
+  assert.equal(spokenSummary(""), "");
+});
+
+test("the Hindi voice is used only when the reply is mostly Devanagari", () => {
+  assert.equal(speechLanguage("आपका काम हो गया"), "hi-IN");
+  assert.equal(speechLanguage("Ho gaya, file bhej di"), "en-IN");
+  assert.equal(speechLanguage("12345"), "en-IN");
+});
+
+test("the reply to speak is the newest one after the person's last message", () => {
+  assert.equal(lastReply([{ kind: "user", text: "hi" }]), "");
+  assert.equal(lastReply([{ kind: "user", text: "hi" }, { kind: "commandExecution" }, { kind: "assistant", text: "Hello" }]), "Hello");
+  assert.equal(lastReply([{ kind: "assistant", text: "Old" }, { kind: "user", text: "again" }, { kind: "commandExecution" }]), "");
 });
