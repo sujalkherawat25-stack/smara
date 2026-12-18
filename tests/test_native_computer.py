@@ -25,13 +25,14 @@ class Fake:
     def observe(self, target, identity, screenshot=True, text=True):
         self.calls.append(("observe", identity))
         return {"elements": [dict(e) for e in self.elements], "focused": self.focus, "image": b"PNG" if screenshot else None, "capture": "window",
-                "fingerprint": repr(self.calls[-1:]) + str(len(self.calls)), "rect": [0, 0, 400, 300], "title": self.title, "foreground": True, "truncated": False}
+                "fingerprint": repr(self.calls[-1:]) + str(len(self.calls)), "rect": list(self.rect(None)), "title": self.title, "foreground": True, "truncated": False}
     def focused(self, _): return self.focus
     def click(self, target, x, y, button="left", count=1): self.calls.append(("click", x, y, button, count))
     def click_element(self, target, oid, index, rect, **kw): self.calls.append(("click_element", index, kw))
     def type_text(self, target, text, permitted=lambda: True, check_focus=None):
         if check_focus: check_focus()
         self.calls.append(("type", text))
+    def focus_element(self, target, oid, index): self.calls.append(("focus", index))
     def press_key(self, target, chord): self.calls.append(("key", chord))
     def scroll(self, target, x, y, dx, dy): self.calls.append(("scroll", x, y, dx, dy))
     def drag(self, target, *a): self.calls.append(("drag", a))
@@ -150,7 +151,7 @@ def test_window_moved_or_closed_is_rejected_before_input(setup):
     computer, backend, _, _ = setup
     first = computer.observe("7")
     backend.rect = lambda _: [5, 5, 405, 305]
-    with pytest.raises(ValueError, match="moved"): computer.call("computer_act", {"observation_id": first["observation_id"], "action": "click", "x": 1, "y": 1})
+    with pytest.raises(ValueError, match="a point on it is not safe to use"): computer.call("computer_act", {"observation_id": first["observation_id"], "action": "click", "x": 1, "y": 1})
     assert not backend.calls[1:] or backend.calls[-1][0] == "observe"
 
 
@@ -353,8 +354,8 @@ def test_type_text_into_a_named_field_clicks_it_first(setup):
     with pytest.raises(ValueError, match="never written"): act(computer, {"action": "type_text", "element_index": 3, "text": "abc"})
     computer.latest = None
     with pytest.raises(ValueError, match="both x and y"): act(computer, {"action": "type_text", "x": 10, "text": "hi"})
-    with pytest.raises(ValueError, match=r"Unexpected arguments for press_key: element_index \(it takes key\)"):
-        act(computer, {"action": "press_key", "key": "Tab", "element_index": 0})
+    act(computer, {"action": "press_key", "key": "Tab", "element_index": 0})           # the keyboard goes to that field first
+    assert [c for c in backend.calls if c[0] != "observe"][-2:] == [("focus", 0), ("key", "Tab")]
 
 
 def test_a_refused_call_repeated_word_for_word_is_stopped(monkeypatch, capsys, tmp_path):
@@ -593,3 +594,208 @@ def test_an_everyday_app_starts_without_a_grant_but_cannot_be_worked_in(tmp_path
         computer.call("computer_observe", {"window_id": "9"})
     with pytest.raises(ValueError):
         computer.call("computer_launch", {"app": "..\\evil"})          # still only the fixed set of apps
+
+
+# ---- the failed screen steps of 16-18 Dec 2026 ----------------------------------------------------------
+
+def did(backend): return [c for c in backend.calls if c[0] != "observe"]
+
+
+def test_a_message_box_longer_than_the_page_is_not_the_address_bar(setup):
+    """A LinkedIn post box and a contact form's box run on below the visible page, so their rectangle is not inside it."""
+    computer, backend, _, _ = setup
+    address, _ = owners_brave(backend)
+    box = element(4, "Edit", "Text editor for creating content", (300, 100, 700, 3000), in_page=True)
+    backend.elements = [dict(address, in_page=False), *backend.elements[1:], box]
+    backend.focus = dict(box)
+    act(computer, {"action": "press_key", "key": "Control+a"})
+    act(computer, {"action": "type_text", "element_index": 4, "text": "Hello"})
+    act(computer, {"action": "set_value", "element_index": 4, "value": "Hello"})
+    assert ("key", "Control+a") in did(backend) and ("type", "Hello") in did(backend)
+    # What Windows says about the parents decides, also against the model: an address bar with any name, anywhere, is refused.
+    backend.elements[0] = element(0, "Edit", "", (300, 100, 700, 130), in_page=False)
+    backend.focus = dict(backend.elements[0]); computer.latest = None
+    with pytest.raises(ValueError, match="address bar"): act(computer, {"action": "press_key", "key": "Return"})
+
+
+def test_keys_that_land_in_the_address_bar_are_refused_even_when_the_step_names_a_page_field(setup):
+    computer, backend, _, _ = setup
+    address, _ = owners_brave(backend)
+    backend.focus = dict(address)           # the click did not move the keyboard
+    with pytest.raises(ValueError, match="address bar"): act(computer, {"action": "type_text", "element_index": 2, "text": "lofi"})
+    assert not [c for c in backend.calls if c[0] == "type"]
+
+
+@pytest.mark.parametrize("kind,name,asks", [
+    ("Button", "Start a post", False), ("Button", "New post", False), ("Hyperlink", "View post", False), ("Button", "Share your thoughts...", False),
+    ("Button", "Share to...", False), ("Button", "New message", False),
+    ("ListItem", "Don't tap through five apps. Just text. Message Smara and share it with your whole team today", False),
+    ("Button", "Post", True), ("Button", "Share", True), ("Button", "Share Post", True), ("Hyperlink", "Post", True), ("Button", "Send", True),
+    ("Button", "Post now", True), ("Button", "Send message", True), ("Button", "Delete post", True), ("Button", "Publish your post", True),
+    ("Button", "I have read everything on this page and I agree to pay the full amount for this order now", True),
+    ("ListItem", "Delete this conversation and every message in it for all the people who are in the group", True),
+    ("Button", "भेजें", True), ("Button", "अभी भुगतान करें", True), ("Button", "पोस्ट करें", True), ("Button", "खोजें", False)])
+def test_only_controls_that_really_send_or_change_something_ask(setup, kind, name, asks):
+    computer, backend, _, _ = setup
+    backend.elements = [element(0, kind, name, (0, 0, 100, 20))]
+    if asks:
+        with pytest.raises(ValueError, match="computer_act_confirmed"): act(computer, {"action": "click", "element_index": 0})
+        assert not did(backend)
+    else:
+        act(computer, {"action": "click", "element_index": 0})
+        assert did(backend)
+
+
+def test_enter_in_a_chat_box_asks_but_not_in_a_search_box(setup):
+    computer, backend, _, _ = setup
+    for name, asks in (("Type a message", True), ("Add a comment…", True), ("Message Rahul", True), ("Message Body", False), ("Search", False), ("Message text", False)):
+        backend.elements = [element(0, "Edit", name)]; backend.focus = dict(backend.elements[0]); backend.calls.clear()
+        for args in ({"action": "press_key", "key": "Return"}, {"action": "press_key", "key": "Return", "element_index": 0}, {"action": "type_text", "text": "hi\n"}):
+            computer.latest = None
+            if asks:
+                with pytest.raises(ValueError, match="computer_act_confirmed"): act(computer, args)
+            else: act(computer, args)
+        assert bool(did(backend)) is not asks
+
+
+def test_a_key_is_judged_by_where_the_keyboard_is_now(setup):
+    computer, backend, _, _ = setup
+    obs = computer.observe("7")
+    backend.focus = element(1, "Button", "Send invoice")          # the focus moved after the model looked
+    with pytest.raises(ValueError, match="computer_act_confirmed"):
+        computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "press_key", "key": "Return"})
+    backend.focus = element(3, "Edit", "Password", sensitive=True)
+    computer.latest = None; obs = computer.observe("7"); backend.sent = 0
+    with pytest.raises(ValueError, match="Refused"): computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "press_key", "key": "a"})
+    assert not did(backend)
+
+
+def test_an_old_look_is_renewed_when_the_control_is_still_there(setup):
+    computer, backend, _, _ = setup
+    first = computer.observe("7")
+    computer.latest["created"] -= nc.OBSERVATION_TTL + 5          # the model took minutes to answer
+    backend.elements = [element(0, "Text", "New banner", (0, 0, 100, 8))] + [dict(e, index=e["index"] + 1, rel=[0, e["rel"][1] + 10, 100, e["rel"][3] + 10]) for e in backend.elements]
+    out = computer.call("computer_act", {"observation_id": first["observation_id"], "action": "click", "element_index": 2})       # "Apply"
+    assert did(backend)[0][:2] == ("click_element", 3)            # the same button, at its new place
+    assert "New banner" in out["tree"]                            # and the model is told everything that changed since its own look
+
+
+def test_an_old_look_is_not_renewed_when_anything_is_unclear(setup):
+    computer, backend, _, _ = setup
+    def late(args, change, confirmed=False):
+        computer.latest = None; backend.title = "Fixture"; backend.elements = Fake().elements
+        obs = computer.observe("7"); computer.latest["created"] -= nc.OBSERVATION_TTL + 5; change()
+        return computer.call("computer_act_confirmed" if confirmed else "computer_act", {"observation_id": obs["observation_id"], **args})
+    def gone(): backend.elements = backend.elements[:2]
+    def twice(): backend.elements = backend.elements + [element(9, "Button", "Apply", (0, 200, 100, 220))]
+    def another(): backend.title = "Another customer"
+    for change in (gone, twice):
+        with pytest.raises(ValueError, match="no longer clearly there"): late({"action": "click", "element_index": 2}, change)
+    with pytest.raises(ValueError, match="not safe to use"): late({"action": "click", "x": 5, "y": 65}, lambda: None)
+    with pytest.raises(ValueError, match="approved step was not run"): late({"action": "click", "element_index": 1}, another, confirmed=True)
+    with pytest.raises(ValueError, match="keyboard is somewhere else"): late({"action": "type_text", "text": "x"}, lambda: None)
+    assert not did(backend)
+    late({"action": "click", "element_index": 1}, lambda: None, confirmed=True)      # still the same: the approved step runs
+    assert did(backend)[0][:2] == ("click_element", 1)
+
+
+def test_a_failure_before_anything_was_sent_keeps_the_look(setup):
+    from smara.native_windows import ElementStale, ForegroundRequired
+    computer, backend, _, _ = setup
+    backend.sent = 0
+    real = backend.click_element
+    def covered(*a, **k): raise ForegroundRequired("That point is covered by “Clock” (clock.exe)")
+    backend.click_element = covered
+    obs = computer.observe("7")
+    with pytest.raises(ValueError, match="covered by “Clock”.*Nothing was sent"):
+        computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "click", "element_index": 2})
+    backend.click_element = real
+    computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "click", "element_index": 0})      # no "Stale observation"
+    tries = []
+    def once(*a, **k):
+        tries.append(1)
+        if len(tries) == 1: raise ElementStale("Element is gone; re-observe")
+        return real(*a, **k)
+    backend.click_element = once
+    act(computer, {"action": "click", "element_index": 2})           # looked again and clicked the same button
+    assert len(tries) == 2 and did(backend)[-1][1] == 2
+    def half(*a, **k): backend.sent += 1; raise ElementStale("gone after the press")
+    backend.click_element = half
+    obs = {"observation_id": computer.latest["observation_id"]}
+    with pytest.raises(ValueError, match="Outcome may be partial"): computer.call("computer_act", {**obs, "action": "click", "element_index": 2})
+    with pytest.raises(ValueError, match="Stale"): computer.call("computer_act", {**obs, "action": "click", "element_index": 2})
+
+
+# ---- several steps in one call --------------------------------------------------------------------------
+
+def run(computer, *steps):
+    obs = computer.observe("7")
+    return computer.call("computer_steps", {"observation_id": obs["observation_id"], "steps": list(steps)})
+
+
+def test_several_steps_run_in_order_and_find_a_box_whose_text_changed(setup):
+    computer, backend, _, _ = setup
+    typed = backend.type_text
+    def type_text(target, text, *a, **k):
+        typed(target, text, *a, **k); backend.elements[0] = dict(backend.elements[0], value=text)
+    backend.type_text = type_text
+    out = run(computer, {"action": "type_text", "element_index": 0, "text": "Sharma"}, {"action": "press_key", "key": "End", "element_index": 0},
+              {"action": "click", "element_index": 2})
+    assert out["steps_done"] == out["steps_asked"] == 3 and "stopped" not in out
+    assert [c[0] for c in did(backend)] == ["click_element", "type", "focus", "key", "click_element"]
+    assert 'value="Sharma"' in out["tree"] and out["tree_mode"] == "changes"       # a change made by an early step is not lost
+    assert out["screenshot"]
+
+
+def test_steps_stop_at_the_first_one_that_needs_the_owner(setup):
+    computer, backend, _, _ = setup
+    out = run(computer, {"action": "click", "element_index": 2}, {"action": "click", "element_index": 1}, {"action": "click", "element_index": 0})
+    assert out["steps_done"] == 1 and "computer_act_confirmed" in out["stopped"] and len(did(backend)) == 1
+    act(computer, {"action": "click", "element_index": 1}, confirmed=True)        # the answer carries a look the approval can use
+    backend.calls.clear()
+    with pytest.raises(ValueError, match="computer_act_confirmed"): run(computer, {"action": "click", "element_index": 1}, {"action": "click", "element_index": 2})
+    with pytest.raises(ValueError, match="never written|Refused"): run(computer, {"action": "set_value", "element_index": 3, "value": "hunter2"})
+    assert not did(backend)
+
+
+def test_steps_are_bounded_and_checked_before_the_first_one_runs(setup):
+    computer, backend, _, _ = setup
+    ok = {"action": "click", "element_index": 2}
+    for steps, why in (([], "1 to"), ([ok] * 9, "1 to"), ([ok, {"action": "click", "x": 5, "y": 5}], "Only the first step"),
+                       ([ok, {"action": "type_text"}], "Missing arguments"), ([ok, {**ok, "observation_id": "x"}], "1 to"), ([ok, {"action": "computer_act_confirmed"}], "Unsupported")):
+        with pytest.raises(ValueError, match=why): run(computer, *steps)
+    assert not did(backend)
+    with pytest.raises(ValueError, match="Stale"): computer.call("computer_steps", {"observation_id": "old", "steps": [ok]})
+
+
+def test_steps_stop_when_a_window_opens_or_the_owner_presses_stop(setup):
+    computer, backend, _, _ = setup
+    windows = [dict(backend.window, foreground=True, minimized=False)]
+    backend.targets = lambda: list(windows)
+    real = backend.click_element
+    def opens(*a, **k): real(*a, **k); windows.append({**windows[0], "id": "8", "title": "Choose a file"})
+    backend.click_element = opens
+    out = run(computer, {"action": "click", "element_index": 2}, {"action": "click", "element_index": 0})
+    assert out["steps_done"] == 1 and "window opened" in out["stopped"] and out["new_windows"][0]["id"] == "8"
+    backend.calls.clear()
+    def stops(*a, **k): real(*a, **k); nc.control.stop("test")
+    backend.click_element = stops
+    out = run(computer, {"action": "click", "element_index": 2}, {"action": "click", "element_index": 0})
+    assert len(did(backend)) == 1
+
+
+# ---- the owner's hand on the mouse ----------------------------------------------------------------------
+
+def test_the_owners_hand_on_the_mouse_comes_first(setup):
+    computer, backend, _, _ = setup
+    waits = [True, False]
+    backend.wait_for_owner = lambda: waits.pop(0) if waits else False
+    obs = computer.observe("7")
+    computer.call("computer_act_confirmed", {"observation_id": obs["observation_id"], "action": "click", "x": 5, "y": 5})     # their hand only left the Allow button
+    assert len(did(backend)) == 1
+    waits[:] = [True]; obs = computer.observe("7")
+    backend.elements = backend.elements[1:]                       # they changed the screen: a bare point is not trusted
+    with pytest.raises(ValueError, match="not safe to use"):
+        computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "click", "x": 5, "y": 5})
+    act(computer, {"action": "click", "element_index": 2})
+    assert len(did(backend)) == 2

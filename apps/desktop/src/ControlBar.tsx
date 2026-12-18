@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { headline, lastStep, untilLabel, type BarState } from "./controlBarView";
+import { headline, lastStep, stopHint, untilLabel, type BarState } from "./controlBarView";
 
 /** Always-on-top bar shown while Smara may control apps on this PC. Pause and Stop take effect within a step. */
 export default function ControlBar() {
@@ -22,7 +22,7 @@ export default function ControlBar() {
     <span className="control-text"><b>{headline(state)}</b>{step && <> · {step}</>}{!step && untilLabel(state) && <> · {untilLabel(state)}</>}</span>
     {error && <span className="control-error">{error}</span>}
     <button onClick={() => void act("computer_bar_pause", { paused: !state.paused })}>{state.paused ? "Resume" : "Pause"}</button>
-    <button className="control-stop" title={state.hotkey_ok ? `Or press ${state.hotkey}` : undefined} onClick={() => void act("computer_bar_stop")}>Stop</button>
-    {state.hotkey_ok && <small>{state.hotkey}</small>}
+    <button className="control-stop" title={stopHint(state)} onClick={() => void act("computer_bar_stop")}>Stop</button>
+    <small>or Esc twice</small>
   </div>;
 }
