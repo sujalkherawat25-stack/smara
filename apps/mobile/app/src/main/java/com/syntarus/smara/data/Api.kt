@@ -4,6 +4,7 @@ import android.util.Base64
 import com.syntarus.smara.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -36,18 +37,30 @@ class Api(private val base: String = BuildConfig.SERVER, private val token: () -
     suspend fun updates(after: Long, busy: Boolean, waitS: Int): Page =
         page(get("/app/v1/updates?after=$after&busy=$busy&wait=$waitS", readS = waitS + 15))
 
-    suspend fun send(clientId: String, text: String, voice: Boolean) {
-        post("/app/v1/messages", JSONObject().put("id", clientId).put("text", text).put("voice", voice))
+    suspend fun send(line: Message) {
+        val body = JSONObject().put("id", line.clientId).put("text", line.text).put("voice", line.voice)
+        if (line.outgoing.isNotEmpty()) body.put("files", JSONArray(line.outgoing.map { JSONObject().put("id", it.id).put("name", it.name).put("mime", it.mime) }))
+        line.place?.let { p ->
+            val at = JSONObject().put("latitude", p.latitude).put("longitude", p.longitude).put("address", p.address)
+            p.accuracy?.let { at.put("accuracy", it.toDouble()) }
+            body.put("place", at)
+        }
+        post("/app/v1/messages", body)
     }
+
+    /** One photo or file, before the message that names it. Sending the same one again is harmless. */
+    suspend fun upload(file: Outgoing) { call("POST", "/app/v1/files/${file.id}", null, 90, ::body, file.file) }
 
     suspend fun tap(message: Long, button: String) { post("/app/v1/messages/$message/tap", JSONObject().put("button", button)) }
 
     suspend fun report(message: Long, reason: String) { post("/app/v1/messages/$message/report", JSONObject().put("reason", reason)) }
 
-    suspend fun download(message: Long, to: File) = call("GET", "/app/v1/messages/$message/file", null, 60) { http ->
+    suspend fun download(message: Long, n: Int, to: File) = call("GET", "/app/v1/messages/$message/file?n=$n", null, 60, { http ->
         to.parentFile?.mkdirs()
-        http.inputStream.use { input -> to.outputStream().use { input.copyTo(it) } }
-    }
+        val part = File(to.path + ".part")
+        http.inputStream.use { input -> part.outputStream().use { input.copyTo(it) } }
+        if (!part.renameTo(to)) throw IOException("not kept")
+    })
 
     suspend fun pc(): PcState = pcState(get("/app/v1/pc"))
 
@@ -74,7 +87,7 @@ class Api(private val base: String = BuildConfig.SERVER, private val token: () -
 
     private fun body(http: HttpURLConnection) = JSONObject(http.inputStream.bufferedReader().use { it.readText() }.ifBlank { "{}" })
 
-    private suspend fun <T> call(method: String, path: String, json: JSONObject?, readS: Int, read: (HttpURLConnection) -> T): T =
+    private suspend fun <T> call(method: String, path: String, json: JSONObject?, readS: Int, read: (HttpURLConnection) -> T, file: File? = null): T =
         runInterruptible(Dispatchers.IO) {
             val http = URL(base + path).openConnection() as HttpURLConnection
             try {
@@ -89,6 +102,12 @@ class Api(private val base: String = BuildConfig.SERVER, private val token: () -
                     http.doOutput = true
                     http.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     http.outputStream.use { it.write(json.toString().toByteArray()) }
+                }
+                if (file != null) {
+                    http.doOutput = true
+                    http.setFixedLengthStreamingMode(file.length())
+                    http.setRequestProperty("Content-Type", "application/octet-stream")
+                    http.outputStream.use { out -> file.inputStream().use { it.copyTo(out) } }
                 }
                 val status = http.responseCode
                 if (status !in 200..299) throw ApiError(status, said(status, http.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()))

@@ -1,5 +1,9 @@
 package com.syntarus.smara
 
+import com.syntarus.smara.data.message
+import com.syntarus.smara.data.safeName
+import com.syntarus.smara.data.Place
+import com.syntarus.smara.data.SentFile
 import com.syntarus.smara.data.ChatState
 import com.syntarus.smara.data.Message
 import com.syntarus.smara.data.merge
@@ -142,5 +146,26 @@ class LogicTest {
     @Test fun `only chat links are opened to sign in`() {
         assertEquals("https://wa.me/1?text=a", chatLink("https://wa.me/1?text=a"))
         listOf(null, "https://wa.me.evil.in/x", "intent://x", "http://t.me/x").forEach { assertNull(chatLink(it)) }
+    }
+
+    @Test fun `files I sent come back with the message and take the place of the waiting one`() {
+        val server = message(JSONObject("""{"id":7,"from":"owner","text":"save these","client_id":"c1","file":null,
+            "files":[{"name":"a.jpg","mime":"image/jpeg","bytes":10},{"name":"b.pdf","mime":"application/pdf","bytes":20}]}"""))
+        assertEquals(listOf("a.jpg", "b.pdf"), server.attached.map { it.name })
+        val waiting = server.copy(id = 0, delivered = true)
+        assertEquals(listOf(7L), merge(listOf(waiting), listOf(server)).map { it.id })
+        assertEquals(waiting.key, server.key)                  // so the photo on the phone is found, not fetched again
+        assertEquals(emptyList<SentFile>(), message(JSONObject("""{"id":8,"from":"smara","text":"hi"}""")).attached)
+    }
+
+    @Test fun `file names are safe and stay readable`() {
+        assertEquals("बिल १२.pdf", safeName("बिल १२.pdf"))
+        assertEquals("_.._etc_passwd", safeName("/../etc/passwd"))
+        listOf("", "...", ".").forEach { assertEquals("file", safeName(it)) }
+    }
+
+    @Test fun `a place has a link that works everywhere`() {
+        assertEquals("https://maps.google.com/?q=26.912400,75.787300", Place(26.9124, 75.7873, 12f, "").link)
+        assertEquals("My location", Place(0.0, 0.0, null, "").title)
     }
 }

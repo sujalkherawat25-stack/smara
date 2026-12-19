@@ -117,7 +117,7 @@ async def test_every_route_needs_the_token(env):
             if r.path in open_routes:
                 continue
             body = {"id": "abcdefgh", "text": "x", "button": "b", "reason": "wrong", "token": "", "confirm": "DELETE MY ACCOUNT"}
-            path = r.path.replace("{message_id}", "1").replace("{pc_id}", "x")
+            path = r.path.replace("{message_id}", "1").replace("{pc_id}", "x").replace("{upload_id}", "a" * 20)
             for method in r.methods:
                 got = await http.request(method, path, json=body if method == "POST" else None)
                 assert got.status_code == 401, (method, path, got.status_code)
@@ -361,6 +361,90 @@ async def test_a_file_reaches_the_app_and_only_its_owner(env):
         assert got.content == b"%PDF-1.7 hello" and got.headers["x-content-type-options"] == "nosniff"
         text = (await page(http, h))[0]
         assert (await http.get(f"/app/v1/messages/{text['id']}/file", headers=h)).status_code == 410
+
+
+async def put(http, h, data=b"\xff\xd8 a photo", uid=None):
+    uid = uid or f"upload-{next(_ids):012d}"
+    r = await http.post(f"/app/v1/files/{uid}", headers=h, content=data)
+    return uid, r
+
+
+
+async def test_files_and_words_sent_from_the_app_are_one_request(env):
+    async with api(env) as http:
+        h = await sign_in(env, http)
+        a, _ = await put(http, h, b"\xff\xd8 one")
+        b, _ = await put(http, h, b"%PDF-1.7 two")
+        env.app.state.llm = ScriptLLM(say("I have both."))
+        body = {"id": "two-files-1", "text": "save these", "files": [
+            {"id": a, "name": "photo.jpg", "mime": "image/jpeg"}, {"id": b, "name": "../Bill 12.pdf", "mime": "application/pdf"}]}
+        assert (await http.post("/app/v1/messages", headers=h, json=body)).json() == {"ok": True, "repeat": False}
+        assert (await http.post("/app/v1/messages", headers=h, json=body)).json() == {"ok": True, "repeat": True}
+        mine, answer = (await page(http, h))[-2:]
+        assert mine["text"] == "save these" and mine["client_id"] == "two-files-1" and answer["text"] == "I have both."
+        assert [(f["name"], f["bytes"]) for f in mine["files"]] == [("photo.jpg", 6), ("../Bill 12.pdf", 12)] and mine["file"] is None
+        run = await one(env.pool, "select files, messages::text m from agent_sessions order by created_at desc limit 1")
+        assert len(run["files"]) == 2 and all(f.startswith("local:") and "/" not in f for f in run["files"]), run["files"]
+        assert all(f"file_ref={f}" in run["m"] for f in run["files"]) and "save these" in run["m"]
+        assert (await one(env.pool, "select count(*) n from owner_inbound_log where kind = 'file'"))["n"] == 2
+        url = f"/app/v1/messages/{mine['id']}/file"
+        assert (await http.get(url + "?n=1", headers=h)).content == b"%PDF-1.7 two"
+        assert (await http.get(url + "?n=2", headers=h)).status_code == 404
+        await send(http, h, "delete 1")
+        await send(http, h, "yes delete 1")
+        left = [(await http.get(f"{url}?n={i}", headers=h)).status_code for i in (0, 1)]
+        assert left == [410, 200]                                 # deleted from the chat: gone in the app too
+
+
+async def test_uploads_that_are_wrong_are_said_plainly(env, monkeypatch):
+    from src.ingest import owner_files
+    from src.phone import channel
+    async with api(env) as http:
+        h = await sign_in(env, http)
+        missing = {"id": "no-such-file", "text": "", "files": [{"id": "z" * 20, "name": "a.jpg", "mime": "image/jpeg"}]}
+        assert (await http.post("/app/v1/messages", headers=h, json=missing)).status_code == 409
+        assert (await http.post("/app/v1/messages", headers=h, json={"id": "empty-one-1"})).status_code == 422
+        assert (await put(http, h, b""))[1].status_code == 400
+        monkeypatch.setattr(owner_files, "MAX_BYTES", 10)
+        big = (await put(http, h, b"x" * 11))[1]
+        assert big.status_code == 413 and "limit" in big.json()["detail"]
+        monkeypatch.setattr(channel, "MAX_WAITING", 1)
+        uid, first = await put(http, h, b"x")
+        assert first.status_code == 200 and (await put(http, h, b"y", uid))[1].status_code == 200
+        assert (await put(http, h, b"z"))[1].status_code == 429
+        assert (await http.post("/app/v1/files/..%2F..%2Fx", headers=h, content=b"x")).status_code in (404, 422)
+        monkeypatch.setattr(owner_files, "QUOTA_BYTES", 0)
+        r = await http.post("/app/v1/messages", headers=h, json={"id": "full-space-1", "files": [{"id": uid, "name": "a.jpg", "mime": "image/jpeg"}]})
+        assert r.status_code == 202 and "file space" in (await page(http, h))[-1]["text"]
+
+
+async def test_one_persons_upload_is_not_anothers(env):
+    from src.phone import channel
+    async with api(env) as http:
+        h = await sign_in(env, http)
+        uid, _ = await put(http, h)
+        base = env.app.state.settings.owner_files_dir
+        assert channel.has_upload(base, str(env.t.id), uid) and not channel.has_upload(base, str(env.other.id), uid)
+
+
+async def test_a_place_is_sent_as_a_place(env):
+    async with api(env) as http:
+        h = await sign_in(env, http)
+        env.app.state.llm = ScriptLLM(say("You are in Jaipur."))
+        at = {"latitude": 26.9, "longitude": 75.8, "accuracy": 18.4, "address": "MI Road, Jaipur"}
+        r = await http.post("/app/v1/messages", headers=h, json={"id": "place-0001", "text": "tea near me?", "place": at})
+        assert r.status_code == 202
+        mine = (await page(http, h))[-2]
+        assert mine["text"] == "📍 MI Road, Jaipur\nhttps://maps.google.com/?q=26.9,75.8\ntea near me?"
+        row = await one(env.pool, "select content from chat_messages where role = 'owner' order by id desc limit 1")
+        assert row["content"].startswith("[Shared location] MI Road")
+        uid, _ = await put(http, h)
+        env.app.state.llm = ScriptLLM(say("Nice."))
+        both = {"id": "place-0003", "text": "", "place": {"latitude": -1.5, "longitude": 2}, "files": [{"id": uid, "name": "a.jpg", "mime": "image/jpeg"}]}
+        assert (await http.post("/app/v1/messages", headers=h, json=both)).status_code == 202
+        assert (await page(http, h))[-2]["text"] == "📍 My location\nhttps://maps.google.com/?q=-1.5,2.0"
+        bad = {"id": "place-0002", "place": {"latitude": 126.9, "longitude": 75.8}}
+        assert (await http.post("/app/v1/messages", headers=h, json=bad)).status_code == 422
 
 
 async def test_the_phone_can_speak_with_its_own_token(env, monkeypatch):

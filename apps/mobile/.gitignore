@@ -11,3 +11,4 @@ captures/
 # the root .gitignore hides every "data" folder; this one is source code
 !app/src/main/java/com/syntarus/smara/data/
 !app/src/main/java/com/syntarus/smara/data/*.kt
+.kotlin/

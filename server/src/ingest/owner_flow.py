@@ -137,10 +137,18 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         if kinds:
             log.info("hid %s from an owner message", ", ".join(kinds))
             msg = replace(msg, text=clean + secrets_in_chat.note(kinds))
+    sent_files = None
+    if msg.uploads:
+        msg, sent_files, problem = await _take_uploads(app, tenant_id, msg)
+        if problem:
+            return problem
     if not msg.button_id and getattr(app.state, "pool", None) is not None:   # what the owner said joins the log (taps do not)
         said = msg.text or (f"[{msg.kind}: {msg.filename or msg.kind}] {msg.caption}".strip() if msg.media_id else "")
+        if sent_files:
+            said = " ".join([f"[{_kind_of(f['mime'])}: {f['name']}]" for f in sent_files["items"]] + [msg.caption]).strip()
         await chatlog.record(app.state.pool, tenant_id, msg.channel, "owner", said,
-                             kind="voice" if spoken_note else ("file" if msg.media_id else "text"), ref=msg.wamid)
+                             kind="voice" if spoken_note else ("file" if msg.media_id or sent_files else "text"), ref=msg.wamid,
+                             file=sent_files)
     if msg.kind == "text" and not msg.button_id and getattr(app.state, "pool", None) is not None:
         from src.bridge import pc_tasks           # "stop" / "deny" typed while a task is on the PC: that task stops now
         reply, go_on = await pc_tasks.typed_stop(app, tenant_id, msg.text)
@@ -362,6 +370,8 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         return digest
     if getattr(getattr(app.state, "llm", None), "enabled", False):
         return await _agent(app, tenant_id, msg)
+    if msg.file_refs:                      # no model to read them with: they are kept, and said so
+        return "Your files are saved. Send 'files' to see them."
     if msg.kind == "document":
         return await _sheet(app, tenant_id, msg)
     if msg.kind == "image":
@@ -460,8 +470,11 @@ async def _agent(app, tenant_id: str, msg: InboundMessage) -> str | None:
     A message that arrives while a run is working on a task joins that run instead, and is read at its next step."""
     from src import tenants
 
-    files, content = (), msg.text or ""
-    if msg.media_id and msg.kind in FILE_KINDS:
+    files, content = msg.file_refs, msg.text or ""
+    if files:
+        content = "\n".join([msg.caption] + [f"[The owner attached a file: file_ref={ref}; caption: "
+                                             f"{'the words above' if msg.caption else '-'}]" for ref in files]).strip()
+    elif msg.media_id and msg.kind in FILE_KINDS:
         try:
             data, _ = await fetch_media(app, msg)
         except MediaError as e:
@@ -492,6 +505,26 @@ async def _agent(app, tenant_id: str, msg: InboundMessage) -> str | None:
         await start_session(app, tenant=tenant, trust="TRUSTED", trigger="owner_message", content=content,
                             files=files, channel=msg.channel, background=background, message_ref=msg.wamid)
     return None
+
+
+def _kind_of(mime: str) -> str:
+    return {"image": "image", "video": "video"}.get((mime or "").split("/")[0], "document")
+
+
+async def _take_uploads(app, tenant_id: str, msg: InboundMessage) -> tuple[InboundMessage, dict | None, str | None]:
+    """The files of a message from the app go into the person's file space. Returns the message, what the log keeps so the app
+    can show them again, and the sentence to answer with when they could not be kept."""
+    from src.phone import channel
+    try:
+        kept = await asyncio.to_thread(channel.move_uploads, app.state.settings.owner_files_dir, tenant_id, msg.uploads)
+    except (owner_files.StorageFull, MediaError) as e:
+        return msg, None, str(e)
+    except OSError:
+        log.exception("could not keep files from the app")
+        return msg, None, FILE_FAILED
+    items = [{"token": f["ref"].split(":", 2)[1], "name": f["name"], "mime": f["mime"], "bytes": f["bytes"]} for f in kept]
+    msg = replace(msg, uploads=(), file_refs=tuple(f["ref"] for f in kept), filename=kept[0]["name"], mime=kept[0]["mime"])
+    return msg, {"items": items, "caption": msg.caption}, None
 
 
 def _start_lock(app, tenant_id: str) -> asyncio.Lock:

@@ -19,13 +19,18 @@ data class Message(
     val clientId: String? = null,
     val choices: List<Choice> = emptyList(),
     val tapped: String? = null,
-    val file: SentFile? = null,
+    val file: SentFile? = null,         // a file Smara sent
+    val files: List<SentFile> = emptyList(),       // files the person sent
+    val outgoing: List<Outgoing> = emptyList(),    // the same files while they are on their way
+    val place: Place? = null,
     val failed: Boolean = false,
+    val why: String? = null,            // what went wrong, when it is something the person can do something about
     val voice: Boolean = false,
     val delivered: Boolean = false,     // Smara has it. Some lines never come back (a one-time code is used and not kept)
     val after: Long = 0,                // the newest line when this one was written: its place while it has no id
 ) {
     val sending get() = id == 0L && !failed && !delivered
+    val attached get() = listOfNotNull(file) + files
     val key get() = clientId ?: "m$id"
 }
 
@@ -59,6 +64,7 @@ fun message(o: JSONObject): Message = Message(
     choices = o.optJSONArray("buttons").map { Choice(it.getString("id"), it.getString("title")) },
     tapped = o.textOrNull("tapped"),
     file = o.optJSONObject("file")?.let { SentFile(it.optString("name", "file"), it.optString("mime", "application/octet-stream"), it.optLong("bytes")) },
+    files = o.optJSONArray("files").map { SentFile(it.optString("name", "file"), it.optString("mime", "application/octet-stream"), it.optLong("bytes")) },
 )
 
 fun page(o: JSONObject) = Page(o.optJSONArray("messages").map(::message), o.optBoolean("more"), o.optBoolean("busy"))

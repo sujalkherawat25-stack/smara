@@ -11,6 +11,8 @@ from src.phone import push
 
 MAX_FILE_BYTES = 45 * 1024 * 1024
 KEEP_FILES_S = 30 * 86400
+MAX_WAITING = 12             # files uploaded for a message that is not sent yet
+KEEP_WAITING_S = 86400
 
 
 def can_wake(app, tenant) -> bool:
@@ -69,6 +71,49 @@ def read_file(app, tenant_id: str, token: str) -> bytes | None:
         return (_folder(app.state.settings.owner_files_dir, tenant_id) / token).read_bytes()
     except OSError:
         return None
+
+
+# Files the person sends: uploaded one by one, then one message names them all, so Smara reads them together.
+
+def _waiting(base: str, tenant_id: str, upload_id: str) -> Path:
+    from src.ingest.owner_files import _TOKEN
+    if not _TOKEN.fullmatch(upload_id or ""):
+        raise ValueError("not an upload id")
+    return _folder(base, tenant_id) / "up" / upload_id
+
+
+def put_upload(base: str, tenant_id: str, upload_id: str, data: bytes) -> bool:
+    """Keep one uploaded file until its message comes (a day at most). False when too many are waiting already."""
+    path = _waiting(base, tenant_id, upload_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for old in path.parent.iterdir():
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > KEEP_WAITING_S:
+                old.unlink()
+    if not path.exists() and sum(1 for _ in path.parent.iterdir()) >= MAX_WAITING:
+        return False
+    path.write_bytes(data)
+    return True
+
+
+def has_upload(base: str, tenant_id: str, upload_id: str) -> bool:
+    return _waiting(base, tenant_id, upload_id).is_file()
+
+
+def move_uploads(base: str, tenant_id: str, uploads) -> list[dict]:
+    """Put the files of one message in the person's own file space: [{"ref", "name", "mime", "bytes"}].
+    Raises StorageFull when there is no room (files already moved stay), StoredFileGone when one is not there any more."""
+    from src.ingest import owner_files
+    kept = []
+    for u in uploads:
+        path = _waiting(base, tenant_id, u["id"])
+        try:
+            data = path.read_bytes()
+        except OSError:
+            raise owner_files.StoredFileGone(owner_files.GONE) from None
+        kept.append({"ref": owner_files.save(base, tenant_id, u["name"], data), "name": u["name"], "mime": u["mime"], "bytes": len(data)})
+        path.unlink(missing_ok=True)
+    return kept
 
 
 def erase_files(base: str, tenant_id: str) -> None:

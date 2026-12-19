@@ -26,6 +26,8 @@ class InboundMessage:
     profile_name: str = ""     # the name the sender's own profile shows (WhatsApp contacts, Telegram first name)
     size: int = 0              # bytes the channel reported for a file or voice note (0 = not known until downloaded)
     spoken: bool = False       # the words were said, not typed (the app turns speech into text before sending)
+    uploads: tuple = ()        # files sent with one message of the app: {"id", "name", "mime"}, uploaded before it (phone/channel.py)
+    file_refs: tuple = ()      # the same files once they are in the person's file space
 
     @property
     def evidence_text(self) -> str:
@@ -63,6 +65,8 @@ def shared_text(m: dict) -> str:
         lat, lng = place.get("latitude"), place.get("longitude")
         if isinstance(lat, (int, float)) and isinstance(lng, (int, float)):
             bits.append(f"https://maps.google.com/?q={lat},{lng}")
+        if isinstance(place.get("accuracy"), (int, float)):
+            bits.append(f"accurate to about {round(place['accuracy'])} m")
         return "[Shared location] " + ", ".join(b for b in bits if b) if any(bits) else ""
     if kind == "button":
         return _line((m.get("button") or {}).get("text"))

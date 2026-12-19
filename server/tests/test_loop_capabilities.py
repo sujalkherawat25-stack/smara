@@ -102,7 +102,7 @@ async def test_two_messages_a_second_apart_start_one_run_and_the_second_joins_it
     import src.tenants as tenants
     monkeypatch.setattr(tenants, "by_id", by_id)
     app = SimpleNamespace(state=SimpleNamespace(pool=None, settings=SimpleNamespace(owner_files_dir="x"), agent_background=True))
-    msg = lambda text: SimpleNamespace(text=text, media_id=None, kind="text", caption=None, channel="whatsapp", wamid="w")
+    msg = lambda text: SimpleNamespace(text=text, media_id=None, file_refs=(), kind="text", caption=None, channel="whatsapp", wamid="w")
     await asyncio.gather(owner_flow._agent(app, "t1", msg("forwarded booking")), owner_flow._agent(app, "t1", msg("is it direct?")))
     assert started == ["forwarded booking"] and attached == ["is it direct?"]
     started.clear(); attached.clear(); live.clear()
