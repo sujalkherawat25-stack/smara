@@ -13,7 +13,7 @@ from src.ingest.site_pages import EMAIL
 
 router = APIRouter()
 CONTACT = "Message 'delete my data' to Smara on WhatsApp (or Telegram, if you use Smara there), then confirm with DELETE MY ACCOUNT"
-UPDATED = "17 December 2026"
+UPDATED = "19 December 2026"
 
 
 def _doc(request: Request, title: str, content: str) -> HTMLResponse:
@@ -77,7 +77,8 @@ Businesses can also use it to follow up on invoices their own customers have not
 Syntarus runs Smara for the business and handles that information only to provide the service.</p>
 <h2>What we collect</h2>
 <ul><li><strong>From the person using Smara:</strong> the name their chat app shows (Smara does not ask for a name, phone number or UPI ID; if they choose to share such details in a chat, they are kept as part of the conversation), the Telegram account they chat with Smara from (if they use Telegram), and the messages, voice notes, photos and files
-they send Smara (for example an outstanding-dues sheet, a Tally export, a PDF or a bill photo), and what Smara replies.</li>
+they send Smara (for example an outstanding-dues sheet, a Tally export, a PDF or a bill photo), and what Smara replies.
+A location is received only when the user sends it themselves: the Smara phone app reads it once, after a tap, and never in the background.</li>
 <li><strong>From the Smara app, only if the owner turns it on:</strong> the open bills the business is owed and the open bills it has to pay, and the
 names and phone numbers of those parties as saved in Tally. We do not copy the rest of the Tally company file, and we never receive Tally passwords.
 Logins the owner uses in the Smara browser helper stay on the owner's own PC and are never sent to us.</li>
