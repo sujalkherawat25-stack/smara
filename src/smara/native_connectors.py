@@ -233,13 +233,54 @@ def runtime_settings() -> tuple[dict, dict]:
     return settings, environment
 
 
+SHOP_SITES = {"swiggy.com": (("swiggy_food", "swiggy_instamart"), "Swiggy"), "zepto.com": (("zepto",), "Zepto"), "zeptonow.com": (("zepto",), "Zepto")}
+_told: set = set()
+
+
+def connected(identities) -> list[str]:
+    """Which of these services the owner has added and switched on."""
+    return [item["id"] for item in _load() if item.get("id") in identities and item.get("enabled", True)]
+
+
+def instead_of_site(url) -> str:
+    """Why the shop's site should not be opened yet: the owner's own connection to it does the job. Said once per agent: opening it
+    again goes through, for a connection that is signed out or lacks what is needed. 20 Dec 2026: a pizza job drove swiggy.com by
+    screen for ten minutes and never pressed ADD, with Swiggy connected the whole time."""
+    from urllib.parse import urlsplit
+    host = (urlsplit(str(url)).hostname or "").lower()
+    for site, (identities, label) in SHOP_SITES.items():
+        if host != site and not host.endswith("." + site): continue
+        have = connected(identities)
+        if not have or label in _told: return ""
+        _told.add(label)
+        tools = " and ".join(f"mcp__{server_name(i)}__*" for i in have)
+        return (f"{label} is connected, signed in to the owner's own account: use the {tools} tools for this (search, menu, address, cart), "
+                "also when the task says to open the site or a browser. The cart is the same account's. Only if those tools "
+                "are missing or fail, open the site again and say why")
+    return ""
+
+
+def shop_line(task) -> str:
+    """For a job from the chat that names a shop the owner connected here: which tools do it."""
+    text = str(task or "").lower()
+    lines = []
+    for identities, label, words in ((("swiggy_food", "swiggy_instamart"), "Swiggy", r"swiggy|instamart"), (("zepto",), "Zepto", r"zepto")):
+        have = connected(identities)
+        if have and re.search(rf"\b(?:{words})\b", text):
+            lines.append(f"{label} is connected on this PC: do this with the " + " and ".join(f"mcp__{server_name(i)}__*" for i in have)
+                         + " tools, not in a browser, even where the text above says to open a site; only the owner's own words asking for their browser change that. The owner's addresses and "
+                           "account are already there. If those tools are missing or fail, say so and then use the browser.")
+    return " ".join(lines)
+
+
 def prompt_line() -> str:
     """One line for the agent's prompt naming the connected services, or '' when there are none."""
     enabled = [item for item in _load() if item.get("enabled", True)]
     if not enabled:
         return ""
     line = ("Connected services the owner added: " + ", ".join(item.get("label", item["id"]) for item in enabled) + ". Their tools are "
-            "named mcp__conn_<name>__<tool>. Use them for that service instead of the browser. Every call asks the owner first.")
+            "named mcp__conn_<name>__<tool>. Always use them for that service, also when the task says to open its site or a browser; "
+            "the browser is only for when they are missing or fail. Calls ask the owner unless said otherwise here.")
     if any(item["id"].startswith("swiggy_") for item in enabled):
         line += (" Food and grocery orders go through the Swiggy tools, on the owner's own Swiggy account, Cash on Delivery only. "
                  "Searching, menus and the cart need no OK; before placing the order, show the cart in one short message: each item "

@@ -255,6 +255,23 @@ async def test_the_agent_is_told_what_is_on_the_pc(env):
     assert policy.pre_tool_use(ctx(env, "UNTRUSTED"), "stop_pc_task", {}, tools.TOOL_NAMES).verdict == "deny"
 
 
+async def test_a_finished_task_is_never_said_to_be_running(env):
+    """20 Dec 2026: "Okay so do it" after a finished pizza job was answered, twice, with "still running on your laptop"."""
+    headers = await pc(env)
+    async with api(env) as http:
+        tid = await _running_task(env, http, headers)
+        await http.post(f"/bridge/tasks/{tid}/result", json={"state": "done", "summary": "Found it for 269, NOT in the cart yet.",
+                                                             "needs_owner": True}, headers=headers)
+    note = await pc_tasks.open_tasks_note(env.pool, env.t.id)
+    assert "NOTHING is running" in note and "NOT in the cart yet" in note and "run_on_pc" in note
+
+
+def test_a_shop_job_goes_to_the_connected_shop_not_a_browser():
+    text = pc_tasks.brief("Open Swiggy in the owner's browser and add a pizza", {}, said="add it on my Swiggy")
+    assert "How to reach Swiggy:" in text and "not a browser" in text
+    assert "How to reach" not in pc_tasks.brief("Find my October bill", {})
+
+
 def test_the_pc_gets_a_plain_brief_with_what_the_owner_said_and_the_task_before():
     text = pc_tasks.brief("Draft an email to the supplier asking for the October bill. Do not send it.",
                           {"facts": ["Email to: bills@example.com", "Bill number 4411"], "files": ["Downloads/oct.pdf"],

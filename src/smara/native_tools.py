@@ -72,7 +72,7 @@ TOOLS = [
     tool("memory_read", "Read workspace-local .smara/native-memory.md, paginated. Never contacts Syntarus or scans other files.", {"offset": {"type": "integer", "minimum": 0}}),
     tool("pdf_inspect", "Render selected workspace PDF locally, without browser or upload. Return bounded page layout/contrast warnings; follow next_page to inspect all pages. Heuristics are not visual proof; keep the editable source.", {"path": {"type": "string"}, "start_page": {"type": "integer", "minimum": 1}, "max_pages": {"type": "integer", "minimum": 1, "maximum": 4}}, ["path"]),
     tool("document_ocr", "Upload one selected workspace PDF/PNG/JPEG to Sarvam Document AI for OCR. Requires native user approval; may incur provider charges. Does not scan files. Read remaining text with source_page.", {"path": {"type": "string"}, "language": {"type": "string", "description": "Language code such as en-IN (default) or hi-IN."}}, ["path"]),
-    tool("image_analyze", "Upload one selected workspace PNG/JPEG/WebP to Sarvam Gemma 4 for image understanding. Requires native user approval; may incur provider charges. Not a computer-control tool.", {"path": {"type": "string"}, "question": {"type": "string"}}, ["path", "question"]),
+    tool("image_analyze", "Upload one selected workspace PNG/JPEG/WebP to Sarvam Gemma 4 for image understanding. Requires native user approval; may incur provider charges. Never for a screenshot of an app or browser window: computer_observe already lists the words on it with their places (PictureText), free and without asking.", {"path": {"type": "string"}, "question": {"type": "string"}}, ["path", "question"]),
 ]
 for spec in TOOLS:
     if spec["name"] in {"document_ocr", "image_analyze"}:
@@ -300,6 +300,9 @@ class NativeTools:
                 result = await digitise(self.workspace, arguments["path"], arguments.get("language", "en-IN"), client=self.client)
             else:
                 result = await describe_image(self.workspace, arguments["path"], arguments["question"], client=self.client)
+                # This model writes places on a 0-1000 grid. Read as pixels they put every click somewhere else (20 Dec 2026).
+                result["positions"] = ("Any position in this text is on a grid of 0 to 1000 across and down the picture, NOT pixels "
+                                       "(box_2d and point are [y, x]). Do not click on them.")
             text = result.pop("text")
             identifier = hashlib.sha256(text.encode("utf-8")).hexdigest()
             self.sources[identifier] = {"text": text, "final_url": "workspace-document", "url": "workspace-document"}
