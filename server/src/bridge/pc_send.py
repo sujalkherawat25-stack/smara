@@ -207,7 +207,7 @@ async def upload(task_id: str, index: int, request: Request, authorization: str 
         raise HTTPException(status_code=404, detail="this shop no longer exists")
     reply = effective_reply(None)
     if (mime.startswith("image/") and len(data) > WHATSAPP_PHOTO_MAX
-            and pick_channel(app, tenant, datetime.now(timezone.utc), reply) != "telegram"):
+            and pick_channel(app, tenant, datetime.now(timezone.utc), reply) == "whatsapp"):
         await _set_state(pool, row["id"], index, "failed")
         await _say(app, tid, _could_not(name, "WhatsApp takes photos only up to 5 MB"))
         return {"sent": False}

@@ -44,7 +44,7 @@ ASK_FILES = (
 
 # Every table that holds a shop's rows through tenant_id, children before parents. test_erasure checks this list is complete.
 TENANT_TABLES = (
-    "agent_sessions", "agent_tasks", "bridge_jobs", "bridge_devices", "bridge_pairings", "browser_tasks", "chat_messages",
+    "app_devices", "app_reports", "agent_sessions", "agent_tasks", "bridge_jobs", "bridge_devices", "bridge_pairings", "browser_tasks", "chat_messages",
     "customer_routing", "data_requests", "digest_log", "digest_optin", "digest_optout", "proactive_optin","pc_task_asks", "pc_tasks", "signin_links", "connect_links", "llm_usage", "outbound_messages", "owner_inbound_log", "owner_prefs",
     "owner_skills", "desktop_logins", "owner_desktop_tokens", "owner_desktop_pairings", "owner_memory_sharing", "payables", "shop_facts", "tally_syncs", "tenant_keys", "tenant_secrets", "wa_link_daily_sends",
     "wa_links", "desktop_download_links", "desktop_voice_clips", "desktop_voice_speech", "whatsapp_connect_links", "whatsapp_connections", "obligations", "parties",
@@ -106,6 +106,7 @@ async def _erase_rows(pool, tenant, continuum_users: int = 0, files: int = 0) ->
             await run("DELETE FROM waitlist WHERE phone = %s", tenant.owner_phone)
             if tenant.telegram_chat_id:
                 await run("DELETE FROM processed_messages WHERE starts_with(wamid, %s)", f"tg:{tenant.telegram_chat_id}:")
+            await run("DELETE FROM processed_messages WHERE starts_with(wamid, %s)", f"app:{tid}:")
             await run("DELETE FROM tenants WHERE id = %s", tid)
             await conn.execute("""INSERT INTO erasure_log (tenant_hash, rows_removed, continuum_users, files_removed)
                                   VALUES (%s, %s, %s, %s)""",
@@ -127,6 +128,8 @@ async def erase_account(app, tenant_id: str) -> str | None:
         return ("Smara ki yaaddasht (memory) abhi hat nahi paayi, isliye kuch bhi delete nahi hua. Kuch minute baad "
                 f"{ACCOUNT_PHRASE} dobara bhejiye.\n(Memory service did not respond, so nothing was deleted. Try again in a few minutes.)")
     files = await asyncio.to_thread(owner_files.erase_folder, app.state.settings.owner_files_dir, tenant_id)
+    from src.phone.channel import erase_files
+    await asyncio.to_thread(erase_files, app.state.settings.owner_files_dir, tenant_id)
     rows = await _erase_rows(pool, tenant, len(users), files)
     try:
         from src.ops_alert import ops_alert
@@ -148,6 +151,10 @@ async def _say(app, tenant, channel: str, text: str) -> None:
         if channel == "telegram":
             if getattr(app.state, "tg", None) is not None and tenant.telegram_chat_id:
                 await app.state.tg.send({"chat_id": tenant.telegram_chat_id, "text": text})
+        elif channel == "app":            # after a deletion the app is signed out and says so itself; a failure is told there
+            if await tenants.by_id(app.state.pool, tenant.id) is not None:
+                from src import chatlog
+                await chatlog.add(app.state.pool, tenant.id, "app", "smara", text, kind="owner_text")
         elif getattr(app.state, "wa", None) is not None:
             await app.state.wa.send(text_message(tenant.owner_phone, text))
     except Exception:

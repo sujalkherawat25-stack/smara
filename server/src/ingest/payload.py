@@ -19,12 +19,13 @@ class InboundMessage:
     caption: str = ""
     filename: str = ""
     number_id: str = ""   # our WhatsApp number that received it
-    channel: str = "whatsapp"   # whatsapp | telegram
+    channel: str = "whatsapp"   # whatsapp | telegram | app
     chat_id: int | None = None  # telegram chat
     reply_to: str = ""          # the message of ours they replied to (WhatsApp context.id), if any
     mime: str = ""             # media type as WhatsApp reports it
     profile_name: str = ""     # the name the sender's own profile shows (WhatsApp contacts, Telegram first name)
     size: int = 0              # bytes the channel reported for a file or voice note (0 = not known until downloaded)
+    spoken: bool = False       # the words were said, not typed (the app turns speech into text before sending)
 
     @property
     def evidence_text(self) -> str:

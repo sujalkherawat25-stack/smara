@@ -53,19 +53,20 @@ def start_ok(ip: str) -> bool:
     return True
 
 
-async def start(pool, name: str) -> dict | None:
-    code, secret = _code(), "sdl_" + secrets.token_urlsafe(32)
+async def start(pool, name: str, kind: str = "pc", prefix: str = "sdl_") -> dict | None:
+    """`kind`: 'pc' (Smara for Windows) or 'phone' (Smara for Android, src/phone/auth.py)."""
+    code, secret = _code(), prefix + secrets.token_urlsafe(32)
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM desktop_logins WHERE expires_at < now() - interval '1 hour'")
         open_now = await (await conn.execute("SELECT count(*) AS n FROM desktop_logins WHERE expires_at > now() AND status IN ('pending','asked')")).fetchone()
         if open_now["n"] >= MAX_OPEN:
             return None
-        await conn.execute("INSERT INTO desktop_logins (code_hash, secret_hash, name, expires_at) VALUES (%s, %s, %s, %s)",
-                           (_hash(code), _hash(secret), (name or "PC").strip()[:60] or "PC", datetime.now(timezone.utc) + TTL))
+        await conn.execute("INSERT INTO desktop_logins (code_hash, secret_hash, name, expires_at, kind) VALUES (%s, %s, %s, %s, %s)",
+                           (_hash(code), _hash(secret), (name or "PC").strip()[:60] or "PC", datetime.now(timezone.utc) + TTL, kind))
     return {"code": code, "secret": secret, "expires_in": int(TTL.total_seconds())}
 
 
-ASKING = "Connect your PC"        # the question starts with this; the chat sends it with Yes / No buttons
+ASKING = "Connect your "          # the question starts with this; the chat sends it with Yes / No buttons
 
 
 async def ask(pool, tenant_id: str, code: str) -> str:
@@ -74,14 +75,22 @@ async def ask(pool, tenant_id: str, code: str) -> str:
         await conn.execute("UPDATE desktop_logins SET status = 'denied' WHERE tenant_id = %s AND status = 'asked'", (tenant_id,))
         row = await (await conn.execute(
             """UPDATE desktop_logins SET status = 'asked', tenant_id = %s
-                WHERE code_hash = %s AND status = 'pending' AND expires_at > now() RETURNING name""",
+                WHERE code_hash = %s AND status = 'pending' AND expires_at > now() RETURNING name, kind""",
             (tenant_id, _hash(code.upper())))).fetchone()
         shop = await (await conn.execute("SELECT name FROM tenants WHERE id = %s", (tenant_id,))).fetchone()
     if row is None:
-        return "That sign-in code is wrong, used or expired. On your PC press Sign in again to get a new one."
-    return (f"{ASKING} \"{row['name']}\" to {shop['name'] if shop else 'your shop'}?\n"
-            f"Only say yes if you just pressed Sign in on that PC and it shows the code {code.upper()}.\n\n"
+        return "That sign-in code is wrong, used or expired. In the Smara app press Sign in again to get a new one."
+    what = "phone" if row["kind"] == "phone" else "PC"
+    return (f"{ASKING}{what} \"{row['name']}\" to {shop['name'] if shop else 'your shop'}?\n"
+            f"Only say yes if you just pressed Sign in on that {what} and it shows the code {code.upper()}.\n\n"
             "Tap Yes to connect, or No to cancel.")
+
+
+async def is_phone(pool, code: str) -> bool:
+    """Whether this code is a phone's: the app is for everyone, also where connecting a PC is not."""
+    async with pool.connection() as conn:
+        return await (await conn.execute("SELECT 1 FROM desktop_logins WHERE code_hash = %s AND kind = 'phone'",
+                                         (_hash(code.upper()),))).fetchone() is not None
 
 
 async def has_asked(pool, tenant_id: str) -> bool:
@@ -95,10 +104,13 @@ async def answer(pool, tenant_id: str, yes: bool) -> str | None:
         row = await (await conn.execute(
             """UPDATE desktop_logins SET status = %s
                 WHERE id = (SELECT id FROM desktop_logins WHERE tenant_id = %s AND status = 'asked' AND expires_at > now()
-                             ORDER BY created_at DESC LIMIT 1) RETURNING name""",
+                             ORDER BY created_at DESC LIMIT 1) RETURNING name, kind""",
             ("approved" if yes else "denied", tenant_id))).fetchone()
     if row is None:
         return None
+    if yes and row["kind"] == "phone":
+        return (f"Connected. The Smara app on \"{row['name']}\" is signed in, with this same chat in it. "
+                "Lost the phone? Send 'sign out phones' here.")
     if yes:
         return (f"Connected. Smara for Windows on \"{row['name']}\" is signed in: your PC browser and approvals work now. "
                 "Send 'unpair browser' any time to disconnect it.")

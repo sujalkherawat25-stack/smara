@@ -5,6 +5,7 @@ compacted when long. This log is what lets a new chat start with the recent conv
 what was said weeks ago. It holds the owner's words and Smara's replies (cards and digests included), never tool calls,
 customer messages or file contents. Writing is best effort: a failed write is logged and never breaks a reply.
 """
+import json
 import logging
 from contextvars import ContextVar
 
@@ -16,6 +17,7 @@ log = logging.getLogger(__name__)
 CURRENT_SESSION_ID: ContextVar[str | None] = ContextVar("current_session_id", default=None)
 
 MAX_STORED = 4000
+MAX_APP = 20000          # in the app this log is the message itself, so a long answer is kept whole
 RECENT_DAYS = 30
 RECENT_LINES = 40
 RECENT_CHARS = 7000        # about 2,000 tokens in the prompt
@@ -24,7 +26,7 @@ LINE_CHARS = 400
 FILLER = frozenset("ka ke ki ko se me mein hai hain tha thi the kya kaun kab kahan kitna kitne kitni kis kuch ye yeh wo woh aur ya "
                    "to na ho hu hun mera meri mere humara hamara apna is us in on of or an at by if it as be do so and for "
                    "you your what who when where which how can did was are has had".split())
-CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
+CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp", "app": "the Smara app"}
 
 
 def text_of(payload: dict) -> str:
@@ -36,19 +38,48 @@ def text_of(payload: dict) -> str:
     return str((payload.get("text") or {}).get("body", "")).strip()
 
 
-async def record(pool, tenant_id: str, channel: str, role: str, text: str, *, kind: str = "text",
-                 session_id: str | None = None, ref: str | None = None) -> int | None:
+def buttons_of(payload: dict) -> list[dict]:
+    """The buttons or answer choices under a message, as [{"id", "title"}], so the Smara app can show the same card."""
+    if not isinstance(payload, dict):
+        return []
+    if payload.get("type") == "interactive":
+        rows = ((payload.get("interactive") or {}).get("action") or {}).get("buttons") or []
+        return [{"id": str(b["reply"]["id"]), "title": str(b["reply"]["title"])} for b in rows if b.get("reply")]
+    return [{"id": ("opt:" + str(o))[:200], "title": str(o)} for o in (payload.get("_options") or [])[:10]]
+
+
+async def add(pool, tenant_id: str, channel: str, role: str, text: str, *, kind: str = "text", session_id: str | None = None,
+              ref: str | None = None, buttons: list[dict] | None = None, file: dict | None = None, limit: int = MAX_STORED) -> int:
+    """Write one line and return its id; a failure is raised."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            """INSERT INTO chat_messages (tenant_id, channel, role, kind, content, session_id, ref, buttons, file)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (tenant_id, channel or "whatsapp", role, kind, text[:limit], session_id, ref,
+             json.dumps(buttons) if buttons else None, json.dumps(file) if file else None))).fetchone()
+    return row["id"]
+
+
+async def tapped(pool, tenant_id: str, button_id: str) -> None:
+    """A button was tapped in WhatsApp or Telegram: its card is not offered again in the app."""
+    try:
+        async with pool.connection() as conn:
+            await conn.execute(
+                """UPDATE chat_messages SET tapped = %s WHERE id = (
+                       SELECT id FROM chat_messages WHERE tenant_id = %s AND tapped IS NULL AND buttons @> %s::jsonb
+                        ORDER BY id DESC LIMIT 1)""", (button_id, tenant_id, json.dumps([{"id": button_id}])))
+    except Exception:
+        log.warning("could not mark a card as answered", exc_info=True)
+
+
+async def record(pool, tenant_id: str, channel: str, role: str, text: str, *, kind: str = "text", session_id: str | None = None,
+                 ref: str | None = None, buttons: list[dict] | None = None) -> int | None:
     """Add one line. Returns its id, or None when there was nothing to keep or the write failed."""
     text = (text or "").strip()
     if not text:
         return None
     try:
-        async with pool.connection() as conn:
-            row = await (await conn.execute(
-                """INSERT INTO chat_messages (tenant_id, channel, role, kind, content, session_id, ref)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                (tenant_id, channel or "whatsapp", role, kind, text[:MAX_STORED], session_id, ref))).fetchone()
-        return row["id"]
+        return await add(pool, tenant_id, channel, role, text, kind=kind, session_id=session_id, ref=ref, buttons=buttons)
     except Exception:
         log.warning("could not record a chat message for %s", tenant_id, exc_info=True)
         return None

@@ -110,7 +110,7 @@ async def _cant_open_unless_more(app, tenant: Tenant, msg: InboundMessage) -> No
 async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
     if msg.size > owner_files.MAX_BYTES:            # a file or voice note over the limit: said plainly, nothing is kept
         return owner_files.too_large_text(msg.size)
-    spoken_note = False
+    spoken_note = msg.spoken
     if msg.kind in UNREADABLE_KINDS and not msg.text:       # said plainly: silence would look like Smara ignored them
         return CANT_OPEN
     if msg.kind == "audio" and msg.media_id:        # a voice note is read as if the owner had typed it
@@ -119,6 +119,8 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
             return reply
         msg = replace(msg, kind="text", text=spoken)
         spoken_note = True
+    if msg.button_id and msg.channel != "app" and getattr(app.state, "pool", None) is not None:
+        await chatlog.tapped(app.state.pool, tenant_id, msg.button_id)
     if msg.button_id and msg.button_id.startswith(CHOICE_PREFIX):     # a tap on a question's answer list: their own words
         msg = replace(msg, kind="text", text=msg.button_id[len(CHOICE_PREFIX):], button_id=None)
     if msg.kind == "text" and not msg.button_id and getattr(app.state, "pool", None) is not None:
@@ -199,7 +201,7 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
     cmd = " ".join(msg.text.strip().lower().replace("'", "").split())
     if msg.kind == "text" and (login_code := login.parse_code(cmd)):
         from src.config import pc_allowed as _pc_allowed
-        if not _pc_allowed(getattr(app.state, "settings", None), tenant_id):
+        if not _pc_allowed(getattr(app.state, "settings", None), tenant_id) and not await login.is_phone(app.state.pool, login_code):
             return PC_LATER
         asked = await login.ask(app.state.pool, tenant_id, login_code)
         if asked.startswith(login.ASKING):                  # one tap to answer: Yes connects, No cancels (typing YES / NO still works)
@@ -285,6 +287,10 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         from src.bridge import memory_share
         await memory_share.forget(app, tenant_id)
         return "Everything Smara for Windows shared has been erased."
+    if cmd in ("sign out phones", "sign out phone", "sign out my phone", "signout phones"):        # a lost phone: cut off from here
+        from src.phone.auth import sign_out
+        n = await sign_out(app.state.pool, tenant_id)
+        return "The Smara app is signed out on every phone." if n else "The Smara app is not signed in on any phone."
     if cmd in ("unpair browser", "disconnect browser"):
         from src.bridge.device import revoke_all
         from src.bridge.approvals import revoke as revoke_approvals

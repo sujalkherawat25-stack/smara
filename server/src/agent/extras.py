@@ -359,6 +359,8 @@ async def react_to_owner(app, ctx: SessionCtx, args: dict) -> dict:
     tenant = await tenants.by_id(app.state.pool, ctx.tenant_id)
     if tenant is not None and getattr(tenant, "owner_last_channel", None) == "whatsapp":
         return await _react_on_whatsapp(app, ctx, tenant, emoji)
+    if tenant is not None and getattr(tenant, "owner_last_channel", None) == "app":
+        return {"reacted": False, "note": "reactions are not shown in the app; just write your reply"}
     chat_id = getattr(tenant, "telegram_chat_id", None) if tenant else None
     mid = (getattr(app.state, "tg_last", None) or {}).get(chat_id)
     if tg is None or not chat_id or not mid:
