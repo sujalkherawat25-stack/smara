@@ -127,7 +127,7 @@ fun VoiceScreen(app: SmaraApplication, onClose: () -> Unit) {
             refused -> "Smara needs the microphone to hear you."
             voice.turn == Turn.LISTENING -> "Listening… tap when you are done"
             voice.turn == Turn.THINKING -> "Thinking…"
-            voice.turn == Turn.SPEAKING -> "Tap to talk"
+            voice.turn == Turn.SPEAKING -> "Speaking… tap to talk"
             else -> voice.note.ifBlank { "Tap to talk" }
         }
         Orb(voice.turn, voice.level, words) { if (allowed()) { refused = false; app.voice.press() } else begin() }

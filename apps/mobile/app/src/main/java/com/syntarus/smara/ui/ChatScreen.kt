@@ -210,7 +210,7 @@ private fun Line(m: Message, onTap: (Choice) -> Unit, onRetry: () -> Unit, onFil
                     .clip(RoundedCornerShape(20.dp, 20.dp, if (m.mine) 6.dp else 20.dp, if (m.mine) 20.dp else 6.dp))
                     .background(if (m.mine) colors.primaryContainer else colors.surfaceVariant)
                     .combinedClickable(
-                        onLongClickLabel = if (m.mine) "Copy" else "Copy or report", onLongClick = { menu = true }, onClick = { if (m.failed) onRetry() },
+                        onLongClickLabel = if (m.mine) "Copy" else "Copy or report", onLongClick = { menu = true }, onClick = { if (m.failed) onRetry() else if (m.file != null) onFile() },
                     )
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
@@ -249,7 +249,7 @@ private fun Line(m: Message, onTap: (Choice) -> Unit, onRetry: () -> Unit, onFil
             else -> clock(m.at) + when (m.channel) { "whatsapp" -> " · WhatsApp"; "telegram" -> " · Telegram"; else -> "" }
         }
         Text(
-            foot, Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
+            foot, (if (m.failed) Modifier.clickable(onClick = onRetry) else Modifier).padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
             color = if (m.failed) colors.error else colors.onSurfaceVariant,
         )
     }

@@ -353,7 +353,10 @@ async def test_a_file_reaches_the_app_and_only_its_owner(env):
         tenant = await tenants.by_id(env.pool, env.t.id)
         assert await send_document_to_owner(env.app, tenant, b"%PDF-1.7 hello", "Bill.pdf", "application/pdf", "Your bill", "app") == "app"
         m = (await page(http, h))[-1]
-        assert m["file"] == {"name": "Bill.pdf", "mime": "application/pdf", "bytes": 14}
+        assert m["file"] == {"name": "Bill.pdf", "mime": "application/pdf", "bytes": 14} and m["text"] == "Your bill"
+        await send_document_to_owner(env.app, tenant, b"%PDF-1.7 hello", "Old.pdf", "application/pdf", "From before", "whatsapp")
+        old = (await page(http, h))[-1]
+        assert old["file"] is None and old["text"] == "Sent a file: Old.pdf\nFrom before"
         got = await http.get(f"/app/v1/messages/{m['id']}/file", headers=h)
         assert got.content == b"%PDF-1.7 hello" and got.headers["x-content-type-options"] == "nosniff"
         text = (await page(http, h))[0]

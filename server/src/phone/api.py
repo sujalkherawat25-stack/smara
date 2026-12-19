@@ -111,9 +111,13 @@ async def me(request: Request, authorization: str | None = Header(default=None))
 _COLS = "id, channel, role, kind, content, ref, buttons, tapped, file, created_at"
 
 
+_SENT_FILE = re.compile(r"^\[sent file: ([^\]\n]*)\] ?")        # how the log writes a file down for Smara; people see the file itself
+
+
 def _view(r: dict) -> dict:
     ref, f = r["ref"] or "", r["file"]
-    return {"id": r["id"], "from": r["role"], "channel": r["channel"], "text": r["content"], "at": r["created_at"].isoformat(),
+    text = _SENT_FILE.sub("" if f else r"Sent a file: \1\n", r["content"], count=1).strip() if r["role"] == "smara" else r["content"]
+    return {"id": r["id"], "from": r["role"], "channel": r["channel"], "text": text, "at": r["created_at"].isoformat(),
             "client_id": ref.rsplit(":", 1)[-1] if r["role"] == "owner" and ref.startswith("app:") else None,
             "buttons": r["buttons"] or [], "tapped": r["tapped"],
             "file": {"name": f["name"], "mime": f["mime"], "bytes": f["bytes"]} if f else None}
