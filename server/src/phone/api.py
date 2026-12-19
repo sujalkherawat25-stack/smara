@@ -163,7 +163,8 @@ async def messages(request: Request, before: int = 0, authorization: str | None 
             f"""SELECT {_COLS} FROM chat_messages WHERE tenant_id = %s AND (%s = 0 OR id < %s)
                  ORDER BY id DESC LIMIT %s""", (phone["tenant_id"], before, before, PAGE + 1))).fetchall()
     return {"messages": [_view(r) for r in reversed(rows[:PAGE])], "more": len(rows) > PAGE,
-            "busy": await pc_tasks.hosted_run_active(pool, phone["tenant_id"])}
+            "busy": await pc_tasks.hosted_run_active(pool, phone["tenant_id"]),
+            "waiting": await pc_tasks.waiting_for(pool, phone["tenant_id"])}
 
 
 @router.get("/updates")
@@ -180,7 +181,7 @@ async def updates(request: Request, after: int = 0, busy: bool = False, wait: in
             rows = await (await conn.execute(
                 f"SELECT {_COLS} FROM chat_messages WHERE tenant_id = %s AND id > %s ORDER BY id LIMIT 200", (tid, after))).fetchall()
         if rows or now_busy != busy or clock() >= deadline or await request.is_disconnected():
-            return {"messages": [_view(r) for r in rows], "busy": now_busy}
+            return {"messages": [_view(r) for r in rows], "busy": now_busy, "waiting": await pc_tasks.waiting_for(pool, tid)}
         await asyncio.sleep(0.7)
 
 

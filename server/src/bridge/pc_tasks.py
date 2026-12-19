@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from src import tenants
 from src.bridge import device, pc_files
 from src.loop.owner_channel import send_to_owner
+from src.ingest.secrets_in_chat import without_codes
 from src.loop.whatsapp import text_message
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,11 @@ router = APIRouter(prefix="/bridge/tasks")
 EXPIRE_HOURS = 6          # a task the PC never picked up is dropped after this (the owner is told)
 POLL_S = 20
 OTP = re.compile(r"^\s*(\d{4,8})\s*$")
+# "482913 is the otp", "otp 482 913", "code: 4829", "ye lo otp 4829": one number, the word for it, and little else
+OTP_SAID = re.compile(r"\b(?:otp|code|verification)\b", re.I)
+OTP_NUMBER = re.compile(r"(?<![\d.,])(\d{4,8}|\d{3}[ -]\d{3})(?![\d.,]*\d)")
+NOT_OTP = re.compile(r"\b(?:pin\s?code|coupon|promo|discount|voucher|rs|rupees|qr|hsn|invoice|order)\b|₹", re.I)
+HOLD_S = 180              # a code that arrives before the PC has asked is kept this long (in memory only) for its question
 ASK_FRESH_MINUTES = 15    # an OTP question older than this no longer captures the owner's next number
 ASK_EXPIRE_HOURS = 2      # a task waiting this long on an unanswered Allow/Deny stops (the owner is told), so it never hangs
 OPEN = ("queued", "running", "waiting")
@@ -120,6 +126,7 @@ async def add_to_open(app, tenant_id: str, change: str, ctx=None, args: dict | N
     if not tasks:
         return None
     target = tasks[-1]
+    change = without_codes(change)
     files = await pc_files.pick(app, ctx, args, target["chat_files"]) if ctx is not None else []
     added = pc_files.named(f"Added by the owner after sending: {change}", target["chat_files"] + files)
     async with app.state.pool.connection() as conn:
@@ -140,7 +147,27 @@ async def add_to_open(app, tenant_id: str, change: str, ctx=None, args: dict | N
             """INSERT INTO pc_task_asks (tenant_id, task_id, request_id, kind, summary, answer, answered_at)
                VALUES (%s, %s, %s, 'approval', %s, %s, now())""",
             (tenant_id, target["id"], f"{NOTE}{uuid.uuid4().hex}", clip(change, 200), added[:4000]))
-    return {"task_id": str(target["id"]), "added_to": "the task running on the PC"}
+        # Waiting for a code: these words are the owner's answer to that question, so it is no longer open.
+        await conn.execute(
+            """UPDATE pc_task_asks SET answered_at = now(), delivered_at = now()
+                WHERE task_id = %s AND kind = 'otp' AND answered_at IS NULL""", (target["id"],))
+        stuck = await (await conn.execute(
+            """SELECT id, summary FROM pc_task_asks WHERE task_id = %s AND kind = 'approval' AND answered_at IS NULL
+                ORDER BY created_at DESC LIMIT 1""", (target["id"],))).fetchone()
+    out = {"task_id": str(target["id"]), "added_to": "the task running on the PC"}
+    if stuck:         # the PC reads nothing until that card is answered: show it again, where the owner is now
+        if (t := await _owner(app, tenant_id)) is not None:
+            await send_to_owner(app, t, ask_card(t, stuck), kind="owner_text")
+        out["waiting_on"] = clip(stuck["summary"], 300)
+    return out
+
+
+def ask_card(t, row) -> dict:
+    aid = str(row["id"])
+    return {"messaging_product": "whatsapp", "to": t.owner_phone, "type": "interactive", "interactive": {
+        "type": "button", "body": {"text": ("Your PC asks to: " + row["summary"])[:1024]},
+        "action": {"buttons": [{"type": "reply", "reply": {"id": f"pc_ok:{aid}", "title": "Allow"}},
+                               {"type": "reply", "reply": {"id": f"pc_no:{aid}", "title": "Deny"}}]}}}
 
 
 # ------------------------------------------------------------------ the hosted agent's side
@@ -170,6 +197,11 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
         files = [] if added else await pc_files.pick(app, ctx, args)
     except pc_files.CannotSend as err:
         return {"error": str(err)}
+    if added and added.get("waiting_on"):
+        return {**added, "note": "The PC is STOPPED at a question and does nothing, not even read this change, until the owner taps "
+                                 f"Allow or Deny on it: \"{added['waiting_on']}\". The card was just shown again. Tell them in one line "
+                                 "that everything waits for that tap (Deny if they did that step themselves). Do not say the PC is "
+                                 "working or give a time."}
     if added:
         return {**added, "note": f"Added to {added['added_to']}; no second task was started. Tell the owner in one line that "
                                  "their PC got the change and the result will come here."}
@@ -185,6 +217,7 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
     owner = await _owner(app, ctx.tenant_id)
     words = brief(task, args, getattr(ctx, "owner_last", ""), (owner.owner_last_channel or "") if owner else "",
                   await _earlier(pool, ctx.tenant_id))
+    words = without_codes(words)
     out = await queue(pool, ctx.tenant_id, pc_files.named(words, files), files)
     if files:
         out["files_from_chat"] = [f["name"] for f in files]
@@ -229,16 +262,51 @@ async def answer_button(app, tenant_id: str, ask_id: str, allow: bool) -> str:
 
 async def capture_otp(app, tenant_id: str, text: str) -> str | None:
     """The owner's next message is the one-time code the PC asked for: it goes to the PC, never to the agent or the log."""
-    m = OTP.match(text or "")
-    if not m:
+    code = code_in(text)
+    if not code:
         return None
     async with app.state.pool.connection() as conn:
         row = await (await conn.execute(
             """UPDATE pc_task_asks SET answer = %s, answered_at = now()
                 WHERE id = (SELECT id FROM pc_task_asks WHERE tenant_id = %s AND kind = 'otp' AND answered_at IS NULL
                               AND created_at > now() - make_interval(mins => %s) ORDER BY created_at DESC LIMIT 1)
-            RETURNING id""", (m.group(1), tenant_id, ASK_FRESH_MINUTES))).fetchone()
+            RETURNING id""", (code, tenant_id, ASK_FRESH_MINUTES))).fetchone()
     return "Code sent to your PC." if row else None
+
+
+def code_in(text: str) -> str | None:
+    """The one-time code in a short message that is only about the code, or None."""
+    text = str(text or "")
+    if (m := OTP.match(text)):
+        return m.group(1)
+    if not OTP_SAID.search(text) or NOT_OTP.search(text) or len(text.split()) > 12:
+        return None
+    found = OTP_NUMBER.findall(text)
+    return re.sub(r"\D", "", found[0]) if len(found) == 1 else None
+
+
+def _held(app) -> dict:
+    if not hasattr(app.state, "pc_codes_early"):
+        app.state.pc_codes_early = {}
+    return app.state.pc_codes_early
+
+
+async def hold_code(app, tenant_id: str, text: str) -> str | None:
+    """The SMS can be faster than the PC's question. A message that says it is a code, while a task is working on the PC, is
+    kept for that question for a few minutes instead of being lost. Only in memory; a bare number is not taken (it could be
+    anything)."""
+    if not re.search(r"\b(?:otp|verification)\b", text or "", re.I) or not (code := code_in(text)):
+        return None
+    if not any(t["status"] in ("running", "waiting") for t in await open_tasks(app.state.pool, tenant_id)):
+        return None
+    _held(app)[str(tenant_id)] = (code, time.monotonic())
+    return ("Got the code. Your PC has not asked for it yet: it gets it the moment it does, in the next 3 minutes. If you used it "
+            "yourself already, just tell me.")
+
+
+def _take_held(app, tenant_id: str) -> str | None:
+    code, at = _held(app).pop(str(tenant_id), (None, 0.0))
+    return code if code and time.monotonic() - at < HOLD_S else None
 
 
 async def open_tasks(pool, tenant_id: str) -> list[dict]:
@@ -248,6 +316,8 @@ async def open_tasks(pool, tenant_id: str) -> list[dict]:
             """SELECT t.id, t.task, t.status, t.created_at, t.chat_files,
                       (SELECT a.summary FROM pc_task_asks a WHERE a.task_id = t.id AND a.answered_at IS NULL
                          AND a.kind IN ('approval', 'otp') ORDER BY a.created_at DESC LIMIT 1) AS asking,
+                      (SELECT a.kind FROM pc_task_asks a WHERE a.task_id = t.id AND a.answered_at IS NULL
+                         AND a.kind IN ('approval', 'otp') ORDER BY a.created_at DESC LIMIT 1) AS asking_kind,
                       (SELECT min(a.created_at) FROM pc_task_asks a WHERE a.task_id = t.id AND a.answered_at IS NULL
                          AND a.kind IN ('approval', 'otp')) AS asking_since
                  FROM pc_tasks t WHERE t.tenant_id = %s AND t.status IN ('queued', 'running', 'waiting')
@@ -334,7 +404,9 @@ async def open_tasks_note(pool, tenant_id: str) -> str:
     for t in tasks:
         state = {"queued": "waiting for the PC to pick it up", "running": "running on the PC"}.get(t["status"], "running")
         if t["asking"]:
-            state = f"waiting for the owner's answer to: \"{clip(t['asking'], 160)}\""
+            state = (f"STOPPED since {clock_ago(t['asking_since'])}, waiting for the one-time code for: \"{clip(t['asking'], 160)}\"; they "
+                     "reply here with the code" if t["asking_kind"] == "otp" else
+                     f"STOPPED since {clock_ago(t['asking_since'])} until the owner taps Allow or Deny on: \"{clip(t['asking'], 160)}\"")
         lines.append(f"- \"{clip(t['task'], 200)}\" (sent {clock_ago(t['created_at'])}; {state})")
     return ("\nTasks on the owner's PC right now (Smara for Windows is doing them; approvals and the result come to this chat):\n"
             + "\n".join(lines) +
@@ -342,7 +414,29 @@ async def open_tasks_note(pool, tenant_id: str) -> str:
             "To change or add to a task that is on the PC, call run_on_pc with follow_up=true and only the change: it goes into "
             "that task instead of starting a second one on the same thing. "
             "If they want it stopped, or want you to do it here instead, call stop_pc_task first. A typed Allow is not an "
-            "answer to the PC: tell them to tap Allow or Deny on the card.\n")
+            "answer to the PC: tell them to tap Allow or Deny on the card. A STOPPED task does nothing until it is answered: when they "
+            "ask about it or say 'done', say what it waits for, never that it is working or when it will finish. A one-time code "
+            "for the PC is typed in THIS chat, never on the laptop; never write a code into a task.\n")
+
+
+async def waiting_for(pool, tenant_id: str) -> dict | None:
+    """The question the owner's PC is stopped at right now, for the phone app to keep in view: the chat line its buttons are
+    under (None for a code, which is typed), and its words. 19 Dec 2026: one card scrolled away and the whole task stood still."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            """SELECT a.id, a.kind, a.summary FROM pc_task_asks a JOIN pc_tasks t ON t.id = a.task_id
+                WHERE a.tenant_id = %s AND a.answered_at IS NULL AND a.kind IN ('approval', 'otp')
+                  AND t.status IN ('queued', 'running', 'waiting') ORDER BY a.created_at LIMIT 1""", (tenant_id,))).fetchone()
+        if row is None:
+            return None
+        line = None if row["kind"] == "otp" else await (await conn.execute(
+            """SELECT id, buttons FROM chat_messages WHERE tenant_id = %s AND tapped IS NULL
+                  AND buttons @> jsonb_build_array(jsonb_build_object('id', %s::text)) ORDER BY id DESC LIMIT 1""",
+            (tenant_id, f"pc_ok:{row['id']}"))).fetchone()
+    if row["kind"] != "otp" and line is None:
+        return None
+    return {"message": line["id"] if line else None, "buttons": line["buttons"] if line else [], "code": row["kind"] == "otp",
+            "text": clip(row["summary"].removeprefix("do this on your PC:"), 300)}
 
 
 def clock_ago(when) -> str:
@@ -501,16 +595,16 @@ async def ask(task_id: str, body: Ask, request: Request, authorization: str | No
     t = await _owner(app, tid)
     if t is None:
         return {"ok": False}
-    if body.kind == "otp":
+    if body.kind == "otp" and (early := _take_held(app, tid)):
+        async with app.state.pool.connection() as conn:
+            await conn.execute("UPDATE pc_task_asks SET answer = %s, answered_at = now() WHERE id = %s AND answered_at IS NULL", (early, row["id"]))
+        await _say(app, tid, "Your PC asked for the code and got the one you sent.")
+    elif body.kind == "otp":
         await send_to_owner(app, t, text_message(t.owner_phone, f"Your PC needs a one-time code: {body.summary[:400]}\n"
                                                                 "Reply here with just the code (it goes straight to your PC)."),
                             kind="owner_text")
     else:
-        aid = str(row["id"])
-        await send_to_owner(app, t, {"messaging_product": "whatsapp", "to": t.owner_phone, "type": "interactive", "interactive": {
-            "type": "button", "body": {"text": ("Your PC asks to: " + body.summary)[:1024]},
-            "action": {"buttons": [{"type": "reply", "reply": {"id": f"pc_ok:{aid}", "title": "Allow"}},
-                                   {"type": "reply", "reply": {"id": f"pc_no:{aid}", "title": "Deny"}}]}}}, kind="owner_text")
+        await send_to_owner(app, t, ask_card(t, {"id": row["id"], "summary": body.summary}), kind="owner_text")
     return {"ok": True}
 
 

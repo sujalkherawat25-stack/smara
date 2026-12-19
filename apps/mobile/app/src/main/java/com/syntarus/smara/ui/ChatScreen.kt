@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,6 +86,7 @@ import com.syntarus.smara.data.ApiError
 import com.syntarus.smara.data.Choice
 import com.syntarus.smara.data.Draft
 import com.syntarus.smara.data.Message
+import com.syntarus.smara.data.Waiting
 import com.syntarus.smara.data.keptFile
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -158,6 +160,9 @@ fun ChatScreen(app: SmaraApplication, onVoice: () -> Unit, onSettings: () -> Uni
                 }
             }
         }
+        state.waiting?.let { w ->
+            PcWaiting(w) { line, choice -> scope.launch { app.chat.tap(line, choice)?.let(context::toast) } }
+        }
         Picked(draft, app.chat::drop) { app.chat.draft.update { it.copy(place = null) } }
         Composer(app, draft, onSend = { app.chat.send(it, with = draft); app.chat.draft.value = Draft() }, onVoice = onVoice)
     }
@@ -173,6 +178,21 @@ fun ChatScreen(app: SmaraApplication, onVoice: () -> Unit, onSettings: () -> Uni
                 )
             }
         }
+    }
+}
+
+/** Stays above the message box until it is answered: the PC stands still meanwhile, and a card in the chat scrolls away. */
+@Composable
+private fun PcWaiting(w: Waiting, onTap: (Message, Choice) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(colors.secondaryContainer)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(if (w.code) "Your PC needs a code" else "Your PC is waiting for you", fontWeight = FontWeight.SemiBold, color = colors.onSecondaryContainer)
+        Text(w.text, color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (w.code) Text("Type just the code below and send it.", color = colors.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+        w.line?.let { line -> Choices(line) { onTap(line, it) } }
     }
 }
 

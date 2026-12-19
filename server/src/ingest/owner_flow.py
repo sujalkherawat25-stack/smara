@@ -130,6 +130,8 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         from src.box import browser_codes         # the code a site sent for a sign-in Smara is doing: typed into that page
         if (sent := await browser_codes.capture(app, tenant_id, msg.text)):
             return sent
+        if (sent := await pc_tasks.hold_code(app, tenant_id, msg.text)):      # the SMS came before the PC's question
+            return sent
     if msg.kind == "text" and not msg.button_id and msg.text:      # a password, PIN, code or card pasted here is never kept
         from src.ingest import secrets_in_chat
         clean, kinds = secrets_in_chat.hide(msg.text, keep_password=secrets_in_chat.asked_for_file_password(

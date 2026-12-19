@@ -302,16 +302,18 @@ def asked_tool(params: dict) -> str:
 def routine_shop_step(params: dict) -> str:
     """"look" for a Swiggy tool that only looks or edits the cart, else "" (it asks)."""
     tool = asked_tool(params)
+    if re.fullmatch(r"(?:fetch|get|list|view|show|search)_(?:\w+_)?coupons", tool):       # seeing the coupons; applying one still asks
+        return "look"
     if not tool or SWIGGY_COMMIT.search(tool) or not SWIGGY_LOOK.search(tool):
         return ""
     return "look"
 
 
-def auto_answer(message: dict, mode: str, workspace=None):
+def auto_answer(message: dict, mode: str, workspace=None, codes=None):
     """``(the engine's answer, what it was)`` for a request the owner need not see, or None to show the card as before.
 
     A command that is a plain look at the PC or opens an app, file, folder or page; a screen step that code finds nothing outward
-    about; the same apps allowed again soon after the owner allowed them. The engine's own delete rules and every other kind of
+    about; the same apps allowed again soon after the owner allowed them; a sign-in code the owner just gave (``codes``). The engine's own delete rules and every other kind of
     request (a tool that sends, a permission, a file change outside the project) still reach the owner."""
     if mode != "normal" or "id" not in message:
         return None
@@ -321,9 +323,16 @@ def auto_answer(message: dict, mode: str, workspace=None):
             kind = routine_command(params.get("command"), mode)
             return ({"id": message["id"], "result": {"decision": "accept"}}, "command_" + kind) if kind else None
         if method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_computer" and _plain_tool_request(params):
-            tool = str((params.get("_meta") or {}).get("tool_name") or "")
+            tool = asked_tool(params)     # 19 Dec: this read a field the engine never sends, so these two rules had never once applied
             kind = routine_app_step(params) if tool == "computer_act_confirmed" else renewable_access(params, workspace) if tool == "computer_request_access" else ""
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, tool + "_" + kind) if kind else None
+        if method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_browser" and _plain_tool_request(params):
+            from .native_codes import fills_contact, requests_code                # one-time codes for a sign-in (docs/ASK_POLICY.md)
+            tool, args = asked_tool(params), (params.get("_meta") or {}).get("tool_params") or {}
+            kind = ("code_requested" if tool == "browser_act_confirmed" and requests_code(args)
+                    else "contact_filled" if tool == "browser_act_confirmed" and fills_contact(args)
+                    else "code_given" if tool == "browser_fill_code" and codes is not None and codes.allows(args) else "")
+            return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, kind) if kind else None
         if method == "mcpServer/elicitation/request" and params.get("serverName") in SWIGGY_SERVERS and _plain_tool_request(params):
             kind = routine_shop_step(params)
             tool = asked_tool(params)

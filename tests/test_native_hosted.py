@@ -95,6 +95,10 @@ def test_a_phone_task_that_runs_out_of_work_asks_the_owner_and_carries_on(tmp_pa
         store.reserve(goal, 100_000)
     store.finish(store.get(goal["id"]) | {"lease": goal["lease"]}, {"summary": "Cycle interrupted before the final checkpoint."},
                  "paused", "Cumulative goal inference budget reached; extend its limits before resuming")
+    conn.relay()                                                                # the first time it simply carries on, with no card
+    assert not server.sent("/t-1/ask") and store.get(goal["id"])["state"] == "queued"
+    goal = store.claim()
+    store.finish(store.get(goal["id"]) | {"lease": goal["lease"]}, {"summary": ""}, "paused", "Cumulative goal budget reached")
     conn.relay()
     ask = server.sent("/t-1/ask")
     assert len(ask) == 1 and ask[0]["request_id"].startswith("budget:") and "Keep going?" in ask[0]["summary"]
@@ -310,7 +314,8 @@ def test_after_the_last_extension_it_writes_up_what_it_found_before_stopping(tmp
         conn.relay()
 
     run_out(goal)
-    for _ in range(native_hosted.EXTENSIONS):          # the owner allows every extension
+    run_out(store.claim())                              # the first extension needs no answer
+    for _ in range(native_hosted.EXTENSIONS - native_hosted.FREE_EXTENSIONS):          # the owner allows every other one
         ask = server.sent("/t-1/ask")[-1]
         server.answers = [{"task_id": "t-1", "request_id": ask["request_id"], "kind": "approval", "answer": "allow"}]
         conn.apply_answers()
@@ -346,13 +351,10 @@ def test_near_the_ceiling_it_writes_up_instead_of_asking_for_more_it_cannot_get(
         conn.relay()
 
     spend_and_run_out(goal)
-    first = server.sent("/t-1/ask")
-    assert len(first) == 1                                                   # one "keep going?" while there is room
-    server.answers = [{"task_id": "t-1", "request_id": first[0]["request_id"], "kind": "approval", "answer": "allow"}]
-    conn.apply_answers()
+    assert not server.sent("/t-1/ask")                                       # while there is room it carries on by itself, once
     assert store.get(goal["id"])["spec"]["max_token_estimate"] <= native_hosted.TOKEN_CAP - native_hosted.WRAP_BYTES
     spend_and_run_out(store.claim())
-    assert len(server.sent("/t-1/ask")) == 1                                 # no second question it could not honour
+    assert not server.sent("/t-1/ask")                                       # no question it could not honour
     assert store.get(goal["id"])["state"] == "queued" and not server.sent("/t-1/result")
     assert store.get(goal["id"])["spec"]["max_token_estimate"] <= native_hosted.TOKEN_CAP
 

@@ -252,6 +252,8 @@ class NativeGoalSession:
         # Every tool call and approval of this task goes to the owner's activity log, under the task's id.
         from .agent_audit import RuntimeAuditor
         self.auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser", task=goal["id"])
+        from .native_codes import GivenCodes
+        self.codes = GivenCodes()
         try:
             self.process = subprocess.Popen([str(executable), *options, "app-server", "--listen", "stdio://"],
                 cwd=workspace, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -304,7 +306,7 @@ class NativeGoalSession:
         """A command that only looks at the PC or opens an app, or a screen step with nothing outward about it, needs no card (docs/ASK_POLICY.md). True when it was answered here."""
         from .native_ask_policy import auto_answer
         from .native_browser_control import current_mode
-        answered = auto_answer(message, current_mode(), self.workspace)
+        answered = auto_answer(message, current_mode(), self.workspace, self.codes)
         if not answered:
             return False
         response, kind = answered
@@ -331,6 +333,7 @@ class NativeGoalSession:
                 response = self.store.consume_response(self.goal, request_id)
                 if response:
                     self.auditor.from_owner(response)
+                    self.codes.answer(response)
                     self.send(response)
                     self.pending_requests.remove(request_id)
             try:
@@ -348,6 +351,7 @@ class NativeGoalSession:
             if message.get("id") is not None and message.get("method"):
                 # Human decisions are returned verbatim to this native request.
                 # Their IDs/lease cannot survive a disconnected generation.
+                self.codes.question(message)
                 self.pending_requests.append(self.store.pending(self.goal, message))
             elif method == "turn/started":
                 self.store.progress(self.goal, "Model is working on this cycle")
