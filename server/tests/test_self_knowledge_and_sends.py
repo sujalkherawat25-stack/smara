@@ -158,7 +158,8 @@ def test_smara_knows_who_makes_it_where_its_pages_are_and_what_it_cannot_do():
     block = " ".join(identity.prompt_block().split())
     for fact in ("Syntarus", "ai.syntarus.com", "ai.syntarus.com/privacy", "hello@syntarus.com", "Never search the web about yourself",
                  "DELETE MY ACCOUNT", "DELETE ALL FILES", "'delete 3'", "file a return", "passwords or OTPs",
-                 "never offer to walk them through a portal", "Keep internal details private", "hardware", "cloud provider"):
+                 "never offer to walk them through a portal", "Keep internal details private", "hardware", "cloud provider",
+                 "www.syntarus.com", "Continuum", identity.STORE_URL, "out now for everyone", "login ABCD-EFGH"):
         assert fact in block, fact
     assert site_pages.EMAIL == identity.EMAIL                       # the site and the agent give one address
     assert identity.COMMANDS in owner_flow.HELP and "DELETE MY ACCOUNT" in owner_flow.HELP and len(owner_flow.HELP) < 1600

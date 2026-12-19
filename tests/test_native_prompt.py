@@ -96,3 +96,8 @@ def test_prompt_asks_instead_of_guessing_and_checks_before_saying_done():
                  "Never add product claims", "use the owner's real file", "Never report a step as done that you did not check"):
         assert rule in text
     assert len(text) < 6800
+
+
+def test_smara_on_the_pc_knows_its_own_pages():
+    for fact in ("www.syntarus.com", "ai.syntarus.com", "https://apps.microsoft.com/detail/9NB88VLQKHGL", "hello@syntarus.com"):
+        assert fact in native_prompt.BASE_PROMPT, fact

@@ -62,13 +62,13 @@ def test_the_page_files_are_served_and_nothing_else():
 
 def test_the_home_page_does_not_promise_what_not_everyone_has():
     page = client(smara_wa_number=NUMBER).get("/").text
-    assert "private testing" in page.lower()                                  # the PC features are not open to everyone yet
+    assert "private testing" not in page.lower() and "apps.microsoft.com/detail/9NB88VLQKHGL" in page    # in the Store since 16 Dec 2026
     assert "never asks for bank passwords, card numbers, UPI PINs or OTPs" not in page   # a PC job may ask for a one-time code
     assert "send it from your own WhatsApp" in page                           # approved reminders go from the owner's number
 
 
 def test_the_privacy_page_says_what_happens_with_the_pc_and_these_web_pages():
     page = " ".join(client().get("/privacy").text.split())
-    for words in ("one-time code", "private testing", "no cookies", "restored for 30 days", "does not sign in to your accounts",
+    for words in ("one-time code", "through Smara for Windows", "no cookies", "restored for 30 days", "does not sign in to your accounts",
                   "never store bank passwords"):
         assert words in page, words

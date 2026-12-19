@@ -110,7 +110,8 @@ def test_the_fingerprint_follows_a_replaced_installer(tmp_path):
 def test_the_page_shows_the_one_line_with_the_real_address(tmp_path):
     page = client(tmp_path).get("/windows").text
     assert "irm https://ai.example.com/smara/desktop/install.ps1 | iex" in page and 'href="desktop/install.ps1"' in page
-    assert "Download for Windows" in page
+    assert "Download for Windows" in page and "login ABCD-EFGH" in page
+    assert page.index("apps.microsoft.com/detail/9NB88VLQKHGL") < page.index("irm https://")          # the Store comes first
 
 
 def test_the_chat_word_gives_the_store_link_first_then_the_page(tmp_path):

@@ -41,6 +41,12 @@ async def test_a_stranger_without_a_code_is_waitlisted_once_a_day_and_never_gets
     assert await tenants.by_owner_phone(env.pool, NEW) is None
 
 
+async def test_a_sign_in_code_from_the_windows_app_gets_a_clear_answer_when_there_is_no_account(env):
+    await dispatch(env.app, text("w1", "login ABCD-EFGH"))
+    assert "sign-in code from your Smara app" in last(env) and "waitlist" in last(env)
+    assert await tenants.by_owner_phone(env.pool, NEW) is None
+
+
 async def test_an_invite_code_creates_the_account_at_once_without_any_questions(env):
     code = await make_code(env, label="Ramesh Hardware")
     msg = InboundMessage(wamid="j1", sender=NEW, kind="text", text=f"join {code.lower()}", profile_name="Ramesh")
