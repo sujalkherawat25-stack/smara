@@ -39,6 +39,11 @@ def _save(items: list[dict]) -> None:
 # browser; the sign-in comes back to this PC (Swiggy allows that for apps on the owner's own computer), so no token is pasted here.
 SWIGGY = (("swiggy_food", "Swiggy Food", "https://mcp.swiggy.com/food"),
           ("swiggy_instamart", "Swiggy Instamart", "https://mcp.swiggy.com/im"))
+# Zepto's own connector (github.com/zeptonow/mcp): groceries, paid in cash, by UPI or card link, or from Zepto Cash.
+ZEPTO = (("zepto", "Zepto", "https://mcp.zepto.co.in/mcp"),)
+# Zepto's sign-in server refuses (403) any request holding a numeric address, which is the engine's default way back to this PC.
+# It allows http://localhost, which its guide lists, so sign-in there names this PC that way.
+LOCALHOST_SIGN_IN = {"mcp.zepto.co.in"}
 
 
 def server_name(identity: str) -> str:
@@ -144,9 +149,17 @@ def toggle(identity: str, enabled: bool) -> dict:
 
 def add_swiggy() -> dict:
     """Adds Swiggy Food and Instamart (an existing one is kept as it is). Signing in is a separate tap per service."""
+    return _add_shop(SWIGGY)
+
+
+def add_zepto() -> dict:
+    return _add_shop(ZEPTO)
+
+
+def _add_shop(services) -> dict:
     items = _load()
     have = {item["id"] for item in items}
-    for identity, label, url in SWIGGY:
+    for identity, label, url in services:
         if identity in have:
             continue
         if len(items) >= MAX_CONNECTORS:
@@ -154,6 +167,17 @@ def add_swiggy() -> dict:
         items.append({"id": identity, "label": label, "kind": "http", "enabled": True, "url": url, "sign_in": True})
     _save(sorted(items, key=lambda i: i["id"]))
     return listing()
+
+
+def _sign_in_return(url: str) -> list[str]:
+    """Engine options for a service that only accepts http://localhost as the way back, on a port that is free now."""
+    if urlparse(url).hostname not in LOCALHOST_SIGN_IN:
+        return []
+    import socket
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return ["-c", f"mcp_oauth_callback_port={port}", "-c", f'mcp_oauth_callback_url="http://localhost:{port}/callback"']
 
 
 def sign_in(identity: str) -> dict:
@@ -168,8 +192,9 @@ def sign_in(identity: str) -> dict:
     home.mkdir(parents=True, exist_ok=True)
     environment = {**os.environ, "CODEX_HOME": str(home.resolve())}
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen([str(native_binary()), "mcp", "login", name, "-c", f"mcp_servers.{name}.url=" + __import__("json").dumps(_url(item["url"]))],
-                     env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+    url = _url(item["url"])
+    subprocess.Popen([str(native_binary()), "mcp", "login", name, "-c", f"mcp_servers.{name}.url=" + __import__("json").dumps(url),
+                      *_sign_in_return(url)], env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
     result = listing()
     result["notice"] = f"{item.get('label', identity)} sign-in opened in your browser. Sign in there; then it works in your next message."
     return result
@@ -220,6 +245,17 @@ def prompt_line() -> str:
                  "Searching, menus and the cart need no OK; before placing the order, show the cart in one short message: each item "
                  "with quantity and price, the total with fees, the delivery address and that payment is cash on delivery. Placing "
                  "the order asks the owner, and a placed order cannot be cancelled from here.")
+    if any(item["id"] == "zepto" for item in enabled):
+        line += (" Zepto orders go through the Zepto tools, on the owner's own Zepto account. Searching and the cart need no OK. First "
+                 "list_saved_addresses, confirm which address, and select_saved_address: stock and prices depend on it. Cart prices "
+                 "are in paise (100 paise = 1 rupee). This cart is separate from the one in the Zepto app. Ask how to pay from "
+                 "get_payment_methods, then call that order tool with confirmOrder false for the bill, and show each item with "
+                 "quantity and price, the total with fees, the address and the payment in one short message. Then call it once with "
+                 "confirmOrder true: that call asks the owner, so do not also ask for a yes in the chat. If it fails or times out, "
+                 "look at list_order_history before anything else: never order twice. Give a payment link to the owner; never pay "
+                 "it yourself.")
+        if any(item["id"] == "swiggy_instamart" for item in enabled):
+            line += " Groceries with no shop named: ask whether they want Instamart or Zepto."
     return line
 
 
@@ -235,6 +271,8 @@ def manage(request: dict) -> dict:
         return remove(str(request.get("id") or ""))
     if action == "add_swiggy":
         return add_swiggy()
+    if action == "add_zepto":
+        return add_zepto()
     if action == "sign_in":
         return sign_in(str(request.get("id") or ""))
     if action == "toggle":

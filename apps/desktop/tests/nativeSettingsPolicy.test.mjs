@@ -37,6 +37,6 @@ test("memory, search, probes, outreach and project add keep the chat connected",
 });
 
 test("adding or changing a connector restarts the runtime; listing and signing in do not", () => {
-  for (const action of ["save", "remove", "toggle", "add_swiggy"]) assert.equal(runtimeRestartNeeded("connectors", { action }, running), true, action);
+  for (const action of ["save", "remove", "toggle", "add_swiggy", "add_zepto"]) assert.equal(runtimeRestartNeeded("connectors", { action }, running), true, action);
   for (const action of ["list", "sign_in"]) assert.equal(runtimeRestartNeeded("connectors", { action }, running), false, action);
 });
