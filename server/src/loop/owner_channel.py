@@ -18,6 +18,8 @@ from src import chatlog, clock
 from src.loop.outbound import record
 from src.ops_alert import ops_alert
 from src.loop.whatsapp import document_message, owner_approval_card, template_message
+from src.phone import channel as phone
+from src.phone.channel import can_wake
 
 log = logging.getLogger(__name__)
 WINDOW = timedelta(hours=24)
@@ -57,14 +59,24 @@ def pick_channel(app, tenant, now: datetime, reply_channel: str | None = None) -
     """Where an owner-bound message goes. A reply stays on the channel the owner wrote on. Anything else
     (approvals, reminders, files the agent started) follows the owner's last-used channel. If WhatsApp is the
     preferred one but its 24h window is closed and Telegram is linked, Telegram carries it instead of holding it.
+    The Smara app (src/phone) gets every answer to what was written there. Something Smara starts goes there only when the
+    phone can be woken: a reminder that waits until the app is opened would be late. It is also the last resort when nothing
+    else can carry the message.
     """
     tg_ok = bool(getattr(app.state, "tg", None) and tenant.telegram_chat_id)
-    if reply_channel:
+    app_ok = bool(getattr(tenant, "app_linked", False))
+    if reply_channel == "app" and app_ok:
+        return "app"
+    if reply_channel and reply_channel != "app":
         wants_telegram = reply_channel == "telegram"
         return "telegram" if wants_telegram and tg_ok else "whatsapp"
     last = tenant.owner_last_channel or ("telegram" if tg_ok else "whatsapp")
-    if tg_ok and (last == "telegram" or not window_open(tenant, now)):
+    if app_ok and can_wake(app, tenant) and (last == "app" or (not tg_ok and not window_open(tenant, now))):
+        return "app"
+    if tg_ok and (last in ("telegram", "app") or not window_open(tenant, now)):
         return "telegram"
+    if app_ok and not window_open(tenant, now) and not getattr(app.state.settings, "wa_owner_template", ""):
+        return "app"
     return "whatsapp"
 
 
@@ -126,16 +138,17 @@ def _clean(part: dict) -> dict:
 async def send_to_owner(app, tenant, payload: dict, *, kind: str, obligation_id=None, adjustment_id=None,
                         reply_channel: str | None = None, number_id: str | None = None,
                         agent_session_id=None, requested: bool = False, resend: dict | None = None) -> str:
-    """Returns the channel used: 'telegram', 'whatsapp' or 'held'. What was delivered is also kept in the
+    """Returns the channel used: 'telegram', 'whatsapp', 'app' or 'held'. What was delivered is also kept in the
     conversation log (a held card is logged when it is finally sent). `requested`: the owner asked for this message (their
     own reminder), so quiet hours do not hold it; the WhatsApp 24-hour window still does."""
     channel = await _deliver(app, tenant, payload, kind=kind, obligation_id=obligation_id, adjustment_id=adjustment_id,
                              reply_channel=reply_channel, number_id=number_id, agent_session_id=agent_session_id,
                              requested=requested, resend=resend)
-    if channel != "held" and resend is None and getattr(app.state, "pool", None) is not None:
+    if channel not in ("held", "app") and resend is None and getattr(app.state, "pool", None) is not None:
         # A message sent again is already in the conversation log from the first time: it is not logged once per try.
         await chatlog.record(app.state.pool, tenant.id, channel, "smara", chatlog.text_of(payload), kind=kind,
-                             session_id=str(agent_session_id) if agent_session_id else chatlog.CURRENT_SESSION_ID.get())
+                             session_id=str(agent_session_id) if agent_session_id else chatlog.CURRENT_SESSION_ID.get(),
+                             buttons=chatlog.buttons_of(payload))
     return channel
 
 
@@ -154,7 +167,13 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
         return "held"
     options = payload.get("_options")        # answer buttons for a question (Telegram); WhatsApp gets them numbered in the text
     parts = [_clean(p) for p in parts_of(payload)]
-    if pick_channel(app, tenant, now, reply_channel) == "telegram":
+    via = pick_channel(app, tenant, now, reply_channel)
+    if via == "app":                         # one message, however long: the app has no size limit
+        if resend is None:                  # a refused message sent again is already in the log, and so in the app
+            await phone.say(app, tenant, payload, kind=kind,
+                            session_id=str(agent_session_id) if agent_session_id else chatlog.CURRENT_SESSION_ID.get())
+        return "app"
+    if via == "telegram":
         for i, part in enumerate(parts):
             if i:
                 await asyncio.sleep(PART_GAP_S)
@@ -190,18 +209,22 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
 async def send_document_to_owner(app, tenant, data: bytes, filename: str, mime: str, caption: str,
                                  reply_channel: str | None = None, ref: str | None = None) -> str:
     """Send a file to the owner: Telegram if linked, else WhatsApp (needs the 24h window).
-    Returns 'telegram', 'whatsapp' or 'window_closed'. A sent file is noted in the conversation log."""
-    how = await _deliver_document(app, tenant, data, filename, mime, caption, reply_channel)
-    if how != "window_closed" and getattr(app.state, "pool", None) is not None:
+    Returns 'telegram', 'whatsapp', 'app' or 'window_closed'. A sent file is noted in the conversation log."""
+    how = await _deliver_document(app, tenant, data, filename, mime, caption, reply_channel, ref)
+    if how not in ("window_closed", "app") and getattr(app.state, "pool", None) is not None:
         await chatlog.record(app.state.pool, tenant.id, how, "smara", f"[sent file: {filename}] {caption}".strip(),
                              kind="owner_document", session_id=chatlog.CURRENT_SESSION_ID.get(), ref=ref)
     return how
 
 
 async def _deliver_document(app, tenant, data: bytes, filename: str, mime: str, caption: str,
-                            reply_channel: str | None = None) -> str:
+                            reply_channel: str | None = None, ref: str | None = None) -> str:
     reply_channel = effective_reply(reply_channel)
-    if pick_channel(app, tenant, datetime.now(timezone.utc), reply_channel) == "telegram":
+    via = pick_channel(app, tenant, datetime.now(timezone.utc), reply_channel)
+    if via == "app":
+        await phone.send_file(app, tenant, data, filename, mime, caption, session_id=chatlog.CURRENT_SESSION_ID.get(), ref=ref)
+        return "app"
+    if via == "telegram":
         await app.state.tg.send_document(tenant.telegram_chat_id, data, filename, caption)
         return "telegram"
     if not window_open(tenant, datetime.now(timezone.utc)):
@@ -230,8 +253,8 @@ async def flush_held(app) -> int:
         if t is None:
             continue
         via = pick_channel(app, t, datetime.now(timezone.utc))
-        if via == "telegram":
-            delivered += await resend_undelivered(app, t, channel="telegram")
+        if via in ("telegram", "app"):
+            delivered += await resend_undelivered(app, t, channel=via)
         elif window_open(t, datetime.now(timezone.utc)):
             delivered += await resend_undelivered(app, t, channel="whatsapp")
         elif s.wa_owner_template:

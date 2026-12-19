@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 
-from src.bridge import approvals
+from src.phone.auth import voice_owner
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/bridge")
@@ -56,7 +56,7 @@ async def speak(key: str, text: str, language: str, client: httpx.AsyncClient | 
 async def text_to_speech(request: Request, authorization: str | None = Header(default=None)):
     app = request.app
     token = (authorization or "").removeprefix("Bearer ").strip()
-    owner = await approvals.owner_for_token(app.state.pool, token) if token else None
+    owner = await voice_owner(app.state.pool, token) if token else None
     if owner is None:
         return _error(401, "Sign in to your Smara account in the Smara app to use voice.")
     key = getattr(app.state.settings, "sarvam_api_key", "")

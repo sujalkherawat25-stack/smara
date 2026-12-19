@@ -1,0 +1,6 @@
+<resources>
+    <color name="window">#111513</color>
+    <style name="Theme.Smara" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

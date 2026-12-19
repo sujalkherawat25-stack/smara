@@ -13,7 +13,7 @@ import logging
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 
-from src.bridge import approvals
+from src.phone.auth import voice_owner
 from src.ingest.media import MediaError, transcribe
 
 log = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ def _error(status: int, message: str) -> JSONResponse:
 async def speech_to_text(request: Request, authorization: str | None = Header(default=None)):
     app = request.app
     token = (authorization or "").removeprefix("Bearer ").strip()
-    owner = await approvals.owner_for_token(app.state.pool, token) if token else None
+    owner = await voice_owner(app.state.pool, token) if token else None
     if owner is None:
         return _error(401, "Sign in to your Smara account in the Smara app to use voice.")
     key = getattr(app.state.settings, "sarvam_api_key", "")

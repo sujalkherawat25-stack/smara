@@ -67,7 +67,7 @@ class Result(BaseModel):
 
 NOTE = "note:"            # request_id of an answer that carries a follow-up the owner gave for a task already on the PC
 EARLIER_HOURS = 3         # a PC task that ended this recently travels with the next one as context
-CHANNELS = {"whatsapp": "WhatsApp", "telegram": "Telegram"}
+CHANNELS = {"whatsapp": "WhatsApp", "telegram": "Telegram", "app": "the Smara phone app"}
 
 
 def _lines(value, limit: int, each: int) -> list[str]:

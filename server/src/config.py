@@ -90,6 +90,7 @@ class Settings:
     # Public https origin of this server; enables tappable pay links in reminders
     public_base_url: str = ""
     # Google OAuth client (Google Cloud console, "Web application"). Empty = "Connect Google" is off.
+    fcm_service_account: str = ""    # Firebase service account (JSON or base64 of it): wakes the Smara phone app; empty = off
     google_client_id: str = ""
     google_client_secret: str = ""
     # OpenAI-compatible chat endpoint; fast model by default, reasoning model on escalation
@@ -178,6 +179,7 @@ def load_settings() -> Settings:
         smara_wa_number=normalize_phone(env.get("SMARA_WA_NUMBER", "")),
         ops_dashboard_token=env.get("OPS_DASHBOARD_TOKEN", ""),
         public_base_url=env.get("PUBLIC_BASE_URL", ""),
+        fcm_service_account=env.get("FCM_SERVICE_ACCOUNT", "").strip(),
         google_client_id=env.get("GOOGLE_CLIENT_ID", "").strip(),
         google_client_secret=env.get("GOOGLE_CLIENT_SECRET", "").strip(),
         llm_base_url=env.get("LLM_BASE_URL", ""),
