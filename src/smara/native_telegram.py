@@ -10,6 +10,8 @@ import uuid
 
 import httpx
 
+from .native_goals import ALLOWANCE_DETAIL
+
 
 HELP = """Smara on your laptop
 /goal objective | success criteria — start a goal
@@ -120,7 +122,7 @@ class TelegramConnector:
             return
         configuration = self.store.meta(db, "telegram_options", {})
         if command == "/project":
-            self.enqueue(db, chat_id, configuration.get("workspace") or "Choose the Telegram project in Desktop Settings → Integrations.")
+            self.enqueue(db, chat_id, configuration.get("workspace") or "Choose the Telegram project in Desktop Settings → Telegram.")
             return
         if command == "/status" and not args.strip():
             goals = self.store.list(db=db)
@@ -150,7 +152,7 @@ class TelegramConnector:
                 return
             if command in {"/resume", "/feedback"} and time.time() - date > 1800:
                 raise ValueError("This command was queued while the laptop was offline. Send it again to confirm it is still wanted.")
-            request = {"action": command[1:], "id": identity}
+            request = {"action": "keep_going" if command == "/resume" and goal.get("needs_more") else command[1:], "id": identity}
             if command == "/feedback":
                 request.update(text=rest, feedback_id=f"tg:{self.namespace}:{update_id}")
             self.store.action(request, db)
@@ -173,7 +175,7 @@ class TelegramConnector:
                 kind, objective = prefix, objective.strip()[len(prefix) + 1:].strip()
                 break
         if not configuration.get("workspace") or not configuration.get("profile_id"):
-            raise ValueError("Choose the Telegram project and model in Desktop Settings → Integrations")
+            raise ValueError("Choose the Telegram project and model in Desktop Settings → Telegram")
         # Goal creation and receipt/offset/outbox are one SQLite transaction.
         identity = uuid.uuid5(uuid.NAMESPACE_URL, f"smara:{self.namespace}:{update_id}").hex
         self.store.action({**configuration, "action": "create", "identity": identity,
@@ -193,7 +195,10 @@ class TelegramConnector:
             for row in rows:
                 if row["kind"] in {"queued", "blocked", "ready_for_review", "completed", "awaiting_approval", "paused", "stopped", "recovery"}:
                     body = json.loads(row["body"])
-                    self.enqueue(db, binding["chat_id"], f"{row['goal_id'][:8]} · {row['kind']}\n{body.get('summary', '')[:2000]}")
+                    text = body.get("summary", "")[:2000]
+                    if row["kind"] == "paused" and text == ALLOWANCE_DETAIL:
+                        text = text.replace("Tap Keep going to carry on from there.", f"Send /resume {row['goal_id'][:8]} to keep going from there.")
+                    self.enqueue(db, binding["chat_id"], f"{row['goal_id'][:8]} · {row['kind']}\n{text}")
             if rows:
                 self.store.set_meta(db, "telegram_event_cursor", rows[-1]["seq"])
 

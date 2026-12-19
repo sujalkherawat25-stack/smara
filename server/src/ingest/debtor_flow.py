@@ -2,6 +2,7 @@
 from src import clock
 import json
 import logging
+from src.loop.llm import METER_FOR
 from datetime import date
 
 from src.bridge.continuum import make_source_id, scope_user
@@ -27,7 +28,7 @@ async def _evidence(app, msg: InboundMessage) -> str:
     try:
         if msg.kind == "audio" and msg.media_id:
             audio, mime = await download_media(await media_token(app, msg.number_id), msg.media_id)
-            if spoken := await transcribe(s.sarvam_api_key, audio, mime):
+            if spoken := await transcribe(s.sarvam_api_key, audio, mime, url=s.sarvam_stt_url):
                 return f"{text} Transcript: {spoken}"
         elif msg.kind == "image" and msg.media_id:
             img, mime = await download_media(await media_token(app, msg.number_id), msg.media_id)
@@ -66,6 +67,12 @@ def opt_intent(text: str) -> str | None:
     return None
 
 
+async def _reply_text(app, msg: InboundMessage, text: str) -> None:
+    """Answer the customer on the shared WhatsApp number.
+    A STOP/START acknowledgement is a reply to their own message, so it is not a proactive send."""
+    await app.state.wa.send(text_message(msg.sender, text), number_id=msg.number_id or None)
+
+
 async def _handle_opt(app, msg: InboundMessage, intent: str, receiving) -> bool:
     """Apply STOP/START to every shop this number belongs to (or only the shop whose number they wrote to). True if done."""
     pool = app.state.pool
@@ -81,7 +88,7 @@ async def _handle_opt(app, msg: InboundMessage, intent: str, receiving) -> bool:
     shops = ", ".join(sorted({p["shop"] for p in parties}))
     reply = (f"Theek hai. {shops} ki taraf se aapko WhatsApp par payment updates nahi aayenge. Dobara chahiye to START bhejein."
              if intent == "stop" else f"Theek hai, {shops} ki taraf se updates phir se shuru ho gaye.")
-    await app.state.wa.send(text_message(msg.sender, reply), number_id=msg.number_id or None)
+    await _reply_text(app, msg, reply)
     for p in parties:
         t = await tenants.by_id(pool, str(p["tenant_id"]))
         note = (f"{p['canonical_name']} ne WhatsApp updates band karne ko kaha (STOP). Smara ab unhe koi message nahi bhejega; "
@@ -174,6 +181,7 @@ async def handle_debtor(app, msg: InboundMessage, forced_tenant_id: str | None =
     named = [r for r in rows if r["invoice_ref"] and r["invoice_ref"].lower() in (msg.text or "").lower()]
     row = named[0] if named else rows[0]       # the invoice the debtor names, else the oldest open one
     tenant_id, party_id = str(row["tenant_id"]), str(row["party_id"])
+    METER_FOR.set((tenant_id, None))               # reading the customer's message counts against the shop
     async with pool.connection() as conn:  # opens the 24h reply window
         await conn.execute("UPDATE parties SET last_inbound_at = now() WHERE id = %s", (party_id,))
     text = await _evidence(app, msg)

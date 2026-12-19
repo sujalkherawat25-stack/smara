@@ -8,6 +8,8 @@ import re
 import shlex
 from urllib.parse import urldefrag
 
+from .native_phone_files import OUTBOX as PHONE_OUTBOX
+
 KINDS = {"general", "coding", "research", "mixed"}
 
 
@@ -97,7 +99,56 @@ def normalized(text):
     return " ".join(text.split())
 
 
-def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=None):
+def made_before(workspace, path, since):
+    """True when a file's content is older than the task: a copy or move that kept its date, not something the task wrote."""
+    if not since:
+        return False
+    try:
+        return (Path(workspace) / path).stat().st_mtime < since - 2
+    except OSError:
+        return False
+
+
+def waiting_for_phone(workspace):
+    """Fingerprints of the files waiting in the phone sending folder (one folder per task)."""
+    found = set()
+    for path in Path(workspace, PHONE_OUTBOX).glob("*/*"):
+        try:
+            if path.is_file() and path.stat().st_size <= 25 * 1024 * 1024:
+                found.add(hashlib.sha256(path.read_bytes()).hexdigest())
+        except OSError:
+            continue
+    return found
+
+
+LOCAL_PREFLIGHT_PAGES = 40
+
+
+def local_preflight(workspace, path, sha256):
+    """(pages rendered, page count, warnings) from running the local PDF check here. It is free and uploads nothing, so a
+    finished task never needs another model round only because the model did not call pdf_inspect on its last version."""
+    from .native_documents import DocumentError
+    from .native_pdf import inspect_pdf
+    inspected, total, issues = set(), None, []
+    try:
+        raw = (Path(workspace) / path).read_bytes()
+        start = 1
+        while total is None or (start <= total and start <= LOCAL_PREFLIGHT_PAGES):
+            report = inspect_pdf(raw, start_page=start)
+            if report["content_sha256"] != sha256:
+                return set(), None, []                     # the file changed while it was being checked
+            total = report["total_pages"]
+            for page in report["pages"]:
+                if page.get("rendered") is True:
+                    inspected.add(page["page"])
+                    issues.extend(page.get("issues") or [])
+            start += max(1, len(report["pages"]))
+    except (OSError, DocumentError):
+        return set(), None, []                             # unreadable here: the check stays failed
+    return inspected, total, issues
+
+
+def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=None, since=None):
     kind = spec.get("task_kind", "general")
     turns = transcript.get("turns", [])
     items = [item for turn in turns for item in turn.get("items", [])]
@@ -169,8 +220,13 @@ def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=No
               "Each explicit requirement needs observed citation, output or test evidence. Linkage does not prove that the evidence satisfies the requirement; review correctness.")
     if outputs:
         check("Output files", True, f"Hashed {len(outputs)} existing project files. Changed files will need another review.")
+    # A PDF the task only brought in (the owner's own certificate or bill, copied here to be read) is not Smara's layout.
+    # Nor is a copy waiting to go to the owner's phone: it is delivered as it is, and removed once sent. (A scanned or just
+    # downloaded file there would otherwise fail this check and keep the task running without ever finishing.)
+    brought_in = [output["path"] for output in outputs
+                  if output["path"].startswith(PHONE_OUTBOX + "/") or made_before(spec["workspace"], output["path"], since)]
     for output in outputs:
-        if not output["path"].lower().endswith(".pdf"):
+        if not output["path"].lower().endswith(".pdf") or output["path"] in brought_in:
             continue
         inspected, total, issues = set(), None, []
         for item in items:
@@ -188,9 +244,19 @@ def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=No
                     if type(number) is int and 1 <= number <= total and page.get("rendered") is True:
                         inspected.add(number)
                         issues.extend(page.get("issues") or [])
+        if total is None or len(inspected) < total:
+            ran, count, found = local_preflight(spec["workspace"], output["path"], output["sha256"])
+            if count is not None:
+                inspected, total, issues = inspected | ran, count, issues + found
         passed = total is not None and len(inspected) == total and not issues
+        if (not passed and total is not None and len(inspected) == total and set(map(str, issues)) == {"no_extractable_text"}
+                and output["sha256"] in waiting_for_phone(spec["workspace"])):
+            # Another copy of a scan that is waiting to go to the phone: it has no text to lay out, and it is not Smara's page.
+            brought_in.append(output["path"])
+            continue
+        warned = (" (" + ", ".join(sorted(set(map(str, issues)))) + ")") if issues else ""
         check("PDF layout preflight", passed,
-              f"{output['path']}: rendered {len(inspected)}/{total or '?'} pages of the current PDF; {len(issues)} layout warnings. "
+              f"{output['path']}: rendered {len(inspected)}/{total or '?'} pages of the current PDF; {len(issues)} layout warnings{warned}. "
               "Resolve warnings and inspect every page with pdf_inspect. This is heuristic preflight, not visual or semantic proof; human review is still required.")
     return {"kind": kind, "passed": all(c["passed"] for c in checks), "checks": checks,
         "coverage": coverage,
@@ -201,17 +267,22 @@ def review(spec, checkpoint, transcript, *, elapsed_seconds=0, cycle_turn_ids=No
                     "semantic_correctness": "not_automatically_verified"},
         "tests": list(tests.values())[-50:], "sources": [{k: v for k, v in s.items() if k != "texts"} for s in sources.values()][:100],
         "claims": claims, "failed_pages": failed_pages[-20:], "outputs": outputs, "elapsed_seconds": round(elapsed_seconds, 1),
+        "brought_in": brought_in,
         "review_required": True}
 
 
 def validate_acceptance(goal):
     report = goal["checkpoint"].get("outcome")
-    pdf_output = any(output["path"].lower().endswith(".pdf") for output in (report or {}).get("outputs", []))
+    brought_in = set((report or {}).get("brought_in", []))
+    pdf_output = any(output["path"].lower().endswith(".pdf") and output["path"] not in brought_in
+                     for output in (report or {}).get("outputs", []))
     if pdf_output and not any(c.get("name") == "PDF layout preflight" and c.get("passed") is True for c in (report or {}).get("checks", [])):
         raise ValueError("PDF layout evidence is incomplete; continue for a fresh review")
     if (goal["spec"].get("task_kind", "general") != "general" or pdf_output) and (not report or not report.get("passed")):
         raise ValueError("Outcome evidence checks are incomplete; add feedback and continue")
     for saved in (report or {}).get("outputs", []):
+        if saved["path"] in brought_in and not (Path(goal["spec"]["workspace"]) / saved["path"]).exists():
+            continue                      # a temporary copy of the owner's own file, removed after the task
         try:
             current = output_record(goal["spec"]["workspace"], saved["path"])
         except (OSError, ValueError):
@@ -224,6 +295,8 @@ def progress_text(goal):
     cp = goal["checkpoint"]
     report = cp.get("outcome") or {}
     lines = [cp.get("summary") or goal.get("detail") or "Waiting for a cycle"]
+    if cp.get("last_answer"):
+        lines.append("Latest answer before it stopped (checks not completed): " + cp["last_answer"])
     if cp.get("completed_steps"):
         lines.append("Done: " + "; ".join(cp["completed_steps"][-5:]))
     lines.extend(f"{'PASS' if c['passed'] else 'MISSING'} · {c['name']}: {c['detail']}" for c in report.get("checks", []))

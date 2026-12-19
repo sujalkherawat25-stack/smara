@@ -1,4 +1,4 @@
-"""Bounded, local-only office-document builders for Smara Desktop.
+"""Bounded, local-only office-document builders for Smara.
 
 This module deliberately contains no networking and no path resolution.  The
 desktop executor resolves every path against the paired user's approved roots,
@@ -157,7 +157,7 @@ def _create_docx(payload: dict[str, Any]) -> DocumentBuild:
     try:
         from docx import Document
     except ImportError as exc:  # pragma: no cover - packaging dependency
-        raise RuntimeError("Word document support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("Word document support is not installed in Smara.") from exc
     title = _title(payload, default="Smara report")
     sections = _sections(payload)
     document = Document()
@@ -182,7 +182,7 @@ def _edit_docx(payload: dict[str, Any], before: bytes) -> DocumentBuild:
     try:
         from docx import Document
     except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("Word document support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("Word document support is not installed in Smara.") from exc
     try:
         document = Document(BytesIO(before))
     except Exception as exc:
@@ -249,7 +249,7 @@ def _create_xlsx(payload: dict[str, Any]) -> DocumentBuild:
         from openpyxl import Workbook
         from openpyxl.styles import Font
     except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("Spreadsheet support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("Spreadsheet support is not installed in Smara.") from exc
     raw_sheets = payload.get("sheets")
     if not isinstance(raw_sheets, list) or not raw_sheets or len(raw_sheets) > MAX_SHEETS:
         raise RuntimeError(f"create_xlsx needs 1-{MAX_SHEETS} sheets.")
@@ -291,7 +291,7 @@ def _edit_xlsx(payload: dict[str, Any], before: bytes) -> DocumentBuild:
     try:
         import openpyxl
     except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("Spreadsheet support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("Spreadsheet support is not installed in Smara.") from exc
     try:
         workbook = openpyxl.load_workbook(BytesIO(before), keep_vba=False, data_only=False)
     except Exception as exc:
@@ -356,7 +356,7 @@ def _create_pptx(payload: dict[str, Any]) -> DocumentBuild:
     try:
         from pptx import Presentation
     except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("Presentation support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("Presentation support is not installed in Smara.") from exc
     title = _title(payload, default="Smara briefing")
     slides = _slides(payload)
     presentation = Presentation()
@@ -378,7 +378,7 @@ def _edit_pptx(payload: dict[str, Any], before: bytes) -> DocumentBuild:
     try:
         from pptx import Presentation
     except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("Presentation support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("Presentation support is not installed in Smara.") from exc
     if payload.get("edit") != "append_slides":
         raise RuntimeError("edit_pptx supports edit='append_slides' only.")
     try:
@@ -486,7 +486,7 @@ def _create_pdf(payload: dict[str, Any]) -> DocumentBuild:
         from reportlab.pdfbase.pdfmetrics import stringWidth
         from reportlab.pdfgen import canvas
     except ImportError as exc:  # pragma: no cover - packaging dependency
-        raise RuntimeError("PDF report support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("PDF report support is not installed in Smara.") from exc
 
     reg_font, bold_font = _get_pdf_fonts()
     is_unicode = reg_font != "Helvetica"
@@ -553,7 +553,7 @@ def _transform_pdf(operation: str, payload: dict[str, Any], read_source: Callabl
     try:
         from pypdf import PdfReader, PdfWriter
     except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("PDF support is not installed in Smara Desktop.") from exc
+        raise RuntimeError("PDF support is not installed in Smara.") from exc
     writer = PdfWriter()
     if operation == "merge_pdf":
         sources = payload.get("source_paths")

@@ -1,6 +1,6 @@
 """make_document: print-quality PDF / Word documents whose numbers come from the ledger, not from the model.
 
-The server reads the database, builds a plain JSON spec (see sandbox/munim_docs.py) and the isolated sandbox renders it.
+The server reads the database, builds a plain JSON spec (see sandbox/smara_docs.py) and the isolated sandbox renders it.
 The model only chooses which document to make and, for a letter or a custom report, supplies the words.
 """
 import json
@@ -17,13 +17,14 @@ KINDS = ("statement", "payables_schedule", "owner_report", "reminder_letter", "c
 FORMATS = ("pdf", "docx")
 MAX_BLOCKS, MAX_ROWS, MAX_COLS, MAX_TEXT = 60, 500, 12, 3000
 BLOCK_TYPES = frozenset({"heading", "paragraph", "table", "stats", "keyvalues", "bar_chart", "note"})
+WORDS_BLOCKS = frozenset({"heading", "paragraph", "note"})     # blocks that are only words: with none, the page shows nothing
 AGING = (("Not yet due", None, 0), ("1–30 days", 1, 30), ("31–60 days", 31, 60), ("61–90 days", 61, 90), ("Over 90 days", 91, 10 ** 6))
 
-RENDER = '''import json, munim_docs
+RENDER = '''import json, smara_docs
 spec = json.load(open("in/spec.json", encoding="utf-8"))
 fmt = spec.pop("_format")
 name = spec.pop("_filename")
-RESULT = munim_docs.render(spec, "out/" + name, fmt)
+RESULT = smara_docs.render(spec, "out/" + name, fmt)
 '''
 
 
@@ -212,19 +213,61 @@ async def owner_report(app, tenant, args: dict, today: date) -> tuple[dict, dict
                   "open_supplier_bills": len(pay), "past_deadline_supplier_bills": len(late)}
 
 
+def tidy_args(args: dict) -> dict:
+    """Take the model's make_document call as it was meant. Seen on 10 Dec 2026: an empty call, then 'blocks' as a list of
+    sentences cut at their commas out of one JSON text, each refused with an error the model could not act on. What can be read
+    is read: no kind but blocks means a custom document; 'blocks' as a JSON text or a list of sentences is the same blocks; a block
+    with words but no type is a paragraph, and one with columns and rows is a table."""
+    args = dict(args)
+    blocks = args.get("blocks")
+    if isinstance(blocks, str):
+        try:
+            blocks = json.loads(blocks)
+        except ValueError:
+            blocks = [blocks]
+    if isinstance(blocks, list) and blocks and all(isinstance(b, str) for b in blocks):
+        try:
+            joined = json.loads(",".join(blocks))          # one JSON list cut into pieces at its commas
+            blocks = joined if isinstance(joined, list) else blocks
+        except ValueError:
+            pass
+    if isinstance(blocks, list):
+        fixed = []
+        for b in blocks:
+            if isinstance(b, str):
+                b = {"type": "paragraph", "text": b} if b.strip() else None
+            elif isinstance(b, dict) and "type" not in b:
+                b = {**b, "type": "table" if b.get("columns") and b.get("rows") else "paragraph"}
+            if b is not None:
+                fixed.append(b)
+        args["blocks"] = fixed
+        if not args.get("kind"):
+            args["kind"] = "custom"
+    return args
+
+
 def clean_custom(args: dict) -> list[dict]:
     """The model's own blocks, trimmed to a safe size. Only the whitelisted block types are kept."""
     blocks = args.get("blocks")
     if not isinstance(blocks, list) or not blocks:
         raise ValueError("blocks must be a non-empty list for a custom document")
     out = []
-    for b in blocks[:MAX_BLOCKS]:
+    for position, b in enumerate(blocks[:MAX_BLOCKS], 1):
         if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
             raise ValueError(f"unknown block type {b.get('type') if isinstance(b, dict) else b!r}; use one of {sorted(BLOCK_TYPES)}")
         c = {"type": b["type"]}
         for k in ("text", "title", "caption", "empty"):
             if k in b:
                 c[k] = str(b[k])[:MAX_TEXT]
+        if b["type"] in WORDS_BLOCKS:
+            # The words belong in "text". Models also write them as "content" or "body"; before this they were dropped without a word
+            # and the owner got a document with only a title.
+            words = next((str(b[k]) for k in ("text", "content", "body") if str(b.get(k) or "").strip()), "")
+            if not words.strip():
+                raise ValueError(f"block {position} ({b['type']}) has no words: put them in its \"text\" field")
+            c["text"] = words[:MAX_TEXT]
+            if b["type"] == "paragraph" and str(b.get("heading") or "").strip():   # a heading written on the paragraph itself
+                out.append({"type": "heading", "text": str(b["heading"])[:MAX_TEXT]})
         if b["type"] == "table":
             cols = [x if isinstance(x, dict) else {"label": str(x)} for x in (b.get("columns") or [])][:MAX_COLS]
             if not cols:
@@ -263,7 +306,10 @@ async def make_document(app, ctx: SessionCtx, args: dict) -> dict:
     except ValueError as e:
         return {"error": str(e)}
     who = re.sub(r"\W+", "_", spec["meta"][1][1] if kind in ("statement", "reminder_letter") else "")[:30].strip("_")
-    name = safe_name(f"{kind.replace('_', ' ').title().replace(' ', '_')}{'_' + who if who else ''}_{today.isoformat()}.{fmt}")
+    label = kind.replace('_', ' ').title().replace(' ', '_')
+    if kind == "custom":              # a finished report is named after what it is ('GSTR-2B_reconciliation_2026-11-21.pdf'), not 'Custom_...'
+        label = re.sub(r"[^A-Za-z0-9\-]+", "_", str(args.get("title") or "")).strip("_")[:50] or label
+    name = safe_name(f"{label}{'_' + who if who else ''}_{today.isoformat()}.{fmt}")
     spec["_format"], spec["_filename"] = fmt, name
     res = await app.state.sandbox.run(RENDER, {"spec.json": json.dumps(spec, ensure_ascii=False).encode("utf-8")}, timeout_s=60)
     if res.get("exit_code") != 0 or name not in (res.get("outputs") or []):

@@ -24,6 +24,37 @@ def host_blocked(host: str) -> bool:
         return False
 
 
+_RESOLVED: dict[str, tuple[bool, float]] = {}
+
+
+async def resolves_private(host: str) -> bool:
+    """True when a name points at a private, loopback or metadata address (e.g. localtest.me, 169.254.169.254.nip.io).
+    The browser's every request is checked with this, not only the address typed: a page's own links, redirects and
+    scripts are covered too. Answers are kept a minute; a name that does not resolve is left to the browser."""
+    import time
+    host = (host or "").strip("[]").lower()
+    if host_blocked(host):
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return False                                   # a public address written out: host_blocked already said no
+    except ValueError:
+        pass
+    now = time.monotonic()
+    hit = _RESOLVED.get(host)
+    if hit and hit[1] > now:
+        return hit[0]
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, 443)
+        bad = any(_ip_blocked(i[4][0]) for i in infos)
+    except OSError:
+        bad = False
+    if len(_RESOLVED) > 2000:
+        _RESOLVED.clear()
+    _RESOLVED[host] = (bad, now + 60)
+    return bad
+
+
 async def check_url(url: str) -> None:
     """Raise ValueError unless url is http(s) and resolves only to public addresses."""
     u = urlparse(url)

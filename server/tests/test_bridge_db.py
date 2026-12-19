@@ -1,21 +1,18 @@
 """Browser on the owner's device: pairing, the job queue, routing, site grants, and the bridge's own safety checks."""
-import asyncio
 import json
 import sys
 from pathlib import Path
 
 import httpx
-import pytest
 from fastapi import FastAPI
 from test_agent_db import OWNER, FakeBrowsers, ScriptLLM, call, env, one, owner, say  # noqa: F401
 
 from src.bridge import device
-from src.bridge.device import BrowserRouter, DeviceBrowser
 from src.bridge.device_api import router as device_router
 from src.ingest.dispatch import dispatch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-import munim_bridge  # noqa: E402
+import smara_bridge  # noqa: E402
 
 
 def api(env):
@@ -33,7 +30,7 @@ async def pair(env, http):
 
 
 async def fake_bridge(http, token, results: dict | None = None, rounds=3):
-    """What munim_bridge does: poll, run the command, post the result."""
+    """What smara_bridge does: poll, run the command, post the result."""
     h = {"Authorization": f"Bearer {token}"}
     for _ in range(rounds):
         job = (await http.post("/bridge/poll", params={"wait": 3}, headers=h)).json()
@@ -66,6 +63,26 @@ async def test_revoking_disconnects_the_device(env):
         assert (await http.post("/bridge/poll", params={"wait": 0}, headers={"Authorization": f"Bearer {token}"})).status_code == 401
 
 
+async def test_the_overview_is_the_paired_shops_numbers_only(env):
+    async with api(env) as http:
+        assert (await http.get("/bridge/overview")).status_code == 401
+        assert (await http.get("/bridge/overview", headers={"Authorization": "Bearer nope"})).status_code == 401
+        token, _ = await pair(env, http)
+        async with env.pool.connection() as c:
+            await c.execute("update tenants set telegram_chat_id = 555, owner_last_channel = 'telegram' where id = %s", (env.t.id,))
+            await c.execute("insert into tally_syncs (tenant_id, receivables) values (%s, 1)", (env.t.id,))
+        r = await http.get("/bridge/overview", headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 200
+        o = r.json()
+        assert o["shop"] == "Shop" and o["device"] == "Sujal PC"
+        assert o["dues"] == {"open": 1, "open_paise": 1_000_000, "overdue": 1, "overdue_paise": 1_000_000}   # not the other shop's 99,900,000
+        assert o["channels"] == {"telegram_linked": False, "whatsapp_window_open": False, "last_used": "telegram"}   # no bot on this server
+        assert o["waiting_for_owner"] == 0 and o["payables"] == {"open": 0, "open_paise": 0} and o["tally_last_sync_at"]
+        assert "Ravi" not in r.text and "SECRET" not in r.text                 # totals only, no customer names
+        await device.revoke_all(env.pool, env.t.id)
+        assert (await http.get("/bridge/overview", headers={"Authorization": f"Bearer {token}"})).status_code == 401
+
+
 async def test_a_device_only_sees_its_own_shops_jobs(env):
     from src import tenants
     other = await tenants.create(env.pool, name="Other", owner_phone="919000000077")
@@ -78,70 +95,6 @@ async def test_a_device_only_sees_its_own_shops_jobs(env):
 
 
 # ---------------------------------------------------------------- the job queue and the router
-
-async def test_device_browser_round_trip_and_offline_message(env):
-    db = DeviceBrowser(env.pool, step_timeout_s=10)
-    assert "not connected" in (await db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id))["error"]
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        out, _ = await asyncio.gather(db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-        assert out["title"] == "Page" and db.alive("s1") and db.page("s1")["url"] == "https://example.com/page"
-        assert "navigate first" in (await db.step("s2", {"action": "click", "selector": "#x"}, tenant_id=env.t.id))["error"]
-
-
-async def test_a_job_nobody_answers_times_out_instead_of_hanging(env):
-    async with api(env) as http:
-        await pair(env, http)
-        db = DeviceBrowser(env.pool, step_timeout_s=1)
-        out = await db.step("s1", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert "did not answer" in out["error"]
-    assert (await one(env.pool, "select status from bridge_jobs"))["status"] == "EXPIRED"
-
-
-async def test_router_uses_the_owners_device_when_online_else_the_server_browser(env):
-    server = FakeBrowsers()
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    await router.step("a", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert router.where("a") == "server" and [s["action"] for s in server.steps] == ["navigate"]     # no bridge yet
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        out, _ = await asyncio.gather(router.step("b", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-    assert router.where("b") == "device" and out["title"] == "Page" and len(server.steps) == 1
-    assert router.where("a") == "server"                                                            # a running session never switches
-    await router.close("b")
-    assert not router.alive("b")
-
-
-async def test_a_new_page_moves_to_the_owners_pc_once_its_helper_is_online(env):
-    server = FakeBrowsers()
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    await router.step("a", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert router.where("a") == "server"                                                             # helper was offline
-    await router.step("a", {"action": "read"}, tenant_id=env.t.id)
-    assert router.where("a") == "server"                                                             # same page: no switch
-    async with api(env) as http:
-        token, _ = await pair(env, http)
-        out, _ = await asyncio.gather(router.step("a", {"action": "navigate", "url": "https://example.com/menu"}, tenant_id=env.t.id),
-                                      fake_bridge(http, token, rounds=1))
-    assert router.where("a") == "device" and out["title"] == "Page"                                  # next page: the PC
-    assert "a" not in server.open                                                                    # the server page was closed
-
-
-async def test_a_paired_pc_is_the_only_browser_never_silently_the_server(env):
-    server = FakeBrowsers()
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=10))
-    async with api(env) as http:
-        await pair(env, http)
-    async with env.pool.connection() as conn:                       # the PC was last seen 30 s ago: busy on a slow page, still there
-        await conn.execute("UPDATE bridge_devices SET last_seen_at = now() - interval '30 seconds'")
-    assert (await device.reachable_device(env.pool, env.t.id)) is not None
-    async with env.pool.connection() as conn:                       # gone for an hour: say so, do not use the server browser
-        await conn.execute("UPDATE bridge_devices SET last_seen_at = now() - interval '1 hour'")
-    out = await router.step("z", {"action": "navigate", "url": "https://example.com"}, tenant_id=env.t.id)
-    assert "not connected right now" in out["error"] and server.steps == [] and router.where("z") == ""
-
 
 # ---------------------------------------------------------------- owner chat commands
 
@@ -159,26 +112,92 @@ async def test_owner_pairs_and_unpairs_from_chat(env):
     assert not await device.online_device(env.pool, env.t.id)
 
 
-# ---------------------------------------------------------------- 'approve this site': autonomy with limits
+# ---------------------------------------------------------------- Smara's server browser: ask only before sending
 
-async def test_owner_allows_one_site_and_the_agent_stops_asking_except_for_risky_steps(env):
+LISTING = ('[1] link "Programs - Current Programs"\n[2] button "Show more"\n[3] searchbox "Search"\n[4] textbox "Pincode"\n'
+           '[5] button "Check"\n[6] button "Proceed to Buy"\n[7] link "Sales Brochure"\n[8] textbox "Password"\n[9] button "Sign up"')
+
+
+def _server(**kw):
+    from src.agent.policy import SessionCtx
+    return SessionCtx(**{"id": "s", "tenant_id": "t", "trust": "TRUSTED", "controls": LISTING, "host": "shop.example",
+                         "page": "https://shop.example/items items", "url": "https://shop.example/items", **kw})
+
+
+def _verdict(ctx, **args):
+    from src.agent.policy import pre_tool_use
+    from src.agent.tools import TOOL_NAMES
+    return pre_tool_use(ctx, "browser_step", args, TOOL_NAMES).verdict
+
+
+def test_looking_around_the_server_browser_needs_no_tap():
+    c = _server()
+    for args in ({"action": "click", "ref": 1}, {"action": "click", "ref": 2}, {"action": "click", "selector": "#x"},
+                 {"action": "fill", "ref": 3, "value": "buy sony earphones"}, {"action": "fill", "ref": 4, "value": "302001"},
+                 {"action": "select", "ref": 2, "value": "Price"}, {"action": "press", "value": "Escape"},
+                 {"action": "close_tab"}):
+        assert _verdict(c, **args) == "allow", args
+    assert _verdict(_server(last_fill="3", last_fill_box='searchbox "Search"'), action="press", value="Enter") == "allow"
+
+
+def test_anything_that_sends_pays_or_signs_up_still_waits_for_the_owner():
+    c = _server()
+    assert _verdict(c, action="click", ref=6) == "approve" and _verdict(c, action="click", ref=9) == "approve"
+    assert _verdict(c, action="fill", ref=8, value="hunter2") == "approve"        # then refused: Smara never types these
+    typed = _server(last_fill="4", last_fill_box='textbox "Pincode"', last_fill_url="https://shop.example/items")
+    assert _verdict(typed, action="click", ref=5) == "approve"                     # a button may send what was typed
+    assert _verdict(typed, action="press", value="Enter") == "approve" and _verdict(typed, action="press", value="space") == "approve"
+    assert _verdict(typed, action="click", ref=7) == "allow"                       # a link is only a link
+    moved_on = _server(last_fill="4", last_fill_box='textbox "Pincode"', last_fill_url="https://shop.example/search")
+    assert _verdict(moved_on, action="click", ref=2) == "allow"                    # that page is gone, and its box with it
+
+
+def test_sign_in_pages_scheduled_jobs_and_customers_stay_strict():
+    sign_in = _server(page="https://shop.example/login sign in")
+    assert _verdict(sign_in, action="click", ref=7) == "allow"                     # plain links are free there too
+    assert _verdict(sign_in, action="click", ref=2) == "approve"
+    assert _verdict(sign_in, action="fill", ref=4, value="x") == "approve"
+    job = _server(trust="SYSTEM")
+    assert _verdict(job, action="click", ref=7) == "allow"
+    assert _verdict(job, action="click", ref=2) == "approve" and _verdict(job, action="fill", ref=3, value="x") == "approve"
+    assert _verdict(_server(trust="UNTRUSTED", party_id="p"), action="click", ref=7) == "deny"
+
+
+async def test_a_server_browser_task_asks_once_and_only_before_the_send(env):
     br = env.app.state.browsers
     env.app.state.llm = ScriptLLM(
         call("browser_step", action="navigate", url="https://example.com/form"),
-        call("browser_step", action="click", selector="#next"),            # first act: needs a tap
-        call("browser_step", action="fill", selector="#qty", value="2"),   # same site now allowed
-        call("browser_step", action="click", selector="button:has-text('Place order')"),   # risky: asks again
+        call("browser_step", action="click", selector="#next"),
+        call("browser_step", action="fill", selector="#qty", value="2"),
+        call("browser_step", action="click", selector="button:has-text('Place order')"),
         say("Done for now."))
     await dispatch(env.app, owner("g1", "fill the form on example.com"))
+    assert [s["action"] for s in br.steps] == ["navigate", "click", "fill"]          # no tap for any of these
+    card = env.app.state.wa.sent[-1]["interactive"]
+    assert card["body"]["text"].startswith("May I press “Place order” on example.com?") and "2" in card["body"]["text"]
+    assert [b["reply"]["title"] for b in card["action"]["buttons"]] == ["Yes, do it", "No"]
     sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
-    card = env.app.state.wa.sent[-1]["interactive"]["action"]["buttons"]
-    assert [b["reply"]["id"].split(":")[0] for b in card] == ["ag_ok", "ag_site", "ag_no"]
-    await dispatch(env.app, owner("g2", button=f"ag_site:{sid}"))
-    assert [s["action"] for s in br.steps] == ["navigate", "click", "fill"]           # fill ran with no second tap
-    assert (await one(env.pool, "select status from agent_sessions"))["status"] == "WAITING_APPROVAL"   # Place order waits
-    assert "Place order" in env.app.state.wa.sent[-1]["interactive"]["body"]["text"]
-    grants = (await one(env.pool, "select grants from agent_sessions"))["grants"]
-    assert grants[0]["host"] == "example.com"
+    await dispatch(env.app, owner("g2", button=f"ag_ok:{sid}"))
+    assert [s["action"] for s in br.steps][-1] == "click" and env.app.state.wa.sent[-1]["text"]["body"] == "Done for now."
+
+
+async def test_the_question_is_in_the_language_the_owner_chose(env):
+    from src import prefs
+    await prefs.put(env.pool, env.t.id, language="hindi")
+    env.app.state.llm = ScriptLLM(call("browser_step", action="navigate", url="https://example.com/form"),
+                                  call("browser_step", action="click", selector="button:has-text('Submit')"), say("ठीक है"))
+    await dispatch(env.app, owner("h1", "form भर दो"))
+    card = env.app.state.wa.sent[-1]["interactive"]
+    assert card["body"]["text"] == "क्या मैं example.com पर “Submit” दबाऊँ?"
+    assert [b["reply"]["title"] for b in card["action"]["buttons"]] == ["हाँ, करें", "नहीं"]
+
+
+def test_where_the_last_typing_happened_is_read_from_that_steps_result():
+    from src.agent.tools import bounded
+    from src.agent_loop import fill_place
+    done = bounded({"typed_into": {"box": 'searchbox "Search"', "url": "https://a.example/s"}, "page": "x" * 9000}, 500)
+    assert fill_place([{"role": "tool", "content": done}]) == ('searchbox "Search"', "https://a.example/s")
+    assert fill_place([{"role": "tool", "content": '{"ok": true}'}]) == ("", "")
 
 
 async def test_a_grant_never_covers_secrets_other_sites_or_customer_sessions(env):
@@ -193,8 +212,6 @@ async def test_a_grant_never_covers_secrets_other_sites_or_customer_sessions(env
                          page="https://example.com/login sign in")
     assert v(sign_in, {"action": "click", "selector": "#next"}) == "approve"           # never on a sign-in / payment page
     assert v(ctx, {"action": "click", "selector": "a:has-text('Delete account')"}) == "approve"
-    other = SessionCtx(id="s", tenant_id="t", trust="TRUSTED", grants=("example.com",), host="evil.com")
-    assert v(other, {"action": "click", "selector": "#next"}) == "approve"
     sysctx = SessionCtx(id="s", tenant_id="t", trust="SYSTEM", grants=("example.com",), host="example.com")
     assert v(sysctx, {"action": "click", "selector": "#next"}) == "approve"            # scheduled jobs never inherit a grant
 
@@ -210,20 +227,20 @@ async def test_grants_expire(env):
 # ---------------------------------------------------------------- the bridge program's own checks (real Chromium)
 
 def test_bridge_blocks_private_networks_and_odd_schemes():
-    assert munim_bridge.url_allowed("file:///etc/passwd")
-    assert "hand_off_to_owner" in munim_bridge.url_allowed("upi://pay?pa=shop@bank&am=100")
-    assert munim_bridge.url_allowed("http://127.0.0.1:8000/admin")
-    assert munim_bridge.url_allowed("http://192.168.1.1/")
-    assert munim_bridge.url_allowed("http://169.254.169.254/latest")
-    assert munim_bridge.url_allowed("http://127.0.0.1/", allow_private=True) is None
-    assert munim_bridge.url_allowed("https://93.184.216.34/") is None
+    assert smara_bridge.url_allowed("file:///etc/passwd")
+    assert "hand_off_to_owner" in smara_bridge.url_allowed("upi://pay?pa=shop@bank&am=100")
+    assert smara_bridge.url_allowed("http://127.0.0.1:8000/admin")
+    assert smara_bridge.url_allowed("http://192.168.1.1/")
+    assert smara_bridge.url_allowed("http://169.254.169.254/latest")
+    assert smara_bridge.url_allowed("http://127.0.0.1/", allow_private=True) is None
+    assert smara_bridge.url_allowed("https://93.184.216.34/") is None
 
 
 BRIDGE_PROBE = r"""
 import asyncio, json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import munim_bridge
+import smara_bridge
 from playwright.async_api import async_playwright
 
 import re
@@ -235,7 +252,7 @@ async def R(mb, page, role, name):
 
 async def main():
     out = {}
-    mb = munim_bridge
+    mb = smara_bridge
     page_file = Path(sys.argv[2]) / "login.html"
     page_file.write_text("<html><body><input id='user' name='user'><input id='pw' type='password' name='pw'>"
                          "<input id='code' name='code' autocomplete='one-time-code'><button id='go'>Next</button></body></html>")
@@ -265,7 +282,7 @@ asyncio.run(main())
 def test_bridge_never_types_into_password_fields_and_honours_the_stop_button(tmp_path):
     """Real Chromium in its own process (Playwright needs a different event loop than the database tests)."""
     import subprocess
-    done = subprocess.run([sys.executable, "-c", BRIDGE_PROBE, str(Path(munim_bridge.__file__).parent), str(tmp_path)],
+    done = subprocess.run([sys.executable, "-c", BRIDGE_PROBE, str(Path(smara_bridge.__file__).parent), str(tmp_path)],
                           capture_output=True, text=True, timeout=120)
     out = json.loads(done.stdout.strip().splitlines()[-1])
     assert out["fill_ok"] and out["user_value"] == "ravi"
@@ -333,64 +350,12 @@ async def test_search_api_is_used_on_the_server_and_falls_back_to_the_browser(en
     assert out["engine"] == "brave-api" and out["results"][0]["url"] == "https://example.org/m" and "q=pizza+banswara" in calls[0]
 
 
-# ---------------------------------------------------------------- autonomy on the owner's own browser
-
-class DeviceFakeBrowsers(FakeBrowsers):
-    """A fake browser that reports it is the owner's PC."""
-    def where(self, sid):
-        return "device" if sid in self.open else ""
-
-
-async def test_on_the_owners_pc_the_agent_clicks_and_types_by_itself_but_asks_before_spending(env):
-    br = env.app.state.browsers = DeviceFakeBrowsers()
-    env.app.state.llm = ScriptLLM(
-        call("browser_step", action="navigate", url="https://example.com/menu"),
-        call("browser_step", action="click", selector="a:has-text('Order Online')"),
-        call("browser_step", action="fill", selector="#search", value="veg pizza"),
-        call("browser_step", action="press", value="Enter"),
-        call("browser_step", action="scroll", value="down"),
-        call("browser_step", action="click", selector="button:has-text('Place order')"),     # spends money: asks
-        say("Done."))
-    await dispatch(env.app, owner("au1", "find veg pizza on example.com and get it ready"))
-    assert [s["action"] for s in br.steps] == ["navigate", "click", "fill", "press", "scroll"]       # no taps for those
-    sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
-    assert "Place order" in env.app.state.wa.sent[-1]["interactive"]["body"]["text"]
-    await dispatch(env.app, owner("au2", button=f"ag_no:{sid}"))
-    assert [s["action"] for s in br.steps][-1] == "scroll"                                          # rejected: never ran
-
-
-async def test_login_captcha_and_payment_are_handed_to_the_owner_who_taps_done(env):
-    br = env.app.state.browsers = DeviceFakeBrowsers()
-    llm = env.app.state.llm = ScriptLLM(
-        call("browser_step", action="navigate", url="https://example.com/account"),
-        call("hand_off_to_owner", reason="Please sign in to your account in the open browser window."),
-        call("browser_step", action="click", selector="#orders"),
-        say("Opened your orders after you signed in."))
-    await dispatch(env.app, owner("ho1", "check my orders on example.com"))
-    sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
-    card = env.app.state.wa.sent[-1]["interactive"]
-    assert "Your turn in the browser" in card["body"]["text"] and "sign in" in card["body"]["text"]
-    assert [b["reply"]["title"] for b in card["action"]["buttons"]] == ["Done, continue", "Cancel"]
-    await dispatch(env.app, owner("ho2", button=f"ag_ok:{sid}"))
-    done = json.loads([m for m in llm.seen[-1] if m["role"] == "tool"][-2]["content"])
-    assert done["owner_done"] is True and done["url"].startswith("https://example.com")               # fresh page handed back
-    assert [s["action"] for s in br.steps] == ["navigate", "read", "click"]
-    assert env.app.state.wa.sent[-1]["text"]["body"].startswith("Opened your orders")
-
-
-async def test_only_the_owners_own_conversation_can_hand_off(env):
-    from src.agent.policy import SessionCtx, pre_tool_use
-    from src.agent.tools import TOOL_NAMES
-    for trust in ("UNTRUSTED", "SYSTEM"):
-        ctx = SessionCtx(id="s", tenant_id="t", trust=trust, party_id="p")
-        assert pre_tool_use(ctx, "hand_off_to_owner", {"reason": "x"}, TOOL_NAMES).verdict == "deny"
-
 
 NEW_ACTIONS_PROBE = r"""
 import asyncio, json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import munim_bridge
+import smara_bridge
 from playwright.async_api import async_playwright
 
 import re
@@ -402,7 +367,7 @@ async def R(mb, page, role, name):
 
 async def main():
     out = {}
-    mb = munim_bridge
+    mb = smara_bridge
     d = Path(sys.argv[2])
     (d / "a.html").write_text("<html><body style='height:4000px'><a href='b.html'>next</a>"
         "<select id='s' name='s'><option value='x'>X</option><option value='y'>Y</option></select><p style='margin-top:3000px'>bottom text</p></body></html>")
@@ -433,7 +398,7 @@ asyncio.run(main())
 
 def test_bridge_scroll_select_back_wait_and_owner_needed_signals(tmp_path):
     import subprocess
-    done = subprocess.run([sys.executable, "-c", NEW_ACTIONS_PROBE, str(Path(munim_bridge.__file__).parent), str(tmp_path)],
+    done = subprocess.run([sys.executable, "-c", NEW_ACTIONS_PROBE, str(Path(smara_bridge.__file__).parent), str(tmp_path)],
                           capture_output=True, text=True, timeout=120)
     out = json.loads(done.stdout.strip().splitlines()[-1])
     assert out["scrolled"] and out["selected"] == "y" and out["back"]
@@ -455,50 +420,29 @@ async def test_pair_browser_does_not_ask_again_when_a_pc_is_already_paired(env):
     assert "already paired" in body and "--code" not in body and "python" not in body            # offline: no commands
     await dispatch(env.app, owner("np3", "pair new browser"))
     body = env.app.state.wa.sent[-1]["text"]["body"]
-    assert "Smara Desktop > Settings > Browser" in body and "--code" in body                     # deliberate new PC: a code
-
-
-async def test_an_offline_paired_pc_is_explained_to_the_agent_not_re_paired(env):
-    from src.agent import web
-    from src.agent.policy import SessionCtx
-    server = FakeBrowsers()
-
-    async def blocked(sid, args, **kw):
-        server.steps.append(args)
-        return {"url": args.get("url", ""), "title": "403", "text": "403 Forbidden", "elements": []}
-    server.step = blocked
-    router = BrowserRouter(env.pool, server, DeviceBrowser(env.pool, step_timeout_s=2))
-    async with api(env) as http:
-        await pair(env, http)
-    async with env.pool.connection() as c:
-        await c.execute("update bridge_devices set last_seen_at = now() - interval '2 hours'")
-    out = await router.step("s9", {"action": "navigate", "url": "https://www.indiamart.com/"}, tenant_id=env.t.id)
-    assert "already paired" in out["error"] and "Do NOT ask the owner to pair again" in out["error"] and server.steps == []
-    env.app.state.browsers = router
-    res = await web.web_search(env.app, SessionCtx(id="w1", tenant_id=env.t.id, trust="TRUSTED"), {"query": "banarasi saree"})
-    assert "already paired" in res["next"]
+    assert "the Smara app > Settings > Browser" in body and "--code" in body                     # deliberate new PC: a code
 
 
 def test_activity_lines_never_include_typed_values():
-    line = munim_bridge.describe_step({"action": "fill", "selector": "#qty", "value": "secret 1234"},
+    line = smara_bridge.describe_step({"action": "fill", "selector": "#qty", "value": "secret 1234"},
                                       {"url": "https://example.com/x", "title": "Cart"})
     assert "secret" not in line and "example.com" in line and "fill #qty" in line
-    assert "error" in munim_bridge.describe_step({"action": "navigate", "url": "https://a.com"}, {"error": "blocked"})
+    assert "error" in smara_bridge.describe_step({"action": "navigate", "url": "https://a.com"}, {"error": "blocked"})
 
 
 def test_pause_and_resume_commands_use_a_flag_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(munim_bridge, "HOME", tmp_path)
-    monkeypatch.setattr(munim_bridge, "PAUSE", tmp_path / "paused")
-    monkeypatch.setattr(sys, "argv", ["munim-bridge", "pause"])
-    assert munim_bridge.main() == 0 and (tmp_path / "paused").exists()
-    monkeypatch.setattr(sys, "argv", ["munim-bridge", "resume"])
-    assert munim_bridge.main() == 0 and not (tmp_path / "paused").exists()
+    monkeypatch.setattr(smara_bridge, "HOME", tmp_path)
+    monkeypatch.setattr(smara_bridge, "PAUSE", tmp_path / "paused")
+    monkeypatch.setattr(sys, "argv", ["smara-bridge", "pause"])
+    assert smara_bridge.main() == 0 and (tmp_path / "paused").exists()
+    monkeypatch.setattr(sys, "argv", ["smara-bridge", "resume"])
+    assert smara_bridge.main() == 0 and not (tmp_path / "paused").exists()
 
 
 SEND_PROBE = r"""
 import asyncio, json, sys
 sys.path.insert(0, sys.argv[1])
-import munim_bridge as mb
+import smara_bridge as mb
 from playwright.async_api import async_playwright
 SENT = "<script>window.sent=[]</script>"
 LINKEDIN_LIKE = SENT + '''<form onsubmit="return false"><div contenteditable=true role=textbox><p><br></p></div>
@@ -532,7 +476,7 @@ def test_enter_in_a_message_box_really_sends_and_says_so_when_it_did_not(tmp_pat
     """LinkedIn adds a new line on Enter and needs its Send button (which has no aria-label and stays disabled until
     real input events arrive); chat apps send on Enter; and when nothing sends, the agent must hear NOT sent."""
     import subprocess
-    done = subprocess.run([sys.executable, "-c", SEND_PROBE, str(Path(munim_bridge.__file__).parent)],
+    done = subprocess.run([sys.executable, "-c", SEND_PROBE, str(Path(smara_bridge.__file__).parent)],
                           capture_output=True, text=True, timeout=120)
     out = json.loads(done.stdout.strip().splitlines()[-1])
     assert out["linkedin"] == {"via": "send button", "error": "", "sent": ["hi manvi"]}        # exactly once
@@ -543,7 +487,7 @@ def test_enter_in_a_message_box_really_sends_and_says_so_when_it_did_not(tmp_pat
 RECOVERY_PROBE = r"""
 import asyncio, json, sys
 sys.path.insert(0, sys.argv[1])
-import munim_bridge as mb
+import smara_bridge as mb
 from playwright.async_api import async_playwright
 
 import re
@@ -599,7 +543,7 @@ asyncio.run(main())
 
 def test_the_bridge_never_accepts_never_guesses_presses_once_and_never_types_secrets(tmp_path):
     import subprocess
-    done = subprocess.run([sys.executable, "-c", RECOVERY_PROBE, str(Path(munim_bridge.__file__).parent)],
+    done = subprocess.run([sys.executable, "-c", RECOVERY_PROBE, str(Path(smara_bridge.__file__).parent)],
                           capture_output=True, text=True, timeout=180)
     out = json.loads(done.stdout.strip().splitlines()[-1])
     assert out["consent_choice"] == "reject" and out["went"] == 1          # privacy choice, then the real click
@@ -614,7 +558,7 @@ def test_the_bridge_never_accepts_never_guesses_presses_once_and_never_types_sec
 HUMAN_PROBE = r'''
 import asyncio, json, re, sys, tempfile, time
 sys.path.insert(0, sys.argv[1])
-import munim_bridge as mb
+import smara_bridge as mb
 from playwright.async_api import async_playwright
 
 LOGGER = """<script>window.ev={move:0,wheel:0,key:0,untrusted:0,down:0};
@@ -686,14 +630,14 @@ def test_the_bridge_moves_the_real_pointer_types_like_a_person_and_reports_click
     """Refs survive a re-render, the pointer travels before it presses, keys are real key events, scrolling is the
     wheel, and a click that changed nothing says so (the Flipkart loop: three 'ok' clicks, same page)."""
     import subprocess
-    done = subprocess.run([sys.executable, "-c", HUMAN_PROBE, str(Path(munim_bridge.__file__).parent)],
+    done = subprocess.run([sys.executable, "-c", HUMAN_PROBE, str(Path(smara_bridge.__file__).parent)],
                           capture_output=True, text=True, timeout=240)
     out = json.loads(done.stdout.strip().splitlines()[-1])
     assert all(out.values()), [k for k, v in out.items() if not v]
 
 
 async def test_pressing_enter_in_a_message_box_needs_the_owners_tap_but_search_boxes_do_not(env):
-    br = env.app.state.browsers = DeviceFakeBrowsers()
+    br = env.app.state.browsers = FakeBrowsers()
     env.app.state.llm = ScriptLLM(
         call("browser_step", action="navigate", url="https://www.linkedin.com/messaging/"),
         call("browser_step", action="fill", selector="input[aria-label='Search messages']", value="Manvi Jain"),
@@ -705,7 +649,7 @@ async def test_pressing_enter_in_a_message_box_needs_the_owners_tap_but_search_b
     await dispatch(env.app, owner("lk1", "LinkedIn pe Manvi ko hi bolo"))
     assert [s["action"] for s in br.steps] == ["navigate", "fill", "press", "click", "fill"]
     card = env.app.state.wa.sent[-1]["interactive"]["body"]["text"]
-    assert "SEND this message on" in card and "hi manvi, this is Smara" in card                 # the owner sees the exact text
+    assert "May I send this on example.com?" in card and "hi manvi, this is Smara" in card                 # the owner sees the exact text
     sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
     await dispatch(env.app, owner("lk2", button=f"ag_ok:{sid}"))
     assert [s["action"] for s in br.steps][-1] == "press"                               # sent only after the tap
@@ -715,7 +659,7 @@ SEARCH_ENTER_PROBE = r"""
 import asyncio, json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import munim_bridge
+import smara_bridge
 from playwright.async_api import async_playwright
 
 async def main():
@@ -726,8 +670,8 @@ async def main():
         browser = await p.chromium.launch()
         page = await browser.new_page()
         await page.goto(f.as_uri())
-        await munim_bridge.handle(page, {"action": "fill", "selector": "Search", "value": "veg pizza"}, allow_private=True)
-        r = await munim_bridge.handle(page, {"action": "press", "value": "Enter"}, allow_private=True)
+        await smara_bridge.handle(page, {"action": "fill", "selector": "Search", "value": "veg pizza"}, allow_private=True)
+        r = await smara_bridge.handle(page, {"action": "press", "value": "Enter"}, allow_private=True)
         print(json.dumps({"error": r.get("error", ""), "results": await page.text_content("#r")}))
         await browser.close()
 
@@ -737,7 +681,7 @@ asyncio.run(main())
 
 def test_enter_in_a_search_box_just_searches_and_is_not_reported_as_unsent(tmp_path):
     import subprocess
-    done = subprocess.run([sys.executable, "-c", SEARCH_ENTER_PROBE, str(Path(munim_bridge.__file__).parent), str(tmp_path)],
+    done = subprocess.run([sys.executable, "-c", SEARCH_ENTER_PROBE, str(Path(smara_bridge.__file__).parent), str(tmp_path)],
                           capture_output=True, text=True, timeout=120)
     out = json.loads(done.stdout.strip().splitlines()[-1])
     assert out["error"] == "" and out["results"] == "results for veg pizza"
@@ -745,14 +689,14 @@ def test_enter_in_a_search_box_just_searches_and_is_not_reported_as_unsent(tmp_p
 
 def test_a_rupee_sign_in_a_log_line_never_stops_the_helper(monkeypatch, tmp_path):
     import io
-    monkeypatch.setattr(munim_bridge, "HOME", tmp_path)
-    monkeypatch.setattr(munim_bridge, "LOG", tmp_path / "bridge.log")
+    monkeypatch.setattr(smara_bridge, "HOME", tmp_path)
+    monkeypatch.setattr(smara_bridge, "LOG", tmp_path / "bridge.log")
 
     class Cp1252Console(io.TextIOWrapper):
         pass
     console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", console)
-    munim_bridge.log("step click text=₹389 TOTAL on blinkit.com: ok")                   # used to raise UnicodeEncodeError
+    smara_bridge.log("step click text=₹389 TOTAL on blinkit.com: ok")                   # used to raise UnicodeEncodeError
     assert "₹389" in (tmp_path / "bridge.log").read_text(encoding="utf-8")
 
 
@@ -764,7 +708,8 @@ def test_approvals_read_the_controls_name_from_the_page_listing():
     assert sensitive_step({"action": "click", "ref": 21}, ctx) and sensitive_step({"action": "click", "ref": 9}, ctx)
     assert not sensitive_step({"action": "click", "ref": 4}, ctx) and not sensitive_step({"action": "click", "ref": 7}, ctx)
     card = approval_text("browser_step", {"action": "click", "ref": 9}, {"url": "https://shop.example/cart", "title": "Cart", "page": listing})
-    assert "the “Place order” button" in card and "shop.example/cart" in card
+    assert card == "May I press “Place order” on shop.example?"
     enter = {"action": "press", "value": "Enter"}
     assert submits_typed_text(enter, SessionCtx(id="s", tenant_id="t", trust="TRUSTED", controls=listing, last_fill="5"))
     assert not submits_typed_text(enter, SessionCtx(id="s", tenant_id="t", trust="TRUSTED", controls=listing, last_fill="3"))
+

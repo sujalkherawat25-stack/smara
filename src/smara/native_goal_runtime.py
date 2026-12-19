@@ -9,15 +9,50 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
 
-from .native_goals import ACTIVE, GoalStore
+from .native_goals import ACTIVE, MAX_PARALLEL, GoalStore, employee_name
 
 
-MAX_CONCURRENT_GOALS = 2
+MAX_CONCURRENT_GOALS = MAX_PARALLEL     # upper bound of the worker pool; the owner's setting (store.max_parallel) decides
+
+
+def assigned_agent(spec):
+    """The roster entry this task was given to (name, role, instructions), or None."""
+    if not spec.get("agent_id"):
+        return None
+    try:
+        from .native_agents import roster
+        from .native_management import settings_path
+        from .native_profiles import read_object
+        return next((a for a in roster(read_object(settings_path())) if a["id"] == spec["agent_id"]), None)
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+
+
+def task_label(spec):
+    agent = assigned_agent(spec)
+    title = " ".join(str(spec.get("objective", "")).split())[:40]
+    return f"{agent['name']}: {title}" if agent else f"Smara task: {title}"
+
+
+def goal_instructions(spec, base):
+    agent = assigned_agent(spec)
+    if not agent:
+        return base + ("\n\nYou are a helper for Smara on one part of a bigger job. Do only this part; do not hand work to anyone else. "
+                       + REPORT_NOTE if spec.get("plan") else "")
+    from .native_skills import brief
+    return (base + f"\n\nYou are {agent['name']}, the shop's {agent.get('role') or 'assistant'}. "
+            + str(agent.get("instructions") or "")[:4000] + "\n\n" + brief(agent["id"]) + "\n\n" + REPORT_NOTE)
+
+
+# Whoever waits for this job (the next employee, or the task that handed it over) reads the summary, not the steps.
+REPORT_NOTE = ('In your final checkpoint, "summary" is your report and is all the others get: put the actual results in it '
+               '(the figures with their names, the list, the answer), not just a description of what you did.')
 
 _FAILURE_STAGE_LABELS = {
     "load_provider_profile": "loading the model profile",
@@ -80,13 +115,17 @@ def turn_failure(turn):
     return error
 
 
-def checkpoint_needed(store, goal_id, root_thread_id, request_thread_id):
+def checkpoint_needed(store, goal_id, root_thread_id, request_thread_id, last_estimate=0):
+    """True when this model step must be the write-up: the next step would leave no room to record what was found.
+
+    It is judged BEFORE the allowance runs out (by requests, and by the size of what each step sends), so the notes are
+    written while there is still room, saved as the checkpoint, and the next round starts from them."""
     if not root_thread_id or request_thread_id != root_thread_id:
         return False
     current = store.get(goal_id)
-    needed = current["spec"]["max_requests"] - current["requests"] <= 1
+    needed = current["spec"]["max_requests"] - current["requests"] <= 1 or store.low_on_room(current, last_estimate)
     if needed:
-        store.progress(current, "Final allowed request: recording observed progress without new tool actions")
+        store.progress(current, "Nearly out of its work allowance: writing up what it found so far, with no new actions")
     return needed
 
 
@@ -135,10 +174,42 @@ def user_input_response(params, answers):
     return {"answers": result}
 
 
+PHONE_MARK = "(Sent by the owner from their phone."
+TEAM_WORDS = re.compile(r"\b(team|employees?|hire|delegate|assign|routines?|schedule[ds]?|every\s+(day|morning|evening|night|week|month|"
+                        r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly|monthly|roz|rozana|har\s+(din|roz|hafte|"
+                        r"mahine|subah|shaam))\b|टीम|रोज़|रोज|हर\s+(दिन|हफ्ते|महीने|सुबह|शाम)", re.I)
+
+
+def unneeded_tool_options(spec) -> list[str]:
+    """Engine options that leave the team tools out of an ordinary phone task (every tool's description is sent with every
+    step). The saved-skill tools in the same server stay."""
+    objective = str(spec.get("objective") or "")
+    if spec.get("plan"):        # a part of a split job does its part: it cannot split the job again or hire anyone
+        from .native_team import TOOLS as team_tools
+        return ["-c", "mcp_servers.smara_team.disabled_tools=" + json.dumps([t["name"] for t in team_tools if t["name"].startswith("team_") or t["name"] == "job_plan"])]
+    if spec.get("agent_id") or PHONE_MARK not in objective:
+        return []
+    asked = objective.split(PHONE_MARK)[0]
+    from .native_team import TOOLS
+    names = []
+    try:
+        from .native_agents import MANAGER_ID, roster
+        from .native_management import settings_path
+        from .native_profiles import read_object
+        names = [str(a["name"]) for a in roster(read_object(settings_path())) if a["id"] != MANAGER_ID]
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError):
+        pass
+    if TEAM_WORDS.search(asked) or any(re.search(rf"\b{re.escape(name)}\b", asked, re.I) for name in names if name):
+        return []
+    unused = [t["name"] for t in TOOLS if t["name"].startswith("team_")]
+    return ["-c", "mcp_servers.smara_team.disabled_tools=" + json.dumps(unused)]
+
+
 class GoalBudget:
     """Reserve provider requests before sending; reservations survive a crash."""
     def __init__(self, client, store, goal):
         self.client, self.store, self.goal = client, store, goal
+        self.last = 0          # what the previous step reserved; the next one is about as large, a little more
 
     def stream(self, *args, **kwargs):
         from .native_budget import output_payload, reservation_estimate
@@ -147,6 +218,7 @@ class GoalBudget:
         # never a claim about actual token counts or INR billing.
         estimate = reservation_estimate(payload)
         self.store.reserve(self.goal, estimate)
+        self.last = estimate
         return self.client.stream(*args, **{**kwargs, "json": payload})
 
     def close(self):
@@ -164,13 +236,22 @@ class NativeGoalSession:
         except RuntimeError as exc:
             raise _tag_file_failure(exc, "native_runtime_missing") from None
         workspace = Path(spec["workspace"])
+        self.workspace = workspace
+        # A task the owner sent from their phone, or a job it handed over: its answers come through the server.
+        self.phone_task = any(((store.get(g) or {}).get("spec") or {}).get("from_phone") for g in store.lineage(goal["id"]))
         if not workspace.is_dir():
             raise _tag_file_failure(FileNotFoundError("Project workspace is unavailable"), "workspace_missing")
         if not executable.is_file():
             raise _tag_file_failure(FileNotFoundError("Native executable is unavailable"), "native_runtime_missing")
         options, env = launch_options(adapter, home=runtime_home(), workspace=workspace,
             tools_enabled=spec["tools_enabled"], search_enabled=not spec["tools_enabled"],
-            workers_enabled=spec["workers_enabled"], browser_origins=spec["browser_origins"])
+            workers_enabled=spec["workers_enabled"], browser_origins=spec["browser_origins"],
+            computer=bool(spec.get("use_apps")), agent_label=task_label(spec), task_id=goal["id"],
+            read_only=spec.get("sandbox") != "workspace-write", phone_task=self.phone_task)
+        options = options + unneeded_tool_options(spec)
+        # Every tool call and approval of this task goes to the owner's activity log, under the task's id.
+        from .agent_audit import RuntimeAuditor
+        self.auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser", task=goal["id"])
         try:
             self.process = subprocess.Popen([str(executable), *options, "app-server", "--listen", "stdio://"],
                 cwd=workspace, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -197,7 +278,9 @@ class NativeGoalSession:
         def read():
             try:
                 for line in self.process.stdout:
-                    self.messages.put(json.loads(line))
+                    message = json.loads(line)
+                    self.auditor.from_runtime(message)
+                    self.messages.put(message)
             except (ValueError, OSError):
                 pass  # EOF below is an explicit transport failure.
             finally:
@@ -217,6 +300,18 @@ class NativeGoalSession:
         self.process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
         self.process.stdin.flush()
 
+    def answer_routine(self, message):
+        """A command that only looks at the PC or opens an app, or a screen step with nothing outward about it, needs no card (docs/ASK_POLICY.md). True when it was answered here."""
+        from .native_ask_policy import auto_answer
+        from .native_browser_control import current_mode
+        answered = auto_answer(message, current_mode(), self.workspace)
+        if not answered:
+            return False
+        response, kind = answered
+        self.auditor.auto_approved(message, kind)
+        self.send(response)
+        return True
+
     def next(self):
         while True:
             current = self.store.control(self.goal["id"])
@@ -235,6 +330,7 @@ class NativeGoalSession:
             for request_id in list(self.pending_requests):
                 response = self.store.consume_response(self.goal, request_id)
                 if response:
+                    self.auditor.from_owner(response)
                     self.send(response)
                     self.pending_requests.remove(request_id)
             try:
@@ -247,6 +343,8 @@ class NativeGoalSession:
             if method == "turn/completed":
                 self.events.append(message)
                 self.events = self.events[-10:]
+            if message.get("id") is not None and message.get("method") in {"item/commandExecution/requestApproval", "mcpServer/elicitation/request"} and self.answer_routine(message):
+                continue
             if message.get("id") is not None and message.get("method"):
                 # Human decisions are returned verbatim to this native request.
                 # Their IDs/lease cannot survive a disconnected generation.
@@ -273,6 +371,8 @@ class NativeGoalSession:
                     "collabAgentToolCall": "parallel worker coordination",
                 }
                 summary = f"{verb} {labels.get(kind, 'agent step')}"
+                if kind == "mcpToolCall" and item.get("tool"):
+                    summary = f"{verb} {str(item['tool']).replace('_', ' ')[:60]}"
                 self.store.progress(self.goal, summary)
             elif method == "item/agentMessage/delta":
                 now = time.monotonic()
@@ -313,6 +413,11 @@ class NativeGoalSession:
             stream.close()
 
 
+FRESH_AFTER_NOTES = True
+NOTES_NOTE = ("Your last round stopped to write up what it found, and that write-up is in saved_checkpoint: summary = what you "
+              "found, evidence = the pages you already read, next_step = what is left. Start from it. Do not open the pages "
+              "listed in evidence again; only look up what is still missing, and keep what you found in your next write-up.")
+
 CHECKPOINT_INSTRUCTIONS = """You are Smara pursuing a persistent user goal. Use the native tools and permissions.
 At the beginning inspect saved progress and user feedback. Continue from the actual state;
 an interrupted action may already have happened, so inspect before repeating it. Work on one
@@ -338,7 +443,9 @@ For explicit outcome requirements, include coverage entries with requirement_id 
 claim_indexes (zero-based), outputs, and test_commands linking that requirement to
 observed evidence. Do not mark unsupported requirements covered. Use an empty coverage
 list if no explicit requirements were provided. A linkage is not semantic proof.
-Use ready_for_review only when you have evidence addressing all success criteria. Use blocked
+Use ready_for_review only when you have evidence addressing all success criteria. When the task
+was answered directly with no tools, evidence is one line saying so, e.g. "Answered directly from
+the task and my job description; no tools were needed". Use blocked
 when user input or an external change is needed. The user accepts the result to finish the goal.
 Never send messages, publish, pay, delete unrelated data or bypass native permission controls.
 """
@@ -398,6 +505,8 @@ def checkpoint_from(text, workspace, task_kind="general"):
     value = checkpoint_json(text)
     if not isinstance(value, dict) or value.get("decision") not in {"continue", "blocked", "ready_for_review"}:
         raise ValueError("Native response did not contain a valid goal checkpoint")
+    if value.get("next_step") is None:
+        value["next_step"] = ""  # "no next step" written as null; carries no claim
     for key in ("summary", "next_step"):
         if not isinstance(value.get(key), str) or len(value[key]) > 30_000:
             raise ValueError("Invalid goal checkpoint text")
@@ -412,6 +521,18 @@ def checkpoint_from(text, workspace, task_kind="general"):
         outputs.append(output_record(root, name)["path"])
     value["outputs"] = outputs
     claims = value.get("claims", [])
+    if isinstance(claims, list) and task_kind != "research":
+        # A claim with neither a URL nor a quote cites nothing. Drop it locally and unlink it
+        # from coverage; this only removes support, never adds evidence.
+        keep = [i for i, c in enumerate(claims) if not (isinstance(c, dict) and not str(c.get("url") or "").strip()
+                                                       and not str(c.get("quote") or "").strip())]
+        if len(keep) != len(claims):
+            moved = {old: new for new, old in enumerate(keep)}
+            claims = [claims[i] for i in keep]
+            if isinstance(value.get("coverage"), list):
+                for entry in value["coverage"]:
+                    if isinstance(entry, dict) and isinstance(entry.get("claim_indexes"), list):
+                        entry["claim_indexes"] = [moved[i] for i in entry["claim_indexes"] if type(i) is int and i in moved]
     if not isinstance(claims, list) or len(claims) > 100 or any(
         not isinstance(c, dict)
         or any(not isinstance(c.get(k), str) or not c[k].strip() or len(c[k]) > 4000 for k in ("claim", "quote"))
@@ -441,9 +562,17 @@ def checkpoint_from(text, workspace, task_kind="general"):
         raise ValueError("Invalid requirement coverage links")
     value["coverage"] = coverage
     value.pop("outcome", None)  # A model cannot submit its own verification.
+    value.pop("last_answer", None)  # Only the supervisor carries an earlier cycle's answer forward.
     if value["decision"] == "ready_for_review" and not value["evidence"]:
         raise ValueError("Provide evidence before requesting result review")
     return value
+
+
+def _target(item):
+    """The page a finished read opened, so a round that stopped without a write-up still tells the next one what was read."""
+    arguments = item.get("arguments")
+    url = arguments.get("url") if isinstance(arguments, dict) else None
+    return f" {item.get('tool', '')} {url[:200]}".rstrip() if isinstance(url, str) and url.startswith("http") else ""
 
 
 def partial_checkpoint(session, goal, elapsed_seconds):
@@ -480,13 +609,18 @@ def partial_checkpoint(session, goal, elapsed_seconds):
     checkpoint = {"decision": "continue", "summary": "Cycle interrupted before the final checkpoint. Recorded completed native steps are retained; the full goal is not verified.",
         "next_step": "Inspect saved state and these observations before resuming; do not repeat completed actions.",
         "plan": goal["checkpoint"].get("plan", []),
-        "completed_steps": [f"Observed {item['type']} · {item.get('status', 'unknown')}" for item in items if item.get("type")][-100:],
+        "completed_steps": [f"Observed {item['type']}{_target(item)} · {item.get('status', 'unknown')}" for item in items if item.get("type")][-100:],
         "evidence": ["Completed native tool/command records retained in the saved session"], "outputs": outputs,
         "claims": goal["checkpoint"].get("claims", []),
         "coverage": goal["checkpoint"].get("coverage", []), "partial": True}
+    # An interrupted cycle must not erase what an earlier one already found.
+    earlier = goal["checkpoint"]
+    answer = earlier.get("last_answer") if earlier.get("partial") else earlier.get("summary")
+    if answer:
+        checkpoint["last_answer"] = answer
     transcript = {"turns": prior_turns + [{"id": "interrupted-cycle", "items": current_items}]}
     checkpoint["outcome"] = review(goal["spec"], checkpoint, transcript,
-        elapsed_seconds=elapsed_seconds, cycle_turn_ids=["interrupted-cycle"])
+        elapsed_seconds=elapsed_seconds, cycle_turn_ids=["interrupted-cycle"], since=goal.get("created"))
     # Observations can remain useful while the final synthesis is absent.
     # Partial evidence must never certify an interrupted goal's completion.
     checkpoint["outcome"]["passed"] = False
@@ -511,17 +645,25 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
             # hidden four-minute child/ten-minute parent cutoff.
             adapter.research_guard.worker_seconds = goal["spec"]["cycle_seconds"]
             adapter.research_guard.shared_seconds = goal["spec"]["cycle_seconds"]
-            adapter.client = GoalBudget(provider_guard(adapter.client) if provider_guard else adapter.client, store, goal)
+            budget = GoalBudget(provider_guard(adapter.client) if provider_guard else adapter.client, store, goal)
+            adapter.client = budget
+            wrote_up = []         # set when a step was turned into the write-up because the allowance was nearly used
             phase = "start_native_session"
             session = session_factory(adapter, goal, store)
             try:
+                # After a write-up the next round starts from the notes, not from the whole earlier conversation: every step
+                # re-sends that conversation, and it was the weight that used the allowance up.
+                notes = bool(goal["checkpoint"].get("notes")) and goal["spec"].get("task_kind", "general") == "general" and FRESH_AFTER_NOTES
+                resume_id = None if notes else goal.get("session_id")
                 phase = "initialize_native_protocol"
                 session.rpc("initialize", {"clientInfo": {"name": "smara_goal_supervisor", "version": "1"}, "capabilities": None})
                 session.send({"method": "initialized"})
-                params = {"cwd": goal["spec"]["workspace"], "approvalPolicy": "on-request", "sandbox": goal["spec"]["sandbox"], "developerInstructions": CHECKPOINT_INSTRUCTIONS}
-                if goal.get("session_id"):
+                params = {"cwd": goal["spec"]["workspace"], **({} if getattr(session, "phone_task", False) else {"approvalPolicy": "on-request"}),
+                          # No "sandbox" here: it would replace the launch profile that keeps key folders out of reach.
+                          "developerInstructions": goal_instructions(goal["spec"], CHECKPOINT_INSTRUCTIONS)}
+                if resume_id:
                     phase = "resume_saved_session"
-                    params["threadId"] = goal["session_id"]
+                    params["threadId"] = resume_id
                     thread = session.rpc("thread/resume", params)["thread"]
                     if any(turn.get("status") == "inProgress" for turn in thread.get("turns", [])):
                         raise RuntimeError("Saved session is still active; inspect it in Desktop")
@@ -533,10 +675,13 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                 def checkpoint_required(request_thread_id):
                     if checkpoint_only and request_thread_id == thread["id"]:
                         return True
-                    return checkpoint_needed(store, goal["id"], thread["id"], request_thread_id)
+                    needed = checkpoint_needed(store, goal["id"], thread["id"], request_thread_id, budget.last)
+                    if needed:
+                        wrote_up.append(True)
+                    return needed
                 adapter.checkpoint_required = checkpoint_required
                 observed_prior = None
-                if goal.get("session_id"):
+                if resume_id:
                     # Re-read authoritative native records before asking the
                     # model to continue. An older verifier's missing-evidence
                     # report must not cause completed actions to be repeated.
@@ -544,9 +689,9 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                     prior = session.rpc("thread/read", {"threadId": thread["id"], "includeTurns": True})["thread"]
                     session.observed_prior_transcript = prior
                     from .native_outcomes import review
-                    observed_prior = review(goal["spec"], goal["checkpoint"], prior, cycle_turn_ids=[])
+                    observed_prior = review(goal["spec"], goal["checkpoint"], prior, cycle_turn_ids=[], since=goal.get("created"))
                 prompt = json.dumps({"objective": goal["spec"]["objective"], "success_criteria": goal["spec"]["success_criteria"],
-                    "saved_checkpoint": goal["checkpoint"], "feedback": [item["text"] for item in feedback],
+                    "saved_checkpoint": goal["checkpoint"], **({"start_here": NOTES_NOTE} if goal["checkpoint"].get("notes") else {}), "feedback": [item["text"] for item in feedback],
                     "observed_prior_outcome": observed_prior,
                     "cycle": goal["cycles"], "max_cycles": goal["spec"]["max_cycles"],
                     "requests_remaining": goal["spec"]["max_requests"] - goal["requests"],
@@ -582,7 +727,7 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                     adapter.checkpoint_thread_id = thread["id"]
                     try:
                         repaired = session.rpc("turn/start", {"threadId": thread["id"], "outputSchema": CHECKPOINT_SCHEMA,
-                            "input": [{"type": "text", "text": "Serialize the work already observed into the required goal checkpoint, including coverage. Do not continue the task, run tools, fabricate evidence or repeat actions. If evidence is missing, say so.", "text_elements": []}]})["turn"]
+                            "input": [{"type": "text", "text": "Serialize the work already observed into the required goal checkpoint, including coverage. Do not continue the task, run tools, fabricate evidence or repeat actions. If no tools were needed, evidence is one line saying the answer came directly from the task. If evidence is missing, say so.", "text_elements": []}]})["turn"]
                         store.attach(goal, thread["id"], repaired["id"])
                         cycle_turn_ids.append(repaired["id"])
                         if session.wait_turn(repaired["id"]).get("status") != "completed":
@@ -595,18 +740,34 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                         adapter.checkpoint_thread_id = None
                 phase = "verify_outcome"
                 from .native_outcomes import review
-                checkpoint["outcome"] = review(goal["spec"], checkpoint, transcript, elapsed_seconds=time.monotonic() - started, cycle_turn_ids=cycle_turn_ids)
+                checkpoint["outcome"] = review(goal["spec"], checkpoint, transcript, elapsed_seconds=time.monotonic() - started, cycle_turn_ids=cycle_turn_ids, since=goal.get("created"))
                 if checkpoint["decision"] == "ready_for_review" and not checkpoint["outcome"]["passed"]:
                     checkpoint["decision"] = "continue"
                     checkpoint["next_step"] = "Resolve outcome evidence gaps: " + "; ".join(c["name"] for c in checkpoint["outcome"]["checks"] if not c["passed"])
                 state = {"continue": "queued", "blocked": "blocked", "ready_for_review": "ready_for_review"}[checkpoint["decision"]]
+                from .native_background import is_nothing_new, watch_run
+                if state != "blocked" and is_nothing_new(checkpoint) and watch_run(store, goal["id"]):
+                    # One check of a watch that found nothing is done: it does not take more rounds to look again.
+                    checkpoint["decision"], state = "ready_for_review", "completed"
             finally:
                 if sys.exc_info()[0] is None:
                     phase = "close_native_session"
                 session.close()
         # Keep project ownership until native child/tool cleanup has finished.
         phase = "save_checkpoint"
-        store.finish(goal, checkpoint, state, checkpoint["summary"], [item["id"] for item in feedback])
+        # A task that handed jobs over is not done, whatever it called itself: it lets go of the project here (a job may
+        # be unable to start until it does) and runs again with the reports, to give the owner one answer.
+        handed = store.unreported(goal["id"], goal.get("reported") or ())
+        if handed:
+            names = ", ".join(dict.fromkeys(employee_name(job["spec"]) for job in handed))
+            store.finish(goal, checkpoint, "queued", f"Waiting for {names} to report", [item["id"] for item in feedback], waiting=True)
+        else:
+            # A write-up that is not an answer (decision "continue") is saved as notes; the job waits for "Keep going".
+            wrote_notes = bool(wrote_up) and state == "queued"
+            if wrote_notes:
+                checkpoint["notes"] = True
+            store.finish(goal, checkpoint, state, "Nothing new; closed automatically" if state == "completed" else checkpoint["summary"],
+                         [item["id"] for item in feedback], allowance=wrote_notes)
     except InterruptedError:
         store.finish(goal, partial_checkpoint(session, goal, time.monotonic() - started), "paused", "Supervisor stopped; resume explicitly")
     except Exception as exc:
@@ -685,6 +846,9 @@ def run(store):
         from .native_telegram import run_connector
         telegram = threading.Thread(target=run_connector, args=(store, stop), daemon=True)
         telegram.start()
+        from .native_hosted import run_connector as run_hosted   # tasks the owner sends from WhatsApp/Telegram via hosted Smara
+        hosted = threading.Thread(target=run_hosted, args=(store, stop), daemon=True)
+        hosted.start()
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_GOALS, thread_name_prefix="smara-goal") as workers:
             futures = {}
             next_schedule_check, online = 0., True
@@ -712,7 +876,7 @@ def run(store):
                         with store.connect() as db:
                             store.set_meta(db, "background_health", {"online": online, "updated": time.time()})
                         if online: enqueue_due(store)
-                    while online and len(futures) < MAX_CONCURRENT_GOALS and not stop.is_set():
+                    while online and len(futures) < min(store.max_parallel(), MAX_CONCURRENT_GOALS) and not stop.is_set():
                         goal = store.claim()
                         if goal is None:
                             break
@@ -728,6 +892,7 @@ def run(store):
                 workers.shutdown(wait=True, cancel_futures=False)
                 pulse.join(timeout=3)
                 telegram.join(timeout=3)
+                hosted.join(timeout=3)
                 with store.connect() as db:
                     store.set_meta(db, "service", {"pid": os.getpid(), "heartbeat": 0})
     return 0

@@ -1,6 +1,6 @@
-# Smara Desktop
+# Smara (for Windows)
 
-Smara Desktop is the Windows-native local companion for Smara. It is a local
+Smara for Windows (formerly "Smara Desktop") is the Windows-native local companion for Smara. It is a local
 first Tauri shell around the bundled `smara-desktop` executor:
 
 - This PC owns browser sessions, files, model connections, terminal access,
@@ -41,7 +41,7 @@ executor and embeds it as an installer resource, so the packaged app does not
 need the repository or a Python installation to run approved local work. A
 publisher certificate and signed auto-update channel are still production
 hardening tasks; the app intentionally does not silently download code or
-dependencies. The NSIS installer creates a `Smara Desktop.lnk` shortcut on the
+dependencies. The NSIS installer creates a `Smara.lnk` shortcut (`Smara Desktop.lnk` before 0.2.44) on the
 Windows Desktop and removes that shortcut on uninstall. MSI remains an optional
 operator build when WiX is available.
 

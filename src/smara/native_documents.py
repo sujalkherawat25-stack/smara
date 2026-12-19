@@ -53,7 +53,10 @@ def sarvam_key(credential_name="SMARA_OCR_API_KEY"):
 def read_document(workspace, file_path, *, image_only=False):
     root = Path(workspace).resolve(strict=True)
     target = (root / file_path).resolve(strict=True)
-    if not target.is_relative_to(root) or any(part in {".git", ".smara"} for part in target.relative_to(root).parts):
+    # Smara's own screenshots (computer_observe) live in .smara/computer and are handed to the agent by path, to be looked at.
+    inside = target.relative_to(root).parts if target.is_relative_to(root) else ()
+    screenshot = image_only and len(inside) == 3 and inside[:2] == (".smara", "computer") and target.suffix.lower() == ".png"
+    if not inside or (any(part in {".git", ".smara"} for part in inside) and not screenshot):
         raise DocumentError("Document path must remain inside the selected workspace, outside internal state folders.")
     suffix = target.suffix.lower()
     mimes = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
@@ -142,7 +145,29 @@ def html_text(text):
     return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
 
 
+LANGUAGE_NAMES = {"english": "en-IN", "hindi": "hi-IN", "bengali": "bn-IN", "tamil": "ta-IN", "telugu": "te-IN",
+                  "marathi": "mr-IN", "gujarati": "gu-IN", "kannada": "kn-IN", "malayalam": "ml-IN", "punjabi": "pa-IN",
+                  "odia": "od-IN", "urdu": "ur-IN", "assamese": "as-IN"}
+
+
+def language_code(value) -> str:
+    """"English", "en" or "en_in" as the code the service expects; anything unrecognised is returned unchanged."""
+    text = str(value or "").strip()
+    if not text:
+        return "en-IN"
+    low = text.lower().replace("_", "-")
+    if low in LANGUAGE_NAMES:
+        return LANGUAGE_NAMES[low]
+    short = {code.split("-")[0]: code for code in LANGUAGE_NAMES.values()}
+    if low in short:
+        return short[low]
+    if re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", low):
+        return low.split("-")[0] + "-" + low.split("-")[1].upper()
+    return text
+
+
 async def digitise(workspace, file_path, language="en-IN", *, client=None, key=None, max_wait=30):
+    language = language_code(language)
     if not re.fullmatch(r"[a-z]{2,3}-[A-Z]{2}", language):
         raise DocumentError("Use a BCP-47 language such as en-IN or hi-IN.")
     filename, raw, mime = read_document(workspace, file_path)

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs a Smara Desktop installer silently as a normal user, checks it, launches it, and removes it again.
+  Installs a Smara installer silently as a normal user, checks it, launches it, and removes it again.
 
 .DESCRIPTION
   Run this on a clean Windows PC or VM, logged in as a standard (non-administrator) user, with the installer copied
@@ -66,9 +66,9 @@ if (-not (Test-Path -LiteralPath $InstallerPath)) {
         Add-Result 'FAIL' "Silent install exited with code $($install.ExitCode)."
     }
 
-    $installDir = Join-Path $env:LOCALAPPDATA 'Smara Desktop'
+    $installDir = Join-Path $env:LOCALAPPDATA 'Smara'
     $exe = Join-Path $installDir 'smara-desktop.exe'
-    $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Smara Desktop.lnk'
+    $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Smara.lnk'
 
     if (Test-Path -LiteralPath $exe) {
         Add-Result 'PASS' "Installed program found: $exe"

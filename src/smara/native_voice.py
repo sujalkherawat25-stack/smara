@@ -28,6 +28,94 @@ def voice_key():
         raise VoiceError("Save a protected Sarvam key in Settings → Models before using voice. No audio was uploaded.") from None
 
 
+NO_VOICE = "Sign in to Smara, or save a protected Sarvam key in Settings → Models, before using voice. No audio was uploaded."
+
+
+def has_own_key():
+    try:
+        voice_key()
+        return True
+    except VoiceError:
+        return False
+
+
+def hosted_route():
+    """(server, auth headers) when this PC is signed in to Smara, else None. The same owner token as Smara's model."""
+    from .hosted_approvals import bridge_server, _saved
+    from .native_profiles import unprotect
+    saved = _saved()
+    server = str(saved.get("server") or bridge_server() or "").rstrip("/")
+    if not saved.get("token") or not server:
+        return None
+    try:
+        return server, {"Authorization": "Bearer " + unprotect(saved["token"])}
+    except Exception:
+        return None
+
+
+def hosted_transcribe(route, encoded, mime, http=None):
+    """Turn a clip into text through the signed-in Smara account (no speech key on this PC). Only fixed messages come back."""
+    server, headers = route
+    try:
+        if http is not None:
+            reply = http.post(server + "/bridge/stt", headers=headers, json={"audio": encoded, "mime": mime})
+        else:
+            with httpx.Client(timeout=45, follow_redirects=False, trust_env=False) as own:
+                reply = own.post(server + "/bridge/stt", headers=headers, json={"audio": encoded, "mime": mime})
+    except httpx.HTTPError:
+        raise VoiceError("Smara could not be reached. Check your internet connection. No automatic retry.") from None
+    if reply.status_code == 401:
+        raise VoiceError("Smara no longer accepts this PC. Sign in again from Settings.")
+    if reply.status_code in (400, 413, 429):
+        try:
+            said = str(reply.json()["error"]["message"])[:200]
+        except (ValueError, KeyError, TypeError):
+            said = "Smara could not use that recording."
+        raise VoiceError(said)
+    if reply.status_code != 200:
+        raise VoiceError("Voice did not work this time. Please try again.")
+    try:
+        value = reply.json()
+        transcript = value["transcript"]
+    except (ValueError, KeyError, TypeError):
+        raise VoiceError("Smara returned no usable transcript") from None
+    if not isinstance(transcript, str) or len(transcript) > 30000:
+        raise VoiceError("Smara returned no usable transcript")
+    return {"transcript": transcript, "language": value.get("language"), "model": "smara"}
+
+
+def hosted_synthesize(route, text, language, http=None):
+    """Say a reply out loud through the signed-in Smara account (no speech key on this PC). Only fixed messages come back."""
+    server, headers = route
+    body = {"text": text, "language": language}
+    try:
+        if http is not None:
+            reply = http.post(server + "/bridge/tts", headers=headers, json=body)
+        else:
+            with httpx.Client(timeout=45, follow_redirects=False, trust_env=False) as own:
+                reply = own.post(server + "/bridge/tts", headers=headers, json=body)
+    except httpx.HTTPError:
+        raise VoiceError("Smara could not be reached. Check your internet connection. No automatic retry.") from None
+    if reply.status_code == 401:
+        raise VoiceError("Smara no longer accepts this PC. Sign in again from Settings.")
+    if reply.status_code in (400, 413, 429):
+        try:
+            said = str(reply.json()["error"]["message"])[:200]
+        except (ValueError, KeyError, TypeError):
+            said = "Smara could not say that."
+        raise VoiceError(said)
+    if reply.status_code != 200:
+        raise VoiceError("Voice did not work this time. Please try again.")
+    try:
+        audio = reply.json()["audio"]
+        raw = base64.b64decode(audio, validate=True)
+    except (ValueError, KeyError, TypeError):
+        raise VoiceError("Smara returned no playable audio") from None
+    if len(raw) > MAX_AUDIO or not raw.startswith(b"RIFF") or raw[8:12] != b"WAVE":
+        raise VoiceError("Smara returned no playable audio")
+    return {"audio": audio, "mime": "audio/wav", "model": "smara"}
+
+
 def audio_bytes(encoded, mime):
     if not isinstance(encoded, str) or len(encoded) > ((MAX_AUDIO + 2) // 3) * 4:
         raise VoiceError("Audio exceeds the 2 MB upload limit. Record a shorter clip.")
@@ -74,18 +162,28 @@ def operate(value, *, http=None):
         raise VoiceError("Invalid voice request")
     action = value.get("action")
     if action == "status":
-        try:
-            voice_key()
-            ready = True
-        except VoiceError:
-            ready = False
+        ready = has_own_key() or hosted_route() is not None
         return {"configured": ready, "stt_model": "saaras:v3", "tts_model": "bulbul:v3", "max_clip_seconds": 25,
-            "detail": "Voice sends only the clip or text you explicitly choose to Sarvam. Speech is billed separately."}
+            "detail": "Voice sends only the clip or text you explicitly choose, to Smara and its speech service (Sarvam)."}
     if action not in {"transcribe", "synthesize"}:
         raise VoiceError("Unsupported voice action")
     language = value.get("language", "en-IN")
     if language not in LANGUAGES and not (action == "transcribe" and language == "unknown"):
         raise VoiceError("Choose a supported speech language")
+    if action == "transcribe" and not has_own_key():       # a person's own saved key always wins; otherwise Smara's, once signed in
+        route = hosted_route()
+        if route is None:
+            raise VoiceError(NO_VOICE)
+        raw, mime = audio_bytes(value.get("audio"), value.get("mime"))
+        return hosted_transcribe(route, base64.b64encode(raw).decode(), mime, http=http)
+    if action == "synthesize" and not has_own_key():      # the same order for speaking a reply: own key, else the signed-in account
+        route = hosted_route()
+        if route is None:
+            raise VoiceError(NO_VOICE)
+        text = value.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 2500:
+            raise VoiceError("Read-aloud requests support 1..2500 characters per chunk")
+        return hosted_synthesize(route, text, language, http=http)
     owns = http is None
     http = http or httpx.Client(timeout=25, follow_redirects=False, trust_env=False)
     try:

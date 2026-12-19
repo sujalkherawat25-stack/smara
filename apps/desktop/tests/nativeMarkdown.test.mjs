@@ -40,3 +40,14 @@ test("assistant markdown offers previews for local artifact paths, not executabl
   previewButtons[0].props.onClick();
   assert.deepEqual(opened, ["reports/summary.pdf"]);
 });
+
+test("a file path written in bold still gets its Preview button", () => {
+  const opened = [];
+  const rendered = module.exports.default({ text: "Use this one: **`C:/Users/owner/pictures/shop-logo.png`** and **bold words**.", onPreviewFile: path => opened.push(path) });
+  const nodes = walk(rendered);
+  const previewButtons = nodes.filter(node => node.type === "button" && label(node) === "Preview");
+  assert.equal(previewButtons.length, 1);
+  previewButtons[0].props.onClick();
+  assert.deepEqual(opened, ["C:/Users/owner/pictures/shop-logo.png"]);
+  assert.ok(!label(nodes[0]).includes("`"));
+});

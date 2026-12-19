@@ -72,8 +72,16 @@ try {
         '--hidden-import', 'smara.native_management'
         '--hidden-import', 'smara.native_changes'
         '--hidden-import', 'smara.native_runtime'
+        '--hidden-import', 'smara.agent_audit'
+        '--hidden-import', 'smara.computer_control'
+        '--hidden-import', 'smara.hosted_approvals'
+        '--hidden-import', 'smara.hosted_memory'
+        '--hidden-import', 'smara.native_prompt'
+        '--hidden-import', 'smara.native_delete_rules'
+        '--hidden-import', 'smara.native_team'
         '--hidden-import', 'smara.native_provider'
         '--hidden-import', 'smara.native_memory'
+        '--hidden-import', 'smara.native_views'
         '--collect-all', 'syntarus'
         '--hidden-import', 'smara.native_tools'
         '--hidden-import', 'smara.native_sources'
@@ -92,6 +100,17 @@ try {
         '--hidden-import', 'smara.native_admission'
         '--hidden-import', 'smara.native_outreach'
         '--hidden-import', 'smara.native_mail_oauth'
+        '--hidden-import', 'smara.native_teach'
+        '--hidden-import', 'smara.native_docs'
+        '--hidden-import', 'smara.docs_build'
+        '--hidden-import', 'smara.docs_html'
+        '--hidden-import', 'smara.native_video'
+        '--hidden-import', 'smara.video_mp4'
+        '--hidden-import', 'smara.video_runtime'
+        '--collect-all', 'docx'
+        '--collect-all', 'pptx'
+        '--collect-all', 'openpyxl'
+        '--collect-all', 'reportlab'
         '--hidden-import', 'smara.native_background'
         '--hidden-import', 'smara.native_browser_control'
         '--hidden-import', 'smara.native_browser_transfer'
@@ -99,6 +118,9 @@ try {
         '--hidden-import', 'smara.native_windows'
         '--hidden-import', 'smara.native_office'
         '--hidden-import', 'smara.native_tally'
+        '--hidden-import', 'smara.smara_bridge'
+        '--hidden-import', 'smara.native_hosted'
+        '--hidden-import', 'smara.native_site_logins'
         '--hidden-import', 'win32com.client'
         '--hidden-import', 'pythoncom'
         '--collect-all', 'pywinauto'
@@ -173,6 +195,16 @@ try {
     try { cargo check; Assert-NativeSuccess 'cargo check' } finally { Pop-Location }
     # NSIS is the supported beta distribution path on Windows. WiX/MSI is
     # optional and can fail on machines without a working light.exe install.
+    # The installer is signed for the in-app updater with Smara's update key. It never lives in the repo: CI passes it in
+    # TAURI_SIGNING_PRIVATE_KEY(_PASSWORD); on the release PC it is read from ~/smara-secrets/desktop-updater.
+    $updaterKey = Join-Path $HOME 'smara-secrets\desktop-updater\smara-updater.key'
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY -and (Test-Path $updaterKey)) {
+        $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $updaterKey -Raw
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content (Join-Path (Split-Path $updaterKey) 'password.txt') -Raw
+    }
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+        throw 'The update signing key is missing (TAURI_SIGNING_PRIVATE_KEY, or ~/smara-secrets/desktop-updater). Installers must be signed for the updater.'
+    }
     npm exec tauri build -- --bundles nsis $tauriExtra
     Assert-NativeSuccess 'Tauri package build'
     if ($signingThumbprint) {
@@ -184,7 +216,7 @@ try {
     Pop-Location
 }
 
-Write-Host "Smara Desktop installers are under apps\desktop\src-tauri\target\release\bundle."
+Write-Host "Smara installers are under apps\desktop\src-tauri\target\release\bundle."
 if ($SourceManifest) {
     & $python (Join-Path $PSScriptRoot 'native_release_manifest.py') verify --manifest $SourceManifest
     Assert-NativeSuccess 'Post-build source provenance'

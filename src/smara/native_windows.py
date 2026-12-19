@@ -79,6 +79,22 @@ class ForegroundRequired(ValueError):
     """Window could not be brought forward; no input was sent."""
 
 
+class ElementStale(ValueError):
+    """The element is not what it was in the observation (gone, renamed or scrolled away); no input was sent to it."""
+
+
+class OwnerMoved(ValueError):
+    """The owner took the mouse while Smara was moving it; Smara let go before pressing anything."""
+
+
+# UI Automation property and pattern numbers (UIAutomationClient.h).
+CACHED_PROPERTIES = (30001, 30002, 30003, 30005, 30010, 30011, 30019, 30022)   # rectangle, process, type, name, enabled, id, password, offscreen
+VALUE_PROPERTY = 30045
+INVOKE, EXPAND, SELECT, TOGGLE = 10000, 10005, 10010, 10015
+OWNER_MOVE_PX = 60        # further than this from where Smara just put the pointer: a hand is on the mouse
+OWNER_STILL_S, OWNER_WAIT_S = 1.5, 12
+
+
 ULONG_PTR = ctypes.c_size_t
 
 
@@ -120,7 +136,14 @@ class WindowsBackend:
         except (OSError, AttributeError):
             try: self.user32.SetProcessDPIAware()
             except (OSError, AttributeError): pass
-        self._cache = {}  # observation id -> {index: UIAElementInfo}
+        self._cache = {}  # observation id -> {index: (UIAElementInfo, name, page rectangle or None)}
+        self.sent = 0     # clicks, keys and presses really sent; unchanged after an error means nothing happened on screen
+        self._left_at = None  # where Smara last left the pointer
+        self.halt = None  # set by the policy layer during an action: returns True once the owner pressed Pause or Stop
+
+    def _check_halt(self):
+        if self.halt is not None and self.halt():
+            raise ValueError("Stopped: the owner paused or stopped computer control")
 
     # ---- windows -------------------------------------------------------
     def _info(self, hwnd):
@@ -128,7 +151,7 @@ class WindowsBackend:
         process = self.psutil.Process(pid)
         exe = process.exe()
         return {"id": str(hwnd), "handle": hwnd, "pid": pid, "created": process.create_time(), "exe": exe,
-                "app": Path(exe).name.lower(), "title": self.gui.GetWindowText(hwnd)[:240]}
+                "app": Path(exe).name.lower(), "title": self.gui.GetWindowText(hwnd)[:240], "class": self.gui.GetClassName(hwnd)}
 
     def _denied(self, info):
         return info["app"] in DENIED_EXES or bool(DENIED_TITLES.match(info["title"])) and info["app"] in {"explorer.exe", "securityhealthui.exe", "consent.exe"}
@@ -190,7 +213,12 @@ class WindowsBackend:
     def launch(self, path):
         os.startfile(path)  # noqa: S606 - path vetted by policy layer
 
-    def open_url(self, url):
+    def open_url(self, url, executable=None):
+        if executable:
+            # The owner's own browser (its normal profile and sign-ins): the page opens as a new tab, as if they clicked a link.
+            import subprocess
+            subprocess.Popen([executable, url])  # noqa: S603 - fixed browser path and a public http(s) URL vetted by the policy layer
+            return
         os.startfile(url)  # noqa: S606 - public http(s) URL vetted by the policy layer; the shell hands it to the default browser
 
     # ---- observation ---------------------------------------------------
@@ -203,9 +231,26 @@ class WindowsBackend:
             from pywinauto.uia_element_info import UIAElementInfo, IUIA
             info = UIAElementInfo(IUIA().iuia.GetFocusedElement())
             if info.element.CurrentProcessId != self.proc.GetWindowThreadProcessId(hwnd)[1]: return None
-            return self._describe(info, None, with_value=False)
+            item = self._describe(info, None, with_value=False)
         except Exception:
             return None
+        if item["type"] in {"Edit", "ComboBox"}:
+            inside = self._in_page(info.element, hwnd)
+            if inside is not None: item["in_page"] = inside
+        return item
+
+    def _in_page(self, element, hwnd):
+        """Whether an element sits inside a web page (a Document), by its parents. None when that cannot be told."""
+        try:
+            from pywinauto.uia_defines import IUIA
+            walker = IUIA().iuia.ControlViewWalker
+            for _ in range(80):
+                element = walker.GetParentElement(element)
+                if not element: return None
+                if element.CurrentControlType == 50030: return True
+                if element.CurrentNativeWindowHandle == hwnd: return False
+        except Exception: pass
+        return None
 
     def _describe(self, info, origin, with_value=True):
         r = info.rectangle
@@ -227,31 +272,61 @@ class WindowsBackend:
             except Exception: pass
         return item
 
+    def _children(self, element, request):
+        """One call brings every child with the properties a look needs, instead of one call per property."""
+        from pywinauto.uia_defines import IUIA
+        found = element.FindAllBuildCache(2, IUIA().true_condition, request)
+        return [found.GetElement(i) for i in range(found.Length)] if found else []
+
+    def _read(self, element, origin):
+        """One element as the rest of Smara sees it, from its cached properties. A secret field's value is never asked for."""
+        from pywinauto.uia_defines import IUIA
+        r = element.CachedBoundingRectangle
+        name, auto_id, password = (element.CachedName or "")[:200], (element.CachedAutomationId or "")[:100], bool(element.CachedIsPassword)
+        kind = IUIA().known_control_type_ids.get(element.CachedControlType, "Custom")
+        item = {"type": kind, "name": name, "automation_id": auto_id, "enabled": bool(element.CachedIsEnabled), "password": password,
+                "sensitive": password or bool(SENSITIVE_FIELD.search(name + " " + auto_id)),
+                "rect": [r.left, r.top, r.right, r.bottom],
+                "rel": [r.left - origin[0], r.top - origin[1], r.right - origin[0], r.bottom - origin[1]]}
+        if kind in {"Edit", "Document", "ComboBox", "DataItem", "Text"} and not item["sensitive"]:
+            try:
+                if kind == "Document":
+                    from pywinauto.controls.uiawrapper import UIAWrapper
+                    value = UIAWrapper(self._uia()(element)).iface_text.DocumentRange.GetText(2000)
+                    item["value"] = (value or "")[:500]
+                else:
+                    item["value"] = str(element.GetCurrentPropertyValue(VALUE_PROPERTY) or "")[:500]
+            except Exception: pass
+        return item
+
     def observe(self, target, observation_id, screenshot=True, text=True, max_elements=400):
         hwnd = self.activate(target)
         UIAElementInfo = self._uia()
         left, top, right, bottom = self.gui.GetWindowRect(hwnd)
         elements, handles, visited = [], {}, 0
-        root = UIAElementInfo(hwnd)
         if text:
-            queue = [(root, 0)]
+            from pywinauto.uia_defines import IUIA
+            request = IUIA().iuia.CreateCacheRequest()
+            for number in CACHED_PROPERTIES: request.AddProperty(number)
+            queue = [(IUIA().iuia.ElementFromHandle(hwnd), 0, None)]
             while queue and len(elements) < max_elements and visited < 2500:
-                node, depth = queue.pop(0)
-                try: children = node.children()
+                node, depth, page = queue.pop(0)
+                try: children = self._children(node, request)
                 except Exception: continue
                 for child in children:
                     visited += 1
                     try:
-                        if child.element.CurrentIsOffscreen: continue
-                        item = self._describe(child, (left, top))
+                        if child.CachedIsOffscreen: continue
+                        item = self._read(child, (left, top))
                     except Exception: continue
                     r = item["rect"]
                     if r[2] <= r[0] or r[3] <= r[1]: continue
                     item["depth"] = depth
+                    if item["type"] in {"Edit", "ComboBox"}: item["in_page"] = page is not None
                     interesting = item["type"] not in {"Pane", "Group", "Custom", "Image", "Separator"} or item["name"]
                     if interesting and len(elements) < max_elements:
-                        item["index"] = len(elements); handles[item["index"]] = child; elements.append(item)
-                    queue.append((child, depth + 1))
+                        item["index"] = len(elements); handles[item["index"]] = (UIAElementInfo(child), item["name"], page); elements.append(item)
+                    queue.append((child, depth + 1, page or (r if item["type"] == "Document" else None)))
         image, capture = (self._capture(hwnd, (left, top, right, bottom)) if screenshot else (None, None))
         shown = self.foreground_ok(hwnd)
         fingerprint = hashlib.sha256(repr([(e["type"], e["name"], e.get("value", "")) for e in elements]).encode()).hexdigest()
@@ -290,6 +365,7 @@ class WindowsBackend:
     # ---- input ----------------------------------------------------------
     def _send(self, *inputs):
         array = (INPUT * len(inputs))(*inputs)
+        if any(i.type == 1 or i.u.mi.dwFlags & ~(MOVE | ABSOLUTE | VIRTUALDESK) for i in inputs): self.sent += 1
         if self.user32.SendInput(len(inputs), array, ctypes.sizeof(INPUT)) != len(inputs): raise OSError("SendInput was blocked")
 
     def _mouse(self, flags, x=0, y=0, data=0):
@@ -303,18 +379,53 @@ class WindowsBackend:
         vw, vh = max(self.user32.GetSystemMetrics(78), 2), max(self.user32.GetSystemMetrics(79), 2)
         return int((x - vx) * 65535 / (vw - 1)), int((y - vy) * 65535 / (vh - 1))
 
-    def _move_to(self, x, y, steps=14):
-        """Real pointer travel: interpolated absolute moves with ease-out."""
+    def _pointer(self):
         point = wintypes.POINT(); self.user32.GetCursorPos(ctypes.byref(point))
+        return point.x, point.y
+
+    def wait_for_owner(self):
+        """The owner's hand on the mouse comes first: wait until it has been still for a moment. True when Smara had to wait."""
+        last = self._pointer()
+        if self._left_at and abs(last[0] - self._left_at[0]) <= 6 and abs(last[1] - self._left_at[1]) <= 6: return False
+        began = still = time.monotonic(); moving = False
+        while True:
+            time.sleep(.05); here = self._pointer()
+            if abs(here[0] - last[0]) > 2 or abs(here[1] - last[1]) > 2: moving, still = True, time.monotonic()
+            last = here
+            if time.monotonic() - still >= (OWNER_STILL_S if moving else .2): return moving
+            if time.monotonic() - began > OWNER_WAIT_S:
+                raise OwnerMoved("The owner is using the mouse right now, so nothing was done. Wait for them, then observe again")
+
+    def _move_to(self, x, y, steps=14):
+        """Real pointer travel: interpolated absolute moves with ease-out. A hand on the mouse stops it."""
+        from_x, from_y = self._pointer(); put, off = None, 0
         for step in range(1, steps + 1):
             t = step / steps; t = 1 - (1 - t) ** 2
-            nx, ny = self._norm(point.x + (x - point.x) * t, point.y + (y - point.y) * t)
-            self._send(self._mouse(MOVE | ABSOLUTE | VIRTUALDESK, nx, ny)); time.sleep(.008)
+            if step % 4 == 1: self._check_halt()
+            if put:
+                here = self._pointer()
+                off = off + 1 if max(abs(here[0] - put[0]), abs(here[1] - put[1])) > OWNER_MOVE_PX else 0
+                if off >= 2: raise OwnerMoved("The owner moved the mouse, so Smara let go before pressing anything. Observe again")
+            put = (from_x + (x - from_x) * t, from_y + (y - from_y) * t)
+            self._send(self._mouse(MOVE | ABSOLUTE | VIRTUALDESK, *self._norm(*put))); time.sleep(.008)
+        self._left_at = (int(x), int(y))
+
+    def _over(self, hwnd, x, y):
+        """The other program's window that lies on top at this point, described for the model; None when the point is free."""
+        under = self.user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+        if not under: return "nothing (the point is off the screen)"
+        if self.proc.GetWindowThreadProcessId(under)[1] == self.proc.GetWindowThreadProcessId(hwnd)[1]: return None
+        try:
+            top = self.gui.GetAncestor(under, 2)
+            info = self._info(top)
+            return f"“{info['title'][:60]}” ({info['app']})" if info["title"] else info["app"]
+        except Exception: return "another window"
 
     def _assert_target_point(self, hwnd, x, y):
-        under = self.user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
-        if not under or self.proc.GetWindowThreadProcessId(under)[1] != self.proc.GetWindowThreadProcessId(hwnd)[1]:
-            raise ForegroundRequired("The point is over a non-target window; re-activate and re-observe")
+        over = self._over(hwnd, x, y)
+        if over:
+            raise ForegroundRequired(f"That point is covered by {over}, so nothing was clicked. Use the element's index instead of a point, "
+                                     "or scroll or move so it is clear of that window")
 
     def _absolute(self, target, x, y):
         hwnd = self.activate(target)
@@ -330,24 +441,90 @@ class WindowsBackend:
         for _ in range(count):
             self._send(self._mouse(down)); time.sleep(.03); self._send(self._mouse(up)); time.sleep(.05)
 
-    def click_element(self, target, observation_id, index, expected_rect, **kwargs):
+    def click_element(self, target, observation_id, index, expected_rect, button="left", count=1):
+        """Click an element where it is now. The handle is the same element the owner and the model saw, so moving a little is fine;
+        a changed name or a vanished element is not."""
         element = self._element(observation_id, index)
-        r = element.rectangle
-        if abs(r.left - expected_rect[0]) > 4 or abs(r.top - expected_rect[1]) > 4: raise ValueError("Element moved since the observation; re-observe")
-        left, top = self.gui.GetWindowRect(self.window(target))[:2]
-        self.click(target, (r.left + r.right) // 2 - left, (r.top + r.bottom) // 2 - top, **kwargs)
+        hwnd = self.activate(target)
+        page = self._cache[observation_id][index][2]
+        before = None
+        for _ in range(10):      # let an opening menu or a scrolling page come to rest
+            r = element.rectangle; rect = (r.left, r.top, r.right, r.bottom)
+            if rect == before: break
+            before = rect; time.sleep(.04)
+        window = self.gui.GetWindowRect(hwnd)
+        points = self._points(rect, window, page)
+        if not points: raise ElementStale("Element is scrolled out of view; scroll to it and re-observe")
+        free = [p for p in points if self._over(hwnd, *p) is None]
+        if not free:
+            how = self._press(hwnd, element) if button == "left" and count == 1 else None
+            if how: return how
+            self._assert_target_point(hwnd, *points[0])
+        x, y = next((p for p in free if self._lands_on(element, *p)), free[0])
+        self.click(target, x - window[0], y - window[1], button=button, count=count)
+
+    @staticmethod
+    def _points(rect, window, page):
+        """Places to click, the middle of the visible part first. A long text box runs on below the page it is in."""
+        areas = [rect, window] + ([page] if page else [])
+        left, top = max(a[0] for a in areas), max(a[1] for a in areas)
+        right, bottom = min(a[2] for a in areas), min(a[3] for a in areas)
+        if right <= left or bottom <= top: return []
+        at = lambda fx, fy: (int(left + (right - left) * fx), int(top + (bottom - top) * fy))
+        return [at(.5, .5)] + [at(fx, fy) for fy in (.5, .2, .8) for fx in (.5, .15, .85) if (fx, fy) != (.5, .5)]
+
+    def _lands_on(self, element, x, y):
+        """Whether a click here reaches this element (or something inside it) rather than a pop-up drawn over it."""
+        try:
+            from pywinauto.uia_defines import IUIA
+            uia = IUIA().iuia
+            hit = uia.ElementFromPoint(wintypes.POINT(x, y))
+            for _ in range(12):
+                if not hit: return False
+                if uia.CompareElements(hit, element.element): return True
+                hit = uia.ControlViewWalker.GetParentElement(hit)
+        except Exception: pass
+        return False
+
+    def _press(self, hwnd, element):
+        """Use a control that another window covers the way Windows itself offers (no pointer). None when it has no such way."""
+        if not self.user32.IsWindowEnabled(hwnd):
+            raise ForegroundRequired("A dialog of this app is open and blocks this window: call computer_windows and observe the dialog")
+        from pywinauto.uia_defines import IUIA
+        module, live = IUIA().UIA_dll, element.element
+        for number, interface, name in ((INVOKE, "IUIAutomationInvokePattern", "Invoke"), (TOGGLE, "IUIAutomationTogglePattern", "Toggle"),
+                                        (SELECT, "IUIAutomationSelectionItemPattern", "Select"), (EXPAND, "IUIAutomationExpandCollapsePattern", "")):
+            try:
+                pattern = live.GetCurrentPattern(number)
+                pattern = pattern.QueryInterface(getattr(module, interface)) if pattern else None
+            except Exception: pattern = None
+            if not pattern: continue
+            self.sent += 1
+            getattr(pattern, name or ("Expand" if pattern.CurrentExpandCollapseState == 0 else "Collapse"))()
+            return "pressed"
+        if element.control_type in {"Edit", "ComboBox", "Document"}:
+            live.SetFocus()
+            return "focused"
+        return None
+
+    def focus_element(self, target, observation_id, index):
+        self.activate(target)
+        element = self._element(observation_id, index)
+        try: element.element.SetFocus()
+        except Exception: raise ValueError("That element cannot take the keyboard; click it first, then send only key") from None
 
     def rect(self, target):
         return list(self.gui.GetWindowRect(self.window(target)))
 
     def _element(self, observation_id, index, writing=False):
-        element = self._cache.get(observation_id, {}).get(index)
-        if element is None: raise ValueError("Unknown element index for that observation")
+        element, name, _ = self._cache.get(observation_id, {}).get(index) or (None, None, None)
+        if element is None: raise ElementStale("Unknown element index for that observation")
         try:
-            if element.element.CurrentIsOffscreen: raise ValueError("Element is no longer visible; re-observe")
+            if element.element.CurrentIsOffscreen: raise ElementStale("Element is no longer visible; re-observe")
             if writing and bool(element.element.CurrentIsPassword): raise ValueError("Password fields are never written")
+            if (element.element.CurrentName or "")[:200] != name: raise ElementStale("Element says something else now; re-observe")
         except ValueError: raise
-        except Exception: raise ValueError("Element is gone; re-observe") from None
+        except Exception: raise ElementStale("Element is gone; re-observe") from None
         return element
 
     def type_text(self, target, text, permitted=lambda: True, check_focus=None):
@@ -356,7 +533,9 @@ class WindowsBackend:
             if not permitted(): raise ValueError("Computer control revoked or expired")
             if check_focus: check_focus()
             if not self.foreground_ok(self.window(target)): raise ForegroundRequired("Focus left the target window; typing stopped")
-            for ch in text[chunk_start:chunk_start + 40]: self._type_char(ch)
+            for n, ch in enumerate(text[chunk_start:chunk_start + 40]):
+                if n % 5 == 0: self._check_halt()
+                self._type_char(ch)
             time.sleep(.02)
 
     def _type_char(self, ch):
@@ -407,8 +586,11 @@ class WindowsBackend:
         from pywinauto.controls.uiawrapper import UIAWrapper
         wrapper = UIAWrapper(element)
         if element.control_type not in {"Edit", "Document", "ComboBox", "DataItem", "Text"}: raise ValueError("Element is not editable")
-        if wrapper.iface_value.CurrentIsReadOnly: raise ValueError("Element is read-only")
-        wrapper.iface_value.SetValue(value)
+        try: box = wrapper.iface_value
+        except Exception: raise ValueError("This box does not take set_value; use type_text with the same element_index") from None
+        if box.CurrentIsReadOnly: raise ValueError("Element is read-only")
+        self.sent += 1
+        box.SetValue(value)
 
     def focused(self, target):
         return self._focused(self.window(target))

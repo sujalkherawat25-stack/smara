@@ -1,6 +1,7 @@
 """Playwright tools. Run only inside the worker subprocess (see client.py)."""
 import os
 import re
+import select
 import shutil
 import subprocess
 import time
@@ -10,7 +11,8 @@ from urllib.parse import quote_plus, urlparse
 
 from playwright.async_api import async_playwright
 
-from src.box.guard import check_url, host_blocked, validate_plan
+from src.box.egress_proxy import EgressProxy
+from src.box.guard import check_url, resolves_private, validate_plan
 
 # Only for the headless fallback, which would otherwise announce "HeadlessChrome". A real headed browser keeps its own.
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36"
@@ -36,15 +38,30 @@ def start_virtual_display() -> subprocess.Popen | None:
     already a display, or Xvfb is not installed (then the browser falls back to headless)."""
     if os.environ.get("DISPLAY") or not shutil.which("Xvfb"):
         return None
-    number = 100 + os.getpid() % 800                  # one screen per worker process, so workers never share one
-    proc = subprocess.Popen(["Xvfb", f":{number}", "-screen", "0", "1366x900x24", "-nolisten", "tcp"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    sock = Path(f"/tmp/.X11-unix/X{number}")
-    for _ in range(50):
-        if sock.exists() or proc.poll() is not None:
-            break
-        time.sleep(0.1)
-    if proc.poll() is not None:
+    # Xvfb picks a free screen number itself and writes it to the pipe once it is ready (-displayfd). A number made from the
+    # process id could land on a screen another worker still held, and then the browser silently ran headless.
+    read_end, write_end = os.pipe()
+    try:
+        proc = subprocess.Popen(["Xvfb", "-displayfd", str(write_end), "-screen", "0", "1366x900x24", "-nolisten", "tcp"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(write_end,))
+    finally:
+        os.close(write_end)
+    number = ""
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not number.endswith("\n") and proc.poll() is None:
+            if select.select([read_end], [], [], 0.2)[0]:
+                chunk = os.read(read_end, 16).decode("ascii", "ignore")
+                if not chunk:
+                    break
+                number += chunk
+    finally:
+        os.close(read_end)
+    number = number.strip()
+    if proc.poll() is not None or not number.isdigit():
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
         return None
     os.environ["DISPLAY"] = f":{number}"
     return proc
@@ -58,11 +75,42 @@ def profile_dir(tenant_id: str | None) -> Path | None:
         return None
     path = Path(base) / tenant_id
     path.mkdir(parents=True, exist_ok=True)
+    drop_metrics(path)
     return path
 
 
-def launch_options(headless: bool) -> dict:
-    opts = {"headless": headless, "args": ["--lang=en-IN", "--window-size=1366,900"]}
+# Chromium leaves a 4 MB usage-statistics file (BrowserMetrics-*.pma) in a kept profile on every start and, with
+# reporting off, moves the old ones to DeferredBrowserMetrics, where nothing ever removes them (Dec 2026: gigabytes
+# of them piled up). No launch flag stops it (tried), so the files go before each start.
+# Nothing a person saved is in these two folders: cookies and sign-ins live in Default/.
+METRICS_FOLDERS = ("BrowserMetrics", "DeferredBrowserMetrics")
+
+
+def drop_metrics(profile: Path) -> int:
+    """Remove Chromium's leftover statistics files from a kept profile; returns how many went. Never raises."""
+    gone = 0
+    for name in METRICS_FOLDERS:
+        folder = profile / name
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        for f in folder.glob("*.pma"):
+            try:
+                if f.is_file() and not f.is_symlink():
+                    f.unlink()
+                    gone += 1
+            except OSError:
+                pass
+    return gone
+
+
+def launch_options(headless: bool, proxy: dict | None = None) -> dict:
+    # The plain automation marks a simple bot check reads (navigator.webdriver, the "controlled by automated software" switch) are
+    # left off; nothing else about the browser is faked.
+    opts = {"headless": headless, "args": ["--lang=en-IN", "--window-size=1366,900", "--disable-blink-features=AutomationControlled"],
+            "ignore_default_args": ["--enable-automation"]}
+    if proxy:                                          # every request leaves through the egress proxy; WebRTC may not go around it
+        opts["proxy"] = proxy
+        opts["args"] += ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
     return opts
 
 
@@ -74,7 +122,7 @@ def context_options(headless: bool) -> dict:
 
 
 @asynccontextmanager
-async def browser_page(tenant_id: str | None = None):
+async def browser_page(tenant_id: str | None = None, storage_state: dict | None = None):
     # BROWSER_CDP_URL points the server at a hosted remote browser (a provider's real browsers and network). The same
     # SSRF route guard applies either way. Empty = run Chromium on this server: headed on a virtual screen when Xvfb is
     # installed, with the shop's own persistent profile when BROWSER_PROFILE_ROOT is set; else headless and fresh.
@@ -82,24 +130,32 @@ async def browser_page(tenant_id: str | None = None):
     display = None if cdp else start_virtual_display()
     headless = not cdp and not os.environ.get("DISPLAY")
     browser = ctx = None
+    egress = None if cdp else EgressProxy()            # Chromium on this server reaches public addresses only
     try:
+        if egress is not None:
+            await egress.__aenter__()
+        proxy = egress.chromium if egress is not None else None
         async with async_playwright() as p:
             if cdp:
                 browser = await p.chromium.connect_over_cdp(cdp)
                 ctx = await browser.new_context(viewport=VIEWPORT, locale=LOCALE, timezone_id=TIMEZONE)
             else:
-                profile = profile_dir(tenant_id)
+                # With saved sign-ins (storage_state given, encrypted in the vault), nothing of the person's is kept on disk:
+                # a fresh browser starts from what was saved. The plain profile folder is only used without them.
+                profile = profile_dir(tenant_id) if storage_state is None else None
                 if profile is not None:
                     try:                               # one browser per profile at a time; a second chat gets a fresh one
-                        ctx = await p.chromium.launch_persistent_context(str(profile), **launch_options(headless), **context_options(headless))
+                        ctx = await p.chromium.launch_persistent_context(str(profile), **launch_options(headless, proxy), **context_options(headless))
                     except Exception:
                         ctx = None
                 if ctx is None:
-                    browser = await p.chromium.launch(**launch_options(headless))
-                    ctx = await browser.new_context(**context_options(headless))
+                    browser = await p.chromium.launch(**launch_options(headless, proxy))
+                    state = {"cookies": list(storage_state.get("cookies") or []), "origins": list(storage_state.get("origins") or [])} \
+                        if storage_state else None
+                    ctx = await browser.new_context(**context_options(headless), **({"storage_state": state} if state else {}))
 
-            async def guard(route):  # subrequests too: no pivoting into private networks
-                if host_blocked(urlparse(route.request.url).hostname or ""):
+            async def guard(route):  # a second check on what the page asks for (redirect hops only the egress proxy sees)
+                if await resolves_private(urlparse(route.request.url).hostname or ""):
                     await route.abort()
                 else:
                     await route.continue_()
@@ -115,8 +171,11 @@ async def browser_page(tenant_id: str | None = None):
                 else:
                     await ctx.close()
     finally:
+        if egress is not None:
+            await egress.__aexit__()
         if display is not None:
             display.kill()
+            display.wait()
 
 
 def parse_card(text: str) -> dict | None:

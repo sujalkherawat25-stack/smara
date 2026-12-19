@@ -42,13 +42,14 @@ def configured(settings) -> bool:
                 and getattr(settings, "wa_app_secret", ""))
 
 
-async def new_link(pool, settings, tenant_id: str) -> str:
+async def new_link(pool, settings, tenant_id: str, path: str = "/connect") -> str:
+    """A one-time link (24 h) the owner opens to connect a number. `path` picks the page (Meta flow or SIM link)."""
     token = secrets.token_urlsafe(24)
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM whatsapp_connect_links WHERE tenant_id = %s AND used_at IS NULL", (tenant_id,))
         await conn.execute("INSERT INTO whatsapp_connect_links (token_hash, tenant_id, expires_at) VALUES (%s, %s, %s)",
                            (_hash(token), tenant_id, datetime.now(timezone.utc) + LINK_TTL))
-    return f"{settings.public_base_url.rstrip('/')}/connect?t={token}"
+    return f"{settings.public_base_url.rstrip('/')}{path}?t={token}"
 
 
 async def _link_tenant(pool, token: str, consume: bool):
@@ -145,8 +146,7 @@ async def connect_page(request: Request, t: str = ""):
                                            "for a new one.", True), status_code=404)
     s = app.state.settings
     if not configured(s):
-        return HTMLResponse(_page(tenant.name, {}, "Connecting your own number is not switched on yet. We will tell you "
-                                                   "when it is.", True))
+        return HTMLResponse(_page(tenant.name, {}, "Connecting your own number is not switched on yet.", True))
     cfg = {"token": t, "app_id": s.meta_app_id, "config_id": s.meta_es_config_id, "version": GRAPH_VERSION}
     return HTMLResponse(_page(tenant.name, cfg, "Takes about two minutes. Keep your phone nearby for the code Meta sends.", False))
 

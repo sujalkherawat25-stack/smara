@@ -10,11 +10,13 @@ import re
 import sys
 import uuid
 from urllib.parse import urlsplit
+from . import native_agents
 from .native_profiles import load_profiles, protect, read_object, resolve_credential, resolve_profile_key, state_path, write_object
-from .native_provider import ChatEndpoint, probe_endpoint
 from .native_search import PROVIDERS, SearchError, probe_search, search_status
 
 PROFILE_FIELDS = {"id", "label", "model", "provider", "base_url", "auth_header", "credential_name", "updated_at", "context_window"}
+BYOK_MIN_CONTEXT = 1_000_000     # tokens; a model on the owner's own key must read at least this much
+BYOK_EXEMPT_ID = "smara"         # Smara's own model (installed at sign-in, see hosted_login.install_smara_model)
 
 
 def settings_path():
@@ -32,7 +34,10 @@ def folder(value):
     return str(path.resolve(strict=True))
 
 
-def project_options(value):
+def project_options(value, verify=True):
+    """Check project options. ``verify=False`` is for reading options that were already checked when they were saved: it
+    skips the public-address test, which loads the whole browser stack (about a second) and looks hostnames up on the network.
+    The browser start-up checks every site again before a page is opened."""
     if not isinstance(value, dict) or set(value) - {"tools_enabled", "workers_enabled", "browser_origins"}:
         raise ValueError("Invalid project options")
     result = {}
@@ -43,7 +48,7 @@ def project_options(value):
     origins = value.get("browser_origins", [])
     if not isinstance(origins, list):
         raise ValueError("Browser sites must be a list of public origins")
-    if origins:
+    if origins and verify:
         from .native_browser import configured_origins
         configured_origins(origins)
     result["browser_origins"] = list(dict.fromkeys(origins))
@@ -66,10 +71,16 @@ def preferences():
     if not isinstance(projects, list) or any(not isinstance(p, dict) or not isinstance(p.get("workspace"), str) or not isinstance(p.get("label"), str) for p in projects):
         raise ValueError("Native project settings are invalid; restore your settings backup")
     projects = [{"workspace": p["workspace"], "label": p["label"],
-                 **({"options": project_options(p["options"])} if "options" in p else {})} for p in projects]
+                 **({"options": project_options(p["options"], verify=False)} if "options" in p else {})} for p in projects]
     _, selected, _ = load_profiles()
     return {"projects": projects, "workspace": saved.get("workspace") or (projects[0]["workspace"] if projects else ""),
-            "active_model": selected, "search_provider": saved.get("search_provider") or search_status(protected_only=True).get("provider") or "tavily"}
+            "active_model": selected, "search_provider": saved.get("search_provider") or search_status(protected_only=True).get("provider") or "tavily",
+            "site_logins": _site_logins(saved)}
+
+
+def _site_logins(saved):
+    from .native_site_logins import listing
+    return listing(saved)
 
 
 @contextlib.contextmanager
@@ -123,7 +134,8 @@ def bootstrap():
     computer = computer_selected(prefs["workspace"]) if prefs["workspace"] else None
     return {"preferences": prefs, "profiles": profiles, "credentials": credential_summaries(), "search": search_status(protected_only=True),
             "memory": memory_status(prefs["workspace"]), "skills_roots": skills_roots(prefs["workspace"]),
-            "computer": {"enabled": bool(computer), "expires": computer.get("expires") if computer else None}}
+            "computer": {"enabled": bool(computer), "expires": computer.get("expires") if computer else None},
+            "agents": native_agents.view(read_object(settings_path()))}
 
 
 def _test_model(request):
@@ -136,6 +148,7 @@ def _test_model(request):
         if profile is None:
             raise ValueError("Choose a configured model to test")
         key = resolve_profile_key(profile, credentials, allow_environment=False)
+        from .native_provider import ChatEndpoint, probe_endpoint   # imported here: it pulls in httpx and an HTTP server (~170 ms)
         endpoint = ChatEndpoint(
             str(profile.get("base_url") or ""), str(profile.get("model") or ""), key,
             str(profile.get("auth_header") or "authorization"), profile.get("context_window"),
@@ -146,7 +159,7 @@ def _test_model(request):
 def _test_search():
     readiness = search_status(protected_only=True)
     if not readiness.get("configured"):
-        raise ValueError("No readable search key is saved. Add one in Settings → Integrations → Web search.")
+        raise ValueError("No readable search key is saved. Add one in Settings → Search & tools.")
     query = "Smara web search connectivity test"
     try:
         result = probe_search(query, count=1)
@@ -171,6 +184,12 @@ def manage(request):
         from .native_memory import status as memory_status
         return {"search": search_status(protected_only=True), "memory": memory_status(workspace),
                 "network_probes": 0, "detail": "Local configuration and sync receipts only; not a live connectivity test"}
+    if operation == "agents" and request.get("action") in {"skills", "forget_skill", "skills_learned", "skills_match", "skill_success"}:
+        from .native_skills import manage as skills
+        return skills(request)
+    if operation == "agents" and request.get("action") == "list":
+        # Read-only: the sidebar refreshes the team after Smara hires or changes someone in chat.
+        return {"agents": native_agents.view(read_object(settings_path()))}
     if operation == "background":
         from .native_background import manage as background
         return background(request)
@@ -180,6 +199,24 @@ def manage(request):
     if operation == "computer_control":
         from .native_computer import manage as computer
         return computer(request)
+    if operation == "audit":
+        from .agent_audit import manage as audit
+        return audit(request)
+    if operation == "hosted_memory":
+        from .hosted_memory import manage as hosted_memory
+        return hosted_memory(request)
+    if operation == "connectors":
+        from .native_connectors import manage as connectors
+        return connectors(request)
+    if operation == "teach":
+        from .native_teach import manage as teach
+        return teach(request)
+    if operation == "hosted_login":
+        from .hosted_login import manage as hosted_login
+        return hosted_login(request)
+    if operation == "hosted_approvals":
+        from .hosted_approvals import manage as hosted_approvals
+        return hosted_approvals(request)
     if operation == "outreach":
         from .native_outreach import operate
         return operate(request.get("outreach") or {})
@@ -278,6 +315,14 @@ def manage(request):
             if not any(p.get("id") == identity for p in profiles):
                 raise ValueError("Choose a configured model")
             saved["active_model"] = identity
+        elif operation == "save_site_login":
+            from .native_site_logins import save
+            vault_before = read_object(vault_path())
+            save(saved, request.get("host", ""), request.get("username", ""), request.get("password"))
+        elif operation == "delete_site_login":
+            from .native_site_logins import delete
+            vault_before = read_object(vault_path())
+            delete(saved, request.get("host", ""))
         elif operation == "select_search":
             provider = request.get("provider")
             if provider not in PROVIDERS:
@@ -338,7 +383,14 @@ def manage(request):
                 raise ValueError("Model context window must be an integer from 4096 to 10000000 tokens")
             # Catch known Sarvam API/model-version mismatches before saving a
             # profile or replacing its protected key.
+            from .native_provider import ChatEndpoint
             ChatEndpoint(base, profile["model"].strip(), "", header, context_window)
+            # Your own key (BYOK) is for long-context models only: Smara's chats, files and tool results are large, and a
+            # small window means constant summarising and lost detail. Smara's own model is set up by sign-in, not here.
+            smara_model = identity == BYOK_EXEMPT_ID and base.endswith("/bridge/llm/v1")
+            if not smara_model and (context_window is None or context_window < BYOK_MIN_CONTEXT):
+                raise ValueError("Your own API key works only with a model that reads at least 1,000,000 tokens (its context "
+                                 "window). Enter the model's real context window, for example 1000000 or more.")
             secret = profile.get("api_key") or ""
             if secret:
                 alias = alias.strip().upper()  # put_credential stores this exact alias.
@@ -352,6 +404,12 @@ def manage(request):
             if context_window is not None:
                 clean["context_window"] = context_window
             saved["model_profiles"] = [{k: v for k, v in p.items() if k in PROFILE_FIELDS} for p in profiles if p.get("id") != identity] + [clean]
+            # The first model someone saves is the one they mean to use: select it, so a new person is not left with a model they
+            # must find in a dropdown before the first message works.
+            if not saved.get("active_model") and len(saved["model_profiles"]) == 1:
+                saved["active_model"] = identity
+        elif operation == "agents":
+            native_agents.apply(saved, request)
         else:
             raise ValueError("Unsupported native management operation; legacy execution is unavailable")
         if operation != "delete_credential" or name.upper() == "SYNTARUS_API_KEY":
@@ -368,6 +426,10 @@ def manage(request):
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    # Every mode of the packaged engine speaks UTF-8. A frozen program ignores PYTHONIOENCODING and takes the Windows code
+    # page, where a dash in a tool's reply is unreadable to the app, a rupee sign stops the tool and Hindi arrives broken.
+    from .native_runtime import configure_protocol_stdio
+    configure_protocol_stdio(sys.stdin, sys.stdout)
     if args[:1] == ["--native-pdf"]:
         from .native_pdf import main as pdf_main
         return pdf_main(args[1:])
@@ -376,6 +438,9 @@ def main(argv=None):
         parser = argparse.ArgumentParser(); parser.add_argument("--generation")
         try: authorize(generation=parser.parse_args(args[1:]).generation); return 0
         except Exception: return 1
+    if args[:1] == ["--native-teach"]:
+        from .native_teach import main as teach_main
+        return teach_main(args[1:])
     if args[:1] == ["--native-goals"]:
         from .native_goal_runtime import run
         from .native_goals import GoalStore
@@ -391,9 +456,23 @@ def main(argv=None):
     if args[:1] == ["--native-browser"]:
         from .native_browser import main as serve
         return serve(args[1:])
+    if args[:1] == ["--native-docs"]:
+        from .native_docs import main as docs_main
+        return docs_main(args[1:])
+    if args[:1] == ["--native-video"]:
+        from .native_video import main as video_main
+        return video_main(args[1:])
+    if args[:1] == ["--native-team"]:
+        from .native_team import main as team_main
+        return team_main(args[1:])
     if args[:1] == ["--native-computer"]:
         from .native_computer import main as computer_main
         return computer_main(args[1:])
+    if args[:1] == ["--browser-bridge"]:
+        # The PC browser helper (smara_bridge), bundled: no Python needed on the owner's PC.
+        from .smara_bridge import main as bridge_main
+        sys.argv = [sys.argv[0]] + args[1:]
+        return bridge_main()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-manage", action="store_true")
     parsed = parser.parse_args(args)

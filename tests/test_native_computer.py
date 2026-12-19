@@ -25,13 +25,14 @@ class Fake:
     def observe(self, target, identity, screenshot=True, text=True):
         self.calls.append(("observe", identity))
         return {"elements": [dict(e) for e in self.elements], "focused": self.focus, "image": b"PNG" if screenshot else None, "capture": "window",
-                "fingerprint": repr(self.calls[-1:]) + str(len(self.calls)), "rect": [0, 0, 400, 300], "title": self.title, "foreground": True, "truncated": False}
+                "fingerprint": repr(self.calls[-1:]) + str(len(self.calls)), "rect": list(self.rect(None)), "title": self.title, "foreground": True, "truncated": False}
     def focused(self, _): return self.focus
     def click(self, target, x, y, button="left", count=1): self.calls.append(("click", x, y, button, count))
     def click_element(self, target, oid, index, rect, **kw): self.calls.append(("click_element", index, kw))
     def type_text(self, target, text, permitted=lambda: True, check_focus=None):
         if check_focus: check_focus()
         self.calls.append(("type", text))
+    def focus_element(self, target, oid, index): self.calls.append(("focus", index))
     def press_key(self, target, chord): self.calls.append(("key", chord))
     def scroll(self, target, x, y, dx, dy): self.calls.append(("scroll", x, y, dx, dy))
     def drag(self, target, *a): self.calls.append(("drag", a))
@@ -150,7 +151,7 @@ def test_window_moved_or_closed_is_rejected_before_input(setup):
     computer, backend, _, _ = setup
     first = computer.observe("7")
     backend.rect = lambda _: [5, 5, 405, 305]
-    with pytest.raises(ValueError, match="moved"): computer.call("computer_act", {"observation_id": first["observation_id"], "action": "click", "x": 1, "y": 1})
+    with pytest.raises(ValueError, match="a point on it is not safe to use"): computer.call("computer_act", {"observation_id": first["observation_id"], "action": "click", "x": 1, "y": 1})
     assert not backend.calls[1:] or backend.calls[-1][0] == "observe"
 
 
@@ -222,7 +223,7 @@ def test_tally_unreachable_is_a_clear_error(setup):
 def test_open_url_opens_the_default_browser_and_returns_its_window(setup, monkeypatch):
     computer, backend, _, _ = setup
     opened = []
-    backend.open_url = lambda url: opened.append(url)
+    backend.open_url = lambda url, executable=None: opened.append(url)
     brave = {"id": "9", "app": "brave.exe", "title": "TechCrunch", "pid": 2, "created": 2.0, "exe": "brave.exe", "handle": 9}
     monkeypatch.setattr(backend, "targets", lambda: [dict(backend.window, foreground=False, minimized=False), dict(brave, foreground=True, minimized=False)])
     monkeypatch.setattr("smara.research._is_public_http_url", lambda url: url.startswith("https://techcrunch.com"))
@@ -236,18 +237,73 @@ def test_open_url_opens_the_default_browser_and_returns_its_window(setup, monkey
 @pytest.mark.parametrize("url", ["http://127.0.0.1:9000/", "file:///C:/Users/x/secret.txt", "https://user:pw@example.com/", "javascript:alert(1)", "x" * 2500])
 def test_open_url_refuses_private_local_and_credentialed_addresses(setup, url):
     computer, backend, _, _ = setup
-    backend.open_url = lambda _url: pytest.fail("Must not reach the browser")
+    backend.open_url = lambda _url, _exe=None: pytest.fail("Must not reach the browser")
     with pytest.raises(ValueError, match="public http"):
         computer.call("computer_open_url", {"url": url})
 
 
-def test_open_url_without_a_grant_explains_how_to_switch_control_on(tmp_path, monkeypatch):
+def test_open_url_in_the_owners_own_browser_uses_that_browser(setup, monkeypatch):
+    computer, backend, grant, root = setup
+    opened = []
+    backend.open_url = lambda url, executable=None: opened.append((url, executable))
+    brave = {"id": "9", "app": "brave.exe", "title": "LinkedIn", "pid": 2, "created": 2.0, "exe": "brave.exe", "handle": 9}
+    monkeypatch.setattr(backend, "targets", lambda: [dict(brave, foreground=True, minimized=False)])
+    monkeypatch.setattr("smara.research._is_public_http_url", lambda url: url.startswith("https://www.linkedin.com"))
+    monkeypatch.setattr("smara.smara_bridge.find_browser", lambda name: r"C:\Braverave.exe" if name == "brave" else None)
+    out = computer.call("computer_open_url", {"url": "https://www.linkedin.com/messaging/", "browser": "brave"})
+    assert opened == [("https://www.linkedin.com/messaging/", r"C:\Braverave.exe")] and out["windows"][0]["app"] == "brave.exe"
+    with pytest.raises(ValueError, match="not installed"):
+        computer.call("computer_open_url", {"url": "https://www.linkedin.com/", "browser": "chrome"})
+    write_object(grant_path(root), {**grant, "scope": "apps", "apps": ["excel.exe"]})     # access to Excel only
+    with pytest.raises(ValueError, match="access to brave first"):
+        computer.call("computer_open_url", {"url": "https://www.linkedin.com/", "browser": "brave"})
+    assert len(opened) == 1
+
+
+def test_open_url_without_a_grant_tells_the_agent_to_ask_in_the_chat_not_in_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
     computer = Computer(tmp_path, Fake())
-    with pytest.raises(ValueError, match="Settings > Automation.*Grant any app"):
+    with pytest.raises(ValueError, match="computer_request_access.*ask the owner in this chat") as refusal:
         computer.call("computer_open_url", {"url": "https://example.com/"})
-    with pytest.raises(ValueError, match="stopped or expired"):
+    assert "Settings >" not in str(refusal.value) and "Allow my apps" not in str(refusal.value)
+    with pytest.raises(ValueError, match="off, stopped or expired"):
         computer.call("computer_windows", {})
+
+
+def test_asking_for_access_in_chat_starts_a_limited_grant_for_those_apps(tmp_path, monkeypatch):
+    import smara.native_windows as windows
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(windows, "WindowsBackend", lambda: Fake())
+    computer = Computer(tmp_path, Fake())
+    assert nc.approval_mode("computer_request_access") == "prompt"          # the owner taps Allow on a card first
+    out = computer.call("computer_request_access", {"apps": ["Chrome", "tally"], "minutes": 45, "reason": "Check LinkedIn"})
+    assert out["granted"] is True and out["minutes"] == 45 and "Chrome" in out["apps"] and "TallyPrime" in out["apps"]
+    grant = nc.selected(tmp_path)
+    assert grant["scope"] == "apps" and "chrome.exe" in grant["apps"] and "tallyprime.exe" in grant["apps"]
+    assert 44 * 60 < grant["expires"] - time.time() <= 45 * 60
+    assert computer.grant()["id"] == grant["id"]                              # tools work at once, no restart
+
+
+def test_access_requests_are_bounded_and_refuse_odd_input(tmp_path, monkeypatch):
+    import smara.native_windows as windows
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(windows, "WindowsBackend", lambda: Fake())
+    computer = Computer(tmp_path, Fake())
+    assert computer.call("computer_request_access", {"minutes": 9999})["minutes"] == 120
+    assert computer.call("computer_request_access", {"minutes": 1})["minutes"] == 5
+    for bad in ({"apps": "chrome"}, {"minutes": "30"}, {"shell": "cmd"}, {"apps": ["a"] * 13}):
+        with pytest.raises(ValueError):
+            computer.call("computer_request_access", bad)
+
+
+def test_an_app_name_that_is_not_understood_is_ignored_not_fatal(tmp_path, monkeypatch):
+    import smara.native_windows as windows
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(windows, "WindowsBackend", lambda: Fake())
+    computer = Computer(tmp_path, Fake())
+    out = computer.call("computer_request_access", {"apps": ["Windows windows", "Chrome"]})
+    assert out["granted"] is True and out["ignored_app_names"] == ["Windows windows"] and "Chrome" in out["apps"]
+    assert "chrome.exe" in nc.selected(tmp_path)["apps"]
 
 
 def test_browser_windows_are_observed_again_until_the_page_appears(setup):
@@ -286,3 +342,460 @@ def test_non_browser_windows_are_not_delayed(setup):
     backend.observe = lambda *a, **k: (looks.append(1), real_observe(*a, **k))[1]
     out = computer.call("computer_observe", {"window_id": "7"})
     assert len(looks) == 1 and "page_ready" not in out
+
+
+def test_type_text_into_a_named_field_clicks_it_first(setup):
+    computer, backend, _, _ = setup
+    act(computer, {"action": "type_text", "element_index": 0, "text": "Mohita Shadwani"})
+    assert [c for c in backend.calls if c[0] != "observe"] == [("click_element", 0, {"button": "left", "count": 1}), ("type", "Mohita Shadwani")]
+    backend.calls.clear()
+    act(computer, {"action": "type_text", "x": 10, "y": 5, "text": "hi"})
+    assert [c for c in backend.calls if c[0] != "observe"] == [("click", 10, 5, "left", 1), ("type", "hi")]
+    with pytest.raises(ValueError, match="never written"): act(computer, {"action": "type_text", "element_index": 3, "text": "abc"})
+    computer.latest = None
+    with pytest.raises(ValueError, match="both x and y"): act(computer, {"action": "type_text", "x": 10, "text": "hi"})
+    act(computer, {"action": "press_key", "key": "Tab", "element_index": 0})           # the keyboard goes to that field first
+    assert [c for c in backend.calls if c[0] != "observe"][-2:] == [("focus", 0), ("key", "Tab")]
+
+
+def test_a_refused_call_repeated_word_for_word_is_stopped(monkeypatch, capsys, tmp_path):
+    import io, json, sys
+    class Stub:
+        workspace, holder, label = tmp_path, "h", "test"
+        def __init__(self, *_): self.n = 0
+        def call(self, name, args):
+            self.n += 1
+            raise ValueError("Unexpected arguments for type_text")
+    stub = Stub()
+    monkeypatch.setattr(nc, "Computer", lambda *_: stub)
+    monkeypatch.setattr(nc, "audit_call", lambda *a, **k: None)
+    bad = {"name": "computer_act", "arguments": {"action": "type_text", "bogus": 1, "observation_id": "o", "text": "x"}}
+    other = {"name": "computer_act", "arguments": {"action": "type_text", "observation_id": "o", "text": "y"}}
+    lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize"}] + [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": p}
+                                                                       for i, p in enumerate([bad, bad, bad, other], 1)]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(json.dumps(x) for x in lines) + "\n"))
+    nc.main(["--workspace", str(tmp_path)])
+    texts = [json.loads(l)["result"]["content"][0]["text"] for l in capsys.readouterr().out.splitlines()[1:]]
+    assert texts[0].startswith("Computer call rejected") and "already sent this exact call 1 time" in texts[1] and "2 time" in texts[2]
+    assert texts[3].startswith("Computer call rejected") and stub.n == 2      # repeats never reach the computer; a changed call does
+def owners_brave(backend, address_name="Address and search bar"):
+    """The owner's Brave on a YouTube video: address bar above the page, a search box inside the page."""
+    backend.window = dict(backend.window, app="brave.exe", exe="brave.exe", title="Lofi beats - YouTube")
+    backend.title = "Lofi beats - YouTube - Brave"
+    address = element(0, "Edit", address_name, (80, 10, 900, 40), value="youtube.com/watch?v=abc")
+    backend.elements = [address, element(1, "Document", "Lofi beats - YouTube", (0, 50, 1000, 700)),
+                        element(2, "Edit", "Search", (300, 60, 700, 90)), element(3, "Button", "Back", (0, 10, 30, 40))]
+    return address, backend.elements[2]
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_a_refused_private_url_is_not_typed_into_the_address_bar_instead(setup, confirmed):
+    computer, backend, _, _ = setup
+    owners_brave(backend)
+    with pytest.raises(ValueError, match="computer_open_url refuses this address.*not done another way"):
+        act(computer, {"action": "set_value", "element_index": 0, "value": "http://127.0.0.1:8765/form.html"}, confirmed)
+    computer.latest = None
+    with pytest.raises(ValueError, match="computer_open_url refuses this address"):
+        act(computer, {"action": "set_value", "element_index": 0, "value": "192.168.1.5/admin"}, confirmed)
+    assert not [c for c in backend.calls if c[0] != "observe"]
+
+
+def test_the_address_bar_of_the_owners_tab_is_never_typed_into(setup):
+    computer, backend, _, _ = setup
+    address, _ = owners_brave(backend)
+    backend.focus = dict(address)
+    for args in ({"action": "type_text", "text": "lofi beats playlist"}, {"action": "type_text", "text": "http://localhost:3000"},
+                 {"action": "press_key", "key": "Return"}, {"action": "press_key", "key": "Control+v"}, {"action": "press_key", "key": "a"}):
+        for confirmed in (False, True):
+            computer.latest = None
+            with pytest.raises(ValueError, match="address bar|computer_open_url refuses"): act(computer, args, confirmed)
+    computer.latest = None
+    with pytest.raises(ValueError, match=r"Open the page with computer_open_url \(it opens a new tab\)"):
+        act(computer, {"action": "type_text", "text": "lofi beats playlist"})
+    assert not [c for c in backend.calls if c[0] != "observe"]
+    computer.latest = None
+    act(computer, {"action": "press_key", "key": "Escape"})                 # leaving the bar is fine
+    assert ("key", "Escape") in backend.calls
+
+
+def test_an_unnamed_or_translated_address_bar_is_found_by_where_it_sits(setup):
+    computer, backend, _, _ = setup
+    address, _ = owners_brave(backend, address_name="पता और खोज बार")
+    with pytest.raises(ValueError, match="address bar"):
+        act(computer, {"action": "set_value", "element_index": 0, "value": "https://www.youtube.com/"})
+    assert not [c for c in backend.calls if c[0] != "observe"]
+
+
+def test_text_fields_inside_the_page_are_still_typed_into(setup):
+    computer, backend, _, _ = setup
+    _, search = owners_brave(backend)
+    act(computer, {"action": "set_value", "element_index": 2, "value": "http://127.0.0.1:8765/form.html"})
+    backend.focus = dict(search)
+    computer.latest = None
+    act(computer, {"action": "type_text", "text": "lofi beats"})
+    assert ("set_value", 2, "http://127.0.0.1:8765/form.html") in backend.calls and ("type", "lofi beats") in backend.calls
+
+
+def test_focus_jumping_to_the_address_bar_mid_typing_is_refused(setup):
+    computer, backend, _, _ = setup
+    address, search = owners_brave(backend)
+    backend.focus = dict(search)
+    obs = computer.observe("7")
+    backend.focused = lambda _: dict(address)
+    with pytest.raises(ValueError, match="address bar"):
+        computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "type_text", "text": "lofi beats"})
+    assert not [c for c in backend.calls if c[0] == "type"]
+
+
+def test_address_bar_rule_is_for_browsers_only_and_is_in_the_tool_text_and_prompt(setup):
+    computer, backend, _, _ = setup
+    backend.elements = [element(0, "Edit", "Address bar", (0, 0, 100, 20))]     # e.g. File Explorer-like app, not a browser
+    act(computer, {"action": "set_value", "element_index": 0, "value": "Kolkata office"})
+    assert ("set_value", 0, "Kolkata office") in backend.calls
+    from smara.native_prompt import BASE_PROMPT
+    described = {t["name"]: t["description"] for t in nc.TOOLS}
+    assert "never type in the address bar" in described["computer_act"] and "computer_open_url" in described["computer_act"]
+    assert "Open pages only with `computer_open_url` (a new tab)" in BASE_PROMPT and len(BASE_PROMPT) < 6800
+
+
+def test_type_text_aimed_at_the_address_bar_by_index_or_point_is_refused(setup):
+    computer, backend, _, _ = setup
+    _, search = owners_brave(backend)
+    backend.focus = dict(search)                    # focus is in the page, but the call aims at the address bar
+    for target in ({"element_index": 0}, {"x": 500, "y": 25}):
+        computer.latest = None
+        with pytest.raises(ValueError, match="computer_open_url refuses this address"):
+            act(computer, {"action": "type_text", "text": "127.0.0.1:8765/form.html", **target}, True)
+    assert not [c for c in backend.calls if c[0] != "observe"]
+
+
+def test_the_act_tool_text_tells_the_model_how_to_type():
+    described = {t["name"]: t["description"] for t in nc.TOOLS}["computer_act"]
+    assert "type_text with just the text" in described and "element_index" in described and "Document" in described
+    assert "ONE call" in nc._ACT_PROPS["text"]["description"] and "one at a time" in nc._ACT_PROPS["text"]["description"]
+
+
+# ---- short answers: only what changed is written out -----------------------------------------------------
+
+def page(count):
+    return [element(i, "Button" if i % 2 else "Text", f"Item {i}", (0, i * 20, 100, i * 20 + 18)) for i in range(count)]
+
+
+def test_act_answer_lists_only_changed_elements_and_keeps_the_other_indexes(setup):
+    computer, backend, _, _ = setup
+    backend.elements = page(40)
+    first = computer.observe("7")
+    assert first["tree_mode"] == "full" and "[39]" in first["tree"]
+    backend.elements = page(40)
+    backend.elements[5] = element(5, "Button", "Item 5 changed", (0, 100, 100, 118))
+    out = act(computer, {"action": "scroll", "x": 5, "y": 5, "scroll_y": 3})
+    assert out["tree_mode"] == "changes" and out["unchanged"] == 39 and "Item 5 changed" in out["tree"] and "Item 6" not in out["tree"]
+    assert len(out["tree"]) < len(first["tree"]) / 10
+    assert out["effect"]["changed_ui_text"] is True and out["observation_id"] == computer.latest["observation_id"]
+
+
+def test_an_inserted_row_does_not_renumber_the_elements_after_it(setup):
+    computer, backend, _, _ = setup
+    backend.elements = page(30)
+    computer.observe("7")
+    # A new first row pushes everything down by one position and backend numbers; the rows keep their own numbers.
+    shifted = [element(0, "Button", "Banner", (0, 0, 100, 18))] + [element(i + 1, e["type"], e["name"], (0, e["rect"][1], 100, e["rect"][3]), depth=0) for i, e in enumerate(page(30))]
+    backend.elements = shifted
+    out = act(computer, {"action": "scroll", "x": 5, "y": 5, "scroll_y": 3})
+    by_name = {e["name"]: e for e in computer.latest["elements"]}
+    assert out["tree_mode"] == "changes" and "Banner" in out["tree"] and "Item 9" not in out["tree"]
+    assert by_name["Item 9"]["index"] == 9 and by_name["Item 9"]["raw"] == 10 and by_name["Banner"]["index"] >= 30
+    # Clicking the unchanged element by its stable number reaches the backend's own number for it.
+    act(computer, {"action": "click", "element_index": 9})
+    assert ("click_element", 10, {"button": "left", "count": 1}) in backend.calls
+
+
+def test_removed_elements_are_reported_as_gone_and_cannot_be_targeted(setup):
+    computer, backend, _, _ = setup
+    backend.elements = page(30)
+    computer.observe("7")
+    backend.elements = [e for e in page(30) if e["index"] not in {10, 11, 12}]
+    out = act(computer, {"action": "scroll", "x": 5, "y": 5, "scroll_y": 3})
+    assert out["tree_mode"] == "changes" and out["gone"] == "10-12"
+    with pytest.raises(ValueError, match="Unknown element index"): act(computer, {"action": "click", "element_index": 11})
+
+
+def test_mostly_new_page_and_observe_return_the_whole_tree(setup):
+    computer, backend, _, _ = setup
+    backend.elements = page(30)
+    computer.observe("7")
+    backend.elements = [element(i, "Button", f"Other {i}", (0, i * 20, 100, i * 20 + 18)) for i in range(30)]
+    out = act(computer, {"action": "scroll", "x": 5, "y": 5, "scroll_y": 3})
+    assert out["tree_mode"] == "full" and "Other 29" in out["tree"]
+    assert computer.call("computer_observe", {"window_id": "7"})["tree_mode"] == "full"
+
+
+def test_whole_tree_is_sent_again_after_a_run_of_short_answers(setup):
+    computer, backend, _, _ = setup
+    backend.elements = page(30)
+    modes = [act(computer, {"action": "scroll", "x": 5, "y": 5, "scroll_y": 1})["tree_mode"] for _ in range(nc.MAX_DELTA_RUN + 2)]
+    assert modes[:nc.MAX_DELTA_RUN] == ["changes"] * nc.MAX_DELTA_RUN and modes[nc.MAX_DELTA_RUN] == "full" and modes[-1] == "changes"
+
+
+def test_decorations_are_hidden_from_the_model_but_the_policy_still_sees_them(setup):
+    computer, backend, _, _ = setup
+    backend.elements = [element(0, "Image", "Logo"), element(1, "Separator", ""), element(2, "Text", ""), element(3, "Button", "Send invoice"), element(4, "Text", "Total 100")]
+    out = computer.observe("7")
+    assert "Logo" not in out["tree"] and "Separator" not in out["tree"] and "[3] Button" in out["tree"] and "Total 100" in out["tree"]
+    assert "@" in out["tree"].split("[3]")[1].split("\n")[0] and "@" not in out["tree"].split("[4]")[1]   # clickable elements keep their place
+    assert len(computer.latest["elements"]) == 5
+    with pytest.raises(ValueError, match="computer_act_confirmed"): act(computer, {"action": "click", "element_index": 3})
+
+
+def test_stale_observation_is_still_refused_after_a_short_answer(setup):
+    computer, backend, _, _ = setup
+    backend.elements = page(30)
+    first = computer.observe("7")
+    second = computer.call("computer_act", {"observation_id": first["observation_id"], "action": "scroll", "x": 5, "y": 5, "scroll_y": 1})
+    assert second["tree_mode"] == "changes" or second["tree_mode"] == "full"
+    with pytest.raises(ValueError, match="Stale observation"): computer.call("computer_act", {"observation_id": first["observation_id"], "action": "scroll", "x": 5, "y": 5, "scroll_y": 1})
+
+
+def test_access_covers_only_the_apps_on_the_card(tmp_path, monkeypatch):
+    # Seen 2 Dec 2026: a card that asked for Brave granted Excel, Tally, File Explorer, Notepad and Calculator as well.
+    import smara.native_windows as windows
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(windows, "WindowsBackend", lambda: Fake())
+    computer = Computer(tmp_path, Fake())
+    out = computer.call("computer_request_access", {"apps": ["brave"], "reason": "Post the reel"})
+    assert out["apps"] == ["Brave"] and nc.selected(tmp_path)["apps"] == ["brave.exe"]
+    assert "excel.exe" not in nc.selected(tmp_path)["apps"]
+
+
+def test_scrolling_at_an_index_that_is_not_there_says_so(setup):
+    computer, _, _, _ = setup
+    with pytest.raises(ValueError, match="Element 99 is not in the latest observation"):
+        act(computer, {"action": "scroll", "element_index": 99, "scroll_y": 3})
+
+
+def test_an_everyday_app_starts_without_a_grant_but_cannot_be_worked_in(tmp_path, monkeypatch):
+    """Opening Notepad needs no card (docs/ASK_POLICY.md); looking at or clicking in it still needs the owner's grant."""
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(nc.time, "sleep", lambda _: None)
+    backend = Fake()
+    started, windows = [], [dict(backend.window, foreground=True, minimized=False)]
+    backend.targets = lambda: list(windows)
+    def launch(path):
+        started.append(path)
+        windows.append({"id": "9", "app": "notepad.exe", "title": "Untitled - Notepad", "pid": 2, "created": 2.0, "exe": "notepad.exe", "handle": 9})
+    backend.launch = launch
+    computer = Computer(tmp_path, backend)
+    result = computer.call("computer_launch", {"app": "notepad"})
+    assert result["launched"] == "notepad" and started and started[0].lower().endswith("notepad.exe")
+    assert result["windows"] == [{"id": "9", "app": "notepad.exe", "title": "Untitled - Notepad"}]
+    with pytest.raises(ValueError, match="computer_request_access"):
+        computer.call("computer_windows", {})
+    with pytest.raises(ValueError, match="computer_request_access"):
+        computer.call("computer_observe", {"window_id": "9"})
+    with pytest.raises(ValueError):
+        computer.call("computer_launch", {"app": "..\\evil"})          # still only the fixed set of apps
+
+
+# ---- the failed screen steps of 16-18 Dec 2026 ----------------------------------------------------------
+
+def did(backend): return [c for c in backend.calls if c[0] != "observe"]
+
+
+def test_a_message_box_longer_than_the_page_is_not_the_address_bar(setup):
+    """A LinkedIn post box and a contact form's box run on below the visible page, so their rectangle is not inside it."""
+    computer, backend, _, _ = setup
+    address, _ = owners_brave(backend)
+    box = element(4, "Edit", "Text editor for creating content", (300, 100, 700, 3000), in_page=True)
+    backend.elements = [dict(address, in_page=False), *backend.elements[1:], box]
+    backend.focus = dict(box)
+    act(computer, {"action": "press_key", "key": "Control+a"})
+    act(computer, {"action": "type_text", "element_index": 4, "text": "Hello"})
+    act(computer, {"action": "set_value", "element_index": 4, "value": "Hello"})
+    assert ("key", "Control+a") in did(backend) and ("type", "Hello") in did(backend)
+    # What Windows says about the parents decides, also against the model: an address bar with any name, anywhere, is refused.
+    backend.elements[0] = element(0, "Edit", "", (300, 100, 700, 130), in_page=False)
+    backend.focus = dict(backend.elements[0]); computer.latest = None
+    with pytest.raises(ValueError, match="address bar"): act(computer, {"action": "press_key", "key": "Return"})
+
+
+def test_keys_that_land_in_the_address_bar_are_refused_even_when_the_step_names_a_page_field(setup):
+    computer, backend, _, _ = setup
+    address, _ = owners_brave(backend)
+    backend.focus = dict(address)           # the click did not move the keyboard
+    with pytest.raises(ValueError, match="address bar"): act(computer, {"action": "type_text", "element_index": 2, "text": "lofi"})
+    assert not [c for c in backend.calls if c[0] == "type"]
+
+
+@pytest.mark.parametrize("kind,name,asks", [
+    ("Button", "Start a post", False), ("Button", "New post", False), ("Hyperlink", "View post", False), ("Button", "Share your thoughts...", False),
+    ("Button", "Share to...", False), ("Button", "New message", False),
+    ("ListItem", "Don't tap through five apps. Just text. Message Smara and share it with your whole team today", False),
+    ("Button", "Post", True), ("Button", "Share", True), ("Button", "Share Post", True), ("Hyperlink", "Post", True), ("Button", "Send", True),
+    ("Button", "Post now", True), ("Button", "Send message", True), ("Button", "Delete post", True), ("Button", "Publish your post", True),
+    ("Button", "I have read everything on this page and I agree to pay the full amount for this order now", True),
+    ("ListItem", "Delete this conversation and every message in it for all the people who are in the group", True),
+    ("Button", "भेजें", True), ("Button", "अभी भुगतान करें", True), ("Button", "पोस्ट करें", True), ("Button", "खोजें", False)])
+def test_only_controls_that_really_send_or_change_something_ask(setup, kind, name, asks):
+    computer, backend, _, _ = setup
+    backend.elements = [element(0, kind, name, (0, 0, 100, 20))]
+    if asks:
+        with pytest.raises(ValueError, match="computer_act_confirmed"): act(computer, {"action": "click", "element_index": 0})
+        assert not did(backend)
+    else:
+        act(computer, {"action": "click", "element_index": 0})
+        assert did(backend)
+
+
+def test_enter_in_a_chat_box_asks_but_not_in_a_search_box(setup):
+    computer, backend, _, _ = setup
+    for name, asks in (("Type a message", True), ("Add a comment…", True), ("Message Rahul", True), ("Message Body", False), ("Search", False), ("Message text", False)):
+        backend.elements = [element(0, "Edit", name)]; backend.focus = dict(backend.elements[0]); backend.calls.clear()
+        for args in ({"action": "press_key", "key": "Return"}, {"action": "press_key", "key": "Return", "element_index": 0}, {"action": "type_text", "text": "hi\n"}):
+            computer.latest = None
+            if asks:
+                with pytest.raises(ValueError, match="computer_act_confirmed"): act(computer, args)
+            else: act(computer, args)
+        assert bool(did(backend)) is not asks
+
+
+def test_a_key_is_judged_by_where_the_keyboard_is_now(setup):
+    computer, backend, _, _ = setup
+    obs = computer.observe("7")
+    backend.focus = element(1, "Button", "Send invoice")          # the focus moved after the model looked
+    with pytest.raises(ValueError, match="computer_act_confirmed"):
+        computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "press_key", "key": "Return"})
+    backend.focus = element(3, "Edit", "Password", sensitive=True)
+    computer.latest = None; obs = computer.observe("7"); backend.sent = 0
+    with pytest.raises(ValueError, match="Refused"): computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "press_key", "key": "a"})
+    assert not did(backend)
+
+
+def test_an_old_look_is_renewed_when_the_control_is_still_there(setup):
+    computer, backend, _, _ = setup
+    first = computer.observe("7")
+    computer.latest["created"] -= nc.OBSERVATION_TTL + 5          # the model took minutes to answer
+    backend.elements = [element(0, "Text", "New banner", (0, 0, 100, 8))] + [dict(e, index=e["index"] + 1, rel=[0, e["rel"][1] + 10, 100, e["rel"][3] + 10]) for e in backend.elements]
+    out = computer.call("computer_act", {"observation_id": first["observation_id"], "action": "click", "element_index": 2})       # "Apply"
+    assert did(backend)[0][:2] == ("click_element", 3)            # the same button, at its new place
+    assert "New banner" in out["tree"]                            # and the model is told everything that changed since its own look
+
+
+def test_an_old_look_is_not_renewed_when_anything_is_unclear(setup):
+    computer, backend, _, _ = setup
+    def late(args, change, confirmed=False):
+        computer.latest = None; backend.title = "Fixture"; backend.elements = Fake().elements
+        obs = computer.observe("7"); computer.latest["created"] -= nc.OBSERVATION_TTL + 5; change()
+        return computer.call("computer_act_confirmed" if confirmed else "computer_act", {"observation_id": obs["observation_id"], **args})
+    def gone(): backend.elements = backend.elements[:2]
+    def twice(): backend.elements = backend.elements + [element(9, "Button", "Apply", (0, 200, 100, 220))]
+    def another(): backend.title = "Another customer"
+    for change in (gone, twice):
+        with pytest.raises(ValueError, match="no longer clearly there"): late({"action": "click", "element_index": 2}, change)
+    with pytest.raises(ValueError, match="not safe to use"): late({"action": "click", "x": 5, "y": 65}, lambda: None)
+    with pytest.raises(ValueError, match="approved step was not run"): late({"action": "click", "element_index": 1}, another, confirmed=True)
+    with pytest.raises(ValueError, match="keyboard is somewhere else"): late({"action": "type_text", "text": "x"}, lambda: None)
+    assert not did(backend)
+    late({"action": "click", "element_index": 1}, lambda: None, confirmed=True)      # still the same: the approved step runs
+    assert did(backend)[0][:2] == ("click_element", 1)
+
+
+def test_a_failure_before_anything_was_sent_keeps_the_look(setup):
+    from smara.native_windows import ElementStale, ForegroundRequired
+    computer, backend, _, _ = setup
+    backend.sent = 0
+    real = backend.click_element
+    def covered(*a, **k): raise ForegroundRequired("That point is covered by “Clock” (clock.exe)")
+    backend.click_element = covered
+    obs = computer.observe("7")
+    with pytest.raises(ValueError, match="covered by “Clock”.*Nothing was sent"):
+        computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "click", "element_index": 2})
+    backend.click_element = real
+    computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "click", "element_index": 0})      # no "Stale observation"
+    tries = []
+    def once(*a, **k):
+        tries.append(1)
+        if len(tries) == 1: raise ElementStale("Element is gone; re-observe")
+        return real(*a, **k)
+    backend.click_element = once
+    act(computer, {"action": "click", "element_index": 2})           # looked again and clicked the same button
+    assert len(tries) == 2 and did(backend)[-1][1] == 2
+    def half(*a, **k): backend.sent += 1; raise ElementStale("gone after the press")
+    backend.click_element = half
+    obs = {"observation_id": computer.latest["observation_id"]}
+    with pytest.raises(ValueError, match="Outcome may be partial"): computer.call("computer_act", {**obs, "action": "click", "element_index": 2})
+    with pytest.raises(ValueError, match="Stale"): computer.call("computer_act", {**obs, "action": "click", "element_index": 2})
+
+
+# ---- several steps in one call --------------------------------------------------------------------------
+
+def run(computer, *steps):
+    obs = computer.observe("7")
+    return computer.call("computer_steps", {"observation_id": obs["observation_id"], "steps": list(steps)})
+
+
+def test_several_steps_run_in_order_and_find_a_box_whose_text_changed(setup):
+    computer, backend, _, _ = setup
+    typed = backend.type_text
+    def type_text(target, text, *a, **k):
+        typed(target, text, *a, **k); backend.elements[0] = dict(backend.elements[0], value=text)
+    backend.type_text = type_text
+    out = run(computer, {"action": "type_text", "element_index": 0, "text": "Sharma"}, {"action": "press_key", "key": "End", "element_index": 0},
+              {"action": "click", "element_index": 2})
+    assert out["steps_done"] == out["steps_asked"] == 3 and "stopped" not in out
+    assert [c[0] for c in did(backend)] == ["click_element", "type", "focus", "key", "click_element"]
+    assert 'value="Sharma"' in out["tree"] and out["tree_mode"] == "changes"       # a change made by an early step is not lost
+    assert out["screenshot"]
+
+
+def test_steps_stop_at_the_first_one_that_needs_the_owner(setup):
+    computer, backend, _, _ = setup
+    out = run(computer, {"action": "click", "element_index": 2}, {"action": "click", "element_index": 1}, {"action": "click", "element_index": 0})
+    assert out["steps_done"] == 1 and "computer_act_confirmed" in out["stopped"] and len(did(backend)) == 1
+    act(computer, {"action": "click", "element_index": 1}, confirmed=True)        # the answer carries a look the approval can use
+    backend.calls.clear()
+    with pytest.raises(ValueError, match="computer_act_confirmed"): run(computer, {"action": "click", "element_index": 1}, {"action": "click", "element_index": 2})
+    with pytest.raises(ValueError, match="never written|Refused"): run(computer, {"action": "set_value", "element_index": 3, "value": "hunter2"})
+    assert not did(backend)
+
+
+def test_steps_are_bounded_and_checked_before_the_first_one_runs(setup):
+    computer, backend, _, _ = setup
+    ok = {"action": "click", "element_index": 2}
+    for steps, why in (([], "1 to"), ([ok] * 9, "1 to"), ([ok, {"action": "click", "x": 5, "y": 5}], "Only the first step"),
+                       ([ok, {"action": "type_text"}], "Missing arguments"), ([ok, {**ok, "observation_id": "x"}], "1 to"), ([ok, {"action": "computer_act_confirmed"}], "Unsupported")):
+        with pytest.raises(ValueError, match=why): run(computer, *steps)
+    assert not did(backend)
+    with pytest.raises(ValueError, match="Stale"): computer.call("computer_steps", {"observation_id": "old", "steps": [ok]})
+
+
+def test_steps_stop_when_a_window_opens_or_the_owner_presses_stop(setup):
+    computer, backend, _, _ = setup
+    windows = [dict(backend.window, foreground=True, minimized=False)]
+    backend.targets = lambda: list(windows)
+    real = backend.click_element
+    def opens(*a, **k): real(*a, **k); windows.append({**windows[0], "id": "8", "title": "Choose a file"})
+    backend.click_element = opens
+    out = run(computer, {"action": "click", "element_index": 2}, {"action": "click", "element_index": 0})
+    assert out["steps_done"] == 1 and "window opened" in out["stopped"] and out["new_windows"][0]["id"] == "8"
+    backend.calls.clear()
+    def stops(*a, **k): real(*a, **k); nc.control.stop("test")
+    backend.click_element = stops
+    out = run(computer, {"action": "click", "element_index": 2}, {"action": "click", "element_index": 0})
+    assert len(did(backend)) == 1
+
+
+# ---- the owner's hand on the mouse ----------------------------------------------------------------------
+
+def test_the_owners_hand_on_the_mouse_comes_first(setup):
+    computer, backend, _, _ = setup
+    waits = [True, False]
+    backend.wait_for_owner = lambda: waits.pop(0) if waits else False
+    obs = computer.observe("7")
+    computer.call("computer_act_confirmed", {"observation_id": obs["observation_id"], "action": "click", "x": 5, "y": 5})     # their hand only left the Allow button
+    assert len(did(backend)) == 1
+    waits[:] = [True]; obs = computer.observe("7")
+    backend.elements = backend.elements[1:]                       # they changed the screen: a bare point is not trusted
+    with pytest.raises(ValueError, match="not safe to use"):
+        computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "click", "x": 5, "y": 5})
+    act(computer, {"action": "click", "element_index": 2})
+    assert len(did(backend)) == 2

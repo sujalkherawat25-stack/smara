@@ -9,7 +9,7 @@ function inline(text: string, onPreviewFile?: (path: string) => void): ReactNode
       const path = previewableLocalPath(value);
       return <span className="native-inline-file" key={index}><code>{value}</code>{path && onPreviewFile && <button type="button" className="native-inline-preview" title={`Preview ${path}`} onClick={() => onPreviewFile(path)}>Preview</button>}</span>;
     }
-    if (part.startsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("**")) return <strong key={index}>{inline(part.slice(2, -2), onPreviewFile)}</strong>;   // a bold `path` keeps its Preview button
     const link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
     if (link) return <a key={index} href={link[2]} onClick={event => { event.preventDefault(); void invoke("native_open_url", { url: link[2] }).catch(() => {}); }}>{link[1]}</a>;
     return part;

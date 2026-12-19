@@ -7,8 +7,12 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 mod native_runtime;
 mod browser_bridge;
+mod control_bar;
+mod checkin;
 use native_runtime::{native_send, native_start, native_status, native_stop};
 
 fn app_data_dir() -> PathBuf {
@@ -29,6 +33,31 @@ fn command_hidden(command: &mut Command) {
         command.creation_flags(0x08000000);
     }
 }
+/// The background worker runs phone tasks (WhatsApp/Telegram -> this PC), routines and background jobs. Before 0.2.15 it
+/// started only at Windows sign-in, so once it stopped (an update, a crash) phone tasks waited until the next sign-in.
+/// Now the open app keeps one running: it starts the worker, and starts it again if it ends. A second worker exits at
+/// once (the store is locked by the first, for example the one started at sign-in), so then the app only looks again
+/// every few minutes. The worker keeps running after the app closes, as before.
+fn keep_background_worker() {
+    let Some(path) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|root| root.join("resources/smara-desktop.exe"))).filter(|path| path.is_file()) else {
+        return; // a source checkout: no bundled worker
+    };
+    std::thread::spawn(move || {
+        // The window comes first: the worker is a whole Python program (about a second of CPU), and starting it in the same
+        // moment slowed the first screen. A few seconds' delay changes nothing for phone tasks.
+        std::thread::sleep(std::time::Duration::from_secs(WORKER_START_DELAY_SECONDS));
+        loop {
+            let started = std::time::Instant::now();
+            let mut command = Command::new(&path);
+            command.arg("--native-goals").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            command_hidden(&mut command);
+            if let Ok(mut child) = command.spawn() { let _ = child.wait(); }
+            let pause = if started.elapsed() < std::time::Duration::from_secs(30) { 300 } else { 15 };
+            std::thread::sleep(std::time::Duration::from_secs(pause));
+        }
+    });
+}
+const WORKER_START_DELAY_SECONDS: u64 = 8;
 fn executor_command(args: &[String]) -> Command {
     let executable = executor_executable();
     let mut command = if executable.is_file() { Command::new(executable) } else {
@@ -80,12 +109,22 @@ fn management(request: Value) -> Result<Value, String> {
 }
 #[tauri::command]
 async fn native_manage(request: Value) -> Result<Value, String> {
-    if !matches!(request.get("operation").and_then(Value::as_str), Some("bootstrap" | "runtime_health" | "goals" | "background" | "browser_control" | "computer_control" | "voice" | "outreach" | "save_outreach" | "add_project" | "select_project" | "save_project_options" | "select_model" | "select_search" | "save_credential" | "delete_credential" | "save_model" | "save_memory" | "test_memory" | "test_model" | "test_search")) {
+    if !request.get("operation").and_then(Value::as_str).is_some_and(|operation| UI_SETTINGS_OPERATIONS.contains(&operation)) {
         return Err("Unsupported UI settings operation; secret reads and legacy execution are unavailable".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        if request["operation"] == "bootstrap" || request["operation"] == "runtime_health" || request["operation"] == "goals" || request["operation"] == "background" || request["operation"] == "browser_control" || request["operation"] == "computer_control" || request["operation"] == "voice" { management(request) }
-        else { native_runtime::with_disconnected(|| management(request)) }
+        let operation = request["operation"].as_str().unwrap_or_default().to_owned();
+        // Only changes to what the running runtime was started with stop it. Everything else (memory, search,
+        // other models' keys, probes, outreach, adding a project) runs while the chat stays connected.
+        let running = native_runtime::running_profile();
+        let restart = native_runtime::needs_runtime_restart(&operation, &request,
+            running.as_ref().map(|(profile, key)| (profile.as_str(), key.as_str())));
+        let outcome = if restart { native_runtime::with_disconnected(|| management(request)) } else { management(request) };
+        if outcome.is_ok() && refreshes_snapshot(&operation) {
+            invalidate_snapshot();
+            refresh_snapshot();
+        }
+        outcome
     }).await.map_err(|_| "Settings worker failed".to_owned())?
 }
 /// Local, user-directed Git operations, not a model tool or shell escape.
@@ -101,15 +140,128 @@ async fn native_review(request: Value) -> Result<Value, String> {
         if read_only { action() } else { native_runtime::with_review_idle(action) }
     }).await.map_err(|_| "Git review worker failed".to_owned())?
 }
+#[derive(Clone)]
 struct Connection { allowed_roots: Vec<String>, active_workspace: String }
-fn current_connection() -> Result<Connection, String> {
+
+/// Projects and model profiles, read once from the executor and kept in memory. Every terminal, send and
+/// model start used to launch a new executor process for this; now they read this snapshot.
+#[derive(Clone)]
+struct Snapshot { connection: Connection, profiles: Result<Vec<LocalModelProfile>, String> }
+
+/// Bumped on every invalidation, so a load that started before a project or model change cannot store stale data.
+static SNAPSHOT_EPOCH: AtomicU64 = AtomicU64::new(0);
+/// At most one background load at a time.
+static SNAPSHOT_LOADING: AtomicBool = AtomicBool::new(false);
+
+fn snapshot_slot() -> &'static Mutex<Option<Snapshot>> {
+    static SLOT: OnceLock<Mutex<Option<Snapshot>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+/// True from the moment the app starts until the first settings read finishes. While it is true, the window's own first
+/// settings request waits for that read instead of starting a second one (each read is a whole Python program).
+static LAUNCH_PENDING: AtomicBool = AtomicBool::new(false);
+fn launch_slot() -> &'static Mutex<Option<Value>> {
+    static SLOT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+fn hand_out_once(slot: &Mutex<Option<Value>>) -> Option<Value> { slot.lock().ok().and_then(|mut value| value.take()) }
+fn take_launch_settings() -> Option<Value> { hand_out_once(launch_slot()) }
+
+/// Starts reading settings at once, before the window has loaded its page, so the page finds them ready.
+fn preload_settings() {
+    LAUNCH_PENDING.store(true, Ordering::SeqCst);
+    refresh_snapshot();
+}
+
+/// The window's first settings request: the read started at launch (without a second program start), or a fresh read
+/// if there is none (a failed first read, a settings change since, or a page reload).
+#[tauri::command]
+async fn native_startup_settings() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            if let Some(value) = take_launch_settings() { return Ok(value); }
+            if !LAUNCH_PENDING.load(Ordering::SeqCst) || std::time::Instant::now() > deadline { break; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if let Some(value) = take_launch_settings() { return Ok(value); }
+        management(json!({"operation": "bootstrap"}))
+    }).await.map_err(|_| "Settings worker failed".to_owned())?
+}
+
+fn load_snapshot() -> Result<Snapshot, String> {
+    let epoch = SNAPSHOT_EPOCH.load(Ordering::SeqCst);
     let value = management(json!({"operation":"bootstrap"}))?;
     let preferences = value.get("preferences").ok_or("Project settings are unavailable")?;
-    Ok(Connection {
+    let connection = Connection {
         allowed_roots: preferences["projects"].as_array().ok_or("Projects are invalid")?
             .iter().filter_map(|p| p["workspace"].as_str().map(str::to_owned)).collect(),
         active_workspace: preferences["workspace"].as_str().ok_or("Choose a project first")?.to_owned(),
-    })
+    };
+    let profiles: Result<Vec<LocalModelProfile>, String> = serde_json::from_value(value["profiles"].clone())
+        .map_err(|_| "Invalid native model profiles".to_owned());
+    let snapshot = Snapshot { connection, profiles };
+    if SNAPSHOT_EPOCH.load(Ordering::SeqCst) == epoch {
+        if let Ok(mut slot) = snapshot_slot().lock() { *slot = Some(snapshot.clone()); }
+        if LAUNCH_PENDING.load(Ordering::SeqCst) {
+            if let Ok(mut slot) = launch_slot().lock() { *slot = Some(value); }
+        }
+    }
+    Ok(snapshot)
+}
+
+/// Loads the snapshot if nothing is cached. Only worker threads and startup may call this, because a cold load
+/// starts the executor and waits for it.
+fn cached_snapshot() -> Result<Snapshot, String> {
+    if let Some(snapshot) = snapshot_slot().lock().map_err(|_| "Settings cache is unavailable")?.clone() { return Ok(snapshot); }
+    load_snapshot()
+}
+
+/// For the send path: in memory only. With nothing cached, it starts a background load and asks the caller to retry.
+fn cached_snapshot_or_refresh() -> Result<Snapshot, String> {
+    if let Some(snapshot) = snapshot_slot().lock().map_err(|_| "Settings cache is unavailable")?.clone() { return Ok(snapshot); }
+    refresh_snapshot();
+    Err("Project settings are still loading. Try the terminal again in a moment.".into())
+}
+
+fn refresh_snapshot() {
+    if SNAPSHOT_LOADING.swap(true, Ordering::SeqCst) { return; }
+    std::thread::spawn(|| {
+        // A settings change during a load makes that load discard its result. Load again, a few times at most,
+        // so the cache is not left empty until the next terminal send.
+        let mut epoch = SNAPSHOT_EPOCH.load(Ordering::SeqCst);
+        for _ in 0..3 {
+            let _ = load_snapshot();
+            if SNAPSHOT_EPOCH.load(Ordering::SeqCst) == epoch { break; }
+            epoch = SNAPSHOT_EPOCH.load(Ordering::SeqCst);
+        }
+        LAUNCH_PENDING.store(false, Ordering::SeqCst);
+        SNAPSHOT_LOADING.store(false, Ordering::SeqCst);
+        // An invalidation that landed after the last check was refused while the flag was set: queue one more load.
+        if SNAPSHOT_EPOCH.load(Ordering::SeqCst) != epoch { refresh_snapshot(); }
+    });
+}
+
+fn invalidate_snapshot() {
+    SNAPSHOT_EPOCH.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut slot) = snapshot_slot().lock() { *slot = None; }
+    let _ = take_launch_settings();   // a settings change makes the read made at launch stale
+}
+
+/// Settings operations the UI may request. Anything else (secret reads, legacy execution) is refused here.
+const UI_SETTINGS_OPERATIONS: &[&str] = &["bootstrap", "runtime_health", "goals", "background", "browser_control", "computer_control",
+    "voice", "outreach", "save_outreach", "add_project", "select_project", "save_project_options", "select_model", "select_search",
+    "save_credential", "delete_credential", "save_model", "save_memory", "test_memory", "test_model", "test_search", "agents", "audit", "hosted_approvals", "hosted_memory", "hosted_login", "connectors", "teach", "save_site_login", "delete_site_login"];
+
+/// Operations after which the cached projects or model profiles are stale. Settings that do not affect
+/// them (memory, search, keys for other models, probes, outreach) leave the cache alone.
+pub fn refreshes_snapshot(operation: &str) -> bool {
+    matches!(operation, "add_project" | "select_project" | "save_project_options" | "select_model" | "save_model")
+}
+
+fn current_connection() -> Result<Connection, String> {
+    Ok(cached_snapshot()?.connection)
 }
 fn selected_workspace_dir(workspace: &str, roots: &[String]) -> Result<Option<PathBuf>, String> {
     let path = PathBuf::from(workspace);
@@ -224,6 +376,14 @@ async fn native_preview_file(workspace: String, path: String) -> Result<NativeFi
 }
 
 mod native_context;
+mod native_pictures;
+
+#[tauri::command]
+async fn native_save_picture(workspace: String, picture: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        native_pictures::save(&active_preview_workspace(&workspace)?, &picture)
+    }).await.map_err(|_| "Saving the picture failed".to_owned())?
+}
 
 #[tauri::command]
 async fn native_project_files(workspace: String, path: String) -> Result<native_context::Listing, String> {
@@ -244,17 +404,22 @@ async fn native_open_workspace_file(workspace: String, path: String) -> Result<(
         open::that_detached(&resolved).map_err(|_| "Could not open the file in its default app.".to_owned())
     }).await.map_err(|_| "File opener worker failed".to_owned())?
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct LocalModelProfile { id: String, model: String, base_url: String, credential_name: String, auth_header: String, context_window: Option<u64> }
 fn stored_local_model_profiles() -> Result<Vec<LocalModelProfile>, String> {
-    let value = management(json!({"operation":"bootstrap"}))?;
-    serde_json::from_value(value["profiles"].clone()).map_err(|_| "Invalid native model profiles".into())
+    cached_snapshot()?.profiles
 }
 fn resolve_local_secret(name: &str) -> Result<String, String> {
     let value = management(json!({"operation":"resolve_credential","name":name}))?;
     let secret = value["secret"].as_str().unwrap_or_default();
     if secret.is_empty() { return Err("Model credential is missing or unreadable. Update it in Settings → Models".into()); }
     Ok(secret.to_owned())
+}
+/// True when this copy was installed from the Microsoft Store (a packaged app lives under ...\WindowsApps\). The Store updates
+/// those copies itself, so the app's own updater stays quiet.
+#[tauri::command]
+fn native_store_install() -> bool {
+    std::env::current_exe().map(|path| path.to_string_lossy().to_ascii_lowercase().contains("\\windowsapps\\")).unwrap_or(false)
 }
 #[tauri::command]
 fn native_open_url(url: String) -> Result<(), String> {
@@ -265,6 +430,17 @@ fn native_open_url(url: String) -> Result<(), String> {
     open::that_detached(parsed.as_str()).map_err(|_| "Cannot open link".into())
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--browser-bridge") {
+        // The PC browser helper's startup entry and self-repair task launch this window-less app; it runs the bundled
+        // helper hidden (no console, no Python needed). Every argument after the flag is passed on unchanged.
+        if let Some(path) = browser_bridge::bundled_helper() {
+            let mut command = Command::new(path);
+            command.args(std::env::args_os().skip(1)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            command_hidden(&mut command);
+            let _ = command.spawn();
+        }
+        return;
+    }
     if std::env::args().any(|argument| argument == "--background-worker") {
         // The GUI-subsystem executable is the login launcher. Its frozen
         // JSON-RPC companion retains console stdio but is launched hidden.
@@ -278,10 +454,23 @@ fn main() {
         }
         return;
     }
+    // Load projects and model profiles in the background, as the very first thing: the window's page and the first terminal
+    // command find them ready. (This used to wait for the window to be built, about a second later.)
+    preload_settings();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_review, native_open_url, native_preview_file, native_open_workspace_file, native_project_files, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components])
-        .setup(|_| { browser_bridge::ensure_on_startup(); Ok(()) })
-        .build(tauri::generate_context!()).expect("Could not build Smara Desktop")
+        // Updates come from Smara's server and install only if signed with Smara's update key (public key in tauri.conf).
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .invoke_handler(tauri::generate_handler![native_status, native_start, native_send, native_stop, native_manage, native_startup_settings, native_review, native_open_url, native_store_install, checkin::native_usage_count, checkin::native_set_usage_count, native_preview_file, native_open_workspace_file, native_project_files, native_save_picture, browser_bridge::bridge_state, browser_bridge::bridge_check, browser_bridge::bridge_ensure, browser_bridge::bridge_stop, browser_bridge::bridge_pause, browser_bridge::bridge_pair, browser_bridge::bridge_unpair, browser_bridge::bridge_install_components, control_bar::computer_bar_state, control_bar::computer_bar_pause, control_bar::computer_bar_stop])
+        .setup(|app| {
+            browser_bridge::ensure_on_startup();
+            checkin::start();
+            keep_background_worker();
+            // The on-screen "Smara is controlling your PC" bar and the Ctrl+Alt+Esc stop key.
+            control_bar::start(app.handle().clone(), state_path().parent().map(Path::to_path_buf).unwrap_or_else(app_data_dir));
+            Ok(())
+        })
+        .build(tauri::generate_context!()).expect("Could not build Smara")
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) { let _ = native_runtime::stop_current(); }
         });
@@ -355,5 +544,47 @@ mod artifact_preview_tests {
         for extension in ["exe", "com", "bat", "cmd", "ps1", "vbs", "js", "html", "svg", "msi", "lnk"] {
             assert!(!can_open_workspace_file_externally(extension), "unexpected external open for {extension}");
         }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn only_project_and_model_changes_refresh_the_cached_connection() {
+        for op in ["add_project", "select_project", "save_project_options", "select_model", "save_model"] {
+            assert!(refreshes_snapshot(op), "{op} must refresh the cache");
+        }
+        for op in ["save_memory", "select_search", "save_credential", "delete_credential", "test_model", "test_search",
+            "save_outreach", "browser_control", "computer_control", "voice", "goals", "background", "bootstrap"] {
+            assert!(!refreshes_snapshot(op), "{op} must leave the cache alone");
+        }
+    }
+
+    #[test]
+    fn agent_roster_is_a_ui_operation_that_never_restarts_the_runtime() {
+        assert!(UI_SETTINGS_OPERATIONS.contains(&"agents"));
+        assert!(UI_SETTINGS_OPERATIONS.contains(&"hosted_login"));
+        assert!(UI_SETTINGS_OPERATIONS.contains(&"teach"));
+        assert!(UI_SETTINGS_OPERATIONS.contains(&"connectors"));
+        assert!(!refreshes_snapshot("agents"));
+        assert!(!native_runtime::needs_runtime_restart("agents", &json!({"action": "assign"}), Some(("local:glm", "GLM_KEY"))));
+        assert!(!UI_SETTINGS_OPERATIONS.contains(&"read_secret"));
+    }
+
+    #[test]
+    fn the_settings_read_at_launch_is_handed_to_the_window_once() {
+        let slot = Mutex::new(Some(json!({"preferences": {}})));
+        assert!(hand_out_once(&slot).is_some(), "the window's first request gets the read made at launch");
+        assert!(hand_out_once(&slot).is_none(), "a second request must read fresh settings, not the launch copy");
+    }
+
+    #[test]
+    fn invalidation_bumps_the_epoch_so_an_in_flight_load_cannot_store_stale_data() {
+        let before = SNAPSHOT_EPOCH.load(Ordering::SeqCst);
+        invalidate_snapshot();
+        assert_eq!(SNAPSHOT_EPOCH.load(Ordering::SeqCst), before + 1);
+        assert!(snapshot_slot().lock().unwrap().is_none());
     }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Smara Desktop",
-  "version": "0.1.24",
+  "productName": "Smara",
+  "version": "0.2.61",
   "identifier": "com.syntarus.smara.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,13 +12,15 @@
   "app": {
     "windows": [
       {
-        "title": "Smara Desktop",
+        "title": "Smara",
         "width": 1240,
         "height": 800,
         "minWidth": 900,
         "minHeight": 620,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "dragDropEnabled": false,
+        "backgroundColor": "#1b1b1a"
       }
     ],
     "security": {
@@ -28,15 +30,37 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.ico", "icons/icon.icns", "icons/icon.png"],
-    "resources": ["resources/smara-desktop.exe", "resources/_internal/", "resources/LIVE_WEB_ACCEPTANCE_V5*.json", "resources/native/", "resources/browser/"],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "resources": [
+      "resources/smara-desktop.exe",
+      "resources/_internal/",
+      "resources/LIVE_WEB_ACCEPTANCE_V5*.json",
+      "resources/native/",
+      "resources/browser/"
+    ],
     "category": "Utility",
-    "shortDescription": "A private, approval-first desktop companion for Smara",
-    "longDescription": "Smara Desktop runs its source-owned native agent harness with your selected model provider, separate local projects, saved sessions, explicit approvals and workspace sandboxing. Native settings manage DPAPI-protected credentials. Public research, local-memory readers, isolated workers and public DOM browsing are opt-in. Historical data remains untouched; old execution engines are not included.",
+    "shortDescription": "Smara for Windows: a private, approval-first assistant that works on your PC",
+    "longDescription": "Smara runs its source-owned native agent harness with your selected model provider, separate local projects, saved sessions, explicit approvals and workspace sandboxing. Native settings manage DPAPI-protected credentials. Public research, local-memory readers, isolated workers and public DOM browsing are opt-in. Historical data remains untouched; old execution engines are not included.",
     "windows": {
       "nsis": {
         "startMenuFolder": "Smara",
         "installerHooks": "nsis-hooks.nsh"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYyREJCNTYyOTQwN0E4RTAKUldUZ3FBZVVZclhiOHFRUHF6dkttSVR2djdNK0QwN1BKM01jN0hrRVVoZk12aXNqNkdzMy9PUnEK",
+      "endpoints": [
+        "https://ai.syntarus.com/smara/desktop/update/{{target}}/{{arch}}/{{current_version}}"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

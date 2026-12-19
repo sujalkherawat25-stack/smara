@@ -38,7 +38,7 @@ export function DAGFlowTab({ onSetNotice }: { onSetNotice: (msg: string) => void
     setStepping(true);
     try {
       if (!isNativeDesktop) {
-        throw new Error("DAG flow execution requires running inside the Smara Desktop native application.");
+        throw new Error("DAG flow execution requires running inside the installed Smara app.");
       }
       const next = await desktop.stepDagWorkflow(workflow);
       setWorkflow(next);
@@ -55,7 +55,7 @@ export function DAGFlowTab({ onSetNotice }: { onSetNotice: (msg: string) => void
     setStepping(true);
     try {
       if (!isNativeDesktop) {
-        throw new Error("DAG flow execution requires running inside the Smara Desktop native application.");
+        throw new Error("DAG flow execution requires running inside the installed Smara app.");
       }
       const next = await desktop.runDagWorkflow(workflow);
       setWorkflow(next);
@@ -71,7 +71,7 @@ export function DAGFlowTab({ onSetNotice }: { onSetNotice: (msg: string) => void
     if (!workflow) return;
     try {
       if (!isNativeDesktop) {
-        throw new Error("DAG flow retry requires running inside the Smara Desktop native application.");
+        throw new Error("DAG flow retry requires running inside the installed Smara app.");
       }
       const next = await desktop.retryDagNode(workflow, nodeId);
       setWorkflow(next);
@@ -97,7 +97,7 @@ export function DAGFlowTab({ onSetNotice }: { onSetNotice: (msg: string) => void
 
     try {
       if (!isNativeDesktop) {
-        throw new Error("DAG node injection requires running inside the Smara Desktop native application.");
+        throw new Error("DAG node injection requires running inside the installed Smara app.");
       }
       const next = await desktop.injectDagNode(
         workflow,

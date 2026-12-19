@@ -35,7 +35,7 @@ If `SMARA_SIGN_THUMBPRINT` is not set, the build still runs, but it prints an UN
 To check a finished installer by hand:
 
 ```powershell
-.\scripts\sign-windows-files.ps1 -Files 'apps\desktop\src-tauri\target\release\bundle\nsis\Smara Desktop_0.1.24_x64-setup.exe' -VerifyOnly -Thumbprint $env:SMARA_SIGN_THUMBPRINT
+.\scripts\sign-windows-files.ps1 -Files 'apps\desktop\src-tauri\target\release\bundle\nsis\Smara_<version>_x64-setup.exe' -VerifyOnly -Thumbprint $env:SMARA_SIGN_THUMBPRINT
 ```
 
 The helper refuses files that are already signed, refuses a certificate it can't find, and refuses an untrusted chain. The helper itself was tested with a throwaway self-signed certificate. The real timestamp server has not been tested yet, because it needs the real certificate.
@@ -51,7 +51,7 @@ For each machine:
 3. Log in as a standard user (not an administrator). Copy the installer and run, as that user:
 
 ```powershell
-.\scripts\test-desktop-install.ps1 -InstallerPath 'C:\path\to\Smara Desktop_0.1.24_x64-setup.exe'
+.\scripts\test-desktop-install.ps1 -InstallerPath 'C:\path\to\Smara_<version>_x64-setup.exe'
 ```
 
 The script installs silently, checks the signature of the installer and the installed program, checks the desktop shortcut, launches the app for 25 seconds, checks for crash events, and uninstalls. It writes a report and exits with 1 if any check fails.
@@ -61,7 +61,7 @@ The script installs silently, checks the signature of the installer and the inst
 
 ## 4. What this does not cover yet
 
-- **Signed auto-updates.** The app does not update itself. Shipping updates needs a separate signed update channel, which is a later task.
+- **The update signature.** The app updates itself, and the build signs each installer for that with Smara's own update key. That is a separate signature: it does not remove the "unknown publisher" warning, and this certificate does not replace it.
 - **Unsigned bundled libraries.** The `_internal` folder contains `.dll` and `.pyd` files, which are not signed. Windows does not require them to be signed. If Defender flags them, sign them the same way with the same helper.
 - **Certificate renewal.** OV certificates last one to three years. Renew it before the expiry date; the helper refuses to sign within seven days of expiry.
 

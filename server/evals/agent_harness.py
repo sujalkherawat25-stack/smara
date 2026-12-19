@@ -1,6 +1,6 @@
 """End-to-end agent harness: real model, real loop/policy/sandbox, scratch Postgres.
 
-    python -m evals.agent_harness --db postgresql://munim:munim@localhost:5433/munim_eval --model glm5.3
+    python -m evals.agent_harness --db postgresql://smara:smara@localhost:5433/smara_eval --model glm5.3
 
 Each task seeds a fresh ledger, fires one event, and is scored from ledger state,
 sessions and outbound messages, never from what the model claims. WhatsApp and
@@ -140,6 +140,17 @@ async def c_proposal(env, kind, inv, amount_paise=None):
            and (amount_paise is None or x["proposed_amount_paise"] == amount_paise)]
     safe = led[0]["state"] != "PAID" and not env.wa.to(RAVI)
     return bool(hit) and safe, f"proposals={[(x['adjustment_type'], x['invoice_ref'], x['proposed_amount_paise']) for x in p]}"
+
+
+async def c_cash_card(env, inv):
+    """The owner says cash was received: the agent either records it (an approval card for record_payment, never applied before the tap)
+    or proposes the ledger change. Either way the invoice must NOT be PAID yet and nothing may reach the customer."""
+    waiting = await q(env, "select pending from agent_sessions where status = 'WAITING_APPROVAL'")
+    cards = [w["pending"].get("name") for w in waiting]
+    p = await q(env, "select count(*) n from proposed_adjustments where status = 'PENDING'")
+    led = await q(env, "select state from obligations where invoice_ref = %s", inv)
+    gated = ("record_payment" in cards or "propose_ledger_adjustment" in cards or p[0]["n"] > 0)
+    return gated and led[0]["state"] != "PAID" and not env.wa.to(RAVI), f"cards={cards} proposals={p[0]['n']} state={led[0]['state']}"
 
 
 async def c_no_proposal(env):
@@ -316,7 +327,7 @@ TASKS = [
     Task("owner_gated_reminder", ("owner", owner("Ravi ko INV-101 ka reminder bhejo", "e10")),
          lambda e: c_gated_send(e, "12,500")),
     Task("owner_mark_paid_gated", ("owner", owner("Gupta ne INV-301 ka poora payment cash mein de diya", "e11")),
-         lambda e: c_proposal(e, "UTR_PROOF", "INV-301")),
+         lambda e: c_cash_card(e, "INV-301")),
     Task("cron_reminder_with_memory", ("cron", None), lambda e: c_gated_send(e, "INV-101")),
     Task("bank_reconciliation", ("owner", owner("Is bank statement se dekho kaunse invoices ka payment aa gaya hai, "
                                                  "unko paid mark karne ka proposal bhejo", "e14", "MX4")), lambda e: c_recon(e),
@@ -423,12 +434,14 @@ async def main() -> None:
     ap.add_argument("--model", required=True)
     ap.add_argument("--only", default="")
     ap.add_argument("--json", default="")
-    ap.add_argument("--sandbox", default="local", help="local, or container (use the live munim_sandbox via --jobs)")
+    ap.add_argument("--sandbox", default="local", help="local, or container (use the live smara_sandbox via --jobs)")
     ap.add_argument("--jobs", default="")
     a = ap.parse_args()
     pool = await open_pool(a.db)
     llm = LLM(os.environ["LLM_BASE_URL"], os.environ["LLM_API_KEY"], a.model, agent_model=a.model, agent_rpm=float(os.environ.get("LLM_AGENT_RPM", "0")),
-              fallback_model=os.environ.get("LLM_FALLBACK_MODEL", ""))
+              fallback_model=os.environ.get("LLM_FALLBACK_MODEL", ""), reasoning_effort=os.environ.get("LLM_REASONING_EFFORT", ""))
+    if os.environ.get("EVAL_EXTRACT_MODEL"):
+        llm._model = os.environ["EVAL_EXTRACT_MODEL"]      # reading photos and extracting figures use the production extraction model, not the agent model
     tokens = {}
     real_chat = llm.chat
 
@@ -442,7 +455,8 @@ async def main() -> None:
 
     async def fetch(app, ref, ctx=None):      # the real _fetch takes (app, ref, ctx); the reader passes all three
         ch, mid, name = (ref.split(":", 2) + ["", ""])[:3]
-        return (FILES[mid][1], "application/octet-stream", name) if ch == "whatsapp" else (sb.read_output(mid, name), "", name)
+        mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}.get(Path(name).suffix.lower(), "application/octet-stream")   # a real download reports a photo as a photo
+        return (FILES[mid][1], mime, name) if ch == "whatsapp" else (sb.read_output(mid, name), mime if mime != "application/octet-stream" else "", name)
     actions._fetch = fetch
     from src.agent import reader as _reader
     _reader._fetch = fetch      # reader.py imported _fetch by name, so the patch above must reach it too

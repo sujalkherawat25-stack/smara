@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
 from itertools import count
 from types import SimpleNamespace
@@ -42,7 +43,7 @@ class ScriptLLM:
     def __init__(self, *steps):
         self.steps, self.seen = list(steps), []
 
-    async def chat(self, messages, tools, allow_fallback=True):
+    async def chat(self, messages, tools, allow_fallback=True, **kw):
         self.seen.append(json.loads(json.dumps(messages)))
         step = self.steps.pop(0) if self.steps else say("done")
         if isinstance(step, Exception):
@@ -94,7 +95,7 @@ class FakeContinuum:
 
 
 @pytest.fixture
-async def env():
+async def env(tmp_path):
     if not URL:
         pytest.skip("TEST_DATABASE_URL not set")
     pool = await open_pool(URL)
@@ -107,7 +108,8 @@ async def env():
     await import_rows(pool, other.id, [SheetRow("Secret", "919111111111", "SECRET-9", 99_900_000, date(2027, 1, 1))])
     async with pool.connection() as c:
         o = await (await c.execute("SELECT o.id, o.party_id FROM obligations o WHERE invoice_ref = 'INV-1'")).fetchone()
-    app = SimpleNamespace(state=SimpleNamespace(pool=pool, settings=Settings(reminder_send_mode="smara"), wa=FakeWA(), tg=None, bg=set(),
+    app = SimpleNamespace(state=SimpleNamespace(pool=pool, settings=Settings(reminder_send_mode="smara", owner_files_dir=str(tmp_path / "owner-files")),
+                                                wa=FakeWA(), tg=None, bg=set(),
                                                 continuum=FakeContinuum(), browsers=FakeBrowsers(), llm=ScriptLLM(),
                                                 agent_background=False))
     yield SimpleNamespace(app=app, pool=pool, t=t, other=other, oid=str(o["id"]), pid=str(o["party_id"]))
@@ -134,7 +136,8 @@ def test_pre_tool_use_tiers_and_untrusted_lockdown():
     assert v(trusted, "send_whatsapp_message", {"to": "p1", "text": "x"}) == "approve"
     assert v(trusted, "propose_ledger_adjustment", {"obligation_id": "o"}) == "approve"
     assert v(trusted, "browser_step", {"action": "navigate", "url": "https://a.com"}) == "allow"
-    assert v(trusted, "browser_step", {"action": "click", "selector": "#x"}) == "approve"
+    assert v(trusted, "browser_step", {"action": "click", "selector": "#x"}) == "allow"
+    assert v(trusted, "browser_step", {"action": "click", "selector": "#pay-now"}) == "approve"
     assert v(trusted, "inspect_and_import_file", {"file_ref": "whatsapp:m1:a.csv", "mode": "import"}) == "allow"
     assert v(trusted, "inspect_and_import_file", {"file_ref": "whatsapp:EVIL:x.csv", "mode": "inspect"}) == "deny"
     assert v(trusted, "drop_tables", {}) == "deny"
@@ -265,25 +268,38 @@ async def test_rejected_gate_feeds_back_and_sends_nothing(env):
 async def test_browser_read_runs_but_click_waits_for_owner(env):
     br = env.app.state.browsers
     env.app.state.llm = ScriptLLM(call("browser_step", action="navigate", url="https://example.com/form"),
-                                  call("browser_step", action="click", selector="#go"),
+                                  call("browser_step", action="click", selector="button:has-text('Submit')"),
                                   say("Clicked and verified the page."))
     await dispatch(env.app, owner("w9", "submit the form on example.com"))
     assert [s["action"] for s in br.steps] == ["navigate"]                           # click not yet run
     sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
     await dispatch(env.app, owner("w10", button=f"ag_ok:{sid}"))
-    assert [s["action"] for s in br.steps] == ["navigate", "click"] and br.steps[1]["selector"] == "#go"
+    assert [s["action"] for s in br.steps] == ["navigate", "click"] and "Submit" in br.steps[1]["selector"]
 
 
 # ---------------------------------------------------------------- import with self-verification
 
+def attached_ref(messages) -> str:
+    """The file ref of the owner's attachment: owner files are downloaded on arrival and kept as local refs."""
+    for m in reversed(messages):
+        if m["role"] == "user" and "file_ref=" in str(m["content"]):
+            return re.search(r"file_ref=(local:[^;\]\s]+)", m["content"]).group(1)
+    raise AssertionError("no attachment")
+
+
+def owner_file_bytes(monkeypatch, data: bytes, mime: str):
+    from src.ingest import owner_flow
+
+    async def fake_fetch(app, msg):
+        return data, mime
+    monkeypatch.setattr(owner_flow, "fetch_media", fake_fetch)
+
+
 async def test_import_reports_totals_for_the_agent_to_verify(env, monkeypatch):
     csv = b"Party Name,Mobile Number,Invoice No,Due Date,Balance\nAsha,9811122233,V-1,15/11/2026,500\nBina,9811122234,V-2,16/11/2026,250\n"
-    async def fake_fetch(app, ref, ctx=None):
-        return csv, "text/csv", "out.csv"
-    monkeypatch.setattr(actions, "_fetch", fake_fetch)
-    ref = "whatsapp:MEDIA1:out.csv"
-    llm = env.app.state.llm = ScriptLLM(call("inspect_and_import_file", file_ref=ref, mode="inspect"),
-                                        call("inspect_and_import_file", file_ref=ref, mode="import"),
+    owner_file_bytes(monkeypatch, csv, "text/csv")
+    llm = env.app.state.llm = ScriptLLM(lambda m: call("inspect_and_import_file", file_ref=attached_ref(m), mode="inspect"),
+                                        lambda m: call("inspect_and_import_file", file_ref=attached_ref(m), mode="import"),
                                         lambda m: say("Imported 2 invoices, Rs 750, totals verified."))
     await dispatch(env.app, InboundMessage(wamid="w11", sender=OWNER, kind="document", media_id="MEDIA1", filename="out.csv"))
     assert llm.last_tool_result(1)["sheet_total_rupees"] == 750
@@ -317,20 +333,15 @@ async def test_agent_converts_tally_xml_in_sandbox_and_verifies_import(env, monk
     from src.box.sandbox import Sandbox
     env.app.state.sandbox = Sandbox(str(tmp_path), "local")
     xml = (Path(__file__).parent / "fixtures" / "tally_daybook.xml").read_bytes()
-    real_fetch = actions._fetch
-
-    async def fetch(app, ref, ctx=None):
-        return (xml, "text/xml", "daybook.xml") if ref.startswith("whatsapp:") else await real_fetch(app, ref)
-    monkeypatch.setattr(actions, "_fetch", fetch)
-    code = ("import munim_helpers as mh\nfrom datetime import timedelta\n"
+    owner_file_bytes(monkeypatch, xml, "text/xml")
+    code = ("import smara_helpers as mh\nfrom datetime import timedelta\n"
             "phones = {l['name']: l['mobile'] for l in mh.tally_ledgers('in/daybook.xml')}\n"
             "sales = [v for v in mh.tally_vouchers('in/daybook.xml') if v['type'] == 'Sales']\n"
             "rows = [dict(party=v['party'], phone=phones.get(v['party'], ''), invoice=v['number'],\n"
             "             due_date=v['date'] + timedelta(days=v['credit_days'] or 30), amount=v['amount']) for v in sales]\n"
             "mh.to_rows_csv(rows)\nRESULT = {'invoices': len(rows), 'total': sum(r['amount'] for r in rows)}")
-    ref = "whatsapp:MX:daybook.xml"
     llm = env.app.state.llm = ScriptLLM(
-        call("run_python", code=code, file_refs=[ref]),
+        lambda m: call("run_python", code=code, file_refs=[attached_ref(m)]),
         lambda m: call("inspect_and_import_file", file_ref=json.loads(m[-1]["content"])["output_file_refs"][0], mode="import"),
         lambda m: say("Imported 2 Tally invoices, Rs 16,500.50, totals verified."))
     await dispatch(env.app, InboundMessage(wamid="t1", sender=OWNER, kind="document", media_id="MX", filename="daybook.xml"))
@@ -451,3 +462,41 @@ def test_heavy_work_never_uses_the_fallback_model():
     assert heavy([sys_, user("import this\n[The owner attached a file: file_ref=whatsapp:M1:a.xlsx; caption: -]")])
     assert heavy([sys_, user("hi"), {"role": "assistant", "content": "", "tool_calls": [
         {"id": "1", "type": "function", "function": {"name": "run_python", "arguments": "{}"}}]}])
+
+
+async def test_a_reminder_described_but_never_made_gets_one_nudge_and_then_the_card(env):
+    text = "Namaste Ravi ji, INV-1 ka Rs 10,000 baaki hai."
+    async with env.pool.connection() as c:
+        await c.execute("update parties set last_inbound_at = now() where id = %s", (env.pid,))
+    llm = env.app.state.llm = ScriptLLM(say("Reminder ready hai, aapke approval ka intezaar hai."),
+                                        lambda m: call("send_whatsapp_message", to=env.pid, text=text), say("Sent."))
+    await dispatch(env.app, owner("rem1", "Ravi ko payment ka reminder bhejo"))
+    assert "no approval card" in llm.seen[1][-1]["content"]
+    assert env.app.state.wa.to(DEBTOR) == []                                          # still waits for the owner
+    assert text in env.app.state.wa.to(OWNER)[-1]["interactive"]["body"]["text"]        # the card exists now
+    llm2 = env.app.state.llm = ScriptLLM(say("Ravi ka Rs 10,000 baaki hai."))
+    await dispatch(env.app, owner("rem2", "Ravi ka kitna baaki hai?"))
+    assert len(llm2.seen) == 1                                                          # other questions are untouched
+
+
+def test_owes_card_only_when_a_card_was_claimed_and_not_made():
+    from src.agent_loop import owes_card
+    ask = [{"role": "user", "content": "Gupta ko reminder bhejo"}]
+    assert owes_card(ask, "Reminder ready hai, approval ka intezaar hai") and owes_card(ask, "Shall I send it?")
+    assert not owes_card(ask, "Gupta ka number nahi hai, isliye nahi bhej sakta")
+    owner_draft = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "send_whatsapp_message", "arguments": '{"to": "owner"}'}}]}
+    to_customer = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "send_whatsapp_message", "arguments": '{"to": "p1"}'}}]}
+    assert owes_card(ask + [owner_draft], "Draft aapko bhej diya")                      # a draft to the owner is not a card
+    assert not owes_card(ask + [to_customer], "Waiting for approval")
+    assert not owes_card([{"role": "user", "content": "Gupta ka kitna baaki hai"}], "Shall I send a PDF?")
+    assert not owes_card([{"role": "user", "content": "one more thing: remind me tomorrow"}], "Noted: I will remind you tomorrow.")
+
+
+def test_a_question_about_whom_to_chase_is_not_an_order_to_send_a_reminder():
+    from src.agent_loop import owes_card
+    for text in ("Dono match karo: kaunsa ITC miss hai, aur kis supplier ko chase karun?", "Aaj kisko reminder bhejna chahiye?",
+                 "Who should I remind today?", "Ye GSTR-2B hai, chase list banao"):
+        assert not owes_card([{"role": "user", "content": text}], "Yeh rahi list."), text
+    for text in ("Gupta ko reminder bhejo", "Ravi ko payment ka reminder bhej do", "remind Ravi about the payment",
+                 "अग्रवाल एजेंसीज को पेमेंट का रिमाइंडर भेजो", "Gupta Traders ko payment ka reminder bhejo, UPI ke saath."):
+        assert owes_card([{"role": "user", "content": text}], "Draft ready."), text

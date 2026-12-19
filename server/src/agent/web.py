@@ -1,21 +1,13 @@
 """Web search for the agent.
 
-Runs in the same browser the agent browses with: the owner's own PC when their bridge is online (their IP,
-so search engines do not treat it as a datacenter bot), otherwise the server's browser. Read-only, so it
-runs without a tap; it returns a short list the agent can then open with browser_step.
+Runs the search API when one is set up, then Smara's own cloud browser. Read-only, so it runs without a
+tap; it returns a short list the agent can then open with browser_step.
 """
 import base64
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 
 from src.agent.policy import SessionCtx
 
-
-async def _device_online(app, ctx: SessionCtx):
-    from src.bridge.device import reachable_device
-    try:
-        return await reachable_device(app.state.pool, ctx.tenant_id)
-    except Exception:
-        return None
 
 ENGINES = (
     ("duckduckgo", "https://html.duckduckgo.com/html/?q={q}"),
@@ -82,51 +74,108 @@ async def api_search(key: str, query: str, client=None) -> list[dict]:
             for x in rows if x.get("url", "").startswith("http")][:MAX_RESULTS]
 
 
+async def tavily_search(key: str, query: str, client=None) -> list[dict]:
+    """Tavily search API: made for AI agents, reliable from a server. Used first when TAVILY_API_KEY is set."""
+    import httpx
+    http = client or httpx.AsyncClient(timeout=15)
+    try:
+        r = await http.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
+                            json={"query": query, "max_results": MAX_RESULTS, "search_depth": "basic", "country": "india"})
+        r.raise_for_status()
+        rows = r.json().get("results") or []
+    finally:
+        if client is None:
+            await http.aclose()
+    return [{"title": (x.get("title") or "")[:150], "url": x.get("url", ""), "snippet": (x.get("content") or "")[:300]}
+            for x in rows if (x.get("url") or "").startswith("http")][:MAX_RESULTS]
+
+
+async def tavily_extract(key: str, url: str, client=None) -> str:
+    """The text of one public page (or PDF), fetched by Tavily's own servers, not Smara's browser."""
+    import httpx
+    http = client or httpx.AsyncClient(timeout=30)
+    try:
+        r = await http.post("https://api.tavily.com/extract", headers={"Authorization": f"Bearer {key}"},
+                            json={"urls": [url], "extract_depth": "advanced"})
+        r.raise_for_status()
+        rows = r.json().get("results") or []
+    finally:
+        if client is None:
+            await http.aclose()
+    return str((rows[0] if rows else {}).get("raw_content") or "").strip()
+
+
+READ_ANYWAY_CHARS = 12000
+
+
+def needs_reading(args: dict, out: dict) -> bool:
+    """The browser went to a public page and got nothing to read: the site turned it away, or a PDF showed no text."""
+    if not isinstance(out, dict) or not isinstance(args, dict) or args.get("action") != "navigate" or not args.get("url"):
+        return False
+    from src.agent.browse import refused
+    if refused(out) or "denied" in str(out.get("title") or "").lower():
+        return True
+    url = str(out.get("url") or args["url"]).lower().split("?")[0]
+    return url.endswith(".pdf") and len(str(out.get("text") or "").strip()) < 200
+
+
+async def read_anyway(app, args: dict, out: dict) -> dict:
+    """15 Dec 2026: SBI Card and Zomato turned the cloud browser away, and a BMTC fare chart (a PDF) opened with no text, so a
+    fare was quoted from a copy site and was wrong. A public page the browser could not read is read through Tavily instead
+    (read-only: no clicking, no sign-in). Nothing is sent but the address."""
+    key = getattr(getattr(app.state, "settings", None), "tavily_api_key", "")
+    if not key or not needs_reading(args, out):
+        return out
+    url = str(args["url"])
+    try:
+        text = await tavily_extract(key, url)
+    except Exception as e:
+        return {**out, "read_anyway": f"could not read it another way either ({type(e).__name__})"}
+    if len(text) < 80:
+        return out
+    return {"url": url, "title": out.get("title") or "", "text": text[:READ_ANYWAY_CHARS], "via": "reader",
+            "note": "Smara's browser could not read this page (the site turned it away, or it was a PDF), so this is its text "
+                    "read another way. It is read-only: you cannot click or sign in here. Quote it as what the page says."}
+
+
 async def web_search(app, ctx: SessionCtx, args: dict) -> dict:
     query = " ".join(str(args.get("query", "")).split())[:300]
     if len(query) < 2:
         return {"error": "query is too short"}
     browsers, sid, last_error = app.state.browsers, f"{ctx.id}:search", ""
-    used_device = False
-    on_device = bool(await _device_online(app, ctx))
+    tavily = getattr(app.state.settings, "tavily_api_key", "")
+    if tavily:                       # the first choice: made for agents; a failure or an empty answer falls through to Brave
+        try:
+            if results := await tavily_search(tavily, query):
+                return {"query": query, "engine": "tavily-api", "via": "api", "results": results,
+                        "next": "open a result with browser_step navigate, then read it"}
+        except Exception as e:
+            last_error = f"tavily failed: {type(e).__name__}"
     key = getattr(app.state.settings, "brave_search_api_key", "")
-    if key and not on_device:        # a PC browser (real, headed, home IP) is the better searcher when it is connected
+    if key:                          # the search API first: reliable from a server, no browser needed
         try:
             if results := await api_search(key, query):
                 return {"query": query, "engine": "brave-api", "via": "api", "results": results,
                         "next": "open a result with browser_step navigate, then read it"}
         except Exception as e:
             last_error = f"search api failed: {type(e).__name__}"
+    # Smara's own cloud browser (the search API above is tried first).
     try:
         for name, template in ENGINES:
-            out = await browsers.step(sid, {"action": "navigate", "url": template.format(q=quote_plus(query)), "links": True},
-                                      tenant_id=ctx.tenant_id)
+            step = {"action": "navigate", "url": template.format(q=quote_plus(query)), "links": True}
+            out = await browsers.step(sid, step, tenant_id=ctx.tenant_id)
             if out.get("error"):
                 last_error = out["error"]
                 await browsers.close(sid)
                 continue
-            via = browsers.where(sid) if hasattr(browsers, "where") else ""
-            used_device = used_device or via == "device"
             results = parse_results(out.get("links") or [])
             if results:
-                return {"query": query, "engine": name, "via": via or "server", "results": results,
+                return {"query": query, "engine": name, "via": "server", "results": results,
                         "next": "open a result with browser_step navigate, then read it"}
             last_error = f"{name} returned no results (possibly a bot check)"
             await browsers.close(sid)
     finally:
         await browsers.close(sid)
-    from src.bridge.device import offline_note, paired_device, reachable_device
-    try:
-        if used_device:
-            note = ("The owner's PC browser opened the search pages, but they returned no readable result links. "
-                    "Do NOT say the PC helper is disconnected; tell the owner the search results could not be read.")
-        elif await reachable_device(app.state.pool, ctx.tenant_id):
-            note = ("The owner's PC browser is connected, but the search pages returned no readable result links. "
-                    "Do NOT describe this as a PC connection problem; tell the owner the search results could not be read.")
-        else:
-            note = offline_note(await paired_device(app.state.pool, ctx.tenant_id))
-    except Exception:
-        note = "The search failed and the PC connection could not be checked. Do not say the PC helper is disconnected without evidence."
     return {"error": f"search did not work: {last_error[:200]}.",
-            "next": note or "The owner has no PC connected. Searches work best through their own browser: suggest they "
-                            "open Smara Desktop (Settings > Browser) or send 'pair browser' once."}
+            "next": "Smara's cloud browser could not read search results just now. Try other words, or open a site you know "
+                    "directly with browser_step navigate."}

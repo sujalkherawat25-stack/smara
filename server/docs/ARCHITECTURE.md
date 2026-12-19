@@ -11,7 +11,7 @@
 | Persona | Today | With Smara |
 | --- | --- | --- |
 | **Owner** (kirana, distributor, trader, small manufacturer) | Chases payments by hand, re-types data between Tally and Excel, misses GST dates | Approves cards on WhatsApp/Telegram; gets a morning digest; asks questions in Hinglish |
-| **Munim / accountant** (in-house or CA office) | Exports, reconciles and reports manually | Reviews what agents prepared; fixes exceptions only |
+| **Accountant** (in-house or CA office) | Exports, reconciles and reports manually | Reviews what agents prepared; fixes exceptions only |
 | **Counterparty** (debtor, vendor) | Gets ad-hoc calls and messages | Gets polite, consistent reminders with a payment instruction; can reply with excuses or proof |
 
 ### What the owner experiences
@@ -78,7 +78,7 @@ owner taps Approve (deterministic code, never the model) → re-check policy →
 
 - **Tools:** `query_ledger_sql` (separate read-only Postgres role, row-level security pins it to the tenant, 3 s timeout), `resolve_continuum_memory`, `write_continuum_evidence`, `inspect_and_import_file` (returns sheet vs ledger totals so the agent verifies its import), `browser_step` (one persistent page per session: observe → act → observe), `propose_ledger_adjustment`, `send_whatsapp_message`.
 - **Time and context:** the system prompt is rebuilt at the start of every run (IST date and time, live ledger snapshot, the owner's standing instructions from shop memory), so a reused conversation never carries yesterday's date. `get_current_time` is the only source of time the agent may trust, and old tool output is compacted to keep the context bounded.
-- **Its own future work:** `schedule_followup` writes to `agent_tasks`; a scheduler tick wakes a SYSTEM session when due. Approved customer messages that fall in quiet hours become deferred `send_message` tasks. Neither runs between 21:00 and 08:00 IST.
+- **Its own future work:** `schedule_followup` writes to `agent_tasks`; a scheduler tick wakes a SYSTEM session when due. A reminder the owner asked for (`owner_asked`, written in an owner chat) runs at its time, night included, under trigger `owner_reminder`. A follow-up Smara planned for itself, and approved customer messages (`send_message` tasks), that fall in quiet hours wait for 08:00 IST. The due prompt (`agent/due_run.py`) tells the run that the time has come and the saved words are history; `schedule_followup` refuses to queue the task that started the run (a retry within 6 hours, or a different task, is allowed), and a scheduled run's tool results and messages never carry the notes meant for the owner's chat (the WhatsApp 24-hour note).
 - **Self-verification:** tool results and errors go back to the model; the prompt requires reading back after any write, and the loop allows retries up to 12 steps.
 - **PreToolUse (`src/agent/policy.py`)** is the only path to a side effect. Counterparty-started sessions are `UNTRUSTED` and may only record evidence or propose an adjustment for their own party; everything else is refused there, whatever the model was told.
 - **Approvals are never model-driven:** the stored arguments the owner saw are the ones executed; a second tap finds nothing waiting.
@@ -113,6 +113,30 @@ owner taps Approve (deterministic code, never the model) → re-check policy →
 | **Q&A** | Answers in Hinglish with evidence | Ledger + Continuum | none |
 | **Comms** | Drafts emails from Gmail | Gmail OAuth | Send (T2) |
 
+## 3b. Memory: what is kept where
+
+Smara forgets when one store is asked to do everything. Four stores, each with one job:
+
+| Store | Holds | Read how | Why here |
+| --- | --- | --- | --- |
+| **Postgres ledger** | Money, dates, states, approvals | `query_ledger_sql`, digest | Exact and auditable; the model never decides a number |
+| **Conversation log** (`chat_messages`) | Every owner message and every Smara reply, with channel and time | Last ~40 lines in every prompt, the older lines that match the question found automatically, and `search_chat_history` | Verbatim, instant, and not dependent on another service. WhatsApp and Telegram cannot return history, so Smara keeps its own |
+| **Standing facts** (`shop_facts`) | The latest value of each thing that stays true until it changes: a reminder rule, a credit limit, an address, who does what, per shop or per customer | Always in the prompt (the shop's, plus those of the customers the message names) | A new value for a topic **replaces** the old one. Continuum cannot do this: tested on the live service, it returns the old rule beside the new one in every wording |
+| **Continuum** | Distilled durable facts: customer habits, promises, disputes, anything the agent chose to save | Looked up on every owner message (shop notes + each customer named), plus `resolve_continuum_memory` | Source-backed and searchable by meaning; survives any number of conversations |
+
+How a turn is assembled (`agent/prompt.py`): the ledger snapshot, what the owner has told you (standing facts), the owner's
+standing rules from Continuum, the recent conversation, older related messages, and a Continuum lookup for what the owner
+just wrote. A lookup that fails is retried once, then the agent is told it failed and must say so rather than guess;
+`/healthz` counts lookups and failures under `memory`.
+
+Facts get into Continuum from the agent's own `write_continuum_evidence` calls and from a per-turn pass that reads only the
+owner's words (`agent/memory_pass.py`). The pass keeps who pays whom (money the owner owes, or is owed, counts as worth keeping), copies the owner's own
+words next to each fact, and gives a topic to anything that can change. It is shown the facts already on file only to
+reuse a topic; showing it that list once made the model skip money statements, so the instructions say never to. A model
+call that fails loses that turn's facts, so failures and empty results are counted under `memory.pass` on `/healthz`. A fact with a topic also goes to `shop_facts`, replacing the earlier value of
+that topic; the earlier wording is remembered so the copy Continuum still holds is left out of the prompt. Continuum cards
+that remain are shown oldest-first with the date each fact was noted, and the prompt says the last one listed is the newest.
+
 ## 4. Security model
 
 - **Tenant isolation:** every row carries `tenant_id`; every query filters on it; tests assert foreign-tenant actions return nothing.
@@ -126,20 +150,20 @@ owner taps Approve (deterministic code, never the model) → re-check policy →
 
 ```
 Caddy (TLS) ── /syntarus-api/* ──► memoryos_backend :8000   (Continuum, existing)
-            └─ /smara/*        ──► munim_app 127.0.0.1:8090  (this repo)
-munim_app ──► munim_postgres (internal only)
-munim_app ──► memoryos_backend:8000/v1 over the docker network (no public hop)
+            └─ /smara/*        ──► smara_app 127.0.0.1:8090  (this repo)
+smara_app ──► smara_postgres (internal only)
+smara_app ──► memoryos_backend:8000/v1 over the docker network (no public hop)
 ```
 
-- Separate Postgres container and volume from MemoryOS; nightly `pg_dump` into `/var/backups/munim`.
-- Webhook: `https://ai.syntarus.com/smara/webhook`; pay links: `https://ai.syntarus.com/smara/pay` (`/munim/*` stays as an alias for older Desktop builds).
+- Separate Postgres container and volume from MemoryOS; nightly `pg_dump` into `/var/backups/smara`.
+- Webhook: `https://ai.syntarus.com/smara/webhook`; pay links: `https://ai.syntarus.com/smara/pay` (`/smara/*` stays as an alias for older Desktop builds).
 - Later: own subdomain (`business.syntarus.com`), blue/green deploys from CI images.
 
 ## 6. Roadmap
 
 | Phase | Outcome | Key work |
 | --- | --- | --- |
-| **A. Hosted launch** (now) | Munim runs 24/7 on Oracle with a fixed webhook | Compose stack, Caddy route, backups, health |
+| **A. Hosted launch** (now) | Smara runs 24/7 on Oracle with a fixed webhook | Compose stack, Caddy route, backups, health |
 | **B. Pilot-ready** | One real shop uses it daily | Permanent token, real number, owner-alert + reminder templates, delivery-status handling, Telegram owner channel, verify token rotation |
 | **C. Ledger sync** | No manual exports | Desktop bridge (from Smara Desktop) + Tally XML connector; Khatabook/Vyapar import |
 | **D. Money in** | Cash matched automatically | Bank statement + UTR reconciliation agent, payment requests via UPI links |

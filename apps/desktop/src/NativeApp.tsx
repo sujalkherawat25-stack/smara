@@ -1,26 +1,63 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TranscriptItem } from "./TranscriptItem";
+import { INITIAL_WINDOW, visibleWindow, widenWindow } from "./transcriptWindow";
+import { runtimeRestartNeeded } from "./nativeSettingsPolicy";
+import "./ui/tokens.css";
+import { AgentForm, type AgentDraft } from "./ui/AgentRoster";
+import { ToolGroup } from "./ui/ToolCard";
+import NativeFiles from "./ui/NativeFiles";
+import HostedPanel from "./ui/HostedPanel";
+import WelcomeSignIn from "./ui/WelcomeSignIn";
+import { MODES, engineModeRequest, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
+import UpdateBanner from "./ui/UpdateBanner";
+import LearnedPanel from "./ui/LearnedPanel";
+import "./ui/learning.css";
+import { SKILL_OFFER_MESSAGE, skillOffer } from "./learning";
+import { plainError, type FixKind } from "./plainError";
+import BrowserHandoff from "./ui/BrowserHandoff";
+import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
+import { nothingRunning, whileClosing } from "./chatRelease";
+import { applyRun, badgeFor, badgeText, opened, strongest, waitingChats, workingElsewhere, type Runs } from "./chatRuns";
+import TeachPanel from "./ui/TeachPanel";
+import { EmptyChat } from "./ui/EmptyChat";
+import { handedIn, jobNotices, reportBackText, reportsDue, type Handed, type JobNotice } from "./jobNotices";
+import NativeBrowser from "./NativeBrowser";
+import NativeTaskBoard from "./NativeTaskBoard";
+import NativeApprovals from "./NativeApprovals";
+import { EMPTY_ROSTER, agentById, agentNameProblem, chatsForAgent, chatsNewestFirst, developerInstructionsFor, threadTime, agentTone, type AgentRecord, type AgentRoster as RosterData } from "./agents";
+import { groupTranscript } from "./toolCards";
+import { hostedStatus, type HelperSnapshot } from "./hostedStatus";
 import { invoke } from "@tauri-apps/api/core";
 import NativeSettings from "./NativeSettings";
 import { memoryShouldBeOn } from "./NativeMemorySettings";
-import NativeVoice, { ReadAloud } from "./NativeVoice";
+import NativeVoice, { playSpeech } from "./NativeVoice";
+import { lastReply, loadVoiceAuto, loadVoiceMode, saveVoiceAuto, saveVoiceMode, spokenSummary } from "./voiceFlow";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
-import NativeMarkdown from "./NativeMarkdown";
 import NativeFilePreview from "./NativeFilePreview";
 import NativeContextPicker from "./NativeContextPicker";
 import { contextMessage, type ContextFile } from "./nativeContext";
+import { loadAdvanced, saveAdvanced, showAdvanced, showModelPicker } from "./viewMode";
+import { MAX_PICTURES, PICTURE_ACCEPT, PICTURE_ONLY_TEXT, isPicturePath, isPictureType, joinPath, modelReadsPictures, pastedPictures, pictureInput, preparePicture, textInput, type PendingPicture } from "./pictures";
 import NativeTerminal from "./NativeTerminal";
 import NativeChanges, { reviewRequest } from "./NativeChanges";
-import NativeCommand from "./NativeCommand";
-import NativeOutcome from "./NativeOutcome";
+import TaskChat from "./TaskChat";
+import { chatTask, takesGuidance } from "./taskChatView";
 import { requestQuestions, waitingReason } from "./chatStatus";
-import { nativeSettings, sameWorkspace, type NativeSetup } from "./nativeApi";
+import NativeAskCard from "./NativeAskCard";
+import type { ArchivedActions } from "./NativeArchived";
+import { HIRE_STARTER, MANAGER_ID, blocksChat, changesTeam, initials, memberStatus, newMembers, sameRoster, splitRoster } from "./team";
+import JobPanel from "./ui/JobPanel";
+import { nativeAccountMemory, nativeSettings, nativeStartupSettings, sameWorkspace, type NativeSetup } from "./nativeApi";
 import { NativeRpc, RpcOutcomeUnknown, type RpcMessage } from "./nativeRpc";
 import { appendTerminalOutput, decodeTerminalOutput, encodeTerminalInput, terminalExecParams, type TerminalSession } from "./terminalProtocol";
-import { activeTurn, answerKey, approvalResponse, displayItem, displayRuntimeError, mergeItem, mergeWorkers, workerActivity, workerOutstanding, workerSnapshot, resumeStatus, routeMessage, supportsApproval, threadLabel, type NativeTurn, type ViewItem, type WorkerView } from "./nativeView";
+import { activeTurn, approvalResponse, displayItem, displayRuntimeError, mergeItem, mergeWorkers, workerActivity, workerOutstanding, workerSnapshot, resumeStatus, routeMessage, supportsApproval, threadLabel, type NativeTurn, type ViewItem, type WorkerView } from "./nativeView";
 import type { LocalModelProfile } from "./types";
 import packageInfo from "../package.json";
 import "./native-shell.css";
 import "./native-design.css";
+import "./ui/shell.css";
+import "./ui/simple.css";
+import "./ui/refresh.css";
 
 type Item = ViewItem;
 type Approval = { id: number | string; method: string; params: Record<string, unknown> };
@@ -55,16 +92,35 @@ function terminalError(reason: unknown): string {
   return message;
 }
 
+/** Right-pane tabs. The last one opened is saved in localStorage (for the next session's first open). */
+/** True while the window is minimised or in the background: polling pauses then. (Guarded for test environments without a document.) */
+const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+const HANDED_KEY = "smara.handedJobs";
+const REPORTED_KEY = "smara.reportedJobs";
+function readStored<T>(key: string, fallback: T): T {
+  try { const value = typeof window === "undefined" ? null : window.localStorage.getItem(key); return value ? JSON.parse(value) as T : fallback; }
+  catch { return fallback; }
+}
+function writeStored(key: string, value: unknown) {
+  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be blocked */ }
+}
+type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned";
+const PANE_KEY = "smara.lastPane";
+/** Work that is not needed to show the first screen or send the first message (saving the mode, checking the sign-in, the first
+ * task-list read) waits this long. Each of those starts a whole Python program on this PC, and starting them together with the
+ * ones the first message needs made the first message wait for them. */
+const SETTLE_BEFORE_BACKGROUND_WORK_MS = 3000;
+
 const NATIVE_DEVELOPER_INSTRUCTIONS = [
   "You are Smara. Be honest about tool outcomes. Do not claim tests passed without evidence. Ask before external writes, payments, publishing, or messaging people.",
   "Work output-first: use tools to create requested files instead of repeatedly narrating future actions. Give brief progress only when blocked, waiting, or needing approval. Never claim an artifact exists until you have created and verified it.",
   "For latest, current, today, news, or other time-sensitive questions, use current_time and web_search when those tools are available, then read relevant public source pages before answering. Do not pretend to have searched.",
-  "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Integrations → Web search. If the provider rejects the saved key, say so and direct them to replace it there.",
+  "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Search & tools. If the provider rejects the saved key, say so and direct them to replace it there.",
 ].join(" ");
 
 export default function NativeApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"models" | "memory" | "tools" | "browser">("models");
+  const [settingsTab, setSettingsTab] = useState<"models" | "memory" | "tools" | "browser" | "archived">("models");
   const [goalWorking, setGoalWorking] = useState(false);
   const [currentGoal, setCurrentGoal] = useState<Goal | null>(null);
   const [goalServiceRunning, setGoalServiceRunning] = useState(false);
@@ -72,7 +128,6 @@ export default function NativeApp() {
   const [goalServiceError, setGoalServiceError] = useState("");
   const [goalPollError, setGoalPollError] = useState("");
   const [goalPending, setGoalPending] = useState(false);
-  const [goalFeedback, setGoalFeedback] = useState("");
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [setup, setSetup] = useState<NativeSetup | null>(null);
   const [addingProject, setAddingProject] = useState(false);
@@ -81,6 +136,33 @@ export default function NativeApp() {
   const [workspace, setWorkspace] = useState("");
   const [profiles, setProfiles] = useState<LocalModelProfile[]>([]);
   const [profile, setProfile] = useState("");
+  /** Signed in to the Smara account on this PC (null until known). Someone new sees the welcome sign-in first. */
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [ownKeyChosen, setOwnKeyChosen] = useState(false);
+  /** Ask every step / Auto / Look only: applies from the next message; the ref lets incoming requests read it at once. */
+  const [mode, setMode] = useState<PermissionMode>(() => loadMode(typeof window === "undefined" ? undefined : window.localStorage));
+  const modeRef = useRef(mode); modeRef.current = mode;
+  /** The browser helper reads the mode from this PC, not from the window: the owner's choice counts only once it is saved there. */
+  const [modePending, setModePending] = useState(false);
+  const changeMode = async (next: PermissionMode) => {
+    setModePending(true);
+    try {
+      await invoke("native_manage", { request: engineModeRequest(next) });
+      setMode(next); saveMode(window.localStorage, next);
+    } catch (reason) { setError("The mode was not changed (Smara could not save it on this PC): " + String(reason)); }
+    finally { setModePending(false); }
+  };
+  useEffect(() => {
+    // The mode the window starts with goes to the browser helper too; until it is saved there, the helper asks about every step.
+    // It waits a moment: saving it starts a whole Python program, which would slow the first screen and the first message.
+    const timer = setTimeout(() => {
+      setModePending(true);
+      void invoke("native_manage", { request: engineModeRequest(modeRef.current) })
+        .catch(reason => setError("Smara could not save your mode on this PC, so website steps will ask first: " + String(reason)))
+        .finally(() => setModePending(false));
+    }, SETTLE_BEFORE_BACKGROUND_WORK_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -89,6 +171,13 @@ export default function NativeApp() {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [chatSort, setChatSort] = useState<ChatSort>("recent");
   const [showArchived, setShowArchived] = useState(false);
+  const [agentQuery, setAgentQuery] = useState("");
+  /** Every background task, for the team's status lines in the sidebar. */
+  const [teamGoals, setTeamGoals] = useState<Goal[]>([]);
+  /** The task the owner opened from the board or a note; its chat shows it even when a newer one exists. */
+  const [openedTask, setOpenedTask] = useState("");
+  const [taskRevision, setTaskRevision] = useState(0);
+  const [jobOpen, setJobOpen] = useState(false);
   const [threadMenu, setThreadMenu] = useState("");
   const [threadActionBusy, setThreadActionBusy] = useState("");
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -96,6 +185,9 @@ export default function NativeApp() {
   const [threadId, setThreadId] = useState("");
   const [turnId, setTurnId] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Which chats are working, waiting or finished: the open one and every other, so several can run at once. */
+  const [runs, setRuns] = useState<Runs>({});
+  const runsRef = useRef<Runs>({}); runsRef.current = runs;
   const [activityClock, setActivityClock] = useState(Date.now());
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const [uncertain, setUncertain] = useState(false);
@@ -106,12 +198,91 @@ export default function NativeApp() {
   const [draft, setDraft] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
+  const [pictures, setPictures] = useState<PendingPicture[]>([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [advancedChoice, setAdvancedChoice] = useState<boolean | null>(() => loadAdvanced(typeof window === "undefined" ? undefined : window.localStorage));
+  const pictureInputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [status, setStatus] = useState("Preparing project…");
-  const [panel, setPanel] = useState<"changes" | "terminal" | null>(null);
+  const [panel, setPanel] = useState<Pane | null>(null);
+  const [morePanesOpen, setMorePanesOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 860);
+  const [voiceAuto, setVoiceAuto] = useState(() => loadVoiceAuto(typeof window === "undefined" ? undefined : window.localStorage));
+  // Voice mode: talk, it sends when you stop, and the reply to what you said is read out (the start of it; the rest stays on screen).
+  const [voiceMode, setVoiceMode] = useState(() => loadVoiceMode(typeof window === "undefined" ? undefined : window.localStorage));
+  const [speaking, setSpeaking] = useState(false);
+  const speakNext = useRef(false), speakRun = useRef(0), speakStop = useRef<(() => void) | null>(null);
+  const stopSpeaking = () => { speakRun.current++; speakStop.current?.(); speakStop.current = null; setSpeaking(false); };
+  const toggleVoiceMode = () => {
+    if (voiceMode) { stopSpeaking(); speakNext.current = false; saveVoiceMode(window.localStorage, false); setVoiceMode(false); return; }
+    if (!window.confirm("Voice mode: tap the mic (or press Ctrl+Space), talk, and your message is sent when you stop. Smara then says the start of its answer out loud.\n\nYour recording and the spoken answer go through Smara's speech service (Sarvam) and are not kept. Turn it on?")) return;
+    saveVoiceMode(window.localStorage, true); setVoiceMode(true);
+  };
+  useEffect(() => {
+    if (busy || !speakNext.current) return;
+    if (items[items.length - 1]?.kind === "user") return;              // the answer has not started yet
+    speakNext.current = false;
+    const text = voiceMode ? spokenSummary(lastReply(items)) : "";
+    if (!text) return;
+    const run = ++speakRun.current; setSpeaking(true);
+    void playSpeech(text, () => speakRun.current === run, done => { speakStop.current = done; })
+      .catch(() => undefined)
+      .finally(() => { if (speakRun.current === run) { setSpeaking(false); speakStop.current = null; } });
+  }, [busy, items]);
+  useEffect(() => () => { speakRun.current++; speakStop.current?.(); }, []);
+  useEffect(() => {
+    if (!morePanesOpen && !plusOpen) return;
+    const close = (event: MouseEvent) => { if (!(event.target as Element | null)?.closest?.(".tools-menu, .plus-menu")) { setMorePanesOpen(false); setPlusOpen(false); } };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [morePanesOpen, plusOpen]);
+  const [projectOpen, setProjectOpen] = useState(false);
+  // Earlier conversations of the open agent, shown above the current one as one history.
+  const [earlier, setEarlier] = useState<Item[]>([]);
+  const [earlierState, setEarlierState] = useState<"none" | "loading" | "loaded">("none");
+  const [roster, setRoster] = useState<RosterData>(EMPTY_ROSTER);
+  /** "Kiran finished" notes above the message box; the first goal snapshot only sets the baseline. */
+  const [finishedNotes, setFinishedNotes] = useState<JobNotice[]>([]);
+  // Jobs handed out in a chat (team_delegate) and whether the manager has heard each one's report. Kept across restarts, so a
+  // job that finishes while the owner is in another chat, or while Smara is closed, still reports when they come back.
+  const handedRef = useRef<Handed>(readStored(HANDED_KEY, {}));
+  const reportedRef = useRef(new Set<string>(readStored<string[]>(REPORTED_KEY, [])));
+  // The open chat's finished jobs the manager has not heard about: the chat continues with each one once it is free.
+  const [dueReports, setDueReports] = useState<{ thread: string; notes: JobNotice[] }>({ thread: "", notes: [] });
+  const allGoalsRef = useRef<Goal[]>([]);
+  const goalStatesRef = useRef<Record<string, string> | null>(null);
+  const rosterRef = useRef(roster);
+  rosterRef.current = roster;
+  /** Employees who just joined (hired in chat): shown with a "New" badge and a short highlight. */
+  const [freshIds, setFreshIds] = useState<string[]>([]);
+  const rosterIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    const ids = roster.roster.map(agent => agent.id);
+    const before = rosterIdsRef.current;
+    if (before.length) {
+      const joined = newMembers(before, ids);
+      if (joined.length) setFreshIds(current => [...current, ...joined]);
+    }
+    rosterIdsRef.current = ids;
+  }, [roster]);
+  /** Re-read the team from disk: Smara's team tools change it from the runtime, outside this window. */
+  const refreshTeam = () => {
+    void nativeSettings("agents", { action: "list" })
+      .then(value => { if (value.agents) setRoster(current => sameRoster(current, value.agents!) ? current : value.agents!); })
+      .catch(() => { /* Keep the team already shown. */ });
+  };
+  useEffect(() => {
+    const focus = () => refreshTeam();
+    window.addEventListener("focus", focus);
+    return () => window.removeEventListener("focus", focus);
+  }, []);
+  const [inboxCount, setInboxCount] = useState(0);   // what the Approvals inbox last counted (hosted + tasks + this chat)
+  const [selectedAgent, setSelectedAgent] = useState("");
+  const [helper, setHelper] = useState<HelperSnapshot>(undefined);
+  const reloadHelper = useRef<() => void>(() => undefined);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [terminalSession, setTerminalSession] = useState<TerminalSession | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -121,6 +292,107 @@ export default function NativeApp() {
   const [canContinueTurn, setCanContinueTurn] = useState(false);
   const [editingPrompt, setEditingPrompt] = useState(false);
   const [copiedItemId, setCopiedItemId] = useState("");
+  // How many of the newest transcript rows are rendered. Long chats show the latest 60 and reveal earlier rows on demand.
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_WINDOW);
+  useEffect(() => { setVisibleLimit(INITIAL_WINDOW); }, [threadId]);
+  useEffect(() => { setEarlier([]); setEarlierState("none"); }, [threadId]);
+  // Helper status for the hosted chip and panel. Read on start and every 30 s; the helper itself is never touched here.
+  useEffect(() => {
+    const load = () => { void invoke<HelperSnapshot>("bridge_state").then(value => setHelper(value)).catch(() => setHelper(null)); };
+    reloadHelper.current = load;
+    load();
+    const timer = setInterval(load, 30000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    try { if (panel) localStorage.setItem(PANE_KEY, panel); } catch { /* storage may be blocked */ }
+  }, [panel]);
+  // Every path that loads settings (startup, saves, project switches) goes through `setup`, so the roster follows it.
+  useEffect(() => {
+    if (!setup?.agents) return;
+    setRoster(setup.agents);
+    setSelectedAgent(current => current || setup.agents!.default);
+  }, [setup]);
+  /** Tag a new chat with the agent that was selected when it was started. Failure leaves the chat in the default agent. */
+  const assignChat = (chatId: string) => {
+    const agent = selectedAgent || roster.default;
+    void nativeSettings("agents", { action: "assign", thread_id: chatId, agent_id: agent })
+      .then(value => { if (value.agents) setRoster(value.agents); })
+      .catch(() => { /* The chat stays in the default agent. */ });
+  };
+  const [agentDraft, setAgentDraft] = useState<AgentDraft | null>(null);
+  const [agentProblem, setAgentProblem] = useState("");
+  const activeAgentId = selectedAgent || roster.default;
+  const currentThread = threads.find(thread => thread.id === threadId);
+  /** The active agent's conversations other than the open one, newest first. */
+  const olderChats = chatsNewestFirst(threads, roster, activeAgentId).filter(chat => chat.id !== threadId);
+  const openTask = (goal: Goal) => {
+    setPanel(null); setOpenedTask(goal.id);
+    if (goal.spec.origin_thread_id) { if (goal.spec.origin_thread_id !== threadId) void selectThread(goal.spec.origin_thread_id); setSettingsOpen(false); }
+    // A task from the phone has no chat of its own: show it in a fresh Smara chat. Smara's newest chat can be another
+    // background task's own working conversation (its raw brief and checkpoints).
+    else if (goal.spec.from_phone) { setSelectedAgent(roster.default); setAgentDraft(null); setSettingsOpen(false); setJobOpen(false); newConversation(); }
+    else openAgent(goal.spec.agent_id || roster.default);
+  };
+  /** Opening an agent shows its most recent conversation, the way a chat app opens a contact. */
+  const openAgent = (id: string) => {
+    setSelectedAgent(id); setAgentDraft(null); setSettingsOpen(false); setJobOpen(false);
+    setPanel(current => current === "terminal" ? current : null);       // the board or a list would otherwise hide the chat just opened
+    const latest = chatsNewestFirst(threads, roster, id)[0];
+    if (latest) { if (latest.id !== threadId) void selectThread(latest.id); }
+    else newConversation();
+  };
+  /** Adds the agent's earlier conversations above the open one, oldest first, each under a dated divider. */
+  const loadEarlier = async () => {
+    const client = clientRef.current;
+    if (!client || !connected || olderChats.length === 0) return;
+    setEarlierState("loading");
+    try {
+      const history: Item[] = [];
+      for (const chat of [...olderChats].reverse()) {
+        const read = await client.request<{ thread: { id: string; turns?: NativeTurn[] } }>("thread/read", { threadId: chat.id, includeTurns: true });
+        history.push({ id: `history-${chat.id}`, kind: "separator", text: `${threadLabel(chat)} · ${new Date(threadTime(chat)).toLocaleDateString()}` });
+        for (const turn of read.thread.turns ?? []) for (const entry of turn.items) history.push(displayItem(entry));
+      }
+      setEarlier(history); setEarlierState("loaded");
+    } catch (reason) { setError(String(reason)); setEarlierState("none"); }
+  };
+  /** "+ Hire": the owner explains the job to Smara in chat; Smara asks what it needs and hires (with an approval card). */
+  const hireInChat = () => {
+    setSelectedAgent(MANAGER_ID); setAgentDraft(null); setSettingsOpen(false); setPanel(null); setJobOpen(false);
+    if (threadRef.current && agentOfChatId(threadRef.current) !== MANAGER_ID) newConversation();
+    else if (!threadRef.current) newConversation();
+    setDraft(HIRE_STARTER);
+    requestAnimationFrame(() => { const input = composerRef.current; if (input) { input.focus(); input.setSelectionRange(HIRE_STARTER.length, HIRE_STARTER.length); } });
+  };
+  /** Teach panel: open a chat with the employee and put the recorded steps in the box; the owner reads them and presses Send. */
+  const teachInChat = (agentId: string, lesson: string) => {
+    setSelectedAgent(agentId); setAgentDraft(null); setSettingsOpen(false); setPanel(null); setJobOpen(false);
+    if (!threadRef.current || agentOfChatId(threadRef.current) !== agentId) newConversation();
+    setDraft(lesson);
+    requestAnimationFrame(() => { const input = composerRef.current; if (input) { input.focus(); input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 260)}px`; } });
+  };
+  const agentOfChatId = (chatId: string) => roster.assignments[chatId] && agentById(roster, roster.assignments[chatId]) ? roster.assignments[chatId] : roster.default;
+  const startNewAgent = () => { setAgentProblem(""); setAgentDraft({ name: "", role: "", icon: "", instructions: "", preset: false }); };
+  const editAgent = (agent: AgentRecord) => { setAgentProblem(""); setAgentDraft({ id: agent.id, name: agent.name, role: agent.role, icon: agent.icon, instructions: agent.instructions, preset: agent.preset }); };
+  const selectAgent = (id: string) => { setSelectedAgent(id); setAgentDraft(null); };
+  const submitAgent = async () => {
+    if (!agentDraft) return;
+    const message = agentNameProblem(agentDraft.name);
+    if (message) { setAgentProblem(message); return; }
+    setAgentProblem("");
+    try { await saveAgent({ ...agentDraft, name: agentDraft.name.trim() }); setAgentDraft(null); }
+    catch (reason) { setAgentProblem(String(reason)); }
+  };
+  /** Developer instructions for a new chat: the Smara rules, then the selected agent's own instructions. */
+  const newChatInstructions = () => developerInstructionsFor(NATIVE_DEVELOPER_INSTRUCTIONS, agentById(roster, selectedAgent || roster.default));
+  const saveAgent = async (draft: AgentDraft) => {
+    const value = await nativeSettings("agents", { action: "save", agent: {
+      ...(draft.id ? { id: draft.id } : {}), name: draft.name, role: draft.role, icon: draft.icon, instructions: draft.instructions, preset: draft.preset,
+    } });
+    if (value.agents) { setRoster(value.agents); setSelectedAgent(current => current || value.agents!.default); }
+  };
+  const openPane = (next: Pane) => setPanel(current => current === next ? null : next);
   const [slashSelection, setSlashSelection] = useState(0);
   const threadRef = useRef("");
   const clientRef = useRef<NativeRpc | null>(null);
@@ -129,15 +401,21 @@ export default function NativeApp() {
   const bottom = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const submitted = useRef("");
+  /** The saved skill that was handed to the model with the message now running, counted as a success when the turn finishes fine. */
+  const matchedSkillRef = useRef<{ agent: string; name: string } | null>(null);
+  const [dismissedOffer, setDismissedOffer] = useState("");
   const submittedFiles = useRef<ContextFile[]>([]);
+  const submittedPictures = useRef<PendingPicture[]>([]);
   const projectDrafts = useRef<Record<string, string>>({});
   const projectContexts = useRef<Record<string, ContextFile[]>>({});
+  const projectPictures = useRef<Record<string, PendingPicture[]>>({});
   const previousTurn = useRef("");
   const activeTurnRef = useRef("");
   const busyRef = useRef(false);
   const lifecycleRef = useRef(false);
   const loadingThreadRef = useRef(false);
   const restoreThreadRef = useRef("");
+  const openingRef = useRef("");
   const settingsPendingRef = useRef(false);
   const reviewBusyRef = useRef(false);
   const goalSubmittingRef = useRef(false);
@@ -150,11 +428,44 @@ export default function NativeApp() {
   const terminalDeltasRef = useRef(new Map<string, { text: string; truncated: boolean }>());
   const streamDeltaTimerRef = useRef<number | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
-  const turnSnapshot = useRef<{ id: string; workspace: string; thread: string } | null>(null);
+  /** Set when a conversation opens: the next render jumps to its newest message. */
+  const stickRef = useRef(true);
+  /** Projects without Git: turn Undo is skipped there instead of asked for on every message. */
+  const noUndoRef = useRef(new Set<string>());
+  /** One undo snapshot per chat that is working: two chats can run at the same time. */
+  const turnSnapshots = useRef(new Map<string, { id: string; workspace: string; thread: string }>());
+  /** The text of each chat's unsent message, so switching chats does not carry words into the wrong one. */
+  const draftsRef = useRef<Record<string, string>>({});
+  const threadsRef = useRef<Thread[]>([]);
   const lastNativeEventRef = useRef(Date.now());
   const liveWorkers = workers.some(workerOutstanding);
   const approvalRelevant = (approval: Approval) => typeof approval.params.threadId === "string"
     && (approval.params.threadId === threadRef.current || workers.some(worker => worker.id === approval.params.threadId));
+  /** A request belongs to the open chat unless it came from a different chat of the list: those show as a badge on that chat. */
+  const belongsHere = (approval: Approval) => typeof approval.params.threadId !== "string" || approval.params.threadId === threadId
+    || workers.some(worker => worker.id === approval.params.threadId) || !threads.some(thread => thread.id === approval.params.threadId);
+  const mineApprovals = approvals.filter(belongsHere);
+  const foreignApprovals = approvals.filter(approval => !belongsHere(approval));
+  threadsRef.current = threads;
+  const itemsRef = useRef<Item[]>([]);
+  const lastSentRef = useRef<Record<string, number>>({});
+  itemsRef.current = items;
+  const markReported = (ids: string[]) => {
+    ids.forEach(id => reportedRef.current.add(id));
+    writeStored(REPORTED_KEY, [...reportedRef.current].slice(-300));
+  };
+  /** Which of the open chat's handed-out jobs are due to report, from the jobs' current states (see jobNotices.reportsDue). */
+  const refreshReportsRef = useRef(() => {});
+  refreshReportsRef.current = () => {
+    const thread = threadRef.current;
+    if (!thread || loadingThreadRef.current) return;
+    const handed = handedIn(itemsRef.current, thread, handedRef.current, Date.now() / 1000);
+    if (JSON.stringify(handed) !== JSON.stringify(handedRef.current)) { handedRef.current = handed; writeStored(HANDED_KEY, handed); }
+    const { due, read } = reportsDue(allGoalsRef.current, handed, thread, reportedRef.current, itemsRef.current,
+      id => agentById(rosterRef.current, id || "")?.name || "Smara");
+    if (read.length) markReported(read);
+    setDueReports(current => current.thread === thread && current.notes.map(n => n.goalId).join() === due.map(n => n.goalId).join() ? current : { thread, notes: due });
+  };
 
   const applyGoalSnapshot = (value: GoalList) => {
     const allGoals = value.goals || [];
@@ -167,7 +478,14 @@ export default function NativeApp() {
         ? goals.find(g => g.id === currentGoalRef.current?.id) ?? null
         : null
     );
-    setGoalWorking(allGoals.some(goal => !!goal.lease) || !!value.current_goal?.lease);
+    // A task from the phone runs in its own project folder, so it never holds this chat.
+    setGoalWorking(blocksChat(allGoals.filter(goal => !goal.spec.from_phone)) || (!!value.current_goal?.lease && value.current_goal.spec.sandbox === "workspace-write"));
+    setTeamGoals(allGoals);
+    const seen = jobNotices(goalStatesRef.current, allGoals, id => agentById(rosterRef.current, id || "")?.name || "Smara");
+    goalStatesRef.current = seen.states;
+    allGoalsRef.current = allGoals;
+    refreshReportsRef.current();
+    if (seen.notices.length) setFinishedNotes(current => [...current, ...seen.notices.filter(note => !current.some(old => old.id === note.id))].slice(-3));
     setGoalServiceRunning(!!value.service.running);
     if (value.service.running) {
       setGoalServiceStarting(false); setGoalServiceError(value.service.online === false ? "Network offline · queued work waits; interrupted actions are not replayed." : ""); setGoalPollError("");
@@ -192,7 +510,7 @@ export default function NativeApp() {
       setCurrentGoal(latest);
       const message = latest.state === "running" ? (latest.detail || `Working · cycle ${latest.cycles}`)
         : latest.state === "queued" ? (latest.detail || "Queued · waiting for the background worker")
-        : latest.state === "awaiting_approval" ? "Waiting for your approval in Smara Desktop"
+        : latest.state === "awaiting_approval" ? "Waiting for your approval in Smara"
         : latest.detail || `Goal ${goalLabel(latest.state).toLowerCase()}`;
       setItems(current => {
         const id = `goal-start-${latest.id}`;
@@ -203,38 +521,15 @@ export default function NativeApp() {
     }
   };
 
-  const dismissGoal = async (id?: string) => {
-    if (!id) {
-      currentGoalRef.current = null;
-      setCurrentGoal(null);
-      return;
-    }
-    if (goalPending) return;
-    setGoalPending(true);
-    try {
-      await goalRequest("delete", { id });
-      dismissedGoalsRef.current.add(id);
-      if (currentGoalRef.current?.id === id) {
-        currentGoalRef.current = null;
-        setCurrentGoal(null);
-      }
-      const value = await goalRequest<GoalList>("list", { workspace });
-      applyGoalSnapshot(value);
-      setError("");
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setGoalPending(false);
-    }
-  };
-
+  const firstGoalRead = useRef(true);
   useEffect(() => {
     let disposed = false, timer: number | undefined, pending = false;
     const poll = async () => {
       if (disposed || pending || !workspace) return;
+      if (pageHidden()) { timer = setTimeout(() => void poll(), 15_000); return; }     // nobody is looking: do not start a helper process every few seconds
       pending = true;
       try {
-        const value = await goalRequest<GoalList>("list", { workspace });
+        const value = await goalRequest<GoalList>("list", { workspace, with_phone: true });
         if (!disposed) { applyGoalSnapshot(value); setGoalPollError(""); }
       } catch {
         if (!disposed) setGoalPollError("Could not refresh task status. The saved task is safe; Smara will retry.");
@@ -246,7 +541,9 @@ export default function NativeApp() {
         }
       }
     };
-    void poll();
+    // The first read waits a moment (see SETTLE_BEFORE_BACKGROUND_WORK_MS); later reads follow the usual rhythm.
+    timer = setTimeout(() => void poll(), firstGoalRead.current ? SETTLE_BEFORE_BACKGROUND_WORK_MS : 0);
+    if (workspace) firstGoalRead.current = false;
     return () => { disposed = true; if (timer !== undefined) clearTimeout(timer); };
   }, [workspace]);
 
@@ -273,7 +570,7 @@ export default function NativeApp() {
         setGoalServiceError(service.running || service.starting ? "" : "Background worker is not running.");
         goalServiceStartedAtRef.current = service.starting ? Date.now() : 0;
       } else await goalRequest(action, values);
-      const value = await goalRequest<GoalList>("list", { workspace });
+      const value = await goalRequest<GoalList>("list", { workspace, with_phone: true });
       applyGoalSnapshot(value);
       setError("");
       return true;
@@ -283,45 +580,6 @@ export default function NativeApp() {
       return false;
     }
     finally { setGoalPending(false); }
-  };
-
-  const answerGoalQuestions = async (goalId: string, requestId: string | number, questions: Question[]) => {
-    if (!Array.isArray(questions) || !questions.length) { setError("This native request has no answerable questions."); return; }
-    if (questions.some(question => !answers[answerKey(requestId, question.id)]?.trim())) {
-      setError("Answer each question before continuing.");
-      return;
-    }
-    const values = Object.fromEntries(questions.map(question => [question.id,
-      { answers: [answers[answerKey(requestId, question.id)]] }]));
-    if (await goalAction("respond", { id: goalId, request_id: requestId, answers: values })) {
-      setAnswers(current => Object.fromEntries(Object.entries(current).filter(([key]) =>
-        !questions.some(question => key === answerKey(requestId, question.id)))));
-    }
-  };
-
-  const submitGoalFeedback = async (goalId: string) => {
-    const text = goalFeedback.trim();
-    if (!text) return;
-    if (await goalAction("feedback", { id: goalId, text })) setGoalFeedback("");
-  };
-
-  const extendAndResumeGoal = async (g: Goal) => {
-    if (goalPending) return;
-    setGoalPending(true);
-    try {
-      const nextTokens = Math.max((g.token_estimate || 0) + 2_000_000, (g.spec?.max_token_estimate || 500_000) + 2_000_000);
-      const nextRequests = Math.max((g.requests || 0) + 30, (g.spec?.max_requests || 30) + 30);
-      const nextCycles = Math.max((g.cycles || 0) + 8, (g.spec?.max_cycles || 8) + 8);
-      await goalRequest("extend", { id: g.id, max_token_estimate: nextTokens, max_requests: nextRequests, max_cycles: nextCycles });
-      await goalRequest("resume", { id: g.id });
-      const value = await goalRequest<GoalList>("list", { workspace });
-      applyGoalSnapshot(value);
-      setError("");
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setGoalPending(false);
-    }
   };
 
   const startGoal = async (rawPrompt: string) => {
@@ -345,9 +603,9 @@ export default function NativeApp() {
         const client = clientRef.current;
         if (!client) throw new Error("The native chat session is not ready.");
         const result = await client.request<{ thread: Thread }>("thread/start", {
-          cwd: workspace, approvalPolicy: "on-request", sandbox: "workspace-write", developerInstructions: NATIVE_DEVELOPER_INSTRUCTIONS,
+          cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(),
         });
-        threadRef.current = result.thread.id;
+        threadRef.current = result.thread.id; assignChat(result.thread.id);
         setThreadId(result.thread.id);
         setThreads(current => [result.thread, ...current.filter(thread => thread.id !== result.thread.id)]);
         void client.request("thread/name/set", { threadId: result.thread.id, name: prompt.slice(0, 72) }).catch(() => {});
@@ -373,7 +631,7 @@ export default function NativeApp() {
         setGoalServiceStarting(!!service.starting);
         setGoalServiceError(service.running || service.starting ? "" : "Background worker is not running.");
         goalServiceStartedAtRef.current = service.starting ? Date.now() : 0;
-        applyGoalSnapshot(await goalRequest<GoalList>("list", { workspace }));
+        applyGoalSnapshot(await goalRequest<GoalList>("list", { workspace, with_phone: true }));
         setError("");
       } catch (reason) {
         setGoalServiceRunning(false); setGoalServiceStarting(false);
@@ -384,16 +642,17 @@ export default function NativeApp() {
   };
 
   const reviewPending = (pending: boolean) => { reviewBusyRef.current = pending; setReviewBusy(pending); };
-  const sealTurn = async () => {
-    const snapshot = turnSnapshot.current;
-    if (!snapshot) { setReviewRevision(value => value + 1); return; }
-    turnSnapshot.current = null;
-    reviewPending(true);
+  /** Seals the undo snapshot of a finished turn. `quiet` is for a chat the owner is not looking at: no spinner, no notice. */
+  const sealTurn = async (thread = threadRef.current, quiet = false) => {
+    const snapshot = turnSnapshots.current.get(thread);
+    if (!snapshot) { if (!quiet) setReviewRevision(value => value + 1); return; }
+    turnSnapshots.current.delete(thread);
+    if (!quiet) reviewPending(true);
     try {
       await reviewRequest(snapshot.workspace, "seal", { snapshot: snapshot.id });
-      setReviewNotice("");
-    } catch (reason) { setReviewNotice(`Last-turn Undo is unavailable for this run: ${String(reason)}. Current Git changes remain reviewable.`); }
-    finally { reviewPending(false); setReviewRevision(value => value + 1); }
+      if (!quiet) setReviewNotice("");
+    } catch (reason) { if (!quiet) setReviewNotice(`Last-turn Undo is unavailable for this run: ${String(reason)}. Current Git changes remain reviewable.`); }
+    finally { if (!quiet) reviewPending(false); setReviewRevision(value => value + 1); }
   };
 
   const updateItem = (id: string, kind: string, text: string, append = false, itemStatus?: string) => {
@@ -438,9 +697,38 @@ export default function NativeApp() {
       setTimeout(() => setCopiedItemId(current => current === item.id ? "" : current), 1600);
     } catch { setError("Clipboard is unavailable"); }
   };
+  /** A starter prompt fills the composer for the owner to review, then send. */
+  const pickStarter = (text: string) => {
+    setDraft(text);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
   const editMessage = (text: string) => {
     setDraft(text); setEditingPrompt(true);
     requestAnimationFrame(() => composerRef.current?.focus());
+  };
+  const dropPictures = (sent: PendingPicture[]) => {
+    if (sent.length) setPictures(current => current.filter(picture => !sent.some(gone => gone.id === picture.id)));
+  };
+  /** Pictures that were pasted, dropped or chosen wait above the message box until it is sent. */
+  const addPictures = async (files: File[]) => {
+    if (!files.length) return;
+    setError("");
+    const room = Math.max(0, MAX_PICTURES - pictures.length), ready: PendingPicture[] = [], problems: string[] = [];
+    if (files.length > room) problems.push(`Up to ${MAX_PICTURES} pictures go with one message.`);
+    for (const file of files.slice(0, room)) {
+      try { ready.push({ id: crypto.randomUUID(), name: file.name || "Pasted picture", dataUrl: await preparePicture(file) }); }
+      catch (reason) { problems.push(reason instanceof Error ? reason.message : String(reason)); }
+    }
+    setPictures(current => [...current, ...ready].slice(0, MAX_PICTURES));
+    if (problems.length) setError(problems.join(" "));
+  };
+  /** What goes to the model: the words, then each picture. A new picture is first saved in the project, so Smara can use the file too. */
+  const messageInput = async (words: string, files: ContextFile[], added: PendingPicture[], skillBlock = "") => {
+    const chosen = files.filter(file => !file.directory && isPicturePath(file.path)).slice(0, Math.max(0, MAX_PICTURES - added.length));
+    for (const picture of added) picture.saved ??= await invoke<string>("native_save_picture", { workspace, picture: picture.dataUrl });
+    const paths = [...added.map(picture => picture.saved!), ...chosen.map(file => file.path)];
+    const text = contextMessage(words, files, new Set(chosen.map(file => file.path)));
+    return [textInput(skillBlock ? `${text}\n\n${skillBlock}` : text), ...paths.map(path => pictureInput(joinPath(workspace, path)))];
   };
   const accepted = () => {
     const text = submitted.current;
@@ -448,14 +736,17 @@ export default function NativeApp() {
       setDraft(current => current === text ? "" : current);
       const sentPaths = new Set(submittedFiles.current.map(file => file.path));
       setContextFiles(current => current.filter(file => !sentPaths.has(file.path)));
+      dropPictures(submittedPictures.current);
       setThreads(current => current.map(thread => thread.id === threadRef.current && !thread.preview ? { ...thread, preview: text } : thread));
     }
-    submitted.current = ""; submittedFiles.current = []; setUncertain(false); setEditingPrompt(false);
+    submitted.current = ""; submittedFiles.current = []; submittedPictures.current = []; setUncertain(false); setEditingPrompt(false);
   };
 
   const receive = (message: RpcMessage) => {
     const params = message.params ?? {};
     if (["item/started", "item/completed", "turn/completed", "smara/runtimeStopped"].includes(message.method ?? "")) flushStreamDeltas();
+    if (message.method === "smara/runtimeStopped") setRuns({});
+    else if (message.method === "turn/started" || message.method === "turn/completed") setRuns(current => applyRun(current, message, threadRef.current, Date.now()));
     if (message.method === "command/exec/outputDelta") {
       const processId = String(params.processId ?? "");
       if (!processId || processId !== terminalIdRef.current) return;
@@ -474,12 +765,26 @@ export default function NativeApp() {
     }
     if (route === "request") {
       lastNativeEventRef.current = Date.now();
-      setSettingsOpen(false);
+      if (planDeclines(modeRef.current, message.method!, params)) {
+        // Plan only: nothing is changed. The model is told No and carries on with its plan.
+        void clientRef.current?.respond(message.id!, approvalResponse(message.method!, params, false)).catch(reason => setError(String(reason)));
+        setStatus("Look only: Smara suggested a change and did not make it");
+        return;
+      }
+      const askedBy = typeof params.threadId === "string" ? params.threadId : "";
+      const fromAnotherChat = !!askedBy && askedBy !== threadRef.current && threadsRef.current.some(thread => thread.id === askedBy);
+      if (!fromAnotherChat) setSettingsOpen(false);
       setApprovals(current => [...current.filter(item => item.id !== message.id), { id: message.id!, method: message.method!, params }]);
-      setStatus("Waiting for your response");
+      if (!fromAnotherChat) setStatus("Waiting for your response");
       return;
     }
     if (route === "ignore") {
+      // Another chat finished its turn while the owner was elsewhere: close its undo snapshot, the sidebar flags it.
+      if (message.method === "turn/completed" && typeof params.threadId === "string" && threadsRef.current.some(thread => thread.id === params.threadId)) {
+        void sealTurn(params.threadId, true);
+        const finishedTurn = (params.turn as { id?: string } | undefined)?.id;
+        setApprovals(current => current.filter(item => !(item.params.threadId === params.threadId && item.params.turnId === finishedTurn)));
+      }
       setWorkers(current => workerActivity(current, message, Date.now()));
       return;
     }
@@ -494,6 +799,7 @@ export default function NativeApp() {
       const item = params.item as Record<string, unknown> | undefined;
       if (!item) return;
       setWorkers(current => mergeWorkers(current, item));
+      if (message.method === "item/completed" && changesTeam(item)) refreshTeam();
       setItems(current => mergeItem(current, displayItem(item), false, message.method === "item/started"));
     } else if (message.method === "turn/started") {
       const turn = params.turn as { id: string };
@@ -507,11 +813,14 @@ export default function NativeApp() {
       previousTurn.current = turn.id; activeTurnRef.current = ""; busyRef.current = false;
       setCanContinueTurn(turn.status === "interrupted" || turn.status === "failed");
       accepted(); setBusy(false); setTurnId("");
+      const usedSkill = matchedSkillRef.current; matchedSkillRef.current = null;
+      if (usedSkill && turn.status === "completed") void invoke("native_manage", { request: { operation: "agents", action: "skill_success", agent_id: usedSkill.agent, name: usedSkill.name } }).catch(() => undefined);
       // A parent completing must not discard a worker's outstanding request.
       // Native serverRequest/resolved is the authority for request lifetime.
       setApprovals(current => current.filter(item => !(item.params.threadId === params.threadId && item.params.turnId === turn.id)));
       setStatus(turn.status);
       if (turn.status !== "completed" && turn.error?.message) setError(displayRuntimeError(turn.error.message));
+      refreshTeam();
       void sealTurn();
     } else if (message.method === "error" || message.method === "smara/runtimeError") {
       setError(displayRuntimeError(params.message ?? (params.error as { message?: string })?.message ?? "Native runtime error"));
@@ -568,7 +877,7 @@ export default function NativeApp() {
 
   useEffect(() => {
     let disposed = false;
-    void Promise.all([nativeSettings(), invoke<{ built: boolean; windowsTerminalBuild?: boolean }>("native_status")])
+    void Promise.all([nativeStartupSettings(), invoke<{ built: boolean; windowsTerminalBuild?: boolean }>("native_status")])
       .then(([initial, native]) => {
         if (disposed) return;
         setSetup(initial); setWorkspace(initial.preferences.workspace); setProfiles(initial.profiles); setBuilt(native.built);
@@ -584,15 +893,18 @@ export default function NativeApp() {
   }, []);
   useEffect(() => {
     const pane = bottom.current?.parentElement;
-    if (pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 250 && scrollFrameRef.current === null) {
+    if (!pane) return;
+    const force = stickRef.current;
+    if ((force || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 250) && scrollFrameRef.current === null) {
       scrollFrameRef.current = requestAnimationFrame(() => {
         scrollFrameRef.current = null;
-        bottom.current?.scrollIntoView({ block: "end" });
+        pane.scrollTop = pane.scrollHeight;      // only this pane moves; never the window
+        if (force && items.length) stickRef.current = false;
       });
     }
   }, [items, busy, approvals.length]);
 
-  const connect = async () => {
+  const connectNow = async () => {
     if (lifecycleRef.current || busyRef.current || loadingThreadRef.current || reviewBusyRef.current) return null;
     if (!workspace || !profile || built !== true) return null;
     const restoreId = restoreThreadRef.current || threadRef.current;
@@ -606,12 +918,24 @@ export default function NativeApp() {
       await clientRef.current?.stop();
       threadRef.current = ""; setThreadId(""); setTurnId("");
       activeTurnRef.current = ""; busyRef.current = false;
-      setItems([]); setWorkers([]); setApprovals([]); setAnswers({}); setUncertain(false); setBusy(false);
+      setItems([]); setWorkers([]); setApprovals([]); setUncertain(false); setBusy(false); setRuns({}); turnSnapshots.current.clear();
       client = new NativeRpc(receive);
       clientRef.current = client;
       await client.connect(workspace, profile, toolsEnabled, workersEnabled, browserOrigins.split(/\s+/).filter(Boolean));
       setConnected(true); setStatus("Ready");
-      const list = await client.request<{ data: Thread[]; nextCursor?: string | null }>("thread/list", threadListOptions(workspace, chatSort, showArchived));
+      startedOptions.current = optionsKey(toolsEnabled, workersEnabled, browserOrigins);
+      const listing = client.request<{ data: Thread[]; nextCursor?: string | null }>("thread/list", threadListOptions(workspace, chatSort, showArchived));
+      if (!restoreId) {
+        // First connection: the message box is usable now. Reading the list of earlier chats can take seconds for someone with many
+        // (it is the engine reading every saved chat), so the list fills in when it arrives instead of holding the Send button back.
+        void listing.then(list => {
+          if (client !== clientRef.current) return;
+          setThreads(current => [...current.filter(thread => !list.data.some(known => known.id === thread.id)), ...list.data]);
+          setNextCursor(list.nextCursor ?? null);
+        }).catch(reason => { if (client === clientRef.current) setError(String(reason)); });
+        return client;
+      }
+      const list = await listing;
       setThreads(list.data); setNextCursor(list.nextCursor ?? null);
       if (restoreId) {
         restoreThreadRef.current = restoreId;
@@ -626,6 +950,16 @@ export default function NativeApp() {
       return null;
     }
     finally { lifecycleRef.current = false; setConnecting(false); }
+  };
+  /** One connection at a time: a caller that arrives while the engine is still starting (the first message typed during the
+   * start) waits for that connection instead of being turned away, so the Send button works the moment the window opens. */
+  const connectPromiseRef = useRef<Promise<NativeRpc | null> | null>(null);
+  const [waitingToSend, setWaitingToSend] = useState(false);
+  const connect = (): Promise<NativeRpc | null> => {
+    if (connectPromiseRef.current) return connectPromiseRef.current;
+    const attempt = connectNow().finally(() => { connectPromiseRef.current = null; });
+    connectPromiseRef.current = attempt;
+    return attempt;
   };
   const startTerminal = async () => {
     if (!terminalPlatformSupported) return;
@@ -681,15 +1015,34 @@ export default function NativeApp() {
     void client.request("command/exec/resize", { processId, size: { cols, rows } }).catch(() => {});
   };
   const terminalActive = !!terminalSession && ["starting", "running", "stopping"].includes(terminalSession.status);
+  // The engine runs five helper programs for every chat it has loaded. Letting go of the chat the owner leaves lets it
+  // close them once that chat has been idle for a while; opening the chat again starts them again.
+  const releaseChat = (client: NativeRpc, id: string) => {
+    if (busyRef.current || runsRef.current[id]?.busy || !nothingRunning(items, workers.some(workerOutstanding), approvals.length)) return;
+    const askedForBrowser = handoffsAsked(items);
+    void (async () => {
+      // Closing the helpers would also close a browser that still waits for the owner to sign in.
+      if (askedForBrowser && waitingBrowsers(await invoke<BrowserSessions>("native_manage", { request: { operation: "browser_control", action: "status", workspace } })).length) return;
+      // Never let go of a chat the owner has come back to in the meantime.
+      if (client !== clientRef.current || threadRef.current === id || openingRef.current === id) return;
+      await client.request("thread/unsubscribe", { threadId: id });
+    })().catch(() => { /* The chat stays loaded; nothing is lost. */ });
+  };
   const loadThread = async (client: NativeRpc, id: string) => {
     const generation = client.generation;
+    openingRef.current = id;
     loadingThreadRef.current = true; setLoadingThread(true); setError(""); setStatus("Loading saved conversation…");
     try {
       const saved = await client.request<{ thread: { cwd: string } }>("thread/read", { threadId: id });
       if (!sameWorkspace(saved.thread.cwd, workspace)) throw new Error("This conversation belongs to another project. Open that project to resume it.");
-      const response = await client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", sandbox: "workspace-write" });
+      const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request" }));
       if (client !== clientRef.current || client.generation !== generation) return false;
-      threadRef.current = id; setThreadId(id); setItems([]);
+      const left = threadRef.current;
+      // Opening a different chat swaps the unsent text; reconnecting to the same chat (a model change) keeps it.
+      if (restoreThreadRef.current !== id) { draftsRef.current[left || "new"] = draft; setDraft(draftsRef.current[id] ?? ""); }
+      threadRef.current = id; setThreadId(id); setItems([]); stickRef.current = true;
+      setRuns(current => opened(current, id));
+      if (left && left !== id) releaseChat(client, left);
       setTurnDiff(""); setReviewNotice("");
       restoreThreadRef.current = "";
       setItems((response.thread.turns ?? []).flatMap(turn => turn.items.map(displayItem)));
@@ -699,15 +1052,15 @@ export default function NativeApp() {
       const latest = response.thread.turns.at(-1);
       setCanContinueTurn(!active && (latest?.status === "interrupted" || latest?.status === "failed"));
       activeTurnRef.current = active?.id ?? ""; busyRef.current = !!active;
-      setBusy(!!active); setTurnId(active?.id ?? "");
+      setBusy(!!active); setTurnId(active?.id ?? ""); setTurnStartedAt(active ? runsRef.current[id]?.since || Date.now() : null); setUncertain(false);
       setStatus(resumeStatus(response.thread.turns ?? []));
-      if (!active && turnSnapshot.current?.thread === id) void sealTurn();
+      if (!active && turnSnapshots.current.has(id)) void sealTurn(id);
       return true;
     } catch (reason) { if (client === clientRef.current && client.generation === generation) setError(String(reason)); return false; }
-    finally { loadingThreadRef.current = false; setLoadingThread(false); }
+    finally { openingRef.current = ""; loadingThreadRef.current = false; setLoadingThread(false); }
   };
   const selectThread = async (id: string) => {
-    if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || !connected) return;
+    if (id === threadRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || !connected) return;
     await loadThread(clientRef.current!, id);
   };
   const openGoalConversation = async () => {
@@ -718,6 +1071,10 @@ export default function NativeApp() {
   };
   const send = async (overrideText?: string) => {
     const textToSend = overrideText ?? draft;
+    if (threadRef.current) lastSentRef.current[threadRef.current] = Date.now() / 1000;
+    // Pictures belong to the message the owner is writing, never to a button that sends its own words.
+    const added = overrideText === undefined ? [...pictures] : [];
+    const words = textToSend.trim() ? textToSend : added.length ? PICTURE_ONLY_TEXT : "";
     if (/^\/new\s*$/i.test(textToSend.trim())) {
       setDraft(""); newConversation(); return;
     }
@@ -726,49 +1083,99 @@ export default function NativeApp() {
         text: "Available commands:\n- `/goal <outcome>` — run bounded background cycles and review the result here.\n- `/new` — start a fresh chat.\n- `/help` — show this list." }]);
       setDraft(""); setError(""); return;
     }
+    if (guiding && overrideText === undefined && textToSend.trim() && !textToSend.trim().startsWith("/")) {
+      if (added.length) { setError("A running task cannot take pictures yet. Remove them, or send them after it finishes."); return; }
+      if (await goalAction("feedback", { id: shownTask!.id, text: textToSend.trim() })) { setDraft(""); setTaskRevision(value => value + 1); }
+      return;
+    }
     if (textToSend.trim().startsWith("/") && !/^\/goal(?:\s|$)/i.test(textToSend.trim())) {
       setError("Unknown command. Type / to choose a Smara command."); return;
     }
     if (/^\/goal(?:\s|$)/i.test(textToSend.trim())) {
-      if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || approvals.length || connecting || goalPending || built !== true) return;
+      if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || mineApprovals.length || connecting || goalPending || built !== true) return;
+      if (added.length) { setError("A background goal cannot take pictures yet. Send them as a normal message, or remove them."); return; }
       await startGoal(textToSend);
       return;
     }
-    if (!textToSend.trim() || goalWorking || goalPending || workers.some(workerOutstanding) || busyRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || approvals.length || !profile || built !== true) return;
+    if (words && busyRef.current && activeTurnRef.current && !uncertain && !goalWorking && !goalPending && !lifecycleRef.current && !loadingThreadRef.current && !reviewBusyRef.current && !mineApprovals.length && threadRef.current) {
+      // The agent is mid-task: hand the new message to the running turn. It
+      // reads it at its next step, so the owner can steer without stopping it.
+      const files = [...contextFiles], id = threadRef.current, expected = activeTurnRef.current;
+      try {
+        await clientRef.current!.request("turn/steer", { threadId: id, expectedTurnId: expected, input: await messageInput(words, files, added) });
+        setDraft(current => current === textToSend ? "" : current);
+        dropPictures(added);
+        const sent = new Set(files.map(file => file.path));
+        setContextFiles(current => current.filter(file => !sent.has(file.path)));
+        setError("");
+        // The runtime normally echoes the message; show it ourselves if it does not.
+        window.setTimeout(() => setItems(current => current.some(item => item.kind === "user" && item.text.includes(words.trim())) ? current : [...current, { id: `steer-${crypto.randomUUID()}`, kind: "user", text: words.trim(), ...(added.length ? { pictures: added.map(picture => ({ url: picture.dataUrl })) } : {}) }]), 1500);
+      } catch (reason) { setError(`Could not add that to the running task: ${String(reason)}`); }
+      return;
+    }
+    if (!words || goalWorking || goalPending || waitingToSend || workers.some(workerOutstanding) || busyRef.current || (lifecycleRef.current && !connectPromiseRef.current) || (loadingThreadRef.current && !connectPromiseRef.current) || reviewBusyRef.current || mineApprovals.length || !profile || built !== true) return;
     const filesToSend = [...contextFiles];
-    if (!connected && !await connect()) return;
+    if (!connected) {
+      // Still starting (or not started): wait for the connection, then send.
+      setWaitingToSend(true);
+      try { if (!await connect()) return; } finally { setWaitingToSend(false); }
+    }
     // A failed history restoration must never turn a reply into a new chat.
     if (restoreThreadRef.current || busyRef.current) return;
     busyRef.current = true;
-    setError(""); setBusy(true); submitted.current = textToSend; submittedFiles.current = filesToSend;
+    setError(""); setBusy(true); submitted.current = words; submittedFiles.current = filesToSend; submittedPictures.current = added;
     try {
       let id = threadRef.current;
       if (!id) {
-        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", sandbox: "workspace-write", developerInstructions: NATIVE_DEVELOPER_INSTRUCTIONS });
-        id = result.thread.id; threadRef.current = id; setThreadId(id);
+        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions() });
+        id = result.thread.id; threadRef.current = id; setThreadId(id); assignChat(id);
         setThreads(current => [result.thread, ...current]);
       }
-      const text = contextMessage(textToSend, filesToSend);
+      // Saved before the snapshot below, so undoing a turn never takes the owner's own pictures away.
+      // A saved skill that fits the request is chosen here, by code, and handed to the model with the message.
+      let skillBlock = "";
+      matchedSkillRef.current = null;
+      if (!words.startsWith("Save how you did this") && !words.startsWith("Continue from where you left off")) {
+        const agentId = roster.assignments[id] || activeAgentId;
+        try {
+          const found = await invoke<{ match: { name: string; block: string } | null }>("native_manage", { request: { operation: "agents", action: "skills_match", agent_id: agentId, text: words } });
+          if (found.match) { skillBlock = found.match.block; matchedSkillRef.current = { agent: agentId, name: found.match.name }; }
+        } catch { /* a skill is a help, never a reason to hold back the message */ }
+      }
+      const input = await messageInput(words, filesToSend, added, skillBlock);
       setTurnDiff(""); setReviewNotice("");
       // Capture before acceptance, locally only. A non-Git workspace or an
       // unavailable snapshot must not prevent ordinary conversation.
-      try {
+      if (noUndoRef.current.has(workspace)) turnSnapshots.current.delete(id);
+      else try {
         const baseline = await reviewRequest<{ snapshot: string; excluded: number }>(workspace, "capture", { thread_id: id });
         if (typeof baseline.snapshot === "string") {
-          turnSnapshot.current = { id: baseline.snapshot, workspace, thread: id };
+          turnSnapshots.current.set(id, { id: baseline.snapshot, workspace, thread: id });
           if (baseline.excluded) setReviewNotice(`${baseline.excluded} unsupported files are excluded from turn Undo.`);
         }
-      } catch (reason) { turnSnapshot.current = null; setReviewNotice(`Turn Undo unavailable: ${String(reason)}`); }
+      } catch (reason) {
+        turnSnapshots.current.delete(id);
+        if (/registered Git repository|not a git repository/i.test(String(reason))) noUndoRef.current.add(workspace);
+        else setReviewNotice(`Turn Undo unavailable: ${String(reason)}`);
+      }
       // Keep the draft until native confirms acceptance. A timeout is not
       // permission to repeat a potentially accepted turn automatically.
-      await clientRef.current!.request("turn/start", { threadId: id, input: [{ type: "text", text, text_elements: [] }] });
+      await clientRef.current!.request("turn/start", { threadId: id, input, ...turnOverrides(modeRef.current) });
       accepted();
     } catch (reason) {
       setError(String(reason));
       if (reason instanceof RpcOutcomeUnknown) {
         if (submitted.current) { setUncertain(true); setStatus("Acceptance unknown — check status or recover chat before retrying. No automatic resend."); }
-      } else { busyRef.current = false; setBusy(false); submitted.current = ""; submittedFiles.current = []; turnSnapshot.current = null; }
+      } else { busyRef.current = false; setBusy(false); submitted.current = ""; submittedFiles.current = []; submittedPictures.current = []; turnSnapshots.current.delete(threadRef.current); }
     }
+  };
+  /** The one button an error offers: do the safe thing that most often fixes it. */
+  const fixError = (kind: FixKind) => {
+    setError("");
+    if (kind === "settings") void toggleSettings("models");
+    else if (kind === "newchat") newConversation();
+    else if (kind === "reconnect" || !connected) void recoverSession();
+    else if (kind === "again") { if (draft.trim()) void send(); else if (canContinueTurn) void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions."); }
   };
   const checkStatus = async () => {
     if (!threadRef.current) { setError("No confirmed conversation ID. Recover this chat; do not resend automatically."); return; }
@@ -827,22 +1234,24 @@ export default function NativeApp() {
     try { await clientRef.current!.request("turn/interrupt", { threadId, turnId }); }
     catch (reason) { setError(String(reason)); }
   };
-  const answerQuestions = async (request: Approval) => {
+  const answerQuestions = async (request: Approval, given: Record<string, string>) => {
     try {
       if (!approvalRelevant(request)) throw new Error("Open the requesting conversation before answering.");
       const questions = requestQuestions(request.params);
       if (!questions) throw new Error("Invalid native question; stop the turn without answering.");
-      if (questions.some(question => !answers[answerKey(request.id, question.id)]?.trim())) throw new Error("Answer each question before continuing");
-      await clientRef.current!.respond(request.id, { answers: Object.fromEntries(questions.map(question => [question.id, { answers: [answers[answerKey(request.id, question.id)]] }])) });
+      if (questions.some(question => !given[question.id]?.trim())) throw new Error("Answer each question before continuing");
+      await clientRef.current!.respond(request.id, { answers: Object.fromEntries(questions.map(question => [question.id, { answers: [given[question.id].trim()] }])) });
       setApprovals(current => current.filter(item => item.id !== request.id));
-      setAnswers(current => Object.fromEntries(Object.entries(current).filter(([key]) => !questions.some(question => key === answerKey(request.id, question.id)))));
       setStatus("Working");
     } catch (reason) { setError(String(reason)); }
   };
-  const disconnect = async (preserveConversation = false) => {
+  /** The tool, worker and site options the live runtime was started with. Only a new start can change them. */
+  const startedOptions = useRef("");
+  const optionsKey = (tools: boolean, workers: boolean, origins: string) => JSON.stringify([tools, workers, origins.split(/\s+/).filter(Boolean)]);
+  const disconnect = async (preserveConversation = false, reason = "Updating project…") => {
     if (lifecycleRef.current) return false;
     restoreThreadRef.current = preserveConversation ? threadRef.current || restoreThreadRef.current : "";
-    lifecycleRef.current = true; setConnecting(true); setStatus("Updating project…");
+    lifecycleRef.current = true; setConnecting(true); setStatus(reason);
     try {
       await clientRef.current?.stop(); setStatus("Ready");
       return true;
@@ -853,7 +1262,7 @@ export default function NativeApp() {
     finally {
       setConnected(false); setBusy(false); setUncertain(false);
       busyRef.current = false; activeTurnRef.current = "";
-      setApprovals([]); setAnswers({}); setTurnId(""); threadRef.current = "";
+      setApprovals([]); setTurnId(""); threadRef.current = ""; setRuns({}); turnSnapshots.current.clear();
       if (!preserveConversation) { setThreadId(""); setItems([]); setWorkers([]); }
       lifecycleRef.current = false; setConnecting(false);
     }
@@ -869,6 +1278,34 @@ export default function NativeApp() {
     } else { setUncertain(true); setStatus("Worker shutdown is unconfirmed. Recover chat before starting more work."); }
   };
 
+  /** Reads whether this PC is signed in; when it is, memory through the account is switched on unless the owner turned it off. */
+  const refreshSignIn = useCallback(async () => {
+    try {
+      const state = await invoke<{ signed_in: boolean }>("native_manage", { request: { operation: "hosted_login", action: "status" } });
+      setSignedIn(!!state.signed_in);
+      return !!state.signed_in;
+    } catch { setSignedIn(false); return false; }
+  }, []);
+  // Someone with a model already set up does not wait for this check; someone new needs it for the sign-in page, so it runs at once.
+  const signInChecked = useRef(false);
+  useEffect(() => {
+    if (!setup || signInChecked.current) return;
+    signInChecked.current = true;
+    const check = () => void refreshSignIn().then(on => {
+      if (on) void nativeAccountMemory("default").then(() => nativeSettings()).then(value => { setSetup(value); setProfiles(value.profiles); }).catch(() => undefined);
+    });
+    if (setup.profiles.length) setTimeout(check, SETTLE_BEFORE_BACKGROUND_WORK_MS); else check();
+  }, [setup, refreshSignIn]);
+  /** After a sign-in: Smara's own model was installed and memory switched on by the engine; pick them up here. */
+  const afterSignIn = useCallback(async () => {
+    if (!(await refreshSignIn())) return;
+    try {
+      const value = await nativeSettings();
+      setSetup(value); setProfiles(value.profiles);
+      const active = value.preferences.active_model;
+      if (value.profiles.some(model => model.id === active)) { setProfile(active); setStatus("Ready"); }
+    } catch { /* Settings shows the reason. */ }
+  }, [refreshSignIn]);
   const memoryRepaired = useRef(false);
   useEffect(() => {
     const memory = setup?.memory;
@@ -878,26 +1315,44 @@ export default function NativeApp() {
   }, [setup?.memory?.configured, setup?.memory?.enabled]);
   const updateSetup = (value: NativeSetup) => {
     setSetup(value); setProfiles(value.profiles);
-    if (!value.profiles.some(model => model.id === profile)) setProfile("");
+    if (value.agents) { setRoster(value.agents); setSelectedAgent(current => current || value.agents!.default); }
+    const active = value.preferences.active_model;
+    // A model the engine selected on its own (the only one saved) is the one to use: no dropdown step for a new person.
+    if (!profile && value.profiles.some(model => model.id === active)) { setProfile(active); setStatus("Ready"); }
+    else if (!value.profiles.some(model => model.id === profile)) setProfile("");
   };
   const newConversation = () => {
-    if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
-    setThreadId(""); threadRef.current = ""; restoreThreadRef.current = ""; setItems([]); setWorkers([]); setCanContinueTurn(false); setEditingPrompt(false); setError(""); setSettingsOpen(false); setTurnDiff(""); setReviewNotice(""); setPreviewPath(null); setReviewRevision(value => value + 1);
+    if (lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || goalPending) return;
+    const left = threadRef.current, client = clientRef.current;
+    draftsRef.current[left || "new"] = draft; setDraft(draftsRef.current["new"] ?? "");
+    // The chat that is left keeps working inside the engine; this window starts a blank one beside it.
+    busyRef.current = false; activeTurnRef.current = ""; previousTurn.current = ""; setBusy(false); setTurnId(""); setTurnStartedAt(null); setUncertain(false); setStatus("Ready");
+    setThreadId(""); threadRef.current = ""; restoreThreadRef.current = ""; setItems([]); stickRef.current = true; setWorkers([]); setCanContinueTurn(false); setEditingPrompt(false); setError(""); setSettingsOpen(false); setTurnDiff(""); setReviewNotice(""); setPreviewPath(null); setReviewRevision(value => value + 1);
+    if (left && client && connected) releaseChat(client, left);
+  };
+  /** Anything that restarts the engine ends every chat that is working, so it waits until none is. */
+  const othersWorkingNote = () => {
+    const working = busyRef.current || workingElsewhere(runsRef.current, threadRef.current).length > 0;
+    if (working) setError("A chat is still working, and this change restarts Smara, which would stop it. Let it finish, or stop it, then try again.");
+    return working;
   };
   const switchProject = async (path: string, add = false) => {
+    if (othersWorkingNote()) return;
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
     if (connected && !await disconnect()) return;
     lifecycleRef.current = true; setConnecting(true); setError("");
     try {
       projectDrafts.current[workspace] = draft;
       projectContexts.current[workspace] = contextFiles;
+      projectPictures.current[workspace] = pictures;
       const next = await nativeSettings(add ? "add_project" : "select_project", { workspace: path, label: projectName });
       updateSetup(next); setWorkspace(next.preferences.workspace); setThreads([]); setNextCursor(null); setItems([]); setWorkers([]);
-      currentGoalRef.current = null; goalFingerprintRef.current = ""; setCurrentGoal(null); setGoalWorking(false); setAnswers({}); setGoalFeedback(""); setGoalPollError("");
+      currentGoalRef.current = null; goalFingerprintRef.current = ""; setCurrentGoal(null); setGoalWorking(false); setGoalPollError("");
       restoreThreadRef.current = ""; threadRef.current = ""; setThreadId("");
       const options = next.preferences.projects.find(project => sameWorkspace(project.workspace, next.preferences.workspace))?.options;
       setToolsEnabled(options?.tools_enabled ?? true); setWorkersEnabled(options?.workers_enabled ?? false); setBrowserOrigins(options?.browser_origins.join(" ") ?? "*"); setDraft(projectDrafts.current[next.preferences.workspace] ?? "");
       setContextFiles(projectContexts.current[next.preferences.workspace] ?? []); setContextOpen(false);
+      setPictures(projectPictures.current[next.preferences.workspace] ?? []);
       setAddingProject(false); setProjectPath(""); setProjectName(""); setSettingsOpen(false);
       setPanel(null); setTurnDiff(""); setReviewNotice(""); setPreviewPath(null);
       setStatus("Project selected");
@@ -905,6 +1360,7 @@ export default function NativeApp() {
     finally { lifecycleRef.current = false; setConnecting(false); }
   };
   const selectModel = async (id: string) => {
+    if (id !== profile && othersWorkingNote()) return;
     if (busyRef.current || lifecycleRef.current || loadingThreadRef.current || settingsPendingRef.current || reviewBusyRef.current || approvals.length || goalPending || workers.some(workerOutstanding)) return;
     if (id === profile) return;
     if (connected && !await disconnect(true)) return;
@@ -914,16 +1370,95 @@ export default function NativeApp() {
     finally { lifecycleRef.current = false; setConnecting(false); }
   };
   const project = setup?.preferences.projects.find(p => sameWorkspace(p.workspace, workspace));
-  const navigationLocked = busy || connecting || loadingThread || settingsSaving || reviewBusy || goalPending || approvals.length > 0 || workers.some(workerOutstanding);
+  /** Opening another chat, a new chat, Settings or a team member is allowed while a chat works: each chat runs on its own.
+   *  Only the short moments in which the window itself is changing chats hold it still. */
+  const navigationLocked = connecting || loadingThread || settingsSaving || reviewBusy;
+  /** What used to lock everything: kept for the panes that change files, settings or the model under a running chat. */
+  const workLocked = navigationLocked || busy || goalPending || mineApprovals.length > 0 || workers.some(workerOutstanding);
+  const waitingSet = waitingChats(approvals);
+  /** The sidebar line of one employee: the strongest state among their chats. */
+  const agentBadge = (agentId: string) => strongest(chatsForAgent(threads, roster, agentId).map(chat => badgeFor(chat.id, runs, waitingSet)));
+  const shownTask = chatTask(teamGoals, { threadId, agentId: selectedAgent || roster.default, defaultAgent: roster.default, opened: openedTask, lastSent: lastSentRef.current[threadId] }, Date.now() / 1000);
+  const guiding = !!shownTask && !busy && takesGuidance(shownTask);
+  const transcriptItems: Item[] = [...earlier, ...items].filter(item => !shownTask || (item.id !== `goal-user-${shownTask.id}` && item.id !== `goal-start-${shownTask.id}`));
+  const windowed = visibleWindow(transcriptItems, visibleLimit);
+  const offer = !mineApprovals.length && !goalWorking && !goalPending && !uncertain ? skillOffer(transcriptItems, busy) : null;
+  const agentThreads = chatsForAgent(threads, roster, selectedAgent || roster.default);
+  const currentAgent = agentById(roster, selectedAgent || roster.default);
+  const avatarInitial = currentAgent?.id === MANAGER_ID ? "S" : currentAgent ? initials(currentAgent.name) : "S";
+  const avatarTone = !currentAgent || currentAgent.id === MANAGER_ID ? "manager" : agentTone(currentAgent);
+  const agentSearch = agentQuery.trim().toLowerCase();
+  const teamSplit = splitRoster(roster);
+  const shownAgents = agentSearch ? roster.roster.filter(agent => `${agent.name} ${agent.role}`.toLowerCase().includes(agentSearch)) : roster.roster;
+  const activeProfile = setup?.profiles.find(item => item.id === profile);
+  const advanced = showAdvanced(advancedChoice, profiles);
+  const chooseAdvanced = (shown: boolean) => {
+    setAdvancedChoice(shown); saveAdvanced(typeof window === "undefined" ? undefined : window.localStorage, shown);
+    if (!shown && panel === "terminal" && !terminalActive) setPanel(null);
+  };
+  const hosted = hostedStatus(helper);
+  const dropRef = useRef((_files: File[]) => {});
+  dropRef.current = files => {
+    if (settingsOpen) return;
+    const found = files.filter(file => isPictureType(file.type));
+    void addPictures(found);
+    if (found.length < files.length) setError("Only pictures can be dropped here. For other files in your project, use Attach.");
+  };
+  useEffect(() => {
+    const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const over = (event: DragEvent) => { if (carriesFiles(event)) { event.preventDefault(); setDraggingFiles(true); } };
+    const leave = (event: DragEvent) => { if (!event.relatedTarget) setDraggingFiles(false); };
+    const drop = (event: DragEvent) => { if (carriesFiles(event)) { event.preventDefault(); setDraggingFiles(false); dropRef.current(Array.from(event.dataTransfer?.files ?? [])); } };
+    window.addEventListener("dragover", over); window.addEventListener("dragleave", leave); window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", drop); };
+  }, []);
+  // Stable callbacks, so memoised rows are not re-rendered just because the parent did.
+  const copyRef = useRef(copyMessage); copyRef.current = copyMessage;
+  const editRef = useRef(editMessage); editRef.current = editMessage;
+  const stableCopy = useCallback((item: Item) => { void copyRef.current(item); }, []);
+  const stableEdit = useCallback((text: string) => editRef.current(text), []);
+  const stablePreview = useCallback((path: string) => setPreviewPath(path), []);
+  const stableApprovals = useCallback(() => setPanel("inbox"), []);
   const toggleSettings = async (section: "models" | "memory" | "tools" | "browser" = "models") => {
     if (navigationLocked || lifecycleRef.current || settingsPendingRef.current) return;
     if (settingsOpen) { setSettingsOpen(false); return; }
-    // Pause the idle transport internally so credentials can be edited safely.
-    // The selected conversation is restored, never resent, on return to chat.
-    if (connected && !await disconnect(true)) return;
+    // Opening Settings no longer stops the chat runtime (that wait used to freeze the window). Only a change
+    // that needs a restart stops it, and only at save time: see settingsCall.
     setSettingsTab(section); setSettingsOpen(true);
   };
-  const goalInThisConversation = !!currentGoal && (!currentGoal.spec?.origin_thread_id || currentGoal.spec?.origin_thread_id === threadId);
+  /** Settings saves run while the chat stays connected. A change to the running model or its key stops the runtime first. */
+  useEffect(() => { refreshReportsRef.current(); }, [items, threadId]);
+  useEffect(() => {
+    const next = dueReports.notes[0];
+    if (!next || dueReports.thread !== threadRef.current || threadId !== dueReports.thread || loadingThread || busy || busyRef.current || !connected
+      || mineApprovals.length || waitingToSend || goalWorking || goalPending || !profile) return;
+    markReported([next.goalId]);
+    setDueReports(current => ({ ...current, notes: current.notes.filter(note => note.goalId !== next.goalId) }));
+    setFinishedNotes(current => current.filter(old => old.goalId !== next.goalId));
+    void send(reportBackText(next));
+  }, [dueReports, threadId, loadingThread, busy, connected, mineApprovals.length, waitingToSend, goalWorking, goalPending, profile]);
+  const settingsCall = async (operation: string, values: Record<string, unknown>) => {
+    const active = setup?.profiles.find(item => item.id === profile);
+    const running = connected && active ? { profileId: active.id, credentialName: active.credential_name } : null;
+    if (runtimeRestartNeeded(operation, values, running)) {
+      if (busyRef.current || workingElsewhere(runsRef.current, threadRef.current).length) throw new Error("A chat is still working, and this change restarts Smara, which would stop it. Let it finish, or stop it, then save again.");
+      if (!await disconnect(true, "Restarting Smara…")) throw new Error("Could not stop the chat runtime, so this change was not saved. Try again.");
+    }
+    return nativeSettings(operation, values);
+  };
+  /** Closing Settings: if the tool, worker or site options differ from what the runtime started with, restart now.
+   *  The chat accepts no input until the restart finishes, so the next message runs with what the panel shows. */
+  const closeSettings = async () => {
+    if (settingsPendingRef.current) return;
+    setSettingsOpen(false);
+    if (connected && startedOptions.current && optionsKey(toolsEnabled, workersEnabled, browserOrigins) !== startedOptions.current) {
+      if (othersWorkingNote()) { setSettingsOpen(true); return; }
+      if (await disconnect(true, "Restarting Smara…")) await connect();
+    }
+  };
+  const goalInThisConversation = !!currentGoal && (currentGoal.spec?.origin_thread_id
+    ? currentGoal.spec.origin_thread_id === threadId
+    : (currentGoal.spec?.agent_id || roster.default) === activeAgentId);
   const goalInAnotherConversation = !!currentGoal?.spec?.origin_thread_id
     && currentGoal.spec?.origin_thread_id !== threadId
     && !["completed", "stopped"].includes(currentGoal.state);
@@ -959,6 +1494,7 @@ export default function NativeApp() {
   const archiveChat = async (thread: Thread, archived: boolean) => {
     const client = clientRef.current;
     if (!client || !connected || navigationLocked || threadActionBusy) return;
+    if (runsRef.current[thread.id]?.busy) { setError("That chat is still working. Stop it first."); return; }
     setThreadActionBusy(thread.id);
     try {
       await client.request(archived ? "thread/unarchive" : "thread/archive", { threadId: thread.id });
@@ -969,9 +1505,17 @@ export default function NativeApp() {
     } catch (reason) { setError(String(reason)); }
     finally { setThreadActionBusy(""); }
   };
+  /** Settings > Archived chats: list, restore and delete through the running runtime. */
+  const archivedActions = useMemo<ArchivedActions | undefined>(() => connected && workspace ? {
+    list: async () => (await clientRef.current!.request<{ data: Thread[] }>("thread/list", threadListOptions(workspace, "recent", true))).data,
+    restore: async chat => { await clientRef.current!.request("thread/unarchive", { threadId: chat.id }); await refreshChats(chatSort, false); },
+    remove: async chat => { await clientRef.current!.request("thread/delete", { threadId: chat.id }); },
+    agentOf: chatId => agentById(roster, roster.assignments[chatId] ?? roster.default)?.name ?? "",
+  } : undefined, [connected, workspace, roster]);
   const deleteChat = async (thread: Thread) => {
     const client = clientRef.current;
     if (!client || !connected || navigationLocked || threadActionBusy) return;
+    if (runsRef.current[thread.id]?.busy) { setError("That chat is still working. Stop it first."); return; }
     const confirmed = window.confirm(`Permanently delete “${threadLabel(thread)}” and its spawned agent conversations? This cannot be undone.`);
     if (!confirmed) return;
     setThreadActionBusy(thread.id);
@@ -993,6 +1537,8 @@ export default function NativeApp() {
     try {
       await client.request("thread/name/set", { threadId: thread.id, name: name.trim().slice(0, 120) });
       setThreads(current => current.map(item => item.id === thread.id ? { ...item, name: name.trim().slice(0, 120) } : item));
+      // A rename in the open conversation leaves a quiet line in the chat, like a chat app's system message.
+      if (thread.id === threadId) setItems(current => [...current, { id: `renamed-${Date.now()}`, kind: "separator", text: `Renamed to ${name.trim().slice(0, 120)}` }]);
       setThreadMenu("");
     } catch (reason) { setError(String(reason)); }
     finally { setThreadActionBusy(""); }
@@ -1007,122 +1553,153 @@ export default function NativeApp() {
     return () => window.removeEventListener("keydown", shortcut);
   }, [navigationLocked, settingsOpen, connected]);
   useEffect(() => {
-    if (built === true && workspace && profile && !settingsOpen) void connect();
+    // Closing Settings must not restart a runtime that is already connected: closeSettings restarts it only when
+    // the tool, worker or site options changed. Connect here only when nothing is connected yet.
+    if (built === true && workspace && profile && !settingsOpen && !connected) void connect();
     // Context changes prepare a new transport, not a turn. Crashes/timeouts do
     // not trigger a retry loop or automatically repeat user work.
   }, [built, workspace, profile, settingsOpen]);
+  // Someone new (not signed in, no model of their own yet) starts on the sign-in page, not an empty chat that cannot answer.
+  if (signedIn === false && setup && !setup.profiles.length && !ownKeyChosen) {
+    return <WelcomeSignIn onSignedIn={() => void afterSignIn()} onOwnKey={() => { setOwnKeyChosen(true); setSettingsTab("models"); setSettingsOpen(true); }} />;
+  }
   return <div className="native-app">
-    <div className={`native-layout${settingsOpen ? " settings-mode" : ""}`}><aside>
-      <button className="new-chat" disabled={navigationLocked} onClick={newConversation}>＋ New chat</button>
-      <div className="sidebar-section-heading"><span>Projects</span><button aria-label="Add project" disabled={navigationLocked} onClick={() => setAddingProject(!addingProject)}>＋</button></div>
-      {setup?.preferences.projects.map(p => <button className={`project-button ${sameWorkspace(p.workspace, workspace) ? "selected" : ""}`} key={p.workspace} title={p.workspace} disabled={navigationLocked} onClick={() => { if (!sameWorkspace(p.workspace, workspace)) void switchProject(p.workspace); else setSettingsOpen(false); }}><span>▱</span>{p.label}</button>)}
-      {(!setup?.preferences.projects.length || addingProject) && <form className="project-form" onSubmit={event => { event.preventDefault(); void switchProject(projectPath, true); }}><label>Project name<input aria-label="Project name" value={projectName} disabled={navigationLocked} placeholder="Optional name" onChange={e => setProjectName(e.target.value)} /></label><label>Local folder<input aria-label="Project folder" required value={projectPath} disabled={navigationLocked} placeholder="C:\\path\\to\\your-project" onChange={e => setProjectPath(e.target.value)} /></label><small>Adding a folder makes it available as a project. Native sandboxing still applies.</small><button disabled={navigationLocked || !projectPath.trim()}>Add project</button></form>}
-      <div className="sidebar-section-heading chat-list-heading"><span>{showArchived ? "Archived" : "Chats"}</span><select aria-label="Sort conversations" value={chatSort} disabled={!connected || loadingMore} onChange={event => { const value = event.target.value as ChatSort; setChatSort(value); void refreshChats(value, showArchived); }}><option value="recent">Recent</option><option value="oldest">Oldest</option></select><button aria-label={showArchived ? "Show active chats" : "Show archived chats"} title={showArchived ? "Active chats" : "Archived chats"} disabled={!connected || loadingMore} onClick={() => { const value = !showArchived; setShowArchived(value); void refreshChats(chatSort, value); }}>{showArchived ? "↩" : "▱"}</button></div>
-      <div className="sidebar-threads">{threads.map(thread => <div className="sidebar-thread-row" key={thread.id}>
-        <button className={`sidebar-thread-select ${thread.id === threadId ? "selected" : ""}`} title={thread.name || thread.preview || "New conversation"} disabled={navigationLocked || !connected} onClick={() => { setSettingsOpen(false); setThreadMenu(""); void selectThread(thread.id); }}>{threadLabel(thread)}</button>
-        <button className="chat-menu-trigger" aria-label={`Actions for ${threadLabel(thread)}`} title="Conversation actions" disabled={!connected || !!threadActionBusy || navigationLocked} onClick={() => setThreadMenu(current => current === thread.id ? "" : thread.id)}>⋯</button>
-        {threadMenu === thread.id && <div className="sidebar-thread-actions">
-          <button disabled={!!threadActionBusy || navigationLocked} onClick={() => void renameChat(thread)}>Rename</button>
-          {showArchived ? <><button disabled={!!threadActionBusy || navigationLocked} onClick={() => void archiveChat(thread, true)}>Restore</button><button className="danger-action" disabled={!!threadActionBusy || navigationLocked} onClick={() => void deleteChat(thread)}>Delete permanently…</button></> : <button disabled={!!threadActionBusy || navigationLocked} onClick={() => void archiveChat(thread, false)}>Archive</button>}
+    <div className={`native-layout${settingsOpen ? " settings-mode" : ""}${railOpen ? "" : " rail-closed"}`}><aside>
+      <div className="sidebar-top">
+        <button className="new-chat" disabled={navigationLocked} onClick={() => { newConversation(); if (window.innerWidth <= 860) setRailOpen(false); }}>New chat</button>
+        {(roster.roster.length > 8 || !!agentQuery) && <input className="agent-search" type="search" aria-label="Search agents" placeholder="Search your team" value={agentQuery} onChange={event => setAgentQuery(event.target.value)} />}
+      </div>
+      <nav className="team-list" aria-label="Smara and your team">
+        {[teamSplit.manager, ...teamSplit.employees].filter((agent): agent is AgentRecord => !!agent)
+          .filter(agent => !agentSearch || `${agent.name} ${agent.role}`.toLowerCase().includes(agentSearch))
+          .map(agent => {
+          const latest = chatsNewestFirst(threads, roster, agent.id)[0];
+          const selected = agent.id === activeAgentId;
+          const manager = agent.id === MANAGER_ID;
+          const badge = agentBadge(agent.id);
+          const state: { tone: "needs" | "working" | "idle" | "done"; text: string } = badge === "needs-you" ? { tone: "needs", text: badgeText(badge) }
+            : selected && busy ? { tone: "working", text: "Replying…" }
+            : badge === "working" ? { tone: "working", text: badgeText(badge) }
+            : badge === "done" || badge === "failed" ? { tone: "done", text: badgeText(badge) }
+            : memberStatus(agent.id, teamGoals, latest ? threadLabel(latest) : "", manager ? "Ready" : agent.role);
+          const fresh = freshIds.includes(agent.id);
+          return <div className={`member${manager ? " member-manager" : ""}${fresh ? " member-new" : ""}`} key={agent.id}>
+            <button className="member-open" aria-current={selected ? "true" : undefined} disabled={navigationLocked} onClick={() => { setFreshIds(current => current.filter(id => id !== agent.id)); openAgent(agent.id); if (window.innerWidth <= 860) setRailOpen(false); }}>
+              <span className="member-avatar" data-tone={manager ? "manager" : agentTone(agent)} aria-hidden="true">{manager ? "S" : initials(agent.name)}</span>
+              <span className="member-text">
+                <span className="member-line"><span className="member-name">{agent.name}</span>{fresh && <span className="member-fresh">New</span>}</span>
+                <span className="member-status" data-tone={state.tone}>{state.tone !== "idle" && <i aria-hidden="true" />}{state.text}</span>
+              </span>
+            </button>
+            <button className="text-button member-edit" aria-label={`Edit ${agent.name}`} disabled={navigationLocked} onClick={() => editAgent(agent)}>Edit</button>
+            {manager && <div className="team-heading"><span>Team</span><button className="text-button" disabled={navigationLocked} title="Tell Smara who you need; it sets the new employee up in chat" onClick={hireInChat}>+ Hire</button></div>}
+          </div>;
+        })}
+        {!roster.roster.length && <p className="sidebar-empty">Your team appears here once Smara is ready.</p>}
+        {!!agentSearch && !roster.roster.some(agent => `${agent.name} ${agent.role}`.toLowerCase().includes(agentSearch)) && <p className="sidebar-empty">No one matches "{agentQuery.trim()}".</p>}
+      </nav>
+      <div className="sidebar-footer">
+        <button className="text-button" aria-expanded={projectOpen} onClick={() => setProjectOpen(!projectOpen)}>Project: {project?.label || "None"}</button>
+        {projectOpen && <div className="project-list">
+          <button className="text-button" disabled={navigationLocked} onClick={() => setAddingProject(!addingProject)}>Add project</button>
+          {setup?.preferences.projects.map(p => <button className={`project-button ${sameWorkspace(p.workspace, workspace) ? "selected" : ""}`} key={p.workspace} title={p.workspace} disabled={navigationLocked} onClick={() => { if (!sameWorkspace(p.workspace, workspace)) void switchProject(p.workspace); else setSettingsOpen(false); }}>{p.label}</button>)}
+          {(!setup?.preferences.projects.length || addingProject) && <form className="project-form" onSubmit={event => { event.preventDefault(); void switchProject(projectPath, true); }}><label>Project name<input aria-label="Project name" value={projectName} disabled={navigationLocked} placeholder="Optional name" onChange={e => setProjectName(e.target.value)} /></label><label>Local folder<input aria-label="Project folder" required value={projectPath} disabled={navigationLocked} placeholder="C:\\path\\to\\your-project" onChange={e => setProjectPath(e.target.value)} /></label><small>Adding a folder makes it available as a project. Native sandboxing still applies.</small><button disabled={navigationLocked || !projectPath.trim()}>Add project</button></form>}
         </div>}
-      </div>)}
-      {!threads.length && <p>{loadingMore ? "Loading chats…" : showArchived ? "No archived conversations." : connecting ? "Loading chats…" : "Your chats appear here."}</p>}{nextCursor && <button disabled={navigationLocked || loadingMore || !connected} onClick={() => void loadOlder()}>{loadingMore ? "Loading…" : "Show more"}</button>}</div>
-      <div className="sidebar-bottom"><button disabled={navigationLocked} className={settingsOpen ? "selected" : ""} onClick={() => void toggleSettings()}>⚙ Settings</button></div>
-    </aside><main>
-      <header className="native-topbar"><span className="project-icon" aria-hidden="true">▱</span><strong title={workspace}>{settingsOpen ? "Settings" : project?.label || "Choose a project"}</strong>{!settingsOpen && threadId && <span className="header-chat-title">{threadLabel(threads.find(thread => thread.id === threadId) ?? { id: threadId })}</span>}{!settingsOpen && <div className="workspace-actions"><button aria-pressed={panel === "changes"} className={panel === "changes" ? "selected" : ""} disabled={reviewBusy || !workspace} onClick={() => setPanel(panel === "changes" ? null : "changes")}>Changes{turnDiff ? " •" : ""}</button><button aria-pressed={panel === "terminal"} className={panel === "terminal" ? "selected" : ""} disabled={reviewBusy || goalWorking} onClick={() => setPanel(panel === "terminal" ? null : "terminal")}>Terminal{terminalActive ? " •" : ""}</button></div>}</header>
-      {setup?.computer?.enabled && <div className="native-warning" role="status">Experimental app control · after approval, bring the selected app forward within 10 seconds · 15-minute grant<button onClick={() => {
+        <button className={`settings-button${settingsOpen ? " selected" : ""}`} disabled={navigationLocked} onClick={() => void toggleSettings()}>Settings</button>
+      </div>
+    </aside>{railOpen && <div className="rail-scrim" aria-hidden="true" onClick={() => setRailOpen(false)} />}<main>
+      <UpdateBanner busy={workLocked || workingElsewhere(runs, threadId).length > 0} />
+      <header className="native-topbar">
+        {!settingsOpen && <button className="rail-toggle" aria-label={railOpen ? "Hide the team list" : "Show the team list"} aria-expanded={railOpen} title={railOpen ? "Hide the team list" : "Show the team list"} onClick={() => setRailOpen(value => !value)}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg></button>}
+        <div className="topbar-title">
+          {!settingsOpen && currentAgent && <span className="avatar sm" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span>}
+          <strong title={settingsOpen ? "Settings" : currentAgent?.name}>{settingsOpen ? "Settings" : currentAgent?.name || "Smara"}</strong>
+          {!settingsOpen && currentAgent?.role && currentAgent.id !== MANAGER_ID && <small>{currentAgent.role}</small>}
+        </div>
+        {!settingsOpen && <div className="topbar-status">
+          <button className="hosted-status" data-tone={hosted.tone} aria-pressed={panel === "hosted"} aria-label={hosted.label} title={`${hosted.label}. Click for details.`} onClick={() => openPane("hosted")}><span className="status-dot" aria-hidden="true" /></button>
+        </div>}
+        {!settingsOpen && <div className="workspace-actions">
+          <div className="tools-menu">
+            <button className={panel ? "selected" : ""} aria-haspopup="menu" aria-expanded={morePanesOpen} onClick={() => setMorePanesOpen(!morePanesOpen)}>More{(approvals.length > 0 || inboxCount > 0) ? <span className="count-badge" aria-label={`${panel === "inbox" ? inboxCount : approvals.length} waiting for you`}>{panel === "inbox" ? inboxCount : approvals.length}</span> : turnDiff || terminalActive ? <span className="signal-dot" aria-hidden="true" /> : null}</button>
+            {morePanesOpen && <div className="tools-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setMorePanesOpen(false); }}>
+              <button role="menuitem" aria-pressed={panel === "inbox"} disabled={reviewBusy} onClick={() => { setMorePanesOpen(false); openPane("inbox"); }}>Approvals{(panel === "inbox" ? inboxCount : approvals.length) > 0 ? <span className="count-badge">{panel === "inbox" ? inboxCount : approvals.length}</span> : null}</button>
+              <button role="menuitem" aria-pressed={panel === "board"} disabled={reviewBusy} onClick={() => { setMorePanesOpen(false); openPane("board"); }}>Task board</button>
+              <button role="menuitem" aria-pressed={panel === "changes"} disabled={reviewBusy || !workspace} onClick={() => { setMorePanesOpen(false); setPanel(panel === "changes" ? null : "changes"); }}>Changes{turnDiff ? <span className="signal-dot" aria-hidden="true" /> : null}</button>
+              {(advanced || terminalActive) && <button role="menuitem" aria-pressed={panel === "terminal"} disabled={reviewBusy || goalWorking} onClick={() => { setMorePanesOpen(false); setPanel(panel === "terminal" ? null : "terminal"); }}>Terminal{terminalActive ? <span className="signal-dot" aria-hidden="true" /> : null}</button>}
+              {(["browser", "files"] as Pane[]).map(tab => <button key={tab} role="menuitem" disabled={reviewBusy || !workspace} onClick={() => { setMorePanesOpen(false); openPane(tab); }}>{({ browser: "Browser", files: "Files" } as Record<string, string>)[tab]}{panel === tab ? <small className="menu-current">open</small> : null}</button>)}
+              <hr />
+              {currentAgent && <button role="menuitem" aria-expanded={jobOpen} onClick={() => { setMorePanesOpen(false); setJobOpen(value => !value); }}>{currentAgent.id === MANAGER_ID ? "How Smara works" : "Job & rules"}</button>}
+              <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach an employee</button>
+              <button role="menuitem" aria-pressed={panel === "learned"} onClick={() => { setMorePanesOpen(false); openPane("learned"); }}>What Smara has learned</button>
+              <button role="menuitem" onClick={() => { setMorePanesOpen(false); openPane("hosted"); }}>{hosted.label}</button>
+              {voiceAuto && <button role="menuitem" onClick={() => { saveVoiceAuto(window.localStorage, false); setVoiceAuto(false); setMorePanesOpen(false); }}>Ask before sending voice notes</button>}
+              {currentThread && <>
+                <hr />
+                <button role="menuitem" disabled={!!threadActionBusy || navigationLocked} onClick={() => { setMorePanesOpen(false); void renameChat(currentThread); }}>Rename conversation</button>
+                <button role="menuitem" disabled={!!threadActionBusy || navigationLocked} onClick={() => { setMorePanesOpen(false); void archiveChat(currentThread, false); }}>Archive conversation</button>
+                <button role="menuitem" className="danger-action" disabled={!!threadActionBusy || navigationLocked} onClick={() => { setMorePanesOpen(false); void deleteChat(currentThread); }}>Delete conversation</button>
+              </>}
+            </div>}
+          </div>
+        </div>}
+      </header>
+      {setup?.computer?.enabled && <div className="native-warning" role="status">Smara may control your allowed apps for a limited time · Pause or Stop on the Smara bar at the top of the screen, or press Ctrl+Alt+Esc<button onClick={() => {
         void invoke("native_manage", { request: { operation: "computer_control", action: "stop", workspace } }).then(() => setSetup(current => current ? { ...current, computer: { enabled: false, expires: null } } : current)).catch(reason => setError(String(reason)));
       }}>Stop computer control</button></div>}
       {built === false && <div className="native-warning">Native runtime is missing. Build scripts/build-smara-native.ps1; no old-engine fallback is used.</div>}
-      {error && <div role="alert" className="native-error">{error}{!settingsOpen && !connected && (!busy || uncertain) && <button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Retry setup</button>}<button aria-label="Dismiss error" onClick={() => setError("")}>×</button></div>}
-      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} setup={setup} locked={connected || connecting} onUpdate={updateSetup} onClose={() => { if (!settingsPendingRef.current) setSettingsOpen(false); }} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
-      <div className={`native-work-area ${panel ? "with-panel" : ""}`}>
+      {error && (() => {
+        const plain = plainError(error);
+        const retryNow = !settingsOpen && !connected && (!busy || uncertain);
+        return <div role="alert" className="native-error">{plain.text}
+          {retryNow ? <button className="error-fix" disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Retry setup</button>
+            : plain.fix !== "none" && <button className="error-fix" disabled={connecting || loadingThread} onClick={() => fixError(plain.fix)}>{plain.fixLabel}</button>}
+          <button aria-label="Dismiss error" onClick={() => setError("")}>Dismiss</button>
+          {!!plain.details && plain.details !== plain.text && <details><summary>Details</summary>{plain.details}</details>}
+        </div>;
+      })()}
+      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
+      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" ? "with-board" : ""}`}>
       <div className="native-chat-area">
+      {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
-      {goalInThisConversation && currentGoal && <section className={`native-goal-status state-${currentGoal.state}`} aria-label="Autonomous goal progress">
-        <div className="native-goal-heading"><div><span className="goal-live-dot" /><strong>{currentGoal.spec?.origin_thread_id ? goalLabel(currentGoal.state) : `Project goal · ${goalLabel(currentGoal.state)}`}</strong><small>Cycle {currentGoal.cycles || 0}/{currentGoal.spec?.max_cycles ?? 0} · {currentGoal.requests || 0}/{currentGoal.spec?.max_requests ?? 0} requests{currentGoal.spec?.max_token_estimate ? ` · ${Math.round((currentGoal.token_estimate || 0) / 1000)}k/${Math.round((currentGoal.spec.max_token_estimate) / 1000)}k safety estimate` : ""}</small></div><div className="goal-heading-aside"><small>{currentGoal.updated ? `Updated ${Math.max(0, Math.floor((activityClock - currentGoal.updated * 1000) / 1000))}s ago` : "Saved"}</small>{!currentGoal.lease && <button className="goal-dismiss-btn" disabled={goalPending} title="Dismiss goal" aria-label="Dismiss goal" onClick={() => void dismissGoal(currentGoal.id)}>✕</button>}</div></div>
-        <p className="goal-objective" title={currentGoal.spec?.objective}>{currentGoal.spec?.objective}</p>
-        <div className="goal-progress-line"><span role="status">{currentGoal.detail || (currentGoal.state === "queued" ? "Waiting for the background worker" : goalLabel(currentGoal.state))}</span>
-          {!!currentGoal.lease && ["paused", "stopped", "blocked"].includes(currentGoal.state) && <small>Finishing worker cleanup · Resume unlocks only after ownership is released.</small>}
-          {goalServiceStarting && <small>Starting background worker…</small>}
-          {!goalServiceRunning && !goalServiceStarting && !["completed", "stopped"].includes(currentGoal.state) && <small className="goal-service-offline">Background worker offline</small>}
-          {goalServiceError && <small className="goal-service-offline">{goalServiceError}</small>}
-          {goalPollError && <small className="goal-service-offline">{goalPollError}</small>}
-        </div>
-        {!!currentGoal.events?.length && <details className="goal-timeline"><summary>Activity · {currentGoal.events.length} updates</summary><ol>{currentGoal.events.slice(-5).reverse().map(event => <li key={event.seq}><span>{event.body.summary || event.kind}</span><time>{new Date(event.created * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></li>)}</ol></details>}
-        {!!currentGoal.checkpoint?.summary && currentGoal.state === "ready_for_review" && <NativeMarkdown text={currentGoal.checkpoint.summary} onPreviewFile={setPreviewPath} />}
-        {currentGoal.approvals?.map(request => {
-          const questions = requestQuestions(request.params);
-          const isQuestion = request.method === "item/tool/requestUserInput" && !!questions;
-          const canDeny = supportsApproval(request.method, request.params) || request.method === "mcpServer/elicitation/request";
-          return <div className="native-goal-approval" key={request.id}>
-            <strong>{isQuestion ? "Smara needs your input" : `Smara needs your approval · ${request.method}`}</strong>
-            {isQuestion ? <>
-              {questions!.map(question => <label key={question.id} className="goal-question">{question.question}
-                {question.options?.map(option => <button type="button" key={option.label} title={option.description}
-                  onClick={() => setAnswers(current => ({ ...current, [answerKey(request.id, question.id)]: option.label }))}>{option.label}</button>)}
-                <input type={question.isSecret ? "password" : "text"} value={answers[answerKey(request.id, question.id)] ?? ""}
-                  onChange={event => setAnswers(current => ({ ...current, [answerKey(request.id, question.id)]: event.target.value }))} />
-              </label>)}
-              <button disabled={goalPending} onClick={() => void answerGoalQuestions(currentGoal.id, request.id, questions!)}>Continue</button>
-            </> : <>
-              <pre>{JSON.stringify(request.params, null, 2)}</pre>
-              {supportsApproval(request.method, request.params) && <button disabled={goalPending}
-                onClick={() => void goalAction("respond", { id: currentGoal.id, request_id: request.id, allow: true })}>Allow this action</button>}
-              {canDeny && <button disabled={goalPending} onClick={() => void goalAction("respond", { id: currentGoal.id, request_id: request.id, allow: false })}>Deny</button>}
-              {!canDeny && <small>Pause the goal and add guidance below to handle this specialized request safely.</small>}
-            </>}
-          </div>;
-        })}
-        <div className="native-goal-actions">
-          {currentGoal.state === "ready_for_review" && <button disabled={goalPending} onClick={() => void goalAction("accept", { id: currentGoal.id })}>Accept result</button>}
-          {!["completed", "stopped"].includes(currentGoal.state) && !goalServiceRunning && !goalServiceStarting && <button disabled={goalPending} onClick={() => void goalAction("start_service")}>Retry worker</button>}
-          {["queued", "running", "awaiting_approval"].includes(currentGoal.state) && <button disabled={goalPending} onClick={() => void goalAction("pause", { id: currentGoal.id })}>Pause</button>}
-          {["paused", "blocked"].includes(currentGoal.state) && ((currentGoal.detail || "").toLowerCase().includes("budget") || (currentGoal.token_estimate >= (currentGoal.spec?.max_token_estimate || 500_000))) ? (
-            <button disabled={goalPending || !!currentGoal.lease} onClick={() => void extendAndResumeGoal(currentGoal)}>Extend budget & Resume</button>
-          ) : ["paused", "blocked"].includes(currentGoal.state) ? (
-            <button disabled={goalPending || !!currentGoal.lease} onClick={() => void goalAction("resume", { id: currentGoal.id })}>Resume</button>
-          ) : null}
-          {!["completed", "stopped"].includes(currentGoal.state) && <button disabled={goalPending} onClick={() => void goalAction("stop", { id: currentGoal.id })}>Stop</button>}
-        </div>
-        {!["completed", "stopped"].includes(currentGoal.state) && <details className="goal-guidance"><summary>Guide this task</summary><form onSubmit={event => { event.preventDefault(); void submitGoalFeedback(currentGoal.id); }}><textarea aria-label="Goal feedback" value={goalFeedback} onChange={event => setGoalFeedback(event.target.value)} placeholder="Correct the direction, answer a question, or add missing requirements…" /><button disabled={goalPending || !goalFeedback.trim()}>Send guidance</button></form></details>}
-      </section>}
-      {goalInThisConversation && currentGoal && <NativeOutcome goal={currentGoal} onPreviewFile={setPreviewPath} />}
       {uncertain && <div className="native-warning"><button onClick={() => void checkStatus()}>Check response status</button><button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Recover chat</button> The request may have been accepted. Your message will not be resent automatically.</div>}
-      <div className="native-transcript" aria-live="off">
-        {busy && turnStartedAt && <p role="status">{waitingReason(items, approvals.length, activityClock, lastNativeEventRef.current)} · {Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s elapsed</p>}
+      {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
+      {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit agent" : "New agent"}><AgentForm draft={agentDraft} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
+        <div className="native-transcript" aria-live="off">
         {!!workers.length && <section className="native-workers"><strong>Workers · {workers.filter(worker => worker.status === "completed").length}/{workers.length} complete · changes are not auto-merged</strong>{liveWorkers && <button disabled={connecting || loadingThread} title="Stops this chat's native runtime and all its workers; saved history is kept" onClick={() => void stopWorkers()}>Stop workers</button>}{workers.map(worker => <div key={worker.id}><code>{worker.id}</code> · {worker.status}{worker.activity && <span> · {worker.activity}{worker.lastActivityAt && ` · ${Math.max(0, Math.floor((activityClock - worker.lastActivityAt) / 1000))}s ago`}</span>} <button disabled={!connected || connecting || loadingThread} onClick={() => void inspectWorker(worker.id)}>Check status & checkout</button>{worker.cwd && <pre>{worker.cwd}</pre>}</div>)}</section>}
-        {!items.length && <div className="native-empty"><h1>{project?.label || "Smara"}</h1>{!profile ? <small className="empty-hint">Add a model in Settings to get started.</small> : <small className="empty-hint">{connecting ? "Preparing project…" : "Type a message below, or / for commands."}</small>}</div>}
-        {items.map(item => <article key={item.id} className={`native-item ${item.kind}`}>
-          <div className="item-heading">{item.kind !== "assistant" && item.kind !== "user" && <small>{item.kind} {item.status && `· ${item.status}`}</small>}<div>
-            {item.kind === "assistant" && <ReadAloud text={item.text} disabled={busy} />}
-            {(item.kind === "assistant" || item.kind === "user") && <button className="text-button" title={item.kind === "assistant" ? "Copy response" : "Copy your message"} aria-label={item.kind === "assistant" ? "Copy response" : "Copy your message"} onClick={() => void copyMessage(item)}>{copiedItemId === item.id ? "✓ Copied" : item.kind === "assistant" ? "Copy response" : "Copy"}</button>}
-            {item.kind === "user" && !busy && <button className="text-button" title="Load this text into the composer; sending creates a new follow-up" onClick={() => editMessage(item.text)}>Edit</button>}
-          </div></div>
-          {item.kind === "assistant" ? <NativeMarkdown text={item.text} onPreviewFile={setPreviewPath} /> : item.kind === "user" ? <pre>{item.text}</pre> : item.kind === "commandExecution" ? <NativeCommand item={item} /> : <details open={item.status === "inProgress" || item.status === "failed"}><summary>Tool details · {item.text.length.toLocaleString()} characters</summary><pre>{item.text}</pre></details>}
-        </article>)}
-        {approvals.map(approval => <section className="native-approval" key={approval.id}>
-          {approval.params.threadId !== undefined && approval.params.threadId !== threadId && <p>Worker / other native conversation: {String(approval.params.threadId)}. This request is not auto-approved.</p>}
-          {!approvalRelevant(approval) && <p>This request belongs to a different conversation. No permission can be granted from this chat.{typeof approval.params.threadId === "string" && threads.some(thread => thread.id === approval.params.threadId) && <button disabled={busy || connecting || loadingThread} onClick={() => void selectThread(String(approval.params.threadId))}>Open requesting conversation</button>}</p>}
-          {approval.method === "item/tool/requestUserInput" && approvalRelevant(approval) && requestQuestions(approval.params) ? <>
-            <strong>Smara needs your input</strong>
-            {requestQuestions(approval.params)!.map(question => <label key={question.id} style={{ display: "block", marginTop: 12 }}>{question.question}
-              {question.options?.map(option => <button type="button" key={option.label} title={option.description} onClick={() => setAnswers(current => ({ ...current, [answerKey(approval.id, question.id)]: option.label }))}>{option.label}</button>)}
-              <input type={question.isSecret ? "password" : "text"} value={answers[answerKey(approval.id, question.id)] ?? ""} onChange={event => setAnswers(current => ({ ...current, [answerKey(approval.id, question.id)]: event.target.value }))} />
-            </label>)}<button onClick={() => void answerQuestions(approval)}>Continue</button>
-          </> : <><strong>Permission required</strong><p>{approval.method}</p><pre>{JSON.stringify(approval.params, null, 2)}</pre>
-            {supportsApproval(approval.method, approval.params) && approvalRelevant(approval)
-              ? <><button onClick={() => void decide(approval, true)}>Allow this action</button><button onClick={() => void decide(approval, false)}>Deny</button></>
-              : <><p>This specialized request cannot be approved here; no automatic grant.</p>{approval.method === "mcpServer/elicitation/request" && <button onClick={() => void decide(approval, false)}>Deny request</button>}</>}
-          </>}
-        </section>)}
+        {olderChats.length > 0 && earlierState !== "loaded" && <button className="text-button load-earlier" disabled={!connected || earlierState === "loading"} onClick={() => void loadEarlier()}>{earlierState === "loading" ? "Loading earlier conversations…" : `Show earlier conversations (${olderChats.length})`}</button>}
+        {!transcriptItems.length && !shownTask && <EmptyChat agent={currentAgent} projectLabel={project?.label || "Smara"} hasModel={!!profile} modelsSaved={profiles.length > 0} connecting={connecting} onPick={pickStarter} />}
+        {windowed.hidden > 0 && <button className="text-button show-earlier" onClick={() => setVisibleLimit(widenWindow)}>Show earlier ({windowed.hidden.toLocaleString()})</button>}
+        {groupTranscript(windowed.visible).map(segment => segment.type === "item"
+          ? <TranscriptItem key={segment.item.id} item={segment.item} busy={busy} copied={copiedItemId === segment.item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />
+          : <ToolGroup key={segment.key} items={segment.items} running={segment.running}>{item => <TranscriptItem item={item} busy={busy} copied={copiedItemId === item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />}</ToolGroup>)}
+        {offer && offer.key !== dismissedOffer && <div className="skill-offer" role="status">
+          <span>That took {offer.steps} steps. Want Smara to remember how, so next time is faster?</span>
+          <button className="primary" onClick={() => void send(SKILL_OFFER_MESSAGE)}>Save how I did this</button>
+          <button className="text-button" onClick={() => setDismissedOffer(offer.key)}>Not now</button>
+        </div>}
+        {shownTask && <TaskChat key={shownTask.id} goalId={shownTask.id} agentName={currentAgent?.name ?? "Smara"} agentInitial={avatarInitial} agentTone={avatarTone} workspace={workspace}
+          serviceRunning={goalServiceRunning || goalServiceStarting} revision={taskRevision}
+          readTurns={connected ? async id => (await clientRef.current!.request<{ thread: { turns?: NativeTurn[] } }>("thread/read", { threadId: id, includeTurns: true })).thread.turns ?? [] : undefined}
+          onStartService={() => void goalAction("start_service")} onChanged={() => void goalRequest<GoalList>("list", { workspace, with_phone: true }).then(applyGoalSnapshot).catch(() => {})}
+          onPreviewFile={stablePreview} />}
+        {(goalServiceError || goalPollError) && <div className="task-chat-note" role="status">{goalServiceError || goalPollError}</div>}
+        {busy && turnStartedAt && <div className="working-line"><span className="avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span><p role="status"><span className="thinking-text">{currentAgent?.name ?? "Smara"} · {waitingReason(items, mineApprovals.length, activityClock, lastNativeEventRef.current)}</span><small>{Math.max(0, Math.floor((activityClock - turnStartedAt) / 1000))}s</small></p></div>}
         <div ref={bottom} />
       </div>
-      <footer><form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
-        {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={navigationLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>×</button></span>)}</div>}
+      <footer>{foreignApprovals[0] && typeof foreignApprovals[0].params.threadId === "string" && <button type="button" className="elsewhere-ask" onClick={() => void selectThread(String(foreignApprovals[0].params.threadId))}>
+          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}{teamGoals.filter(goal => goal.state === "awaiting_approval" && goal.id !== shownTask?.id).slice(0, 1).map(goal => <button type="button" key={goal.id} className="elsewhere-ask" onClick={() => openTask(goal)}>
+          {agentById(roster, goal.spec.agent_id || roster.default)?.name ?? "A task"} needs your OK<span>Open it</span></button>)}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? <NativeAskCard key={String(mineApprovals[0].id)} request={mineApprovals[0]} waiting={mineApprovals.length} relevant={approvalRelevant(mineApprovals[0])} agentName={currentAgent?.name ?? "Smara"}
+          onDecide={allow => void decide(mineApprovals[0], allow)} onAnswer={given => void answerQuestions(mineApprovals[0], given)}
+          onOpenOwner={typeof mineApprovals[0].params.threadId === "string" && threads.some(thread => thread.id === mineApprovals[0].params.threadId) && mineApprovals[0].params.threadId !== threadId ? () => void selectThread(String(mineApprovals[0].params.threadId)) : undefined} />
+      : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
+        {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
+        {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
+        {finishedNotes.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedNotes.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { const goal = teamGoals.find(item => item.id === note.goalId); if (goal) openTask(goal); else setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>{note.tone === "phone" ? "Open" : "View"}</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
         {editingPrompt && <div className="composer-edit-notice">Sending this edited text adds a follow-up; the original stays in chat history. <button type="button" onClick={() => { setEditingPrompt(false); setDraft(""); }}>Cancel edit</button></div>}
         {slashOptions.length > 0 && <div className="slash-command-menu" role="listbox" aria-label="Smara commands">{slashOptions.map((option, index) => <button type="button" role="option" aria-selected={index === slashSelection} key={option.command} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSlashSelection(index)} onClick={() => chooseSlashCommand(option.command)}><code>{option.command}</code><span><strong>{option.label}</strong><small>{option.description}</small></span><kbd>↵</kbd></button>)}</div>}
-        <textarea ref={composerRef} aria-label="Message Smara" rows={2} placeholder="Message… (/ for commands)" value={draft} onChange={event => { setDraft(event.target.value); setSlashSelection(0); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 260)}px`; }} onKeyDown={event => {
+        <textarea ref={composerRef} aria-label="Message Smara" rows={2} placeholder={guiding ? "Add to this task; it is read at the next step" : `Message ${currentAgent?.name ?? "Smara"} (/ for commands)`} value={draft} onChange={event => { setDraft(event.target.value); setSlashSelection(0); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 260)}px`; }} onPaste={event => { const found = pastedPictures(event.clipboardData); if (found.length) { event.preventDefault(); void addPictures(found); } }} onKeyDown={event => {
           if (slashOptions.length && !event.shiftKey && !event.nativeEvent.isComposing) {
             if (event.key === "ArrowDown") { event.preventDefault(); setSlashSelection(value => (value + 1) % slashOptions.length); return; }
             if (event.key === "ArrowUp") { event.preventDefault(); setSlashSelection(value => (value + slashOptions.length - 1) % slashOptions.length); return; }
@@ -1131,14 +1708,29 @@ export default function NativeApp() {
           }
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
         }} />
-        <div className="composer-toolbar"><div className="composer-context"><button type="button" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => setContextOpen(true)}>＋</button><NativeVoice key={workspace + threadId} disabled={navigationLocked} onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} /><small>{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
+        <div className="composer-toolbar"><div className="composer-context"><div className="plus-menu"><button type="button" className="plus-button" aria-haspopup="menu" aria-expanded={plusOpen} aria-label="Add to message" title="Add files or pictures" disabled={navigationLocked || !workspace} onClick={() => setPlusOpen(value => !value)}>+</button>
+          {plusOpen && <div className="plus-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setPlusOpen(false); }}><button type="button" role="menuitem" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => { setPlusOpen(false); setContextOpen(true); }}>Attach files</button><button type="button" role="menuitem" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => { setPlusOpen(false); pictureInputRef.current?.click(); }}>Add a picture</button></div>}
+          <input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /></div>
+          <select className="mode-picker chip" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy || modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+          {showModelPicker(advanced, profile, profiles) && <select className="chip" aria-label="Model" title="Choose a model" value={profile} disabled={workLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
+<small className="composer-note">{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
-          <select aria-label="Model" title="Choose a model" value={profile} disabled={navigationLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>
-          <button className={busy ? "stop-button" : "primary"} aria-label={busy ? "Stop response" : "Send message"} title={busy ? "Stop response" : "Send message"} type={busy ? "button" : "submit"} disabled={reviewBusy || connecting || loadingThread || goalPending || (busy ? !turnId : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || !draft.trim() || approvals.length > 0)} onClick={busy ? () => void stopTurn() : undefined}>{busy ? "■" : "↑"}</button>
+          {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
+          {(draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || waitingToSend || (loadingThread && !connecting) || goalPending || (guiding ? !draft.trim() : busy ? !turnId || uncertain || mineApprovals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || mineApprovals.length > 0)}>Send</button>}
+          <button type="button" className="voice-mode-toggle" aria-pressed={voiceMode} title={voiceMode ? "Voice mode is on: talk and Smara answers out loud. Tap to turn off." : "Voice mode: talk to Smara and hear the answer"} onClick={toggleVoiceMode}>{voiceMode ? "Voice on" : "Voice"}</button>
+          <NativeVoice key={workspace + threadId} instant={voiceMode} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || mineApprovals.length > 0} onStart={stopSpeaking}
+            onTranscript={text => { if (!voiceMode) { setDraft(current => current ? current + "\n" + text : text); return; } if (!text.trim()) return; speakNext.current = true; void send(text); }} onAuto={setVoiceAuto} />
         </div></div>
-      </form><div className="composer-status"><small role="status">{reviewBusy ? "Saving local review…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
+      </form>}<div className="composer-status">{speaking && <span className="voice-speaking" role="status">Speaking… <button type="button" className="text-button" onClick={stopSpeaking}>Stop</button></span>}{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
-      {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={navigationLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
+      {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={workLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
+      {panel === "browser" && <NativeBrowser locked={workLocked} />}
+      {panel === "inbox" && <NativeApprovals chatWaiting={approvals.length} onShowChat={() => setPanel(null)} onCount={setInboxCount} />}
+      {panel === "board" && <NativeTaskBoard projects={setup?.preferences.projects ?? []} workspace={workspace} profile={profile} roster={roster} locked={workLocked} onOpen={openTask} onClose={() => setPanel(null)} />}
+      {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
+      {panel === "learned" && <LearnedPanel onClose={() => setPanel(null)} />}
+      {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
+      {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}
       {panel === "terminal" && <NativeTerminal workspace={workspace} connected={connected} session={terminalSession} interactiveSupported={terminalPlatformSupported} onConnect={() => { void connect(); }} onStart={() => startTerminal()} onInput={value => { void writeTerminal(value); }} onInterrupt={interruptTerminal} onStop={() => { void stopTerminal(); }} onResize={resizeTerminal} onClear={() => setTerminalSession(current => current ? { ...current, output: "", truncated: false } : current)} onClose={() => setPanel(null)} />}
       </div>
       </>}

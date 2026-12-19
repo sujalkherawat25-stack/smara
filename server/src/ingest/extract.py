@@ -108,7 +108,7 @@ async def extract_claim(llm: LLM, text: str, *, outstanding_paise: int, today: d
     if not llm.enabled:
         return rules
     try:
-        out = await llm.json(SYSTEM.format(today=today.isoformat(), outstanding=outstanding_paise // 100), text)
+        out = await llm.json(SYSTEM.format(today=today.isoformat(), outstanding=outstanding_paise // 100), text, purpose="extract_claim")
     except Exception:
         log.exception("llm extraction failed; using rules")
         return rules

@@ -107,7 +107,7 @@ export function ProgressiveSkillsTab({ onSetNotice }: { onSetNotice: (msg: strin
     try {
       const tagsList = newTags.split(",").map((t) => t.trim()).filter(Boolean);
       if (!isNativeDesktop) {
-        throw new Error("Skill creation requires running inside the Smara Desktop native application.");
+        throw new Error("Skill creation requires running inside the installed Smara app.");
       }
       const res = await desktop.createSkillV2(newName.trim(), newDesc.trim(), tagsList, newInstructions.trim());
       if (res.status === "error") {

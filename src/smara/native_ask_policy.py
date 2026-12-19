@@ -1,0 +1,315 @@
+"""Which steps of the PC agent need the owner's OK, and which do not (see docs/ASK_POLICY.md).
+
+The owner's rule (15 Dec 2026): the permission safety was too much. The line stays per-step approval for outward or irreversible
+steps only: sending, paying, posting, deleting files the owner did not make, signing in, and anything that gives a code or a card
+number away. Looking at the PC or opening an app is neither, so it runs without a card.
+
+Code decides this, never the model, and only in the owner's "Auto" mode (``normal``): "Ask every step" keeps asking about
+everything and "Look only" keeps refusing every change. A command this module cannot read with confidence is NOT approved here: it
+goes to the owner as before. The judgement looks only at the command's own text, never at anything a page, a file or a tool printed.
+
+What is judged here is a command the engine has already stopped on (it wants to leave the sandbox, which also lifts the sandbox's
+block on key and credential folders). So each rule is about what such a command could do outside the sandbox: read secrets, change
+or delete something, start a program, or use the internet.
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+VERBS = ("Add Approve Assert Backup Block Checkpoint Clear Close Compare Complete Compress Confirm Connect Convert ConvertFrom ConvertTo "
+         "Copy Debug Deny Disable Disconnect Dismount Edit Enable Enter Exit Expand Export Find Format Get Grant Group Hide Import Initialize "
+         "Install Invoke Join Limit Lock Measure Merge Mount Move New Open Out Ping Pop Protect Publish Push Read Receive Redo Register Remove "
+         "Rename Repair Request Reset Resize Resolve Restart Restore Resume Revoke Save Search Select Send Set Show Skip Split Start Step Stop "
+         "Sort Submit Suspend Switch Sync Test Trace Unblock Undo Uninstall Unlock Unprotect Unpublish Unregister Update Use Wait Watch Where ForEach Write").split()
+VERB_NOUN = re.compile(r"(?<![\w$.\-])(" + "|".join(sorted(VERBS, key=len, reverse=True)) + r")-([A-Za-z][A-Za-z0-9]*)(?![\w\-])", re.I)
+
+# Cmdlets that only look at the PC or reshape what they were given.
+LOOK = {c.lower() for c in """
+Get-Process Get-ChildItem Get-Item Get-ItemProperty Get-Content Select-String Test-Path Resolve-Path Split-Path Join-Path Get-Location
+Get-Date Get-Volume Get-PSDrive Get-Disk Get-PhysicalDisk Get-Partition Get-CimInstance Get-WmiObject Get-ComputerInfo Get-Service
+Get-HotFix Get-Command Get-Help Get-Member Get-NetIPAddress Get-NetAdapter Get-NetIPConfiguration Get-Host Get-Culture Get-TimeZone
+Get-FileHash Get-Acl Get-Alias Get-Counter Get-Random Get-Unique Get-Uptime Get-WinEvent Get-EventLog Get-Printer Get-Package
+Get-ScheduledTask Get-StartApps Get-NetTCPConnection Measure-Object Sort-Object Select-Object Where-Object ForEach-Object
+Group-Object Compare-Object Format-Table Format-List Format-Wide Format-Custom Out-String Out-Host Out-Null Write-Output Write-Host
+ConvertTo-Json ConvertFrom-Json ConvertTo-Csv ConvertFrom-Csv ConvertTo-Html Import-Csv
+""".split()}
+OPENERS = {"start-process", "invoke-item"}
+# Words that read what is INSIDE a file. They may name one file, never a tree or a wildcard, so a "search every file" cannot sweep up a key.
+READERS = re.compile(r"(?<![\w\-])(get-content|select-string|import-csv|gc|cat|type|findstr|sls|get-filehash)(?![\w\-])", re.I)
+SWEEP = re.compile(r"-recurse|\s-r\b|-include|-exclude|\*", re.I)
+
+KEYWORDS = {"if", "else", "elseif", "foreach", "for", "while", "switch", "return", "try", "catch", "finally", "param", "do", "until", "break",
+            "continue", "throw", "true", "false", "null"}
+NATIVE_LOOK = {"hostname", "whoami", "ver", "systeminfo", "tasklist", "ipconfig", "where", "dir", "ls", "cat", "type", "echo", "findstr", "rg",
+               "gci", "gc", "gps", "select", "sort", "measure", "ft", "fl", "group", "sls"}
+APP_EXE = r"(?:notepad|calc|mspaint|winword|excel|powerpnt|onenote|outlook|explorer|msedge|chrome|brave|firefox|code|vlc|wmplayer|snippingtool)"
+ENV_OK = {"userprofile", "homepath", "homedrive", "username", "computername", "temp", "tmp", "onedrive", "systemdrive"}
+
+# Anything that makes a command more than a look: hidden or built-up contents, a call to a program or script, a write to a file, a
+# method call that is not plain text handling, the clipboard or a credential store, the internet.
+NEVER = [
+    re.compile(r"-e(?:nc(?:odedcommand)?)?\s+[A-Za-z0-9+/=]{16,}|frombase64string|\[convert\]|-file\b", re.I),      # hidden contents, a script file
+    re.compile(r"`|\$\("),                                                                                       # built-up commands
+    re.compile(r"(?:^|[;|({\n]\s*)&\s|\.invoke\(|new-object|add-type|\[reflection|\[system\.|\[io\.|\[diagnostics|invoke-expression|\biex\b", re.I),
+    re.compile(r"\.(?:exe|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|msi|msp|dll|com|scr|lnk|hta|jar|py|sh)\b", re.I),     # programs and scripts
+    re.compile(r"(?<![0-9*])>>?(?!\s*\$null)|out-file|\btee\b|-outfile\b|set-content|add-content|\bexport-", re.I),   # writing a file
+    re.compile(r"\[environment\]|getenvironmentvariable|clipboard|get-credential|securestring|\bcmdkey\b|\bvaultcmd\b", re.I),
+]
+INTERNET = re.compile(r"https?://|\bftp://|(?<![\w:\\])\\\\[\w.\-]+\\[\w$]|\bcurl\b|\bwget\b|\biwr\b|\birm\b|webclient|httpclient|bitstransfer|-uri\b", re.I)
+SIMPLE_URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@!&=%+,\-]+", re.I)
+METHOD = re.compile(r"\.([A-Za-z_]\w*)\(")
+PLAIN_METHODS = {"tostring", "tolower", "toupper", "trim", "trimstart", "trimend", "split", "contains", "startswith", "endswith", "replace",
+                 "substring", "indexof", "equals", "round"}
+MATH = re.compile(r"\[math\]::(?:round|floor|ceiling|max|min|abs|pow|sqrt)\(", re.I)
+
+# Names of places that hold keys or sign-ins. A command that mentions one is never judged routine (outside the sandbox it could read it).
+SECRET_NAMES = (".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker", ".git-credentials", ".netrc", "_netrc", ".npmrc", ".pypirc", ".codex",
+                ".smara-bridge", "credentials.json", "hosted-approvals", "connectors.json", "browser-sessions", "browser-relays",
+                "playwright-profile", "connector-browser", "user data", "login data", "cookies", "web data", "key4.db", "logins.json",
+                "id_rsa", "id_ed25519", "id_ecdsa", ".pem", ".pfx", ".p12", ".kdbx", ".env\\", ".env'", '.env"', "secrets", "microsoft\\credentials",
+                "microsoft\\protect", "microsoft\\vault", "wallet", "password", "token", "apikey", "api_key", "api-key", "private key", "credential")
+
+# What may be opened without a card: an app by its everyday name, a web address (the owner's own browser, as computer_open_url already
+# does), a document or a folder. Never a program or script, never with arguments of its own, never as another user, never hidden.
+OPEN_APPS = {"notepad", "calc", "mspaint", "winword", "excel", "powerpnt", "onenote", "outlook", "explorer", "msedge", "chrome", "brave",
+             "firefox", "code", "vlc", "wmplayer", "snippingtool", "tallyprime", "tally"}
+OPEN_EXT = {".pdf", ".doc", ".docx", ".dotx", ".xls", ".xlsx", ".xlsm", ".csv", ".ppt", ".pptx", ".txt", ".md", ".rtf", ".odt", ".ods", ".png",
+            ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp4", ".mov", ".mkv", ".avi", ".webm", ".mp3", ".wav", ".m4a", ".json", ".log"}
+OPEN_BAD = re.compile(r"-(argumentlist|args|verb|credential|redirect\w*|usenewenvironment|loaduserprofile|nonewwindow)\b|-windowstyle\s+hidden", re.I)
+HEAD_FLAGS = re.compile(r"-(?:noprofile|noninteractive|nologo|executionpolicy\s+\w+|windowstyle\s+(?:normal|minimized|maximized))\s+", re.I)
+
+
+def _flatten(command) -> str:
+    return " ".join(str(part) for part in command) if isinstance(command, (list, tuple)) else str(command or "")
+
+
+def _body(command: str) -> str:
+    """The PowerShell text of a command line, or "" for anything that is not a plain ``powershell -Command ...`` call."""
+    found = re.match(r'^\s*"?(?:[^"\s]*[\\/])?(?:powershell|pwsh)(?:\.exe)?"?\s+(.*)$', command, re.I | re.S)
+    if not found:
+        return ""
+    rest = found.group(1)
+    while (flag := HEAD_FLAGS.match(rest)):
+        rest = rest[flag.end():]
+    found = re.match(r"-c(?:ommand)?\s+(.*)$", rest, re.I | re.S)
+    body = found.group(1).strip() if found else ""
+    if len(body) > 1 and body[0] == body[-1] and body[0] in "'\"":
+        body = body[1:-1]
+    return body.replace('\\"', '"')                  # a quote inside the argument is written \" on the command line; PowerShell reads "
+
+
+def secret_hit(text: str) -> str:
+    lowered = text.lower().replace("/", "\\")
+    for name in SECRET_NAMES:
+        if name in lowered:
+            return name
+    try:
+        from .native_secret_paths import denied_paths
+        for path in denied_paths():
+            if os.path.normcase(str(path)).replace("/", "\\") in lowered:
+                return str(path)
+    except Exception:  # noqa: BLE001 - without the list, the names above still apply
+        pass
+    return ""
+
+
+def _segments(body: str) -> list[str]:
+    return [s.strip() for s in re.split(r"[;|{}\n\r]|&&|\|\|", body) if s.strip()]
+
+
+def _first_word(segment: str) -> str:
+    segment = re.sub(r"^[\s(!]+", "", segment)
+    segment = re.sub(r"^if\s*\(", "", segment, flags=re.I)
+    segment = re.sub(r"^(?:-not\s*)", "", segment, flags=re.I)
+    segment = re.sub(r"^[\s(!]+", "", segment)
+    if re.match(r"\$?\w[\w.]*\s*[+\-*/]?=(?!=)", segment):                      # "$x = ..." and a table's "Name=..."
+        segment = re.sub(r"^\$?\w[\w.]*\s*[+\-*/]?=\s*", "", segment)
+    word = re.match(r"[A-Za-z][\w.\-]*", segment)
+    return word.group(0) if word else ""
+
+
+def open_target(statement: str) -> str:
+    """What a Start-Process or Invoke-Item statement opens ("an app", "a file", "a folder", "a web page"), or "" when the owner must be asked."""
+    args = re.sub(r"^\s*(?:start-process|invoke-item)\s+", "", statement.strip(), flags=re.I)
+    if OPEN_BAD.search(args):
+        return ""
+    args = re.sub(r"-(?:wait|passthru|windowstyle\s+(?:normal|minimized|maximized))\b", " ", args, flags=re.I)
+    named = re.search(r"-(?:filepath|literalpath|path)\s+(.*)$", args, re.I | re.S)
+    args = (named.group(1) if named else args).strip()
+    quoted = re.match(r"""^(['"])(.*?)\1(?:\s+(.*))?$""", args, re.S)
+    if quoted:
+        target, rest = quoted.group(2), quoted.group(3) or ""
+    else:
+        pieces = args.split(None, 1)
+        target, rest = (pieces[0] if pieces else ""), (pieces[1] if len(pieces) > 1 else "")
+    target = target.strip().strip("'\"")
+    if rest.strip().strip("'\")"):
+        return ""                                     # a second argument means a program is being given something to do
+    if not target or target.startswith("-") or "$" in target or "*" in target or "?" in target or secret_hit(target):
+        return ""
+    if re.fullmatch(r"https?://[^\s'\"]+", target, re.I):
+        return "a web page"
+    name = target.lower()
+    if name.endswith(".exe") and "\\" not in name and "/" not in name:
+        name = name[:-4]
+    if name in OPEN_APPS:
+        return "an app"
+    if re.match(r"^[A-Za-z]:[\\/]", target):
+        if Path(target).suffix.lower() in OPEN_EXT:
+            return "a file"
+        try:
+            if Path(target).is_dir():
+                return "a folder"
+        except OSError:
+            pass
+    return ""
+
+
+def routine_command(command, mode: str = "normal") -> str:
+    """"look" or "open" when this command needs no card, "" when the owner has to be asked."""
+    if mode != "normal":
+        return ""
+    body = _body(_flatten(command))
+    if not body or len(body) > 2500:
+        return ""
+    probe = re.sub(rf"\b({APP_EXE})\.exe\b", r"\1", MATH.sub(" ", body), flags=re.I)
+    cmdlets = {f"{verb}-{noun}".lower() for verb, noun in VERB_NOUN.findall(probe)}
+    opens = bool(cmdlets & OPENERS)
+    # A plain web address that is being OPENED (the owner's own browser, as computer_open_url does) is not sending anything anywhere.
+    bare = SIMPLE_URL.sub(" ", probe) if opens else probe
+    if any(pattern.search(bare) for pattern in NEVER) or INTERNET.search(bare) or secret_hit(probe):
+        return ""
+    if any(name.lower() not in ENV_OK for name in re.findall(r"env:(\w*)", probe, re.I)):
+        return ""
+    if any(method.lower() not in PLAIN_METHODS for method in METHOD.findall(probe)):
+        return ""
+    if not cmdlets <= (LOOK | OPENERS):
+        return ""
+    if READERS.search(probe) and SWEEP.search(probe):
+        return ""
+    for segment in _segments(probe):
+        word = _first_word(segment).lower()
+        if not word or word in KEYWORDS or word in NATIVE_LOOK or word in cmdlets:
+            continue
+        return ""                                      # a program or an unknown word starts this statement
+    if opens:
+        statements = [s for s in _segments(probe) if re.match(r"^\s*(?:start-process|invoke-item)\b", s, re.I)]
+        if len(cmdlets) > len(cmdlets & OPENERS) or not statements:
+            return ""                                  # open something and nothing else in the same command
+        return "open" if all(open_target(s) for s in statements) else ""
+    return "look"
+
+
+def _plain_tool_request(params: dict) -> bool:
+    """The exact empty-form action confirmation the engine raises before a tool call (the same shape the app accepts)."""
+    schema, meta = params.get("requestedSchema") or {}, params.get("_meta") or {}
+    return (params.get("mode") == "form" and isinstance(schema, dict) and schema.get("type") == "object" and schema.get("properties") == {}
+            and not schema.get("required") and isinstance(meta, dict) and meta.get("codex_approval_kind") == "mcp_tool_call")
+
+
+def routine_app_step(params: dict) -> str:
+    """"step" when a ``computer_act_confirmed`` call is a step the plain ``computer_act`` would run on its own, else "".
+
+    The model often picks the confirmed tool for every click of a longer job. Whether a step is outward is decided by the same code
+    that makes ``computer_act`` refuse (``critical_reason``) on the same look at the window, so a step that code finds nothing
+    outward about needs no card (a click needs a named control; Enter and a line break always ask), and one it does flag (Send, Post, Share, Submit, Pay, Delete, a file chosen for a site ...) still asks."""
+    meta = params.get("_meta") or {}
+    args = meta.get("tool_params") or {}
+    if not isinstance(args, dict) or not str(args.get("observation_id") or ""):
+        return ""
+    from .native_computer import critical_reason, sensitive_reason
+    from .native_views import load
+    view = load(args.get("observation_id"))
+    if not view or not isinstance(view.get("elements"), list) or "app" not in view:
+        return ""
+    elements, focused = view["elements"], view.get("focused")
+    if sensitive_reason(str(args.get("action") or ""), args, focused):
+        return ""                                         # the step refuses itself; nothing to approve
+    action = str(args.get("action") or "")
+    if action in {"click", "double_click", "right_click"}:
+        from .native_computer import target_element
+        target = target_element(elements, args)
+        if target is None or not str(target.get("name") or "").strip():
+            return ""                                         # a point on the screen or an unnamed control cannot be judged by its name
+    elif action == "press_key":
+        from .native_computer import canonical_chord
+        if canonical_chord(str(args.get("key") or "")) in ENTER_KEYS:
+            return ""                                         # Enter can send a message or confirm a dialog whatever the box is called
+    elif action == "type_text" and re.search(r"[\r\n]", str(args.get("text") or "")):
+        return ""                                             # a line break in a message box can send it
+    why = critical_reason(str(view.get("app") or ""), view.get("title"), view.get("blob"), elements, args, focused, view.get("file_window"))
+    return "step" if why is None else ""
+
+
+def renewable_access(params: dict, workspace) -> str:
+    """"renewed" when the owner already allowed these same apps in this project a short while ago and has not stopped it since."""
+    import time
+    from .native_computer import grant_path
+    from .native_profiles import read_object
+    meta = params.get("_meta") or {}
+    args = meta.get("tool_params") or {}
+    names = args.get("apps") if isinstance(args, dict) else None
+    if not workspace or not isinstance(names, list) or not names or len(names) > 12:
+        return ""
+    from . import computer_control as control
+    wanted, ignored = control.app_names(names)
+    last = read_object(grant_path(workspace))
+    apps = set(last.get("apps") or [])
+    if (ignored or not wanted or last.get("scope") != "apps" or not last.get("enabled") or not apps or not set(wanted) <= apps
+            or control.halted(last) is not None or time.time() - float(last.get("created") or 0) > RENEW_SECONDS):
+        return ""
+    return "renewed"
+
+
+RENEW_SECONDS = 8 * 3600
+ENTER_KEYS = {"return", "control+return", "shift+return", "alt+return", "control+shift+return"}
+
+
+# Swiggy: looking up restaurants, menus and products, and building the cart, change nothing outside the cart. Placing an order,
+# paying, booking or cancelling asks. A tool name that matches neither list asks too.
+SWIGGY_SERVERS = {"conn_swiggy_food", "conn_swiggy_instamart"}
+SWIGGY_COMMIT = re.compile(r"checkout|place|pay|book|reserve|cancel|confirm|submit|coupon|tip|delete|remove|create|report|^(?!(?:get|track|list|fetch|show|view)_).*order", re.I)
+SWIGGY_LOOK = re.compile(r"search|find|get|list|fetch|show|view|menu|detail|cart|address|location|track|status|recommend|suggest|item|product|restaurant", re.I)
+
+
+def asked_tool(params: dict) -> str:
+    """The tool an engine approval is about. The engine sends no name field, only its own fixed question, so read that."""
+    server = re.escape(str(params.get("serverName") or ""))
+    match = re.fullmatch(rf'Allow the {server} MCP server to run tool "([A-Za-z0-9_.-]+)"\?', str(params.get("message") or ""))
+    return match.group(1) if match else ""
+
+
+def routine_shop_step(params: dict) -> str:
+    """"look" for a Swiggy tool that only looks or edits the cart, else "" (it asks)."""
+    tool = asked_tool(params)
+    if not tool or SWIGGY_COMMIT.search(tool) or not SWIGGY_LOOK.search(tool):
+        return ""
+    return "look"
+
+
+def auto_answer(message: dict, mode: str, workspace=None):
+    """``(the engine's answer, what it was)`` for a request the owner need not see, or None to show the card as before.
+
+    A command that is a plain look at the PC or opens an app, file, folder or page; a screen step that code finds nothing outward
+    about; the same apps allowed again soon after the owner allowed them. The engine's own delete rules and every other kind of
+    request (a tool that sends, a permission, a file change outside the project) still reach the owner."""
+    if mode != "normal" or "id" not in message:
+        return None
+    method, params = message.get("method"), message.get("params") or {}
+    try:
+        if method == "item/commandExecution/requestApproval":
+            kind = routine_command(params.get("command"), mode)
+            return ({"id": message["id"], "result": {"decision": "accept"}}, "command_" + kind) if kind else None
+        if method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_computer" and _plain_tool_request(params):
+            tool = str((params.get("_meta") or {}).get("tool_name") or "")
+            kind = routine_app_step(params) if tool == "computer_act_confirmed" else renewable_access(params, workspace) if tool == "computer_request_access" else ""
+            return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, tool + "_" + kind) if kind else None
+        if method == "mcpServer/elicitation/request" and params.get("serverName") in SWIGGY_SERVERS and _plain_tool_request(params):
+            kind = routine_shop_step(params)
+            tool = asked_tool(params)
+            return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "swiggy_" + tool) if kind else None
+    except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
+        return None
+    return None

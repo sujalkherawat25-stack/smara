@@ -48,7 +48,8 @@ def main() -> int:
     version = (ROOT / "release" / "VERSION").read_text(encoding="utf-8").strip()
     wheel = ROOT / "release" / f"smara-{version}-py3-none-any.whl"
     wheel_sig = wheel.with_suffix(wheel.suffix + ".sig.json")
-    installed = Path.home() / "AppData" / "Local" / "Smara Desktop"
+    installed = next((p for p in (Path.home() / "AppData" / "Local" / "Smara Desktop", Path.home() / "AppData" / "Local" / "Smara") if p.is_dir()),
+                     Path.home() / "AppData" / "Local" / "Smara")   # 0.2.43 and older installs keep the old folder name
     built_executor = ROOT / "build" / f"desktop-executor-{version}" / "smara-desktop.exe"
     installed_executor = installed / "resources" / "smara-desktop.exe"
     installed_shell = installed / "smara-desktop.exe"

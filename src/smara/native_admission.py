@@ -2,7 +2,8 @@
 
 Admission limits concurrency and request bursts, not billing. Uncertain calls
 remain charged to the request window. A lost process lease expires; live streams
-renew it. No rejected request is sent and no provider operation is auto-retried.
+renew it. No rejected request is sent and no provider operation is auto-retried; only
+a connection that could not be made at all (nothing sent) is tried again for a while.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -14,6 +15,8 @@ import time
 import uuid
 import select
 import socket
+
+import httpx
 
 _request_peer = ContextVar("smara_provider_request_peer", default=None)
 
@@ -126,6 +129,24 @@ class ProviderAdmission:
             self.release(identity)
 
 
+# A laptop's Wi-Fi drops and comes back: on 18 Dec 2026 it was away for 81 seconds and a message sent in that gap failed after 25.
+OFFLINE_WAIT_S = 120
+
+
+class OfflineError(RuntimeError):
+    """The provider could not be reached at all for OFFLINE_WAIT_S; nothing was sent."""
+
+
+def keepalive_options():
+    """Notice within about a minute that a connection died (Wi-Fi dropped mid-answer). Without it a reply that can never come
+    was waited for until the five-minute read limit."""
+    options = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
+    for name, value in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)):
+        if hasattr(socket, name):
+            options.append((socket.IPPROTO_TCP, getattr(socket, name), value))
+    return options
+
+
 class AdmissionClient:
     def __init__(self, client, admission):
         self.client, self.admission = client, admission
@@ -137,8 +158,23 @@ class AdmissionClient:
         with self.admission.slot(cancelled, self.close):
             if cancelled.is_set():
                 raise AdmissionError("Provider adapter stopped before request was sent")
-            with self.client.stream(*args, **kwargs) as response:
-                yield response
+            deadline, delay = time.monotonic() + OFFLINE_WAIT_S, 1
+            while True:
+                connected = False
+                try:
+                    with self.client.stream(*args, **kwargs) as response:
+                        connected = True
+                        yield response
+                        return
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    # No connection was made, so nothing was sent or billed: waiting and trying again repeats nothing.
+                    if connected: raise
+                    if time.monotonic() + delay > deadline:
+                        raise OfflineError("No internet connection, so the model could not be reached") from None
+                cancelled.wait(delay)
+                if cancelled.is_set():
+                    raise AdmissionError("Provider adapter stopped before request was sent")
+                delay = min(delay * 2, 8)
 
     def close(self):
         self.cancelled.set()

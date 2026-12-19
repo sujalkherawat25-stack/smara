@@ -1,34 +1,39 @@
 # Production stack on the Oracle host, next to MemoryOS.
 #   docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --build
-# Caddy routes https://ai.syntarus.com/smara/* (and the older /munim/* alias) -> 127.0.0.1:8090 (prefix stripped).
-name: munim
+# Caddy routes https://ai.syntarus.com/smara/* (and the older /munim/* alias for old Desktop builds) -> 127.0.0.1:8090 (prefix stripped).
+name: smara
 
 services:
-  munim_postgres:
+  smara_postgres:
     image: postgres:16-alpine
-    container_name: munim_postgres
+    container_name: smara_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: munim
-      POSTGRES_PASSWORD: ${MUNIM_DB_PASSWORD:?set MUNIM_DB_PASSWORD in .env}
-      POSTGRES_DB: munim
+      POSTGRES_USER: smara
+      POSTGRES_PASSWORD: ${SMARA_DB_PASSWORD:?set SMARA_DB_PASSWORD in .env}
+      POSTGRES_DB: smara
     volumes:
-      - munim_pgdata:/var/lib/postgresql/data
+      - smara_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U munim"]
+      test: ["CMD-SHELL", "pg_isready -U smara"]
       interval: 10s
       timeout: 5s
       retries: 10
-    networks: [munim]
+    networks: [smara]
 
-  munim_app:
+  smara_app:
     build: ..
-    image: smara-munim:${MUNIM_VERSION:-local}
-    container_name: munim_app
+    image: smara-app:${SMARA_VERSION:-local}
+    container_name: smara_app
     restart: unless-stopped
+    # A small init as the first process: it collects processes whose parent has gone (a closed browser's helpers), which
+    # the app itself, as process 1, never did.
+    init: true
     env_file: ../.env
     environment:
-      DATABASE_URL: postgresql://munim:${MUNIM_DB_PASSWORD}@munim_postgres:5432/munim
+      # The version being started (release.sh records it in .env only after the app is healthy, so env_file has the old one)
+      SMARA_VERSION: ${SMARA_VERSION:-local}
+      DATABASE_URL: postgresql://smara:${SMARA_DB_PASSWORD}@smara_postgres:5432/smara
       # Continuum over the docker network, no public round trip
       CONTINUUM_URL: http://memoryos_backend:8000/v1
       PUBLIC_BASE_URL: https://ai.syntarus.com/smara
@@ -40,45 +45,51 @@ services:
     secrets:
       - vault_master_key
     volumes:
-      - munim_jobs:/jobs
-      - munim_browser:/data/browser-profiles
+      - smara_jobs:/jobs
+      - smara_browser:/data/browser-profiles
+      # Files the owner sends (kept 7 days). A named volume keeps them across releases.
+      - smara_owner_files:/app/data/owner-files
+      # Signed Smara for Windows installers for the app's own updater (/desktop/update, /desktop/download).
+      - smara_desktop_releases:/app/data/desktop-releases
     ports:
       - "127.0.0.1:8090:8080"
     depends_on:
-      munim_postgres:
+      smara_postgres:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
-    networks: [munim, memoryos_default]
+    networks: [smara, memoryos_default]
 
   # Runs the agent's Python on uploaded files. No network at all, read-only root,
   # tmpfs scratch, capped memory/CPU/pids; jobs run as `nobody` (see sandbox/runner.py).
-  munim_sandbox:
+  smara_sandbox:
     build:
       context: ..
       dockerfile: sandbox/Dockerfile
-    image: smara-munim-sandbox:${MUNIM_VERSION:-local}
-    container_name: munim_sandbox
+    image: smara-sandbox:${SMARA_VERSION:-local}
+    container_name: smara_sandbox
     restart: unless-stopped
     network_mode: none
     read_only: true
     tmpfs:
-      - /tmp:size=512m,mode=1777
+      - /tmp:size=1g,mode=1777
     volumes:
-      - munim_jobs:/jobs
-    mem_limit: 2g
-    cpus: 1.5
-    pids_limit: 256
+      - smara_jobs:/jobs
+    environment:
+      SANDBOX_WORKERS: "4"          # jobs at the same time; each is capped at 1.5 GB (RLIMIT_AS), so 4 fit in mem_limit
+    mem_limit: 6g
+    cpus: 3
+    pids_limit: 512
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE]   # runner only; jobs run as nobody with no caps
     security_opt:
       - no-new-privileges:true
 
 networks:
-  munim: {}
+  smara: {}
   memoryos_default:
     external: true
 
@@ -87,7 +98,15 @@ secrets:
   vault_master_key:
     file: ../secrets/vault_master_key
 
+# Named volumes keep their exact names (no project prefix). The rename copied the data from the old munim_munim_* volumes.
 volumes:
-  munim_pgdata:
-  munim_jobs:
-  munim_browser:
+  smara_pgdata:
+    name: smara_pgdata
+  smara_jobs:
+    name: smara_jobs
+  smara_browser:
+    name: smara_browser
+  smara_owner_files:
+    name: smara_owner_files
+  smara_desktop_releases:
+    name: smara_desktop_releases

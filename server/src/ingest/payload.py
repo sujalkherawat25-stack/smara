@@ -23,6 +23,8 @@ class InboundMessage:
     chat_id: int | None = None  # telegram chat
     reply_to: str = ""          # the message of ours they replied to (WhatsApp context.id), if any
     mime: str = ""             # media type as WhatsApp reports it
+    profile_name: str = ""     # the name the sender's own profile shows (WhatsApp contacts, Telegram first name)
+    size: int = 0              # bytes the channel reported for a file or voice note (0 = not known until downloaded)
 
     @property
     def evidence_text(self) -> str:
@@ -41,26 +43,53 @@ def verify_signature(app_secret: str, raw_body: bytes, header: str | None) -> bo
     return hmac.compare_digest(expected, header.removeprefix("sha256="))
 
 
+def _line(value) -> str:
+    return " ".join(str(value or "").split())[:120]
+
+
+def shared_text(m: dict) -> str:
+    """A shared contact or location, or a tapped template button, as the words a person would have typed. '' for others."""
+    kind = m.get("type")
+    if kind == "contacts":
+        cards = []
+        for c in (m.get("contacts") or [])[:10]:
+            numbers = ", ".join(_line(p.get("phone")) for p in (c.get("phones") or [])[:3] if p.get("phone"))
+            cards.append(f"{_line((c.get('name') or {}).get('formatted_name')) or 'no name'}: {numbers or 'no number'}")
+        return "[Shared contact] " + "; ".join(cards) if cards else ""
+    if kind == "location":
+        place = m.get("location") or {}
+        bits = [_line(place.get("name")), _line(place.get("address"))]
+        lat, lng = place.get("latitude"), place.get("longitude")
+        if isinstance(lat, (int, float)) and isinstance(lng, (int, float)):
+            bits.append(f"https://maps.google.com/?q={lat},{lng}")
+        return "[Shared location] " + ", ".join(b for b in bits if b) if any(bits) else ""
+    if kind == "button":
+        return _line((m.get("button") or {}).get("text"))
+    return ""
+
+
 def parse_messages(payload: dict) -> list[InboundMessage]:
     out: list[InboundMessage] = []
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
             number_id = (value.get("metadata") or {}).get("phone_number_id", "")
+            names = {c.get("wa_id", ""): ((c.get("profile") or {}).get("name") or "") for c in value.get("contacts", [])}
             for m in value.get("messages", []):
                 kind = m.get("type", "unknown")
                 msg = InboundMessage(
                     wamid=m.get("id", ""),
                     sender=normalize_phone(m.get("from", "")),
                     kind=kind,
-                    text=(m.get("text") or {}).get("body", ""),
+                    text=(m.get("text") or {}).get("body", "") or shared_text(m),
                     media_id=(m.get(kind) or {}).get("id") if kind in MEDIA_KINDS else None,
                     caption=(m.get(kind) or {}).get("caption", "") if kind in ("image", "document", "video") else "",
                     filename=(m.get(kind) or {}).get("filename", "") if kind == "document" else "",
                     number_id=number_id,
                     mime=(m.get(kind) or {}).get("mime_type", "") if kind in MEDIA_KINDS else "",
-                    button_id=((m.get("interactive") or {}).get("button_reply") or {}).get("id"),
+                    button_id=(((i := m.get("interactive") or {}).get("button_reply") or i.get("list_reply")) or {}).get("id"),
                     reply_to=(m.get("context") or {}).get("id", ""),
+                    profile_name=names.get(m.get("from", ""), ""),
                 )
                 if msg.wamid and msg.sender:
                     out.append(msg)

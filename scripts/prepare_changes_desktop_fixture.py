@@ -18,7 +18,9 @@ def main():
     target.add_argument("--installed", action="store_true", help="Test the installed binary with isolated synthetic state")
     target.add_argument("--candidate", action="store_true", help="Test the clean release candidate with isolated synthetic state")
     options = parser.parse_args()
-    executable = (Path(os.environ["LOCALAPPDATA"]) / "Smara Desktop/smara-desktop.exe" if options.installed
+    installed_exe = next((p for p in (Path(os.environ["LOCALAPPDATA"]) / "Smara Desktop/smara-desktop.exe", Path(os.environ["LOCALAPPDATA"]) / "Smara/smara-desktop.exe") if p.is_file()),
+                         Path(os.environ["LOCALAPPDATA"]) / "Smara/smara-desktop.exe")   # 0.2.43 and older installs keep the old folder name
+    executable = (installed_exe if options.installed
                   else root / f"apps/desktop/src-tauri/target/{'release' if options.candidate else 'debug'}/smara-desktop.exe")
     if not executable.is_file():
         parser.error("The requested Desktop binary is not available")

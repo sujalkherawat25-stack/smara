@@ -25,8 +25,8 @@ def owner_text(text: str) -> InboundMessage:
 
 def test_export_guide_is_short_and_covers_tally_and_busy():
     assert len(EXPORT_GUIDE) <= 900
-    for needle in ("Tally Prime", "Gateway of Tally", "Outstandings > Receivables", "Alt+E", "Tally ERP 9",
-                   "Busy", "Bill-wise Receivable", "Customer name", "Phone", "Invoice no", "Amount"):
+    for needle in ("Tally Prime", "Gateway of Tally", "Display More Reports > Outstandings > Receivables", "Alt+E",
+                   "Tally ERP 9", "Busy", "Bills Receivable", "Customer name", "Phone", "Invoice no", "Amount"):
         assert needle in EXPORT_GUIDE, needle
 
 
@@ -72,10 +72,12 @@ def test_sample_sheet_is_in_assets_and_parses_with_the_owner_import_path():
     assert {r.party for r in rows} >= {"Sharma Traders", "Agarwal Agencies"}
 
 
-def test_welcome_message_has_the_export_and_sample_line():
-    text = welcome_done("Ramesh Hardware")
-    assert "Tally/Busy se list kaise nikalein? 'export' likhiye. Sample file chahiye? 'sample' likhiye." in text
-    assert len(text) < 1200
+def test_welcome_message_says_hello_then_asks_about_them_with_no_language_gate():
+    text = welcome_done("Ramesh")
+    assert text.startswith("Hey Ramesh!") and "I'm Smara" in text and "What do you do" in text
+    assert "which language" not in text.lower() and "English, Hindi, Hinglish" in text      # kept to the language they name
+    assert "Tally" not in text and "business running" not in text
+    assert len(text) < 1000                                                                 # the body of a button message
 
 
 # ---------- Fix 3: PDFs ----------
@@ -103,12 +105,12 @@ def test_landing_page_claim_matches_what_the_agent_does():
     app = FastAPI()
     app.include_router(legal.router)
     html = TestClient(app).get("/").text
-    assert "Smara can also read PDFs such as bills and statements" in html
+    assert "Smara reads what you send: PDFs such as notes, bills and statements" in html
     assert "Excel works best" in html
     assert "Send a Tally export, an Excel or CSV sheet, a PDF" not in html   # the old promise is gone
 
 
 def test_agent_prompt_says_it_reads_pdfs_and_wants_excel_only_for_bulk_import():
     assert "you CAN read a PDF" in prompt.BASE and "read_attachment" in prompt.BASE
-    assert "Excel or CSV export" in prompt.BASE
+    assert "Excel or CSV export" in prompt.BOOKS
     assert reader.MAX_PDF_PAGES == 80

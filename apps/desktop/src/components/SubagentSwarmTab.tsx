@@ -53,7 +53,7 @@ export function SubagentSwarmTab({ onSetNotice, workspace }: { onSetNotice: (msg
     setDelegating(true);
     try {
       if (!isNativeDesktop) {
-        throw new Error("Subagent delegation requires running inside the Smara Desktop native application.");
+        throw new Error("Subagent delegation requires running inside the installed Smara app.");
       }
       const res = await desktop.runSubagentDelegation(goal.trim(), selectedRole, workspace, context.trim() || undefined);
       setDelegationHistory((prev) => [res, ...prev]);
@@ -83,7 +83,7 @@ export function SubagentSwarmTab({ onSetNotice, workspace }: { onSetNotice: (msg
 
     try {
       if (!isNativeDesktop) {
-        throw new Error("Swarm orchestration requires running inside the Smara Desktop native application.");
+        throw new Error("Swarm orchestration requires running inside the installed Smara app.");
       }
       const res = await desktop.runSwarmTask(swarmObjective.trim(), workspace);
       setSwarmResult(res);

@@ -137,3 +137,48 @@ test("a full context window gets an actionable message", () => {
   }
   assert.equal(displayRuntimeError("provider unavailable"), "provider unavailable");
 });
+
+test("background-task chats are titled by their objective, never raw JSON", () => {
+  assert.equal(threadLabel({ preview: '{"task": {"objective": "Check Tally for unpaid invoices", "cycle": 1}}' }), "Task: Check Tally for unpaid invoices");
+  assert.equal(threadLabel({ preview: '{"something": 1}' }), "Background task");
+  assert.equal(threadLabel({ preview: "hi there" }), "hi there");
+});
+
+test("tool calls read in the owner's words, with the result kept as detail", () => {
+  const hired = displayItem({ type: "mcpToolCall", id: "t1", server: "smara_team", tool: "team_hire", arguments: { name: "Zoya", role: "DMs" },
+    status: "completed", result: { content: [{ type: "text", text: "{\"hired\": {\"name\": \"Zoya\"}}" }] } });
+  assert.equal(hired.text.split("\n")[0], "Hired an employee · Zoya");
+  assert.match(hired.text, /hired/);
+  assert.equal(displayItem({ type: "mcpToolCall", id: "t2", tool: "team_list", arguments: {} }).text, "Looked at the team");
+  assert.equal(displayItem({ type: "mcpToolCall", id: "t3", tool: "browser_navigate", arguments: { url: "x" } }).text, "Browser · navigate");
+});
+
+test("skill tool rows name the skill", () => {
+  assert.equal(displayItem({ type: "mcpToolCall", id: "s1", tool: "skill_read", arguments: { employee: "kiran", name: "Monthly sales summary" } }).text, "Followed a skill · Monthly sales summary");
+  assert.equal(displayItem({ type: "mcpToolCall", id: "s2", tool: "skill_list", arguments: { employee: "kiran" } }).text, "Checked skills · kiran");
+});
+
+test("screenshot and compaction steps read in plain words, never raw JSON", () => {
+  assert.equal(displayItem({ type: "imageView", id: "i1", path: "C:/x.png" }).text, "Looked at a screenshot");
+  const compact = displayItem({ type: "contextCompaction", id: "c1" });
+  assert.equal(compact.kind, "separator");
+  assert.match(compact.text, /summarised/);
+});
+
+test("the app's own report-back message shows as a quiet line, not as the owner's words", () => {
+  const sent = { type: "userMessage", id: "u1", content: [{ type: "text", text: "Scout is done (task 73eba604). Read the report and give me the answer I asked for." }] };
+  assert.deepEqual(plain(displayItem(sent)), { id: "u1", kind: "separator", text: "Scout finished the job" });
+  const stuck = { type: "userMessage", id: "u3", content: [{ type: "text", text: "Scout is stuck (task 73eba604). Read the report and tell me what is needed to finish it." }] };
+  assert.deepEqual(plain(displayItem(stuck)), { id: "u3", kind: "separator", text: "Scout is stuck on the job" });
+  const typed = { type: "userMessage", id: "u2", content: [{ type: "text", text: "Scout is done. What did Scout find?" }] };
+  assert.equal(displayItem(typed).kind, "user");
+});
+
+test("a dropped internet connection is said in plain words", () => {
+  for (const raw of ["unexpected status 502 Bad Gateway: Provider connection failed, url: http://127.0.0.1:62112/v1/responses",
+    '{"error":{"message":"No internet connection, so the model could not be reached"}}']) {
+    const message = displayRuntimeError(raw);
+    assert.match(message, /internet connection may have dropped/);
+    assert.doesNotMatch(message, /502|127\.0\.0\.1/);
+  }
+});

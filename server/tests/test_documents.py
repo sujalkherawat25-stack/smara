@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sandbox"))
-import munim_docs  # noqa: E402
+import smara_docs  # noqa: E402
 
 from src import tenants  # noqa: E402
 from src.agent import documents as D  # noqa: E402
@@ -34,7 +34,7 @@ CASES = {0: "₹0.00", 5: "₹5.00", 999.5: "₹999.50", 1000: "₹1,000.00", 12
 
 @pytest.mark.parametrize("value,text", CASES.items())
 def test_indian_grouping(value, text):
-    assert inr(value) == text and munim_docs.inr(value) == text      # the server and the sandbox must agree
+    assert inr(value) == text and smara_docs.inr(value) == text      # the server and the sandbox must agree
 
 
 def test_no_decimals_and_no_symbol():
@@ -52,7 +52,7 @@ SPEC = {"title": "Statement", "subtitle": "<b>Ravi & Sons</b>", "shop": {"name":
 
 
 def test_html_is_escaped_and_complete():
-    html = munim_docs.build_html(SPEC)
+    html = smara_docs.build_html(SPEC)
     assert "<script>" not in html and "&lt;script&gt;" in html and "&lt;b&gt;Ravi" in html
     assert "₹1,000.00" in html and "A-1" in html and "line1<br>line2" in html
     assert html.count("<i style=") == 1                      # the zero bar draws nothing
@@ -61,7 +61,7 @@ def test_html_is_escaped_and_complete():
 
 def test_unknown_block_types_are_dropped_by_render(tmp_path):
     out = tmp_path / "x.docx"
-    munim_docs.render(SPEC, str(out), "docx")
+    smara_docs.render(SPEC, str(out), "docx")
     from docx import Document
     text = "\n".join(p.text for p in Document(str(out)).paragraphs) + "\n".join(c.text for t in Document(str(out)).tables for r in t.rows for c in r.cells)
     assert "dropped" not in text and "A-1" in text and "₹1,000.00" in text and "Ravi & Sons" not in text.replace("<b>Ravi & Sons</b>", "")
@@ -70,7 +70,7 @@ def test_unknown_block_types_are_dropped_by_render(tmp_path):
 @pytest.mark.skipif(importlib.util.find_spec("weasyprint") is None, reason="WeasyPrint (needs pango) is only in the sandbox image")
 def test_pdf_has_text_and_page_numbers(tmp_path):
     out = tmp_path / "x.pdf"
-    res = munim_docs.render({**SPEC, "blocks": SPEC["blocks"] * 40}, str(out), "pdf")
+    res = smara_docs.render({**SPEC, "blocks": SPEC["blocks"] * 40}, str(out), "pdf")
     from pypdf import PdfReader
     text = PdfReader(str(out)).pages[0].extract_text()
     assert res["pages"] > 1 and "A-1" in text and "Page 1 of" in text
@@ -85,6 +85,19 @@ def test_custom_blocks_are_validated_and_trimmed():
     for bad in ({"blocks": []}, {"blocks": [{"type": "script"}]}, {"blocks": ["text"]}, {"blocks": [{"type": "table", "columns": []}]}, {}):
         with pytest.raises(ValueError):
             D.clean_custom(bad)
+
+
+def test_words_written_as_content_or_body_are_kept_not_dropped():
+    out = D.clean_custom({"blocks": [{"type": "paragraph", "content": "Dear committee,", "heading": "Why this programme"},
+                                     {"type": "paragraph", "body": "I want to study here."}, {"type": "note", "text": "Draft"}]})
+    assert [b["type"] for b in out] == ["heading", "paragraph", "paragraph", "note"]
+    assert [b["text"] for b in out] == ["Why this programme", "Dear committee,", "I want to study here.", "Draft"]
+
+
+def test_a_document_with_no_words_is_refused_so_the_model_tries_again():
+    for bad in ({"type": "paragraph"}, {"type": "paragraph", "text": "  "}, {"type": "heading", "wording": "Hi"}, {"type": "note", "content": ""}):
+        with pytest.raises(ValueError, match="no words"):
+            D.clean_custom({"blocks": [{"type": "paragraph", "text": "ok"}, bad]})
 
 
 # ------------------------------------------------------------------------------------------ skills
@@ -118,7 +131,7 @@ def test_prompt_lists_skills_but_not_for_customer_sessions():
     from src.agent import prompt
     assert "collections-followup" in skills.index()
     src = Path(prompt.__file__).read_text(encoding="utf-8")
-    assert 'trust != "UNTRUSTED" and (listing := skills.index())' in src
+    assert 'trust != "UNTRUSTED" and (listing := await skills.index_for(app.state.pool, tenant.id))' in src
 
 
 # ------------------------------------------------------------------------------------------ permissions
@@ -211,7 +224,11 @@ async def test_owner_report_and_letter_and_custom(world):
     letter = await D.make_document(app, ctx(t), {"kind": "reminder_letter", "party_id": ravi, "body": "Please pay.", "format": "docx"})
     assert letter["filename"].endswith(".docx") and letter["figures"]["overdue_invoices"] == 1
     cust = await D.make_document(app, ctx(t), {"kind": "custom", "title": "Workings", "blocks": [{"type": "paragraph", "text": "hi"}]})
-    assert cust["figures"] == {"blocks": 1}
+    assert cust["figures"] == {"blocks": 1} and cust["filename"].startswith("Workings_") and cust["filename"].endswith(".pdf")
+    named = await D.make_document(app, ctx(t), {"kind": "custom", "title": "GSTR-2B reconciliation", "blocks": [{"type": "paragraph", "text": "hi"}]})
+    assert named["filename"].startswith("GSTR-2B_reconciliation_")              # named after the report, not "Custom_..."
+    hindi = await D.make_document(app, ctx(t), {"kind": "custom", "title": "जीएसटी रिपोर्ट", "blocks": [{"type": "paragraph", "text": "hi"}]})
+    assert hindi["filename"].startswith("Custom_")                              # no Latin letters to name it by: the old name
     assert "error" in await D.make_document(app, ctx(t), {"kind": "invoice"})
     assert "error" in await D.make_document(app, ctx(t), {"kind": "custom", "title": "x", "blocks": [{"type": "script"}]})
 

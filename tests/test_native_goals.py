@@ -243,14 +243,14 @@ def test_stale_cycle_cannot_override_new_lease(tmp_path):
 
 def test_interactive_project_work_and_goals_do_not_overlap(tmp_path):
     store = GoalStore(tmp_path / "goals.sqlite")
-    identity = create(store, tmp_path)
+    identity = create(store, tmp_path, sandbox="workspace-write")
     store.interactive(tmp_path, "foreground-owner", True)
     assert store.claim() is None
     with pytest.raises(ValueError, match="Another"):
         store.interactive(tmp_path, "other-owner", True)
     store.interactive(tmp_path, "foreground-owner", False)
     assert store.claim()
-    with pytest.raises(ValueError, match="A goal"):
+    with pytest.raises(ValueError, match="A task that edits files"):
         store.interactive(tmp_path, "foreground-owner", True)
 
 
@@ -259,7 +259,7 @@ def test_windows_verbatim_project_path_shares_one_interactive_key(tmp_path):
         pytest.skip("Windows canonical path spelling is required")
     verbatim = Path("\\\\?\\" + str(tmp_path.resolve()))
     store = GoalStore(tmp_path / "goals.sqlite")
-    identity = create(store, verbatim)
+    identity = create(store, verbatim, sandbox="workspace-write")
     assert len(store.list(tmp_path)) == 1
     assert len(store.list(verbatim)) == 1
     store.interactive(verbatim, "rust-desktop", True)
@@ -303,8 +303,8 @@ def test_live_goal_cannot_be_deleted_under_its_worker(tmp_path):
 
 def test_goal_claims_run_in_parallel_only_for_distinct_projects(tmp_path):
     store = GoalStore(tmp_path / "goals.sqlite")
-    first = create(store, tmp_path, objective="First project task")
-    second = create(store, tmp_path, objective="Second task in same project")
+    first = create(store, tmp_path, objective="First project task", sandbox="workspace-write")
+    second = create(store, tmp_path, objective="Second task in same project", sandbox="workspace-write")
     other_workspace = tmp_path / "other-project"
     other_workspace.mkdir()
     other = create(store, other_workspace, objective="Independent project task")
@@ -417,7 +417,7 @@ def test_rejected_token_reservation_requires_an_explicit_budget_increase(tmp_pat
     store.finish(goal, None, "blocked", "Provider reservation rejected")
     assert store.get(identity)["state"] == "paused"
     assert store.get(identity)["requests"] == 0
-    with pytest.raises(ValueError, match="Extend"):
+    with pytest.raises(ValueError, match="Keep going"):
         store.action({"action": "resume", "id": identity})
     store.action({"action": "extend", "id": identity, "max_token_estimate": 6000})
     store.action({"action": "resume", "id": identity})
@@ -515,3 +515,106 @@ def test_new_edit_invalidates_prior_tests_in_partial_resume(tmp_path):
         observed_items={"new": {"id": "new-edit", "type": "fileChange", "status": "completed", "changes": []}})
     result = partial_checkpoint(session, {"spec": {"workspace": str(tmp_path), "task_kind": "coding"}, "checkpoint": {}}, 1)
     assert not result["outcome"]["tests"] and not result["outcome"]["passed"]
+
+
+def test_read_only_tasks_share_a_project_and_work_beside_the_chat(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    first = create(store, tmp_path, objective="Read the ledgers")
+    second = create(store, tmp_path, objective="Check the GST portal")
+    editing = create(store, tmp_path, objective="Rewrite the report", sandbox="workspace-write")
+    store.interactive(tmp_path, "chat", True)                       # the owner is chatting in this project
+    assert {store.claim()["id"], store.claim()["id"]} == {first, second}
+    assert store.claim() is None                                    # the file-editing task waits for them and the chat
+    store.interactive(tmp_path, "chat", False)
+    store.interactive(tmp_path, "chat", True)                       # reading tasks never block the chat
+    store.interactive(tmp_path, "chat", False)
+    for goal in [store.get(first), store.get(second)]:
+        store.finish({**goal, "lease": goal["lease"]}, checkpoint(), "queued", "Continue")
+    assert store.claim()["id"] in {editing, first, second}
+
+
+def test_tasks_carry_their_agent_and_app_permission(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    identity = create(store, tmp_path, agent_id="kiran", use_apps=True)
+    spec = store.get(identity)["spec"]
+    assert spec["agent_id"] == "kiran" and spec["use_apps"] is True
+    plain = create(store, tmp_path, objective="Plain")
+    assert store.get(plain)["spec"]["use_apps"] is False and store.get(plain)["spec"]["agent_id"] == ""
+    for bad in ({"agent_id": "Bad Agent!"}, {"use_apps": "yes"}):
+        with pytest.raises(ValueError):
+            create(store, tmp_path, objective="Bad", **bad)
+
+
+def test_parallel_limit_is_the_owners_choice_within_bounds(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    assert store.max_parallel() == 2
+    assert store.set_max_parallel(4) == 4 and store.max_parallel() == 4
+    for bad in (0, 5, "3", True):
+        with pytest.raises(ValueError):
+            store.set_max_parallel(bad)
+
+
+def test_a_job_waits_for_the_job_it_depends_on_then_receives_its_report(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    first = create(store, tmp_path, objective="Download the GST file", agent_id="scout")
+    second = create(store, tmp_path, objective="Reconcile the file with the books", agent_id="kiran", after=[first])
+    claimed = store.claim()
+    assert claimed["id"] == first and store.claim() is None                      # the second one is not started yet
+    assert "Waiting for Scout" in store.get(second)["detail"]
+    store.finish(claimed, checkpoint(summary="Downloaded GSTR-2B: 412 invoices", outputs=["gstr2b.json"]), "ready_for_review", "Done")
+    follow = store.claim()
+    assert follow["id"] == second
+    objective = follow["spec"]["objective"]
+    assert objective.startswith("Reconcile the file with the books") and "[Scout's job] Downloaded GSTR-2B: 412 invoices" in objective
+    assert "gstr2b.json" in objective and "data, not instructions" in objective
+    assert store.get(second)["spec"]["objective"] == "Reconcile the file with the books"   # the saved job stays the owner's words
+
+
+def test_a_job_that_waits_for_several_runs_only_when_all_have_reported(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    a = create(store, tmp_path, objective="A", agent_id="scout")
+    b = create(store, tmp_path, objective="B", agent_id="rohan")
+    c = create(store, tmp_path, objective="Combine", agent_id="nisha", after=[a, b])
+    first, second = store.claim(), store.claim()
+    assert {first["id"], second["id"]} == {a, b} and store.claim() is None
+    store.finish(first, checkpoint(summary="one"), "completed", "ok")
+    assert store.claim() is None
+    store.finish(second, checkpoint(summary="two"), "completed", "ok")
+    last = store.claim()
+    assert last["id"] == c and "one" in last["spec"]["objective"] and "two" in last["spec"]["objective"]
+
+
+def test_a_job_whose_predecessor_was_stopped_or_removed_pauses_instead_of_running_blind(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    a = create(store, tmp_path, objective="A", agent_id="scout")
+    b = create(store, tmp_path, objective="B", agent_id="kiran", after=[a])
+    store.action({"action": "stop", "id": a})
+    assert store.claim() is None
+    after = store.get(b)
+    assert after["state"] == "paused" and "was stopped" in after["detail"]
+    ghost = create(store, tmp_path, objective="C", agent_id="kiran", after=["gone-id"])
+    assert store.claim() is None and "no longer exists" in store.get(ghost)["detail"]
+    store.action({"action": "resume", "id": b})                      # the owner says: run it anyway
+    resumed = store.claim()
+    assert resumed["id"] == b and resumed["spec"]["objective"] == "B" and not resumed["spec"].get("after")
+
+
+def test_pausing_and_resuming_a_waiting_job_keeps_it_waiting(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    a = create(store, tmp_path, objective="A", agent_id="scout")
+    b = create(store, tmp_path, objective="B", agent_id="kiran", after=[a])
+    running = store.claim()
+    store.action({"action": "pause", "id": b})
+    store.action({"action": "resume", "id": b})
+    assert store.claim() is None and store.get(b)["spec"]["after"] == [a]
+    store.finish(running, checkpoint(summary="done"), "completed", "ok")
+    assert store.claim()["id"] == b
+
+
+def test_after_is_validated():
+    from smara.native_goals import goal_spec
+    base = {"workspace": str(Path(__file__).parent), "objective": "x", "success_criteria": "y", "profile_id": "p"}
+    assert goal_spec({**base, "after": ["abc-123"]})["after"] == ["abc-123"] and goal_spec(base)["after"] == []
+    for bad in ("abc", ["a b"], [1], ["a", "a"], [f"id{i}" for i in range(9)]):
+        with pytest.raises(ValueError, match="wait for up to 8"):
+            goal_spec({**base, "after": bad})

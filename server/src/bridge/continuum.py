@@ -4,6 +4,9 @@ from typing import Any
 import httpx
 
 
+CAPTURE_CONTRACT = "agent_records_v1"     # Continuum: structured records an agent writes about third parties
+
+
 def make_source_id(tenant_id: str, wamid: str, body: str) -> str:
     """Deterministic SHA provenance id; a webhook retry yields the same id."""
     digest = hashlib.sha256(f"{tenant_id}|{wamid}|{body}".encode()).hexdigest()
@@ -44,6 +47,9 @@ class ContinuumClient:
                 "messages": [{"role": "user", "content": f"[{label}] {text}"}],
                 "source_id": source_id,
                 "ingestion_mode": "hybrid",
+                # Smara writes records about third parties (customers, invoices, promises), not facts about a chatting
+                # user: this keeps names, dates and changes as written and never files a debt under "User".
+                "capture_contract": CAPTURE_CONTRACT,
                 "metadata": meta,
             },
         )
@@ -57,6 +63,12 @@ class ContinuumClient:
         )
         resp.raise_for_status()
         return resp.json()
+
+    async def delete_user(self, user_id: str) -> None:
+        """Erase everything Continuum holds for one user_id (a 404 means there was nothing: fine)."""
+        resp = await self._http.delete("/memories", params={"user_id": user_id})
+        if resp.status_code != 404:
+            resp.raise_for_status()
 
     async def aclose(self) -> None:
         await self._http.aclose()

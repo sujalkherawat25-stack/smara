@@ -5,6 +5,11 @@ description: Creating professional PDF and Word documents for the owner (stateme
 
 # Making documents that look professional
 
+**Not for a file the owner sent.** If they attached a PDF or Word file and ask to edit, fill, correct or reuse it, load
+`editing-files-in-place` and use `edit_document`: it keeps their logos and layout. `make_document` is for a document made from
+scratch. If they send only a photo of a format, say you are recreating a close copy (not the original, no logos) and ask for the
+original file when they want it exact.
+
 ## The tool
 `make_document(kind, format, ...)` renders a print-quality A4 document (PDF default, or `docx` for a file the owner or CA will edit). It handles Hindi and Gujarati text correctly. Numbers for the built-in kinds come straight from the database, so you do not type them.
 

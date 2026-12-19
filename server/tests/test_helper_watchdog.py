@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-import munim_bridge as mb  # noqa: E402
+import smara_bridge as mb  # noqa: E402
 
 
 @pytest.fixture
@@ -58,9 +58,27 @@ def test_current_watchdog_is_left_alone(windows):
     assert not [c for c in calls if c[0][0] == "powershell.exe"], "an up-to-date task is never rewritten"
 
 
+def test_watchdog_left_turned_off_by_a_cut_off_update_is_turned_on_again(windows):
+    calls, state = windows
+    script = str(Path(mb.__file__).resolve())
+    state["xml"] = f"<Task><Settings><Hidden>true</Hidden><Enabled>false</Enabled></Settings>{script} ensure</Task>"
+    assert mb.watchdog_state() == "stale"
+    assert mb.ensure_watchdog() == "registered"
+    assert [c for c in calls if c[0][0] == "powershell.exe" and "-Force" in c[0][-1]], "registering again replaces it, on"
+
+
+def test_a_switch_outside_the_task_settings_does_not_rewrite_a_working_watchdog(windows):
+    calls, state = windows
+    script = str(Path(mb.__file__).resolve())
+    state["xml"] = (f"<Task><Settings><Hidden>true</Hidden></Settings><Triggers><TimeTrigger><Enabled>false</Enabled>"
+                    f"</TimeTrigger></Triggers>{script} ensure</Task>")
+    assert mb.ensure_watchdog() == "current"
+    assert not [c for c in calls if c[0][0] == "powershell.exe"]
+
+
 def test_watchdog_for_an_old_install_path_is_replaced(windows):
     calls, state = windows
-    state["xml"] = r"<Task>C:\Users\x\smara-munim\bridge\munim_bridge.py ensure</Task>"
+    state["xml"] = r"<Task>C:\Users\x\smara\bridge\smara_bridge.py ensure</Task>"
     assert mb.watchdog_state() == "stale"
     assert mb.ensure_watchdog() == "registered"
 
@@ -93,3 +111,18 @@ def test_uninstall_startup_removes_the_watchdog(windows, monkeypatch):
         OpenKey=lambda *a, **k: (_ for _ in ()).throw(OSError()), DeleteValue=lambda *a: None))
     assert mb.cmd_uninstall_startup() == 0
     assert any(c[0][:2] == ["schtasks", "/Delete"] and mb.WATCHDOG_TASK in c[0] for c in calls)
+
+
+def test_inside_smara_desktop_the_helper_runs_from_the_app_not_python(tmp_path, monkeypatch):
+    """Installed Smara Desktop: startup entry and watchdog launch the window-less app with --browser-bridge."""
+    resources = tmp_path / "Smara Desktop" / "resources"
+    resources.mkdir(parents=True)
+    (resources / "smara-desktop.exe").write_bytes(b"")
+    app = tmp_path / "Smara Desktop" / "smara-desktop.exe"
+    app.write_bytes(b"")
+    monkeypatch.setattr(mb.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(mb.sys, "executable", str(resources / "smara-desktop.exe"))
+    assert mb.startup_command() == [str(app.resolve()), "--browser-bridge", "run"]
+    program, arguments = mb.watchdog_command()
+    assert program == str(app.resolve()) and arguments == '--browser-bridge "ensure"'
+    assert "python" not in " ".join(mb.startup_command()).lower()

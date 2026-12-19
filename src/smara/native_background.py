@@ -23,16 +23,19 @@ def initialize(store):
             interval INTEGER NOT NULL, max_runs INTEGER NOT NULL,
             runs INTEGER NOT NULL DEFAULT 0, goal_id TEXT,
             detail TEXT NOT NULL DEFAULT 'Paused until explicitly enabled')""")
+        if "watch" not in {row["name"] for row in db.execute("PRAGMA table_info(goal_schedules)")}:
+            db.execute("ALTER TABLE goal_schedules ADD COLUMN watch INTEGER NOT NULL DEFAULT 0")
 
 
 def add(store, request):
     initialize(store)
     name = request.get("name", "")
     interval, maximum = request.get("interval_seconds", 3600), request.get("max_runs", 10)
+    watch = request.get("watch") is True
     if (not isinstance(name, str) or not name.strip() or len(name) > 160
-            or type(interval) is not int or not 60 <= interval <= 31_536_000
+            or type(interval) is not int or not (WATCH_MIN_SECONDS if watch else 60) <= interval <= 31_536_000
             or type(maximum) is not int or not 1 <= maximum <= 100):
-        raise ValueError("Provide a name, interval 60..31536000 seconds and 1..100 wakes")
+        raise ValueError("Provide a name, interval 60..31536000 seconds (watches: at least 15 minutes) and 1..100 wakes")
     spec = goal_spec(request.get("spec") or {})
     # Background recurrence is initially read-only. Editing goals can still be
     # created explicitly with approvals; a schedule is not standing write consent.
@@ -40,11 +43,60 @@ def add(store, request):
         raise ValueError("Recurring wakes require read-only scope")
     if spec.get("browser_origins"):
         raise ValueError("Interactive browser sessions require a foreground human")
+    first = request.get("start_at")
+    now = time.time()
+    if first is not None and (type(first) not in (int, float) or not now - 60 <= first <= now + 366 * 86400):
+        raise ValueError("The first run must be within the next year")
     identity = uuid.uuid4().hex
     with store.connect() as db:
-        db.execute("INSERT INTO goal_schedules(id,name,spec,due,interval,max_runs) VALUES(?,?,?,?,?,?)",
-                   (identity, name.strip(), json.dumps(spec), time.time(), interval, maximum))
+        db.execute("INSERT INTO goal_schedules(id,name,spec,due,interval,max_runs,watch) VALUES(?,?,?,?,?,?,?)",
+                   (identity, name.strip(), json.dumps(spec), now if first is None else float(first), interval, maximum, int(watch)))
     return identity
+
+
+WATCH_MIN_SECONDS = 900
+NOTHING_NEW = "NOTHING_NEW"
+
+
+def is_nothing_new(checkpoint) -> bool:
+    """True when a finished watch run reported only that nothing new matched."""
+    try:
+        value = json.loads(checkpoint) if isinstance(checkpoint, str) else checkpoint
+        return str(value.get("summary", "")).strip().upper().startswith(NOTHING_NEW)
+    except (ValueError, AttributeError):
+        return False
+
+
+def quiet_watch_leftover(prior) -> bool:
+    """A watch run whose last word was NOTHING_NEW and that is not working or held by the owner.
+
+    Before this, a quiet run that kept going until its allowance ran out sat paused for ever, and every later
+    check of that watch (a dated reminder included) waited behind it without telling anyone."""
+    if not is_nothing_new(prior["checkpoint"]):
+        return False
+    if prior["state"] == "ready_for_review":
+        return True
+    detail = str(prior["detail"] or "")
+    return prior["state"] in {"paused", "blocked"} and "by user" not in detail.lower()
+
+
+def watch_run(store, goal_id) -> bool:
+    """True when this goal is one check of a watch (a schedule with watch_for)."""
+    try:
+        with store.connect() as db:
+            return db.execute("SELECT 1 FROM goal_schedules WHERE goal_id=? AND watch=1", (goal_id,)).fetchone() is not None
+    except Exception:  # no schedules table yet
+        return False
+
+
+def watch_objective(task: str, since: float) -> str:
+    """The standing task plus this run's window, so each wake looks only at what arrived since the last one."""
+    import datetime
+    when = datetime.datetime.fromtimestamp(since - 300).strftime("%a %d %b %H:%M")
+    return (f"{task}\n\nThis is a recurring watch. Look only at items that arrived after {when} (this computer's clock). "
+            f"If nothing new matches, finish with the summary exactly {NOTHING_NEW} and name in the evidence the source you checked. "
+            "If something matches, report each item briefly with where it was found. If the source shows no arrival times, "
+            "report the matching items it lists and say the time was not shown, rather than giving up.")
 
 
 def schedules(store, workspace=None):
@@ -85,10 +137,19 @@ def enqueue_due(store, now=None):
             if row["runs"] >= row["max_runs"]:
                 db.execute("UPDATE goal_schedules SET enabled=0,detail='Wake allowance exhausted' WHERE id=?", (row["id"],)); continue
             if row["goal_id"]:
-                prior = db.execute("SELECT state FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
+                prior = db.execute("SELECT state,checkpoint,detail FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
+                if row["watch"] and prior and quiet_watch_leftover(prior):
+                    # A watch that found nothing closes itself, so a quiet inbox never piles up reviews. A report with
+                    # anything in it still waits for the owner, and nothing here changes anything outside the PC.
+                    db.execute("UPDATE goals SET state='completed',updated=?,detail='Nothing new; closed automatically' WHERE id=? AND state=? AND lease IS NULL",
+                               (now, row["goal_id"], prior["state"]))
+                    store.event(db, row["goal_id"], "completed", {"summary": "Nothing new; closed automatically"})
+                    prior = db.execute("SELECT state,checkpoint FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
                 if not prior or prior["state"] != "completed":
                     db.execute("UPDATE goal_schedules SET detail='Waiting for prior goal acceptance; no automatic replay' WHERE id=?", (row["id"],)); continue
             spec = json.loads(row["spec"])
+            if row["watch"]:
+                spec["objective"] = watch_objective(spec["objective"], now - row["interval"])
             identity = "wake" + row["id"] + str(row["runs"] + 1)
             options = {k: spec[k] for k in ("tools_enabled", "workers_enabled", "browser_origins")}
             store.action({**spec, "action": "create", "identity": identity, "options": options}, db)
@@ -136,7 +197,8 @@ def startup_command(enabled):
     if os.name != "nt": raise ValueError("Login startup is available only on Windows")
     if enabled and not getattr(sys, "frozen", False):
         raise ValueError("Login startup requires an installed, verified Smara companion")
-    desktop = Path(sys.executable).resolve().parent.parent / "smara-desktop.exe"
+    from .smara_bridge import real_install_path
+    desktop = real_install_path(Path(sys.executable).resolve().parent.parent / "smara-desktop.exe")
     if enabled and (Path(sys.executable).resolve().parent.name.casefold() != "resources" or not desktop.is_file()):
         raise ValueError("Login startup requires the installed Desktop companion, not a console CLI")
     import winreg

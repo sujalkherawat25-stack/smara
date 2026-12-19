@@ -1,4 +1,4 @@
-/* Smara Desktop design layer: a calm, neutral, Claude-Code-like workspace.
+/* Smara design layer: a calm, neutral, Claude-Code-like workspace.
    Loaded after native-shell.css. Tokens first, then shell, chat, composer, settings and the Browser tab. */
 :root {
   --bg: #1b1b1a; --bg-side: #171716; --bg-raised: #222221; --bg-card: #212120; --bg-input: #1a1a19; --bg-hover: #2a2a28; --bg-select: #2c2c2a;
@@ -97,6 +97,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
 .native-app .settings-nav button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 .native-app .settings-nav button.selected { background: var(--bg-select); color: var(--text); }
 .native-app .settings-nav .settings-back { flex-direction: row; align-items: center; color: var(--text); font-weight: 500; padding: 8px 12px; }
+.native-app .settings-title { font-size: 18px; font-weight: 600; letter-spacing: -.01em; margin: 10px 12px 8px; color: var(--text); }
 .settings-version { margin-top: auto; padding: 0 12px; color: var(--text-dim); }
 .settings-body { min-width: 0; overflow-y: auto; padding: 28px clamp(20px, 5vw, 64px) 64px; }
 .settings-body > * { max-width: 760px; margin-left: auto; margin-right: auto; }
@@ -108,7 +109,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 18px; border-top: 1px solid var(--line); }
 .set-group > .set-row:first-child, .set-group > summary + .set-row { border-top: 0; }
 .set-row.stack { flex-direction: column; align-items: stretch; gap: 10px; }
-.set-row strong { font-size: 14.5px; font-weight: 500; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.set-row > strong, .set-row > div > strong { font-size: 14.5px; font-weight: 500; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.set-row small strong, .set-row ol strong, .set-row ul strong { font-size: inherit; font-weight: 600; color: var(--text-soft); }
 .set-row small { display: block; color: var(--text-dim); line-height: 1.55; overflow-wrap: anywhere; }
 .set-row > div:first-child { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .set-row label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-soft); }
@@ -167,3 +169,93 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
 @media (max-width: 900px) { .native-item.user { max-width: 100%; } }
 .browser-step > div { min-width: 0; }
 .browser-step strong { overflow-wrap: anywhere; }
+
+/* Activity log (Settings): one row per step an agent took on this PC. */
+.audit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); max-height: 60vh; overflow: auto; }
+.audit-row { display: grid; grid-template-columns: 72px 130px 1fr; gap: 4px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.audit-row:last-child { border-bottom: 0; }
+.audit-row time { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.audit-who { color: var(--text-soft); }
+.audit-what { overflow-wrap: anywhere; }
+.audit-outcome, .audit-row > button, .audit-shot { grid-column: 3; }
+.audit-outcome { color: var(--text-dim); overflow-wrap: anywhere; }
+.audit-row.failed .audit-outcome { color: var(--danger); }
+.audit-row > button.link { justify-self: start; background: none; border: 0; padding: 0; color: var(--focus); cursor: pointer; font-size: 12px; }
+.audit-shot { max-width: 100%; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.audit-empty { padding: 12px; color: var(--text-dim); }
+
+/* The "Smara is controlling your PC" bar (its own small always-on-top window). */
+html.control-bar-window, html.control-bar-window body { background: transparent; margin: 0; overflow: hidden; }
+.control-bar { box-sizing: border-box; height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px;
+  background: #1d1d1c; color: var(--text); border: 2px solid var(--accent); border-radius: 12px; font-size: 13px; user-select: none; }
+.control-bar.paused { border-color: var(--warn); }
+.control-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none; animation: control-pulse 1.2s ease-in-out infinite; }
+.control-bar.paused .control-dot { background: var(--warn); animation: none; }
+@keyframes control-pulse { 50% { opacity: .35; } }
+.control-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.control-error { color: var(--danger); font-size: 12px; }
+.control-bar button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text); font-weight: 600; cursor: pointer; }
+.control-bar button.control-stop { background: #b42318; border-color: #b42318; color: #fff; }
+.control-bar small { color: var(--text-dim); font-size: 11px; }
+
+/* Task board: one column per kind of status, one card per task. */
+.task-board { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; overflow: auto; height: 100%; box-sizing: border-box; }
+.task-board-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.task-board-head h2 { margin: 0 0 2px; font-size: 22px; font-weight: 600; }
+.task-board-head p { margin: 0; color: var(--text-dim); font-size: 14px; }
+.task-board > * { width: min(760px, 100%); margin-left: auto; margin-right: auto; box-sizing: border-box; flex-shrink: 0; }
+.task-board-head { align-items: center; }
+.task-head-actions { display: flex; gap: 8px; }
+.task-board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text-dim); }
+.task-board-bar label { display: flex; align-items: center; gap: 6px; }
+.task-list { display: flex; flex-direction: column; gap: 18px; }
+.task-section { display: flex; flex-direction: column; gap: 6px; }
+.task-section h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-soft); }
+.task-section h3 small { color: var(--text-dim); font-weight: 400; margin-left: 4px; }
+.task-section.needs_you h3 { color: var(--warn); }
+.task-section.needs_you .task-card { border-color: var(--warn); }
+.task-section .link { align-self: flex-start; }
+.task-empty { color: var(--text-dim); font-size: 14px; }
+.native-app .task-open { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1 1 320px; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; color: inherit; }
+.native-app .task-open strong { font-size: 13.5px; font-weight: 500; }
+.native-app .task-open small { color: var(--text-dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-card { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-card); font-size: 13px; }
+.task-card-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-dim); }
+.task-agent { color: var(--text-soft); font-weight: 600; }
+.task-card > small { color: var(--text-dim); }
+.task-step { margin: 0; color: var(--text-soft); font-size: 12px; }
+.task-approval { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.task-approval p { margin: 0; width: 100%; overflow-wrap: anywhere; }
+.task-keepgoing { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.task-keepgoing p, .goal-keepgoing { margin: 0; width: 100%; overflow-wrap: anywhere; }
+.task-keepgoing button { padding: 3px 10px; font-size: 12px; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-actions button, .task-approval button { padding: 3px 10px; font-size: 12px; }
+.task-actions button.link { background: none; border: 0; color: var(--focus); cursor: pointer; padding: 3px 0; }
+.task-log { border-top: 1px solid var(--line); padding-top: 6px; font-size: 12px; color: var(--text-soft); }
+.task-log h4 { margin: 6px 0 2px; font-size: 12px; color: var(--text-dim); }
+.task-log ol { margin: 0; padding-left: 18px; }
+.task-log time { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* The task board takes the whole work area; the chat comes back with Back to chat. */
+.native-work-area.with-board > .native-chat-area { display: none; }
+.native-work-area.with-board > .task-board { flex: 1; min-width: 0; }
+
+/* Approvals inbox (full width, like the task board). */
+.approvals-inbox { display: flex; flex-direction: column; gap: 10px; padding: 18px 22px; overflow: auto; height: 100%; box-sizing: border-box; flex: 1; min-width: 0; max-width: 900px; }
+.approvals-inbox h3 { margin: 12px 0 0; font-size: 14px; font-weight: 600; color: var(--text-soft); }
+.approvals-inbox h3 small { color: var(--text-dim); font-weight: 400; margin-left: 6px; }
+.inbox-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--bg-card); font-size: 13px; }
+.inbox-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox-empty { color: var(--text-dim); }
+.inbox-connect { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+.approvals-inbox button.link { align-self: flex-start; background: none; border: 0; color: var(--focus); cursor: pointer; padding: 0; font-size: 12px; }
+.native-notice { color: var(--ok); margin: 0; }
+.count-badge { margin-left: 6px; min-width: 16px; padding: 0 5px; border-radius: 999px; background: var(--warn); color: #1b1b1a; font-size: 11px; font-weight: 700; }
+.native-work-area.with-board > .approvals-inbox { flex: 1; }
+.native-work-area.with-board > .hosted-panel { flex: 1; }
+
+.task-card .task-approval { flex: 1 1 100%; }
+
+.native-app .task-card .link { color: var(--text-dim); }
+.native-app .task-card .link:hover { color: var(--text); }

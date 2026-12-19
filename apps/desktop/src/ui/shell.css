@@ -1,0 +1,783 @@
+/*
+ * Smara shell. Loaded after native-shell.css and native-design.css, so it wins where they overlap.
+ * Principles: the conversation is the focus and the chrome recedes; one accent colour; few, clearly named
+ * controls; progressive disclosure (secondary actions appear on hover or focus); a centred reading column;
+ * a 4px spacing grid; visible focus for keyboard users. Colours come from tokens.css so light and dark both work.
+ */
+
+.native-app {
+  background: var(--smara-bg);
+  color: var(--smara-ink);
+  font: var(--smara-body) / 1.55 var(--smara-font);
+}
+.native-app button { font: inherit; }
+.native-app button:focus-visible,
+.native-app input:focus-visible,
+.native-app textarea:focus-visible,
+.native-app select:focus-visible,
+.native-app [tabindex]:focus-visible {
+  outline: 2px solid var(--smara-accent);
+  outline-offset: 2px;
+}
+.native-app small { color: var(--smara-muted); font-size: var(--smara-meta); }
+.native-app p { color: var(--smara-ink); opacity: 0.86; }
+
+/* ---------- Sidebar ---------- */
+.native-app .native-layout { display: flex; height: 100%; }
+.native-app .native-layout aside {
+  width: 264px;
+  flex-shrink: 0;
+  background: var(--smara-sidebar);
+  border-right: 1px solid var(--smara-line);
+  padding: var(--smara-space-3) var(--smara-space-3) var(--smara-space-2);
+  gap: var(--smara-space-1);
+}
+.native-app .native-layout aside .new-chat {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 7px var(--smara-space-3);
+  border: 1px solid var(--smara-line);
+  border-radius: 999px;
+  background: var(--smara-surface);
+  color: var(--smara-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.native-app .native-layout aside .new-chat:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app .sidebar-section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--smara-space-3) var(--smara-space-2) var(--smara-space-1);
+  color: var(--smara-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.native-app .sidebar-section-heading button {
+  width: 24px; height: 24px; padding: 0;
+  border: none; border-radius: 6px;
+  background: transparent; color: var(--smara-muted);
+  font-size: 16px; line-height: 1;
+}
+.native-app .sidebar-section-heading button:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+
+.native-app .project-button,
+.native-app .sidebar-thread-select {
+  border: none;
+  background: transparent;
+  color: var(--smara-ink);
+  text-align: left;
+  width: 100%;
+  padding: 8px var(--smara-space-2);
+  border-radius: 8px;
+  font-size: var(--smara-body);
+}
+.native-app .project-button:hover:not(:disabled),
+.native-app .sidebar-thread-select:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app .project-button.selected,
+.native-app .sidebar-thread-select.selected { background: var(--smara-surface); box-shadow: inset 2px 0 0 var(--smara-accent); }
+.native-app .project-button span { margin-right: 8px; color: var(--smara-muted); }
+
+.native-app .sidebar-threads { display: flex; flex-direction: column; gap: 2px; }
+.native-app .sidebar-thread-row { display: flex; align-items: center; gap: 2px; }
+.native-app .sidebar-threads .sidebar-thread-select {
+  flex: 1; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: transparent; border: none; color: var(--smara-ink);
+}
+.native-app .sidebar-threads .sidebar-thread-select:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .sidebar-threads .sidebar-thread-select.selected { background: var(--smara-surface); color: var(--smara-ink); }
+.native-app .sidebar-threads .chat-menu-trigger {
+  flex: 0 0 28px; width: 28px; height: 28px; padding: 0;
+  border: none; border-radius: 6px; background: transparent;
+  color: var(--smara-muted); opacity: 0; font-size: 14px;
+}
+.native-app .sidebar-thread-row:hover .chat-menu-trigger,
+.native-app .sidebar-thread-row:focus-within .chat-menu-trigger,
+.native-app .chat-menu-trigger:focus-visible { opacity: 1; }
+.native-app .sidebar-thread-actions { display: grid; gap: 2px; margin: 2px 0 6px; padding: 6px; border-radius: 10px; background: var(--smara-surface); border: 1px solid var(--smara-line); }
+.native-app .sidebar-thread-actions button { width: 100%; padding: 6px 8px; border: none; border-radius: 6px; background: transparent; font-size: 12px; text-align: left; }
+.native-app .sidebar-thread-actions button:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app .sidebar-thread-actions .danger-action { color: var(--smara-error); }
+.native-app .agent-hidden-hint { display: block; padding: var(--smara-space-2); color: var(--smara-muted); font-size: 12px; }
+.native-app .sidebar-bottom { border-top: 1px solid var(--smara-line); padding-top: var(--smara-space-2); margin-top: var(--smara-space-2); }
+.native-app .sidebar-bottom button {
+  width: 100%; border: none; border-radius: 8px; background: transparent;
+  color: var(--smara-muted); padding: 8px var(--smara-space-2); text-align: left;
+}
+.native-app .sidebar-bottom button:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+
+/* Agent roster: a quiet list. The edit control appears on the row that is hovered, focused or selected. */
+.native-app .agent-roster { display: flex; flex-direction: column; gap: 2px; padding: 0; }
+.native-app .agent-item { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
+.native-app .agent-row {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: var(--smara-space-2);
+  padding: 8px var(--smara-space-2);
+  border: none; border-radius: 8px; background: transparent;
+  color: var(--smara-ink); text-align: left; font-size: var(--smara-body);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.native-app .agent-row:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app .agent-row[aria-current="true"] { background: var(--smara-surface); box-shadow: inset 2px 0 0 var(--smara-accent); }
+.native-app .agent-item > .text-button {
+  opacity: 0; padding: 4px 8px; margin-right: 2px;
+  color: var(--smara-muted); font-size: 12px; border-radius: 6px;
+}
+.native-app .agent-item:hover > .text-button,
+.native-app .agent-item:focus-within > .text-button,
+.native-app .agent-row[aria-current="true"] ~ .text-button { opacity: 1; }
+.native-app .agent-form {
+  display: grid; gap: var(--smara-space-2);
+  margin-top: var(--smara-space-2); padding: var(--smara-space-3);
+  border: 1px solid var(--smara-line); border-radius: 12px; background: var(--smara-surface);
+  font-size: 13px;
+}
+.native-app .agent-form label { display: grid; gap: 4px; color: var(--smara-muted); font-size: 12px; }
+.native-app .agent-form input,
+.native-app .agent-form textarea { color: var(--smara-ink); background: var(--smara-bg); border: 1px solid var(--smara-line); border-radius: 8px; padding: 8px 10px; }
+.native-app .agent-form fieldset { border: none; padding: 0; }
+
+/* Agents, each with its own chats nested underneath (no separate chat list). */
+.native-app .agent-group { display: flex; flex-direction: column; margin-bottom: 2px; }
+.native-app .agent-item { display: flex; align-items: center; gap: 2px; }
+.native-app .agent-row {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  padding: 8px var(--smara-space-2);
+  border: none; border-radius: 8px; background: transparent;
+  color: var(--smara-ink); text-align: left;
+}
+.native-app .agent-row:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app .agent-row[aria-current="true"] { background: var(--smara-surface); box-shadow: inset 2px 0 0 var(--smara-accent); }
+.native-app .agent-row .agent-name { font-size: 14px; font-weight: 600; }
+.native-app .agent-row .agent-role { font-size: 12px; color: var(--smara-muted); }
+.native-app .agent-item > .agent-edit { opacity: 0; padding: 4px 8px; font-size: 12px; color: var(--smara-muted); }
+.native-app .agent-item:hover > .agent-edit,
+.native-app .agent-item:focus-within > .agent-edit,
+.native-app .agent-row[aria-current="true"] ~ .agent-edit { opacity: 1; }
+.native-app .agent-chats {
+  margin: 2px 0 8px var(--smara-space-3);
+  padding-left: var(--smara-space-2);
+  border-left: 1px solid var(--smara-line);
+}
+.native-app .agent-chats-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--smara-space-2); padding: 4px 2px 6px; }
+.native-app .agent-chats-toolbar select { font-size: 12px; padding: 2px 6px; background: transparent; border: 1px solid var(--smara-line); border-radius: 6px; color: var(--smara-muted); }
+.native-app .agent-chats-toolbar button { font-size: 12px; padding: 2px 6px; border: none; background: transparent; color: var(--smara-muted); }
+.native-app .agent-chats .sidebar-threads { gap: 1px; }
+.native-app .agent-chats .agent-hidden-hint { padding: 6px 2px 2px; }
+.native-app .agent-chats p { font-size: 12px; color: var(--smara-muted); padding: 6px 2px; }
+.native-app .agent-form-actions { display: flex; gap: var(--smara-space-2); }
+.native-app .agent-form-panel { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: var(--smara-space-4); background: var(--smara-scrim); }
+.native-app .agent-form-panel .agent-form { width: min(460px, 100%); margin: 0; box-shadow: var(--smara-shadow); }
+.native-app .agent-form h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.native-app .native-layout aside { overflow-y: auto; }
+.native-app .sidebar-section-heading .text-button { white-space: nowrap; font-size: 12px; padding: 2px 6px; }
+.native-app .composer-toolbar button { font-size: 12px; padding: 5px 9px; white-space: nowrap; border-radius: 8px; }
+.native-app .composer-toolbar .composer-context { display: flex; align-items: center; gap: var(--smara-space-2); }
+
+/* ---------- Top bar ---------- */
+.native-app .native-topbar {
+  min-height: 52px;
+  padding: 0 var(--smara-space-4);
+  gap: var(--smara-space-3);
+  border-bottom: 1px solid var(--smara-line);
+  background: var(--smara-bg);
+}
+.native-app .topbar-title { display: flex; align-items: center; gap: var(--smara-space-2); min-width: 0; flex: 1; }
+.native-app .native-topbar strong { font-size: 14px; font-weight: 600; }
+.native-app .topbar-sep { color: var(--smara-muted); }
+.native-app .header-chat-title { color: var(--smara-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.native-app .topbar-status { display: flex; align-items: center; gap: var(--smara-space-2); flex-shrink: 0; }
+.native-app .topbar-meta { color: var(--smara-muted); font-size: 12px; white-space: nowrap; }
+.native-app .hosted-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border: 1px solid var(--smara-line); border-radius: 999px;
+  background: transparent; color: var(--smara-muted); font-size: 12px; white-space: nowrap;
+}
+.native-app .hosted-status[data-tone="ok"] { color: var(--smara-ink); }
+.native-app .hosted-status[aria-pressed="true"] { background: var(--smara-surface); }
+.native-app .hosted-status .status-dot { width: 7px; height: 7px; }
+.native-app .hosted-status[data-tone="ok"] .status-dot { background: var(--smara-ok); }
+.native-app .hosted-status[data-tone="warn"] .status-dot { background: var(--smara-warn); }
+.native-app .hosted-status[data-tone="off"] .status-dot { background: var(--smara-muted); }
+
+.native-app .workspace-actions { display: flex; align-items: center; gap: 2px; }
+.native-app .workspace-actions > button {
+  padding: 6px 10px; border: none; border-radius: 8px; background: transparent;
+  color: var(--smara-muted); font-size: 13px;
+}
+.native-app .workspace-actions > button:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .workspace-actions > button.selected,
+.native-app .workspace-actions > button[aria-pressed="true"] { background: var(--smara-surface); color: var(--smara-ink); }
+
+.native-app .tools-menu { position: relative; }
+.native-app .tools-menu > button {
+  padding: 6px 10px; border: none; border-radius: 8px; background: transparent;
+  color: var(--smara-muted); font-size: 13px;
+}
+.native-app .tools-menu > button:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .tools-menu-list {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+  display: grid; gap: 2px; min-width: 200px; padding: 6px;
+  border: 1px solid var(--smara-line); border-radius: 12px; background: var(--smara-surface); box-shadow: var(--smara-shadow);
+}
+.native-app .tools-menu-list button {
+  padding: 8px 10px; border: none; border-radius: 8px; background: transparent;
+  color: var(--smara-ink); font-size: 13px; text-align: left;
+}
+.native-app .tools-menu-list button:hover:not(:disabled) { background: var(--smara-hover); }
+
+/* ---------- Reading column ---------- */
+.native-app .native-work-area { background: var(--smara-bg); }
+.native-app .native-chat-area { background: var(--smara-bg); }
+.native-app .native-transcript {
+  display: flex; flex-direction: column;
+  padding: var(--smara-space-4) var(--smara-space-4) var(--smara-space-3);
+  gap: 0;
+}
+.native-app .native-transcript > * { width: min(760px, 100%); margin-left: auto; margin-right: auto; }
+.native-app .native-item { margin: 0 auto var(--smara-space-3); }
+.native-app .native-item .item-heading { opacity: 0; transition: opacity .15s; min-height: 22px; }
+.native-app .native-item:hover .item-heading,
+.native-app .native-item:focus-within .item-heading { opacity: 1; }
+.native-app .native-item .item-heading > div { display: flex; gap: 4px; justify-content: flex-end; }
+.native-app .native-item.user .item-heading > div { justify-content: flex-end; }
+.native-app .text-button {
+  padding: 4px 8px; border: none; border-radius: 6px; background: transparent;
+  color: var(--smara-muted); font-size: 12px;
+}
+.native-app .text-button:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .tool-card { max-width: 100%; }
+
+/* Empty state: say who you are talking to, and offer things to ask. */
+.native-app .empty-chat {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--smara-space-1);
+  margin: auto; padding: var(--smara-space-6, 48px) var(--smara-space-2);
+  text-align: center;
+}
+.native-app .empty-chat .empty-icon { font-size: 36px; line-height: 1; margin-bottom: var(--smara-space-2); }
+.native-app .empty-chat h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.native-app .empty-chat .empty-role { color: var(--smara-muted); font-size: 14px; }
+.native-app .empty-chat .empty-hint { color: var(--smara-muted); font-size: 13px; margin-top: var(--smara-space-1); }
+.native-app .starter-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--smara-space-2); width: min(640px, 100%); margin-top: var(--smara-space-4);
+}
+.native-app .starter {
+  padding: 12px 14px; border: 1px solid var(--smara-line); border-radius: 12px;
+  background: var(--smara-surface); color: var(--smara-ink);
+  font-size: 13px; line-height: 1.45; text-align: left;
+}
+.native-app .starter:hover:not(:disabled) { border-color: var(--smara-accent); }
+
+/* ---------- Composer ---------- */
+.native-app .native-layout footer { padding: var(--smara-space-2) var(--smara-space-4) var(--smara-space-4); background: var(--smara-bg); }
+.native-app .native-composer {
+  max-width: 760px; margin: 0 auto;
+  padding: 10px 12px;
+  border: 1px solid var(--smara-line); border-radius: 16px;
+  background: var(--smara-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  transition: border-color .15s, box-shadow .15s;
+}
+.native-app .native-composer:focus-within {
+  border-color: var(--smara-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--smara-accent) 22%, transparent);
+}
+.native-app .native-composer textarea {
+  width: 100%; border: none; background: transparent; padding: 6px 4px;
+  resize: none; color: var(--smara-ink); font: inherit; line-height: 1.5;
+}
+.native-app .native-composer textarea::placeholder { color: var(--smara-muted); }
+.native-app .native-composer button { border-radius: 10px; }
+.native-app .native-composer select {
+  background: transparent; border: 1px solid var(--smara-line); border-radius: 8px;
+  color: var(--smara-muted); font-size: 12px; padding: 4px 8px;
+}
+.native-app .native-composer .primary,
+.native-app .native-composer button[type="submit"],
+.native-app .native-composer .stop-button {
+  height: 34px; padding: 0 14px; min-width: 64px;
+  border: none; border-radius: 999px; font-size: 13px;
+  background: var(--smara-accent); color: var(--smara-on-accent); font-weight: 600;
+}
+.native-app .native-composer .stop-button { background: var(--smara-error); color: #fff; }
+.native-app .native-composer button[type="submit"]:disabled { background: var(--smara-hover); color: var(--smara-muted); }
+
+/* ---------- Colours that the older stylesheets hard-code for dark mode only ---------- */
+.native-app button {
+  background: var(--smara-surface);
+  border: 1px solid var(--smara-line);
+  color: var(--smara-ink);
+}
+.native-app button:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app button.selected { background: var(--smara-hover); border-color: var(--smara-line); }
+.native-app input,
+.native-app select,
+.native-app textarea { background: var(--smara-bg); border-color: var(--smara-line); color: var(--smara-ink); }
+.native-app pre,
+.native-app .native-markdown p,
+.native-app .native-markdown li { color: var(--smara-ink); }
+.native-app .sidebar-threads button,
+.native-app .project-button,
+.native-app .native-topbar strong,
+.native-app .project-icon { color: var(--smara-ink); opacity: 1; }
+.native-app .native-item details { background: var(--smara-surface); border-color: var(--smara-line); }
+.native-app .native-item summary { color: var(--smara-muted); }
+.native-app .command-card { background: var(--smara-surface); border-color: var(--smara-line); }
+.native-app .command-card pre { background: var(--smara-bg); color: var(--smara-ink); }
+.native-app .command-card summary small,
+.native-app .command-card .command-cwd { color: var(--smara-muted); }
+.native-app .command-state { background: var(--smara-hover); color: var(--smara-muted); }
+.native-app .command-card.failed .command-state,
+.native-app .command-card.denied .command-state { background: color-mix(in srgb, var(--smara-error) 18%, transparent); color: var(--smara-error); }
+.native-app .command-card.running .command-state { background: color-mix(in srgb, var(--smara-running) 18%, transparent); color: var(--smara-running); }
+.native-app .diff-hunk pre { background: var(--smara-bg); }
+.native-app .slash-command-menu { background: var(--smara-surface); border-color: var(--smara-line); box-shadow: var(--smara-shadow); }
+.native-app .slash-command-menu code { color: var(--smara-accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .native-app *, .native-app *::before, .native-app *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+/* Agents as contacts, like a chat app: one row each, opened with a tap. Older conversations scroll above. */
+.native-app .contact-list { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; overflow-y: auto; min-height: 0; flex: 1; }
+.native-app .contact-item { display: flex; align-items: center; gap: 2px; border-radius: 10px; }
+.native-app .contact {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: var(--smara-space-3);
+  padding: 10px var(--smara-space-2);
+  border: none; border-radius: 10px; background: transparent;
+  color: var(--smara-ink); text-align: left;
+}
+.native-app .contact:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app .contact[aria-current="true"] { background: var(--smara-surface); }
+.native-app .avatar {
+  flex: 0 0 40px; width: 40px; height: 40px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--smara-hover); color: var(--smara-ink);
+  font-size: 16px; font-weight: 600;
+}
+.native-app .contact-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
+.native-app .contact-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-app .contact-preview { font-size: 12px; color: var(--smara-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-app .contact-edit { opacity: 0; padding: 4px 8px; font-size: 12px; color: var(--smara-muted); }
+.native-app .contact-item:hover > .contact-edit,
+.native-app .contact-item:focus-within > .contact-edit { opacity: 1; }
+.native-app .sidebar-empty { padding: var(--smara-space-3); color: var(--smara-muted); font-size: 12px; }
+.native-app .sidebar-footer {
+  display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  margin-top: auto; padding-top: var(--smara-space-2); border-top: 1px solid var(--smara-line);
+}
+.native-app .sidebar-footer > button.text-button { text-align: left; padding: 6px var(--smara-space-2); font-size: 13px; color: var(--smara-muted); }
+.native-app .sidebar-footer > button.text-button:hover:not(:disabled) { color: var(--smara-ink); }
+.native-app .settings-button {
+  width: 100%; margin-top: var(--smara-space-1); padding: 10px var(--smara-space-2);
+  border: none; border-radius: 10px; background: transparent; color: var(--smara-ink); text-align: left; font-weight: 600;
+}
+.native-app .settings-button:hover:not(:disabled), .native-app .settings-button.selected { background: var(--smara-hover); }
+.native-app .project-list { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 6px var(--smara-space-2); }
+.native-app .project-list .project-button { font-size: 13px; padding: 6px var(--smara-space-2); }
+.native-app .history-separator { display: flex; align-items: center; gap: var(--smara-space-3); margin: var(--smara-space-4) auto; color: var(--smara-muted); font-size: 12px; }
+.native-app .history-separator::before, .native-app .history-separator::after { content: ""; flex: 1; height: 1px; background: var(--smara-line); }
+.native-app .load-earlier { display: block; margin: 0 auto var(--smara-space-3); }
+
+/* ---------- Chat: your messages on the right in a light bubble, replies on the left beside the agent's avatar ---------- */
+.native-app .native-item.user {
+  display: flex; flex-direction: column; align-items: flex-end;
+  max-width: var(--column); padding: 0; border: 0; border-radius: 0; background: none;
+}
+.native-app .native-item.user .message-main { width: 100%; display: flex; flex-direction: column; align-items: flex-end; }
+.native-app .native-item.user pre {
+  max-width: 78%; margin: 0;
+  padding: 10px 14px; border: 0; border-radius: 18px 18px 4px 18px;
+  background: var(--smara-user-bubble); color: var(--smara-user-ink);
+  font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.native-app .native-item.assistant { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: var(--smara-space-2); align-items: start; line-height: 1.65; }
+.native-app .native-item .message-main { min-width: 0; }
+.native-app .native-item .message-avatar.avatar { width: 28px; height: 28px; flex-basis: 28px; font-size: 12px; margin-top: 2px; }
+.native-app .native-item .message-bubble {
+  padding: 12px 16px; border: 1px solid var(--smara-line);
+  border-radius: 4px 14px 14px 14px; background: var(--smara-agent-bubble);
+}
+
+/* Agent avatars: one colour per agent, with the initial in white. */
+.native-app .avatar[data-tone="teal"] { background: var(--smara-tone-teal); color: #fff; }
+.native-app .avatar[data-tone="amber"] { background: var(--smara-tone-amber); color: #fff; }
+.native-app .avatar[data-tone="blue"] { background: var(--smara-tone-blue); color: #fff; }
+.native-app .avatar[data-tone="violet"] { background: var(--smara-tone-violet); color: #fff; }
+.native-app .avatar.sm { width: 26px; height: 26px; flex-basis: 26px; font-size: 12px; }
+.native-app .topbar-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+
+/* Sidebar: search, then one row per agent with its time and last line. */
+.native-app .sidebar-top { display: flex; flex-direction: column; align-items: stretch; gap: var(--smara-space-2); margin: 0 0 var(--smara-space-2); }
+.native-app .agent-search { width: 100%; min-width: 0; padding: 7px 12px; border-radius: 999px; font-size: 13px; }
+.native-app .contact-line { display: flex; align-items: baseline; gap: var(--smara-space-2); min-width: 0; }
+.native-app .contact-line .contact-name { flex: 1; min-width: 0; }
+.native-app .contact-time { flex: 0 0 auto; font-size: 11px; color: var(--smara-muted); }
+
+/* While the agent works: its avatar, the status in words, and three dots that pulse. */
+.native-app .working-line { display: flex; align-items: center; gap: var(--smara-space-2); width: min(760px, 100%); margin: 4px auto 14px; color: var(--smara-muted); font-size: 13px; }
+.native-app .working-line p { margin: 0; display: flex; align-items: center; gap: var(--smara-space-2); }
+.native-app .working-dots { display: inline-flex; gap: 3px; }
+.native-app .working-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: smara-dot 1.2s ease-in-out infinite; }
+.native-app .working-dots i:nth-child(2) { animation-delay: .15s; }
+.native-app .working-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes smara-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .native-app .working-dots i { animation: none; opacity: .6; } }
+
+/* Tool steps: the summary line is plain text; the browser's default triangle is hidden. */
+.native-app .tool-group > summary { list-style: none; }
+.native-app .tool-group > summary::-webkit-details-marker { display: none; }
+
+/* Header marks: a dot for "has changes", and the word "open" in the More menu. */
+.native-app .signal-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--smara-accent); vertical-align: middle; }
+.native-app .menu-current { margin-left: 8px; color: var(--smara-muted); font-size: 11px; }
+
+/* ---------- Settings: the chat's tokens, one card style, plain words ---------- */
+.native-app .native-settings { display: grid; grid-template-columns: 232px minmax(0, 1fr); background: var(--smara-bg); overflow: hidden; }
+.native-app .native-settings .settings-nav { display: flex; flex-direction: column; gap: 2px; padding: var(--smara-space-4) var(--smara-space-3); background: var(--smara-sidebar); border-right: 1px solid var(--smara-line); overflow-y: auto; }
+.native-app .native-settings .settings-back { align-self: flex-start; padding: 4px 6px; border: 0; background: transparent; color: var(--smara-muted); font-size: 13px; }
+.native-app .native-settings .settings-back:hover:not(:disabled) { background: transparent; color: var(--smara-ink); }
+.native-app .native-settings .settings-title { margin: var(--smara-space-3) 6px var(--smara-space-2); font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--smara-ink); }
+.native-app .native-settings .settings-nav nav { display: flex; flex-direction: column; gap: 2px; }
+.native-app .native-settings .settings-nav nav button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--smara-ink); font-size: 14px; font-weight: 500; text-align: left; }
+.native-app .native-settings .settings-nav nav button small { color: var(--smara-muted); font-size: 12px; font-weight: 400; }
+.native-app .native-settings .settings-nav nav button:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .native-settings .settings-nav nav button.selected { color: var(--smara-ink); }
+.native-app .native-settings .settings-nav nav button.selected { background: var(--smara-surface); box-shadow: inset 0 0 0 1px var(--smara-line); font-weight: 600; }
+.native-app .native-settings .settings-version { margin-top: auto; padding: 0 10px; color: var(--smara-muted); font-size: 11px; }
+.native-app .native-settings .settings-body { min-width: 0; overflow-y: auto; padding: 28px clamp(20px, 4vw, 48px) 48px; }
+.native-app .native-settings .settings-body > * { max-width: 760px; margin-left: auto; margin-right: auto; }
+.native-app .native-settings .native-error, .native-app .native-settings .native-warning, .native-app .native-settings .settings-notice { margin: 0 auto var(--smara-space-3); border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5; color: var(--smara-ink) !important; }
+.native-app .native-settings .settings-notice { background: color-mix(in srgb, var(--smara-ok) 12%, var(--smara-surface)); border: 1px solid color-mix(in srgb, var(--smara-ok) 35%, transparent); }
+.native-app .native-settings .native-error { background: color-mix(in srgb, var(--smara-error) 10%, var(--smara-surface)); border: 1px solid color-mix(in srgb, var(--smara-error) 35%, transparent); }
+.native-app .native-settings .native-warning { background: color-mix(in srgb, var(--smara-warn) 12%, var(--smara-surface)); border: 1px solid color-mix(in srgb, var(--smara-warn) 35%, transparent); }
+
+.native-app .native-settings .set-page { display: flex; flex-direction: column; gap: var(--smara-space-4); }
+.native-app .native-settings .set-page > header h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--smara-ink); }
+.native-app .native-settings .set-page > header p { margin: 0; color: var(--smara-muted); font-size: 13px; line-height: 1.55; }
+.native-app .native-settings .set-footnote { color: var(--smara-muted); font-size: 12px; line-height: 1.5; padding: 0 2px; }
+.native-app .native-settings .settings-grid { display: flex; flex-direction: column; gap: var(--smara-space-4); }
+
+.native-app .native-settings .set-group,
+.native-app .native-settings .settings-card { background: var(--smara-surface); border: 1px solid var(--smara-line); border-radius: 12px; box-shadow: none; overflow: hidden; margin: 0; }
+.native-app .native-settings .settings-card { padding: var(--smara-space-4); }
+.native-app .native-settings .set-group { display: flex; flex-direction: column; }
+.native-app .native-settings .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--smara-space-4); padding: 14px 16px; border-top: 1px solid var(--smara-line); }
+.native-app .native-settings .set-group > :first-child { border-top: 0; }
+.native-app .native-settings .set-row.stack { flex-direction: column; align-items: stretch; gap: var(--smara-space-2); }
+.native-app .native-settings .set-row > div:first-child { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.native-app .native-settings .set-row > strong, .native-app .native-settings .set-row > div > strong { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--smara-ink); }
+.native-app .native-settings .set-row small, .native-app .native-settings .settings-card small { display: block; color: var(--smara-muted); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.native-app .native-settings .settings-card h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--smara-ink); }
+.native-app .native-settings .settings-card h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; color: var(--smara-ink); }
+.native-app .native-settings .settings-card > p { margin: 0 0 8px; color: var(--smara-muted); font-size: 13px; line-height: 1.55; }
+.native-app .native-settings .settings-form, .native-app .native-settings .set-group.settings-form { gap: var(--smara-space-3); }
+.native-app .native-settings .set-advanced > summary { padding: 14px 16px; color: var(--smara-ink); font-size: 14px; font-weight: 600; list-style: none; }
+.native-app .native-settings .set-advanced > summary::before { content: none; }
+.native-app .native-settings .set-advanced > summary::-webkit-details-marker { display: none; }
+.native-app .native-settings .set-advanced[open] > summary { border-bottom: 1px solid var(--smara-line); }
+.native-app .native-settings .set-advanced { padding: 0; }   /* the summary and rows carry their own padding, so text lines up with the card above */
+
+/* Form fields: one height, one radius, one focus ring. */
+.native-app .native-settings label { display: flex; flex-direction: column; gap: 6px; color: var(--smara-muted); font-size: 13px; }
+.native-app .native-settings label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 10px; color: var(--smara-ink); }
+.native-app .native-settings input:not([type="checkbox"]), .native-app .native-settings select, .native-app .native-settings textarea { width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid var(--smara-line); border-radius: 8px; background: var(--smara-bg); color: var(--smara-ink); font: 14px/1.4 var(--smara-font); }
+.native-app .native-settings textarea { min-height: 84px; resize: vertical; line-height: 1.5; }
+.native-app .native-settings input:focus, .native-app .native-settings select:focus, .native-app .native-settings textarea:focus { outline: none; border-color: var(--smara-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--smara-accent) 22%, transparent); }
+.native-app .native-settings input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--smara-accent); }
+.native-app .native-settings details summary { cursor: pointer; color: var(--smara-ink); font-size: 13px; font-weight: 600; }
+.native-app .native-settings code { font: 12px/1.4 ui-monospace, Consolas, monospace; color: var(--smara-ink); background: var(--smara-hover); padding: 1px 6px; border-radius: 5px; }
+.native-app .native-settings .endpoint { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+
+/* Buttons: secondary by default, accent for the one thing to do, red text for removing things. */
+.native-app .native-settings button { min-height: 32px; padding: 6px 12px; border-radius: 8px; font-size: 13px; }
+.native-app .native-settings .primary { background: var(--smara-accent); border-color: var(--smara-accent); color: var(--smara-on-accent); font-weight: 600; }
+.native-app .native-settings .primary:hover:not(:disabled) { background: var(--smara-accent); filter: brightness(1.06); }
+.native-app .native-settings .danger-action { background: var(--smara-surface); color: var(--smara-error); border-color: color-mix(in srgb, var(--smara-error) 40%, transparent); }
+.native-app .native-settings .set-actions, .native-app .native-settings .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.native-app .native-settings .set-badge { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--smara-accent) 14%, transparent); color: var(--smara-accent); font-size: 11px; font-weight: 600; }
+.native-app .native-settings .set-state.ok { color: var(--smara-ok); }
+.native-app .native-settings .set-state.attention { color: var(--smara-warn); }
+.native-app .native-settings .set-switch span { background: var(--smara-line); }
+.native-app .native-settings .set-switch input:checked + span { background: var(--smara-accent); }
+
+/* Status words with a colour, never a symbol. */
+.native-app .native-settings .readiness { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.native-app .native-settings .readiness.ready { color: var(--smara-ok); }
+.native-app .native-settings .readiness.attention { color: var(--smara-warn); }
+.native-app .native-settings .status-tag { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; background: var(--smara-hover); color: var(--smara-muted); font-size: 12px; font-weight: 600; }
+.native-app .native-settings .status-tag.ready { background: color-mix(in srgb, var(--smara-ok) 16%, transparent); color: var(--smara-ok); }
+.native-app .native-settings .status-tag.attention { background: color-mix(in srgb, var(--smara-warn) 16%, transparent); color: var(--smara-warn); }
+.native-app .native-settings .telegram-status-list { display: flex; flex-direction: column; }
+.native-app .native-settings .status-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--smara-line); font-size: 13px; color: var(--smara-muted); }
+.native-app .native-settings .status-item:first-child { border-top: 0; }
+.native-app .native-settings .telegram-pairing-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--smara-line); }
+.native-app .native-settings .pairing-code-banner { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--smara-line); border-radius: 10px; background: var(--smara-bg); }
+.native-app .native-settings .pairing-code-banner p { margin: 0 0 8px; color: var(--smara-muted); font-size: 13px; }
+.native-app .native-settings .pairing-code-tag { font: 600 15px/1.4 ui-monospace, Consolas, monospace; color: var(--smara-ink); }
+.native-app .native-settings .telegram-guide ol { margin: 0; padding-left: 20px; color: var(--smara-ink); font-size: 13px; line-height: 1.7; }
+
+/* Browser helper: one status card, then a plain activity list. */
+.native-app .native-settings .browser-status { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--smara-line); border-radius: 10px; background: var(--smara-bg); }
+.native-app .native-settings .browser-status strong { display: block; font-size: 14px; color: var(--smara-ink); }
+.native-app .native-settings .browser-light { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--smara-muted); }
+.native-app .native-settings .browser-online .browser-light { background: var(--smara-ok); }
+.native-app .native-settings .browser-paused .browser-light, .native-app .native-settings .browser-problem .browser-light { background: var(--smara-warn); }
+.native-app .native-settings .browser-big-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.native-app .native-settings .browser-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.native-app .native-settings .browser-step { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--smara-line); }
+.native-app .native-settings .browser-step:first-child { border-top: 0; }
+.native-app .native-settings .browser-step > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.native-app .native-settings .browser-step strong { font-size: 13px; font-weight: 500; color: var(--smara-ink); overflow-wrap: anywhere; }
+.native-app .native-settings .browser-step-state { flex: 0 0 auto; padding: 1px 8px; border-radius: 999px; background: var(--smara-hover); color: var(--smara-ok); font-size: 11px; font-weight: 600; }
+.native-app .native-settings .browser-step-error .browser-step-state { color: var(--smara-error); }
+
+/* ---------- ask card: takes the composer's place while Smara waits for the owner ---------- */
+.native-app .ask-card { max-width: 800px; margin: 0 auto; background: var(--smara-surface); border: 1px solid var(--smara-line);
+  border-left: 3px solid var(--smara-running); border-radius: 14px; padding: 14px 16px 12px; box-shadow: var(--smara-shadow);
+  display: flex; flex-direction: column; gap: 6px; animation: ask-in .16s ease-out; }
+.native-app .ask-card.ask-risky { border-left-color: var(--smara-warn); }
+.native-app .ask-card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.native-app .ask-badge { font-size: var(--smara-meta); font-weight: 600; color: var(--smara-running); text-transform: none; }
+.native-app .ask-risky .ask-badge { color: var(--smara-warn); }
+.native-app .ask-more { font-size: var(--smara-meta); color: var(--smara-muted); }
+.native-app .ask-card h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--smara-ink); }
+.native-app .ask-card .ask-summary { margin: 0; color: var(--smara-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.native-app .ask-toggle { align-self: flex-start; padding: 0; font-size: var(--smara-meta); color: var(--smara-muted); background: none; border: 0; }
+.native-app .ask-detail { margin: 0; max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--smara-bg);
+  border: 1px solid var(--smara-line); font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.native-app .ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.native-app .ask-actions button { min-width: 112px; }
+.native-app .ask-actions p { margin: 0; flex: 1 1 100%; font-size: var(--smara-meta); }
+.native-app .ask-question { border: 0; padding: 0; margin: 4px 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.native-app .ask-question legend { padding: 0; margin-bottom: 6px; font-weight: 600; color: var(--smara-ink); }
+.native-app .ask-options { display: flex; flex-direction: column; gap: 6px; }
+.native-app .ask-options button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; width: 100%; padding: 9px 12px; }
+.native-app .ask-options button small { color: var(--smara-muted); font-weight: 400; }
+.native-app .ask-options button[aria-pressed="true"] { border-color: var(--smara-running); box-shadow: 0 0 0 1px var(--smara-running) inset; }
+@keyframes ask-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .native-app .ask-card { animation: none; } }
+
+/* ---------- Settings > Archived chats ---------- */
+.native-app .archived-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.native-app .archived-list li { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--smara-line); border-radius: 10px; background: var(--smara-surface); }
+.native-app .archived-list li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.native-app .archived-list li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.native-app .ask-more { display: inline-flex; align-items: center; gap: 10px; }
+.native-app .composer-status { display: flex; align-items: center; justify-content: space-between; }
+.native-app .ask-stop { order: 2; padding: 2px 8px; font-size: var(--smara-meta); color: var(--smara-error); background: none; border: 0; }
+
+/* ===================== Smara + team (sidebar) ===================== */
+.native-app .team-list { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 6px; overflow-y: auto; min-height: 0; flex: 1; }
+.native-app .member { display: flex; flex-wrap: wrap; align-items: center; border-radius: 10px; }
+.native-app .member-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 8px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--smara-ink); text-align: left; }
+.native-app .member-open:hover:not(:disabled) { background: var(--smara-hover); }
+.native-app .member-open[aria-current="true"] { background: var(--smara-surface); box-shadow: inset 0 0 0 1px var(--smara-line); }
+.native-app .member-avatar { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 650; letter-spacing: .02em; color: #fff; background: var(--smara-hover); }
+.native-app .member-avatar[data-tone="teal"] { background: var(--smara-tone-teal); }
+.native-app .member-avatar[data-tone="amber"] { background: var(--smara-tone-amber); }
+.native-app .member-avatar[data-tone="blue"] { background: var(--smara-tone-blue); }
+.native-app .member-avatar[data-tone="violet"] { background: var(--smara-tone-violet); }
+.native-app .member-avatar[data-tone="manager"] { background: linear-gradient(135deg, #8ef0b4, #3ccf7e); color: #fff; font-size: 17px; font-weight: 800; }
+.native-app .member-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+.native-app .member-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.native-app .member-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.native-app .member-role { flex: 1; min-width: 0; font-size: 12px; color: var(--smara-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.native-app .member-status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--smara-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.native-app .member-status i { flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; }
+.native-app .member-status[data-tone="working"] i { background: var(--smara-running); animation: member-pulse 1.6s ease-in-out infinite; }
+.native-app .member-status[data-tone="needs"] { color: var(--smara-warn); }
+.native-app .member-status[data-tone="needs"] i { background: var(--smara-warn); }
+@keyframes member-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .native-app .member-status i { animation: none !important; } }
+.native-app .member-edit { opacity: 0; padding: 4px 8px; font-size: 12px; color: var(--smara-muted); }
+.native-app .member:hover > .member-edit, .native-app .member:focus-within > .member-edit { opacity: 1; }
+.native-app .member-manager { margin-bottom: 2px; }
+.native-app .team-heading { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; margin: 10px 4px 2px 10px;
+  font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--smara-muted); }
+.native-app .team-heading .text-button { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; color: var(--smara-accent); padding: 3px 8px; border-radius: 8px; }
+.native-app .team-heading .text-button:hover:not(:disabled) { background: var(--smara-hover); }
+
+/* ===================== Job & rules panel ===================== */
+.native-app .job-button { padding: 2px 8px; font-size: 12px; color: var(--smara-muted); border-radius: 8px; }
+.native-app .job-button:hover, .native-app .job-button[aria-expanded="true"] { color: var(--smara-ink); background: var(--smara-hover); }
+.native-app .job-panel { position: absolute; z-index: 20; top: 58px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 32px));
+  max-height: min(70vh, 560px); overflow: auto; padding: 16px 18px; border-radius: 14px; background: var(--smara-surface);
+  border: 1px solid var(--smara-line); box-shadow: var(--smara-shadow); }
+.native-app .job-panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.native-app .job-panel header div { display: flex; flex-direction: column; }
+.native-app .job-panel h4 { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--smara-muted); }
+.native-app .job-panel p { margin: 0; white-space: pre-wrap; color: var(--smara-ink); }
+.native-app .job-panel ul { margin: 0; padding-left: 18px; }
+.native-app .job-panel .job-empty, .native-app .job-panel .job-hint { color: var(--smara-muted); font-size: 13px; }
+.native-app .job-panel .job-hint { margin: 14px 0 10px; }
+
+/* ===================== Chat: Smara's own look ===================== */
+/* Replies are plain text on the page (no bubble), under a small name; your messages are a quiet tinted bubble. */
+.native-app .native-item .message-bubble { padding: 2px 0 4px; border: 0; border-radius: 0; background: none; }
+.native-app .native-item .message-avatar.avatar { border-radius: 8px; width: 26px; height: 26px; flex-basis: 26px; }
+.native-app .avatar { border-radius: 10px; }
+.native-app .native-item.user pre { border-radius: 16px; background: color-mix(in srgb, var(--smara-accent) 13%, var(--smara-surface));
+  color: var(--smara-ink); border: 1px solid color-mix(in srgb, var(--smara-accent) 22%, var(--smara-line)); }
+/* Thinking: the agent's name and what it is doing, with a soft shimmer instead of three dots. */
+.native-app .working-line p { gap: 10px; }
+.native-app .working-line small { color: var(--smara-muted); font-variant-numeric: tabular-nums; }
+.native-app .thinking-text { font-weight: 500; background: linear-gradient(90deg, var(--smara-muted) 0%, var(--smara-ink) 45%, var(--smara-muted) 90%);
+  background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: thinking-shine 2.2s linear infinite; }
+@keyframes thinking-shine { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@media (prefers-reduced-motion: reduce) { .native-app .thinking-text { animation: none; color: var(--smara-muted); background: none; } }
+.native-app .member-name { flex: 0 1 auto; min-width: 2.5em; }
+.native-app .member-line .contact-time { margin-left: auto; }
+.native-app .avatar[data-tone="manager"] { background: linear-gradient(135deg, #8ef0b4, #3ccf7e); color: #fff; font-weight: 800; }
+
+/* A new employee hired in chat slides into the team list with a short glow and a "New" badge until opened. */
+@keyframes member-join { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes member-glow { 0% { box-shadow: 0 0 0 0 rgba(60, 207, 126, .55); } 100% { box-shadow: 0 0 0 10px rgba(60, 207, 126, 0); } }
+.native-app .member-new { animation: member-join .35s ease-out both; }
+.native-app .member-new .member-avatar { animation: member-glow 1.4s ease-out 3; }
+.native-app .member-fresh { margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
+  color: #0b3d22; background: #8ef0b4; }
+@media (prefers-reduced-motion: reduce) { .native-app .member-new, .native-app .member-new .member-avatar { animation: none; } }
+.native-app .job-routines { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; }
+.native-app .job-routines li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px;
+  border-radius: 10px; background: rgba(60, 207, 126, .08); border: 1px solid rgba(60, 207, 126, .22); }
+.native-app .job-routines li span { font-size: 13px; line-height: 1.4; }
+.native-app .job-skills { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; }
+.native-app .job-skills > li { border-radius: 10px; border: 1px solid var(--smara-line, rgba(255,255,255,.1)); background: rgba(255,255,255,.03); }
+.native-app .skill-head { all: unset; cursor: pointer; display: grid; gap: 2px; padding: 8px 10px; width: calc(100% - 20px); }
+.native-app .skill-head small { opacity: .75; font-size: 12px; }
+.native-app .skill-meta { font-size: 11px; color: #3ccf7e; }
+.native-app .skill-head:focus-visible { outline: 2px solid #3ccf7e; border-radius: 10px; }
+.native-app .skill-body { padding: 0 12px 10px; font-size: 13px; }
+.native-app .skill-body ol { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 3px; }
+
+/* Browser & computer: one line saying what is on now; the many controls sit behind "More controls". */
+.native-app .access-now { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin: 0 0 14px; border-radius: 14px;
+  border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03); }
+.native-app .access-dot { width: 10px; height: 10px; border-radius: 50%; background: #6b7280; flex: none; }
+.native-app .access-dot[data-on="true"] { background: #3ccf7e; box-shadow: 0 0 0 4px rgba(60,207,126,.2); }
+.native-app .access-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.native-app .access-text small { opacity: .75; }
+.native-app .access-actions { display: flex; gap: 8px; }
+.native-app .set-advanced { margin-top: 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,.08); padding: 4px 14px 10px; }
+.native-app .set-advanced > summary { cursor: pointer; padding: 10px 0; font-weight: 600; list-style: none; }
+.native-app .set-advanced > summary::-webkit-details-marker { display: none; }
+.native-app .set-advanced > summary::before { content: "▸ "; opacity: .7; }
+.native-app .set-advanced[open] > summary::before { content: "▾ "; }
+.native-app .set-advanced > summary small { font-weight: 400; opacity: .6; margin-left: 6px; }
+
+/* Copy / Read aloud appear when you point at a message, not under every progress line. */
+.native-app .native-item .item-heading { opacity: 0; transition: opacity .15s ease; }
+.native-app .native-item:hover .item-heading, .native-app .native-item:focus-within .item-heading { opacity: 1; }
+
+/* Smara account: one sign-in card, details folded away */
+.native-app .hosted-panel { display: flex; flex-direction: column; gap: var(--smara-space-3); padding: 18px 22px; overflow: auto; height: 100%; box-sizing: border-box; flex: 1; min-width: 0; max-width: 760px; }
+.native-app .hosted-panel .task-board-head h2 { margin: 0 0 2px; font-size: 22px; font-weight: 600; }
+.native-app .hosted-panel .task-board-head p { margin: 0; color: var(--smara-muted); font-size: 14px; }
+.signin-card { display: grid; gap: var(--smara-space-2); padding: var(--smara-space-3) 18px; border: 1px solid var(--smara-line); border-radius: var(--smara-radius); background: var(--smara-surface); }
+.signin-card h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.signin-help { margin: 0; color: var(--smara-muted); font-size: 14px; line-height: 1.5; }
+.signin-code { justify-self: start; font: 600 28px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 0.14em; padding: 8px 14px; border-radius: var(--smara-radius); background: var(--smara-bg, transparent); border: 1px dashed var(--smara-line); user-select: all; }
+.signin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.signin-status { display: flex; align-items: center; gap: 10px; }
+.signin-status small { display: block; color: var(--smara-muted); }
+.signin-on .status-dot { background: var(--smara-ok); width: 10px; height: 10px; }
+.hosted-details { border: 1px solid var(--smara-line); border-radius: var(--smara-radius); padding: 8px 14px; }
+.hosted-details > summary { cursor: pointer; font-size: 14px; color: var(--smara-muted); padding: 4px 0; }
+.hosted-details[open] > summary { margin-bottom: 10px; }
+.hosted-details .hosted-channels { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+
+/* Connectors */
+.connectors .connector-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.connector-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--smara-line); border-radius: var(--smara-radius); }
+.connector-row small { display: block; color: var(--smara-muted); }
+.connector-row[data-off="true"] strong { opacity: 0.55; }
+.connector-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+.teach-steps { margin: 12px 0; padding-left: 22px; display: grid; gap: 6px; }
+.teach-steps li { padding-left: 4px; }
+.teach-steps li > span { margin-right: 8px; }
+.teach-panel .settings-form { max-width: 520px; }
+
+/* Update ready: one quiet bar above the chat, never a modal. */
+.update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--smara-space-3); padding: var(--smara-space-2) var(--smara-space-4);
+  background: var(--smara-surface); border-bottom: 1px solid var(--smara-line); color: var(--smara-ink); font-size: var(--smara-body); }
+.update-banner > span { flex: 1 1 240px; }
+.browser-handoff { display: flex; flex-wrap: wrap; align-items: center; gap: var(--smara-space-3); box-sizing: border-box; width: 100%; max-width: 920px; margin: 0 auto var(--smara-space-2); padding: var(--smara-space-2) var(--smara-space-4);
+  border: 1px solid var(--smara-accent); border-radius: var(--smara-radius); }
+.browser-handoff > span { flex: 1 1 240px; }
+.browser-handoff > button:not(.link) { background: var(--smara-accent); color: var(--smara-on-accent); border: 0; border-radius: var(--smara-radius); padding: 6px 12px; cursor: pointer; }
+.browser-handoff > button:disabled { opacity: 0.55; cursor: not-allowed; }
+.browser-handoff > button.link { background: none; border: 0; color: var(--smara-muted); cursor: pointer; padding: 0; }
+.update-banner > button:not(.link) { background: var(--smara-accent); color: var(--smara-on-accent); border: 0; border-radius: var(--smara-radius); padding: 6px 12px; cursor: pointer; }
+.update-banner > button:disabled { opacity: 0.55; cursor: not-allowed; }
+.update-banner > button.link { background: none; border: 0; color: var(--smara-muted); cursor: pointer; padding: 0; }
+
+.job-notes { display: grid; gap: 6px; margin-bottom: 8px; }
+.job-note { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line, #333); border-radius: 10px; background: rgba(60, 170, 110, .12); font-size: 13px; }
+.job-note[data-tone="attention"] { background: rgba(230, 150, 40, .14); }
+.job-note span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.job-note button { border: 0; background: transparent; color: inherit; cursor: pointer; text-decoration: underline; padding: 2px 4px; }
+.job-note button[aria-label="Dismiss"] { text-decoration: none; font-size: 16px; line-height: 1; }
+
+/* First run: someone new signs in before anything else. One centred column, the sign-in card in the middle. */
+.welcome-screen { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; background: var(--smara-bg); color: var(--smara-ink); font-family: var(--smara-font); box-sizing: border-box; }
+.welcome-box { width: min(480px, 100%); display: grid; gap: var(--smara-space-4); }
+.welcome-mark { width: 56px; height: 56px; }
+.welcome-box h1 { margin: 0; font-size: 26px; font-weight: 600; }
+.welcome-lead { margin: 0; color: var(--smara-muted); line-height: 1.5; }
+.welcome-steps { margin: 0; padding-left: 20px; display: grid; gap: var(--smara-space-1); color: var(--smara-muted); }
+.welcome-note { margin: 0; color: var(--smara-muted); }
+.welcome-advanced { color: var(--smara-muted); font-size: var(--smara-meta); }
+.welcome-advanced summary { cursor: pointer; }
+.welcome-advanced p { margin: var(--smara-space-2) 0; }
+/* The mode picker beside the model box: Ask, Normal or Plan. */
+.mode-picker { max-width: 150px; }
+.mode-note { color: var(--smara-muted); font-size: var(--smara-meta); }
+.welcome-screen button { border: 1px solid var(--smara-line); background: var(--smara-surface); color: var(--smara-ink); border-radius: var(--smara-radius); padding: 8px 14px; font: inherit; cursor: pointer; }
+.welcome-screen button:hover:not(:disabled) { background: var(--smara-hover); }
+.welcome-screen button.primary { background: var(--smara-accent); border-color: var(--smara-accent); color: var(--smara-on-accent); font-weight: 600; }
+.welcome-screen button.primary:hover:not(:disabled) { background: var(--smara-accent); filter: brightness(1.06); }
+.welcome-screen .text-button { border: 0; background: none; padding: 0; color: var(--smara-accent); text-decoration: underline; }
+.welcome-screen .text-button:hover:not(:disabled) { background: none; }
+
+/* ---------- Pictures in messages ---------- */
+.native-app .composer-pictures { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 4px 2px; }
+.native-app .composer-pictures > span { position: relative; display: block; }
+.native-app .composer-pictures img { display: block; width: 64px; height: 64px; object-fit: cover; border: 1px solid var(--smara-line); border-radius: 10px; }
+.native-app .native-composer .composer-pictures button { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border-radius: 50%; line-height: 1; font-size: 13px; background: var(--smara-surface); border: 1px solid var(--smara-line); color: var(--smara-ink); }
+.native-app .composer-pictures small { color: var(--smara-muted); font-size: 12px; }
+.native-app .sent-pictures { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 8px; margin-bottom: 6px; }
+.native-app .sent-picture { display: block; padding: 0; overflow: hidden; background: none; border: 1px solid var(--smara-line); border-radius: 12px; }
+.native-app .sent-picture img { display: block; max-width: 260px; max-height: 200px; }
+.native-app .sent-picture-name { color: var(--smara-muted); font-size: 12px; }
+.native-app .native-chat-area { position: relative; }
+.native-app .drop-hint { position: absolute; inset: 10px; z-index: 30; display: grid; place-items: center; pointer-events: none; border: 2px dashed var(--smara-accent); border-radius: 16px; background: var(--smara-scrim); color: #fff; font-size: 15px; font-weight: 600; }
+.native-app .settings-advanced-toggle { display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px; font-size: 13px; cursor: pointer; }
+.native-app .settings-advanced-toggle input { width: auto; margin: 2px 0 0; }
+.native-app .settings-advanced-toggle small { display: block; color: var(--smara-muted); font-size: 11px; }
+
+/* Several chats at once: a finished chat in the background, and a request that came from another chat. */
+.native-app .member-status[data-tone="done"] { color: var(--smara-ok); }
+.native-app .member-status[data-tone="done"] i { background: var(--smara-ok); }
+.native-app .elsewhere-ask { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin: 0 0 8px; padding: 9px 14px; border: 1px solid var(--smara-warn); border-radius: 10px; background: transparent; color: var(--smara-warn); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.native-app .elsewhere-ask span { font-weight: 600; text-decoration: underline; white-space: nowrap; }
+.native-app .elsewhere-ask:hover { background: color-mix(in srgb, var(--smara-warn) 10%, transparent); }
+
+/* ---------- Several chats at once: a row that needs the owner stands out from a distance; the quiet ones stay quiet ---------- */
+.native-app .member-open:has(.member-status[data-tone="needs"]) { background: color-mix(in srgb, var(--smara-warn) 11%, transparent); }
+.native-app .member-open:has(.member-status[data-tone="done"]) { background: color-mix(in srgb, var(--smara-ok) 9%, transparent); }
+.native-app .member-open[aria-current="true"]:has(.member-status[data-tone]) { box-shadow: inset 0 0 0 1px var(--smara-line); }
+.native-app .member-status[data-tone="working"] { color: var(--smara-ink); opacity: .85; }
+.native-app .load-earlier { padding: 5px 14px; border: 1px solid var(--smara-line); border-radius: 999px; background: var(--smara-surface); color: var(--smara-ink); opacity: .9; font-size: 12.5px; }
+.native-app .load-earlier:hover:not(:disabled) { background: var(--smara-hover); opacity: 1; }

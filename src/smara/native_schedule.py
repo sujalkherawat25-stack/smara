@@ -178,9 +178,9 @@ def _execute(job, runs_root):
         adapter.client = budget
         cycle_seconds = job.get("cycle_seconds", 900)
         adapter.research_guard.worker_seconds = adapter.research_guard.shared_seconds = cycle_seconds
-        options, env = launch_options(adapter, home=home, workspace=Path(job["workspace"]), tools_enabled=job.get("public_readers") is True)
+        options, env = launch_options(adapter, home=home, workspace=Path(job["workspace"]), tools_enabled=job.get("public_readers") is True, read_only=True)
         try:
-            result = subprocess.run([str(native_binary()), *options, "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"',
+            result = subprocess.run([str(native_binary()), *options, "-c", 'approval_policy="never"',
                 "-c", "agents.max_concurrent_threads_per_session=1", "--no-daemon", "exec", "--skip-git-repo-check", "--json", "-"],
                 input=job["prompt"], cwd=job["workspace"], env=env, text=True, encoding="utf-8", capture_output=True, timeout=cycle_seconds,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)

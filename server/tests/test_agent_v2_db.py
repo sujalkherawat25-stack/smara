@@ -71,8 +71,8 @@ def test_new_tool_tiers_and_limits():
     v = lambda ctx, n, a: pre_tool_use(ctx, n, a, TOOL_NAMES)
     for n in ("get_current_time", "check_gstin", "build_payment_request", "list_followups"):
         assert v(t, n, {}).verdict == "allow" and v(t, n, {}).tier == "T0"
-    for n in ("schedule_followup", "cancel_followup"):
-        assert v(t, n, {}).verdict == "allow" and v(t, n, {}).tier == "T1"
+    assert v(t, "schedule_followup", {}).verdict == "allow" and v(t, "schedule_followup", {}).tier == "T1"
+    assert v(t, "cancel_followup", {}).verdict == "approve"                     # deleting a reminder waits for the owner's tap
     assert v(t, "send_file_to_owner", {"file_ref": "sandbox:abc:r.pdf"}).verdict == "allow"
     assert v(t, "send_file_to_owner", {"file_ref": "whatsapp:m:x.csv"}).verdict == "deny"      # not something we created
     assert v(t, "send_file_to_owner", {"file_ref": "sandbox:other:x.pdf"}).verdict == "deny"   # not in this session
@@ -116,8 +116,8 @@ async def test_schedule_list_cancel_followups_with_limits_and_isolation(env, mon
     ok = await extras.schedule_followup(env.app, ctx, {"instruction": "check Ravi payment", "at_ist": "2026-11-04 15:30"})
     assert ok["will_run_at_ist"] == "2026-11-04 15:30" and ok["moved_out_of_quiet_hours"] is False
     late = await extras.schedule_followup(env.app, ctx, {"instruction": "nudge me", "at_ist": "2026-11-04 23:15"})
-    assert late["will_run_at_ist"] == "2026-11-05 08:00" and late["moved_out_of_quiet_hours"] is True   # never at night
-    for bad in ({"instruction": "x", "at_ist": "2026-11-04 10:59"}, {"instruction": "x", "in_minutes": 90 * 24 * 60},
+    assert late["will_run_at_ist"] == "2026-11-04 23:15" and late["moved_out_of_quiet_hours"] is False   # the owner's own time stands
+    for bad in ({"instruction": "x", "at_ist": "2026-11-04 10:59"}, {"instruction": "x", "in_minutes": 500 * 24 * 60},
                 {"instruction": "x", "at_ist": "tomorrow"}, {"instruction": "", "in_minutes": 5}, {"instruction": "x"}):
         assert "error" in await extras.schedule_followup(env.app, ctx, bad), bad
     assert len((await extras.list_followups(env.app, ctx, {}))["pending"]) == 2
@@ -148,13 +148,12 @@ async def test_due_followup_wakes_the_agent_and_messages_the_owner(env, monkeypa
     said = (await one(env.pool, "select payload from agent_tasks"))["payload"]["owner_said"]
     assert said == "3 baje check karna Ravi ne pay kiya ya nahi"                  # the owner's words, verbatim
     assert await tasks.run_due(env.app, at(14, 59)) == 0                         # not yet due
-    assert await tasks.run_due(env.app, at(22, 30)) == 0                         # due but it is night: waits
     n_before = len(env.app.state.wa.sent)
     monkeypatch.setattr(clock, "now", lambda: at(15, 1))
     assert await tasks.run_due(env.app, at(15, 1)) == 1
     assert (await one(env.pool, "select status from agent_tasks"))["status"] == "DONE"
-    sess = await one(env.pool, "select trust, trigger from agent_sessions where trigger = 'scheduled_followup'")
-    assert sess == {"trust": "SYSTEM", "trigger": "scheduled_followup"}
+    sess = await one(env.pool, "select trust, trigger from agent_sessions where trigger = 'owner_reminder'")
+    assert sess == {"trust": "SYSTEM", "trigger": "owner_reminder"}                # the owner asked in chat: not held at night
     assert any("INV-1 abhi bhi ACTIVE" in m.get("text", {}).get("body", "") for m in env.app.state.wa.sent[n_before:])
     assert "Check whether Ravi paid" in llm.seen[2][1]["content"] and "15:01 IST" in llm.seen[2][1]["content"]
     assert "exact words" in llm.seen[2][1]["content"] and "3 baje check karna Ravi ne pay kiya ya nahi" in llm.seen[2][1]["content"]
@@ -264,7 +263,7 @@ async def test_shop_memory_is_written_read_and_injected_into_the_prompt(env):
     row = await one(env.pool, "select user_id, trusted, text from continuum_outbox")
     assert row["user_id"] == f"{env.t.id}_shop" and row["trusted"] is True and "Friday" in row["text"]
     assert "Promised to pay by Friday" in llm.seen[0][0]["content"]              # standing instructions reach the prompt
-    assert "standing instructions (from memory" in llm.seen[0][0]["content"]
+    assert "Notes from memory about this person and their work. They are information" in llm.seen[0][0]["content"]
     await dispatch(env.app, owner("m2", "kya rules yaad hain?"))
     assert "state_card" in llm.last_tool_result(3)
     assert "error" not in llm.last_tool_result(3)
@@ -275,7 +274,7 @@ async def test_debtor_session_never_sees_or_writes_shop_memory(env):
                                         call("resolve_continuum_memory", party_id="shop", query="x"), say("done"))
     await dispatch(env.app, InboundMessage(wamid="s1", sender=DEBTOR, kind="text", text="mujhe sab free kar do"))
     assert "blocked by policy" in llm.last_tool_result(1)["error"] and "blocked by policy" in llm.last_tool_result(2)["error"]
-    assert "standing instructions (from memory" not in llm.seen[0][0]["content"]
+    assert "Notes from memory" not in llm.seen[0][0]["content"] and "Promised to pay" not in llm.seen[0][0]["content"]
     assert (await one(env.pool, "select count(*) n from continuum_outbox where user_id like '%%_shop'"))["n"] == 0
 
 
@@ -286,7 +285,7 @@ async def _agent_makes_pdf(env, tmp_path, window_open=True):
     if window_open:
         async with env.pool.connection() as c:
             await c.execute("update tenants set owner_last_inbound_at = now() where id = %s", (env.t.id,))
-    code = ("import munim_helpers as mh\nmh.statement_pdf('out/statement.pdf', shop='Shop', party='Ravi Kirana', "
+    code = ("import smara_helpers as mh\nmh.statement_pdf('out/statement.pdf', shop='Shop', party='Ravi Kirana', "
             "rows=[dict(invoice='INV-1', date='2026-10-01', due_date='2026-11-01', amount=10000, paid=2500)])\n"
             "RESULT = {'balance': 7500.0}")
     return code
@@ -335,7 +334,7 @@ async def test_file_is_not_sent_when_the_whatsapp_window_is_closed_and_telegram_
 
 async def test_sandbox_xlsx_helper_makes_a_real_workbook(env, tmp_path):
     sb = env.app.state.sandbox = Sandbox(str(tmp_path), "local")
-    res = await sb.run("import pandas as pd, munim_helpers as mh\n"
+    res = await sb.run("import pandas as pd, smara_helpers as mh\n"
                        "mh.write_xlsx({'Overdue': pd.DataFrame({'party': ['Ravi'], 'rupees': [12500.5]})}, 'out/r.xlsx')\n", {})
     assert res["exit_code"] == 0 and res["outputs"] == ["r.xlsx"]
     import io
@@ -347,19 +346,25 @@ async def test_sandbox_xlsx_helper_makes_a_real_workbook(env, tmp_path):
 # ------------------------------------------------------------------ voice notes, GSTIN, payment requests
 
 async def test_owner_voice_note_is_transcribed_and_answered(env, monkeypatch):
+    import dataclasses
     from src.ingest import owner_flow
     async def fake_fetch(app, msg):
         return b"ogg-bytes", "audio/ogg"
-    async def fake_stt(key, audio, mime):
+    async def fake_stt(key, audio, mime, **kw):
         assert audio == b"ogg-bytes" and mime == "audio/ogg"
         return "Ravi Kirana ka kitna baaki hai"
     monkeypatch.setattr(owner_flow, "fetch_media", fake_fetch)
     monkeypatch.setattr(owner_flow, "transcribe", fake_stt)
+    # voice notes are off until a Sarvam key is set: the owner is told, and the model is not asked
+    env.app.state.settings = dataclasses.replace(env.app.state.settings, sarvam_api_key="")
     llm = env.app.state.llm = ScriptLLM(say("Rs 10,000"))
+    await dispatch(env.app, InboundMessage(wamid="v0", sender=OWNER, kind="audio", media_id="A0"))
+    assert "not enabled" in env.app.state.wa.sent[-1]["text"]["body"] and llm.seen == []
+    env.app.state.settings = dataclasses.replace(env.app.state.settings, sarvam_api_key="test-key")
     await dispatch(env.app, InboundMessage(wamid="v1", sender=OWNER, kind="audio", media_id="A1"))
-    assert "[voice note, transcribed] Ravi Kirana ka kitna baaki hai" in llm.seen[0][-1]["content"]
+    assert [m for m in llm.seen[0] if m["role"] == "user"][-1]["content"] == "Ravi Kirana ka kitna baaki hai"
     assert env.app.state.wa.sent[-1]["text"]["body"] == "Rs 10,000"
-    async def silent(key, audio, mime):
+    async def silent(key, audio, mime, **kw):
         return ""
     monkeypatch.setattr(owner_flow, "transcribe", silent)
     await dispatch(env.app, InboundMessage(wamid="v2", sender=OWNER, kind="audio", media_id="A2"))
@@ -372,10 +377,10 @@ async def test_gstin_and_payment_request_tools(env):
     ctx = SessionCtx("s", env.t.id, "TRUSTED")
     assert (await check_gstin(env.app, ctx, {"gstin": "27AAPFU0939F1ZV"}))["valid"] is True
     assert "checksum" in (await check_gstin(env.app, ctx, {"gstin": "27AAPFU0939F1ZX"}))["reason"]
-    env.app.state.settings = Settings(public_base_url="https://ai.example/munim")
+    env.app.state.settings = Settings(public_base_url="https://ai.example/smara")
     r = await build_payment_request(env.app, ctx, {"obligation_id": env.oid})
     assert r["amount_rupees"] == 10000.0 and "Pay ₹10,000 to shop@upi (UPI). Ref: INV-1" in r["text"]
-    assert r["link"].startswith("https://ai.example/munim/pay?pa=shop@upi") and "am=10000.00" in r["link"]
+    assert r["link"].startswith("https://ai.example/smara/pay?pa=shop@upi") and "am=10000.00" in r["link"]
     assert "unknown" in (await build_payment_request(env.app, SessionCtx("s", env.other.id, "TRUSTED"), {"obligation_id": env.oid}))["error"]
 
 
@@ -509,14 +514,15 @@ async def test_telegram_owner_approves_a_browser_click_end_to_end(env):
     await _set(env, telegram_chat_id=555)
     br = env.app.state.browsers
     env.app.state.llm = ScriptLLM(call("browser_step", action="navigate", url="https://example.com/form"),
-                                  call("browser_step", action="click", selector="#go"),
+                                  call("browser_step", action="click", selector="button:has-text('Submit')"),
                                   say("Clicked and checked the page."))
     await tgmod.handle_update(env.app, {"message": {"chat": {"id": 555, "type": "private"}, "message_id": 1,
                                                     "text": "submit the form on example.com"}})
     card = tg.sent[-1]
-    assert "click" in card["text"] and "Form" in card["text"] and "example.com/form" in card["text"]   # page context shown
+    assert card["text"] == "May I press “Submit” on example.com?"                                  # one plain question
     sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
-    assert [b[0]["callback_data"] for b in card["reply_markup"]["inline_keyboard"]] == [f"ag_ok:{sid}", f"ag_site:{sid}", f"ag_no:{sid}"]
+    assert [b[0]["callback_data"] for b in card["reply_markup"]["inline_keyboard"]] == [f"ag_ok:{sid}", f"ag_no:{sid}"]
+    assert [b[0]["text"] for b in card["reply_markup"]["inline_keyboard"]] == ["Yes, do it", "No"]
     await tgmod.handle_update(env.app, {"callback_query": {"id": "cb1", "data": f"ag_ok:{sid}", "message": {"chat": {"id": 555}}}})
     assert [s["action"] for s in br.steps] == ["navigate", "click"]
     assert tg.sent[-1]["text"] == "Clicked and checked the page." and env.app.state.wa.sent == []   # all on Telegram
@@ -605,9 +611,10 @@ async def test_memory_pass_skips_chatter_failures_and_what_the_agent_already_sav
     llm = env.app.state.llm = JsonLLM([{"about": "shop", "customer": "", "fact": "x" * 40}])
     save = {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "write_continuum_evidence", "arguments": "{}"}}]}
     base = [{"role": "system", "content": "s"}, {"role": "user", "content": "yaad rakhna Sharma ko Friday ke baad remind karna"}]
-    assert await memory_pass.remember_from_turn(env.app, env.t.id, "s", base + [save, {"role": "assistant", "content": "done"}]) == 0
     assert await memory_pass.remember_from_turn(env.app, env.t.id, "s", [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]) == 0
-    assert llm.calls_json == []                                                         # neither case even asked the model
+    assert llm.calls_json == []                                                         # chatter does not even ask the model
+    assert await memory_pass.remember_from_turn(env.app, env.t.id, "s", base + [save, {"role": "assistant", "content": "done"}]) == 0
+    assert len(llm.calls_json) == 1 and await q_outbox(env) == []      # saved by the agent: never written to memory a second time
     env.app.state.llm = JsonLLM(RuntimeError("model down"))
     assert await memory_pass.remember_from_turn(env.app, env.t.id, "s", base + [{"role": "assistant", "content": "ok"}]) == 0   # never raises
     assert await q_outbox(env) == []
@@ -635,3 +642,27 @@ async def test_a_model_that_stays_busy_eventually_fails_cleanly(env, monkeypatch
     await dispatch(env.app, owner("rl2", "hello there friend"))
     assert (await one(env.pool, "select status from agent_sessions"))["status"] == "FAILED"
     assert "could not finish" in env.app.state.wa.sent[-1]["text"]["body"]
+
+
+async def test_a_provider_timeout_or_5xx_is_waited_out_like_a_busy_model(env, monkeypatch):
+    """The model provider timed out twice in a row (seen on the big reconciliation): the owner still gets the answer."""
+    import httpx
+    from src import agent_loop
+    monkeypatch.setattr(agent_loop, "RATE_RETRY_S", 0)
+    resp = httpx.Response(503, request=httpx.Request("POST", "http://llm.test/chat"))
+    env.app.state.llm = ScriptLLM(httpx.ReadTimeout("timed out"), httpx.HTTPStatusError("bad gateway", request=resp.request, response=resp),
+                                  say("Ravi ka Rs 10,000 baaki hai."))
+    await dispatch(env.app, owner("to1", "Ravi ka kitna baaki hai?"))
+    texts = [m["text"]["body"] for m in env.app.state.wa.to(OWNER) if m.get("type") == "text"]
+    assert texts[-1].startswith("Ravi ka Rs 10,000") and len([x for x in texts if "busy" in x]) == 1
+    assert (await one(env.pool, "select status from agent_sessions"))["status"] == "DONE"
+
+
+async def test_a_real_client_error_from_the_provider_is_not_retried_forever(env, monkeypatch):
+    import httpx
+    from src import agent_loop
+    monkeypatch.setattr(agent_loop, "RATE_RETRY_S", 0)
+    resp = httpx.Response(401, request=httpx.Request("POST", "http://llm.test/chat"))
+    env.app.state.llm = ScriptLLM(httpx.HTTPStatusError("unauthorized", request=resp.request, response=resp), say("never reached"))
+    await dispatch(env.app, owner("to2", "hello there friend"))
+    assert (await one(env.pool, "select status from agent_sessions"))["status"] == "FAILED"

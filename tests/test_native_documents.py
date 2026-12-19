@@ -135,3 +135,20 @@ def test_unsafe_result_url_is_rejected_before_download(tmp_path, monkeypatch):
         asyncio.run(digitise(tmp_path, "synthetic.png", client=client, key="fixture-key"))
     assert len(calls) == 2
     asyncio.run(client.aclose())
+
+
+def test_smaras_own_screenshot_can_be_looked_at_but_nothing_else_inside_its_folder(tmp_path):
+    """18 Dec 2026: computer_observe gave the path of its screenshot and image_analyze refused it; six steps went on copying it."""
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    shots = tmp_path / ".smara" / "computer"
+    shots.mkdir(parents=True)
+    (shots / "view.png").write_bytes(png)
+    (tmp_path / ".smara" / "secret.png").write_bytes(png)
+    (shots / "deep").mkdir()
+    (shots / "deep" / "x.png").write_bytes(png)
+    assert read_document(tmp_path, str(shots / "view.png"), image_only=True)[2] == "image/png"
+    with pytest.raises(DocumentError, match="internal state"):
+        read_document(tmp_path, str(shots / "view.png"))
+    for hidden in (".smara/secret.png", ".smara/computer/deep/x.png"):
+        with pytest.raises(DocumentError, match="internal state"):
+            read_document(tmp_path, hidden, image_only=True)

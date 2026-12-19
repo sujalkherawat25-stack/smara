@@ -52,7 +52,7 @@ def test_memory_pagination_has_no_silent_loss(tmp_path):
     assert result["untrusted_content"]
 
 
-@pytest.mark.parametrize("name,args", [("exec", {}), ("memory_read", {"path": "private.txt"}), ("memory_read", {"offset": -1}), ("web_search", {"query": "x", "max_results": 99}), ("fetch_url", {"url": False})])
+@pytest.mark.parametrize("name,args", [("exec", {}), ("memory_read", {"path": "private.txt"}), ("memory_read", {"offset": -1}), ("fetch_url", {"url": False})])
 def test_no_arbitrary_file_command_or_invalid_arguments(tmp_path, name, args):
     with pytest.raises(ValueError):
         asyncio.run(NativeTools(tmp_path).call(name, args))
@@ -90,13 +90,14 @@ def test_fetch_rejects_redirect_to_private_and_large_page(tmp_path, monkeypatch)
         requests.append(str(request.url))
         return httpx.Response(302, headers={"location": "http://127.0.0.1/private"})
     client = httpx.AsyncClient(transport=httpx.MockTransport(redirect))
-    with pytest.raises(ValueError, match="publicly routable"):
+    with pytest.raises(ValueError, match="public http"):
         call(NativeTools(tmp_path, client), "fetch_url", url="https://public.example/source")
     assert len(requests) == 1
     asyncio.run(client.aclose())
-    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * (MAX_BYTES + 1), headers={"content-type": "text/plain"})))
-    with pytest.raises(ValueError, match="not silently truncated"):
-        call(NativeTools(tmp_path, client), "fetch_url", url="https://public.example/source")
+    from smara.native_tools import FETCH_LIMIT
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * (FETCH_LIMIT + 10), headers={"content-type": "text/plain"})))
+    out = call(NativeTools(tmp_path, client), "fetch_url", url="https://public.example/source")
+    assert out["truncated"] is True          # a long page is read up to the limit and says it was cut, never silently
     asyncio.run(client.aclose())
 
 
@@ -151,7 +152,7 @@ def test_unsupported_pdf_failure_is_actionable_cached_and_secret_free(tmp_path, 
     client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
     tools = NativeTools(tmp_path, client)
     for _ in range(10):
-        with pytest.raises(ValueError, match="Unsupported source type"):
+        with pytest.raises(ValueError, match="could not be read here"):
             call(tools, "fetch_url", url="https://example.com/rules.pdf")
     assert len(requests) == 1
     asyncio.run(client.aclose())

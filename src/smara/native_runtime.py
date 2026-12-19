@@ -19,7 +19,14 @@ import threading
 import uuid
 from typing import Any
 
-from .native_provider import ChatEndpoint, ResponsesAdapter
+
+# Every message re-sends the whole conversation (no prompt cache on most providers), so long chats are compacted early:
+# a chat that had grown to ~65k tokens made even "hi" take 8-10 s. The compacted summary keeps what matters.
+# Smara is for models with a 1M-token context window or more, so long chats compact at 800k tokens. Earlier
+# limits (32k, then 96k) compacted every few steps once pages and screenshots were in play, and the agent lost track of
+# what it had done.
+COMPACT_CONTEXT_TOKENS = 800_000
+CHAT_UNLOAD_DELAY_SECONDS = 600
 
 
 class NativeProjectActivity:
@@ -113,11 +120,23 @@ def _search_credential_available() -> bool:
         return False
 
 
-def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, tools_enabled: bool = False, search_enabled: bool = False, workers_enabled: bool = False, browser_origins: list[str] | None = None, interactive: bool = False) -> tuple[list[str], dict[str, str]]:
+# A task sent from the owner's phone is answered through Smara's server, so the server (or whoever controls the owner's
+# chat account) could answer "Allow" to anything. The engine itself therefore refuses the requests that would lift the
+# sandbox: running a command outside it (also the only way to get the internet for a command), and asking for wider file
+# or network access. Delete rules, file changes and tool cards (browser, apps, uploads) still ask, and can still be
+# answered from the phone. The owner can do the refused things in a Desktop chat.
+PHONE_APPROVAL_FLAGS = ["-c", 'approval_policy={ granular = { sandbox_approval = false, rules = true, skill_approval = false, '
+                              'request_permissions = false, mcp_elicitations = true } }']
+
+
+def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, tools_enabled: bool = False, search_enabled: bool = False, workers_enabled: bool = False, browser_origins: list[str] | None = None, interactive: bool = False, computer: bool = False, agent_label: str = "", task_id: str = "", read_only: bool = False, phone_task: bool = False) -> tuple[list[str], dict[str, str]]:
     if not workspace.is_dir():
         raise ValueError("Workspace must be an existing directory")
     adapter.configure_memory(workspace)
     home.mkdir(parents=True, exist_ok=True)
+    # Every delete command waits for the owner's OK (an approval card), even inside the project folder.
+    from .native_delete_rules import write as write_delete_rules
+    write_delete_rules(home)
     tool_args = (["--native-tools"] if getattr(sys, "frozen", False) else ["-m", "smara.native_tools"])
     tool_args += ["--workspace", str(workspace.resolve())]
     # A saved search credential is an explicit provider opt-in. Make public
@@ -136,7 +155,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         "model_providers.smara_chat_adapter.requires_openai_auth": False,
         "model_providers.smara_chat_adapter.supports_websockets": False,
         "approval_policy": "on-request",
-        "sandbox_mode": "workspace-write",
+        # The sandbox ("workspace-write", or read-only) is set as a permission profile below, which also keeps
+        # commands out of key and credential folders (native_secret_paths).
         "web_search": "disabled",
         "analytics.enabled": False,
         "check_for_update_on_startup": False,
@@ -167,9 +187,25 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         # descendants, junction escape and PTY lifecycle on this backend.
         settings["windows.sandbox"] = "mxc"
         settings["features.prefer_mxc"] = False
-    if adapter.endpoint.effective_context_window:
-        settings["model_context_window"] = adapter.endpoint.effective_context_window
-        settings["model_auto_compact_token_limit"] = int(adapter.endpoint.effective_context_window * .8)
+    # The PDF checker must not hand a model that reads text only a command for making page pictures.
+    from urllib.parse import urlparse as _urlparse
+    from .native_provider import model_sees_pictures
+    sees = model_sees_pictures(adapter.endpoint.model, _urlparse(adapter.endpoint.base_url).hostname == "api.sarvam.ai")
+    settings["mcp_servers.smara_readers.env.SMARA_MODEL_SEES_PICTURES"] = "1" if sees else "0"
+    window = adapter.endpoint.effective_context_window
+    if window:
+        settings["model_context_window"] = window
+    settings["model_auto_compact_token_limit"] = COMPACT_CONTEXT_TOKENS
+    if interactive:
+        # Chats answer at low reasoning: measured on GLM-5.3, a one-line reply took 1.3-1.8 s with ~130 hidden reasoning
+        # tokens at the provider default, 0.9-1.1 s and none at low. Background tasks keep the default for harder work.
+        settings["model_reasoning_effort"] = "low"
+        # The engine runs a set of helper programs per loaded chat and closes them once the app has let go of the chat and it
+        # has been idle this long. Long enough to switch back and forth, or to sign in on Smara's browser, without a restart.
+        settings["thread_unload_delay_secs"] = CHAT_UNLOAD_DELAY_SECONDS
+    # Smara's short base prompt instead of the generic 21 KB Codex CLI coding prompt (sent with every message).
+    from .native_prompt import write_base_prompt
+    settings["model_instructions_file"] = str(write_base_prompt(home))
     # The clock and explicit document/image analysis are standard tools.
     # Local memory/academic readers still require project opt-in; document
     # uploads remain separately approval-gated by the native core.
@@ -198,17 +234,21 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         # this the model fell back to driving the whole computer to open a web page. Click, type and key presses still ask first.
         from .native_browser import ANY_PUBLIC_SITE
         browser_origins = [ANY_PUBLIC_SITE]
-    npx = shutil.which("npx") if browser_origins else None
+    # One browser everywhere by default: Smara's own (bundled, nothing downloaded at run time, the same on every PC, and the
+    # only one with saved site logins, one-time codes and hand-off). Microsoft's Playwright MCP needs Node.js and an npm
+    # download, so it is an advanced choice: SMARA_BROWSER_ENGINE=playwright.
+    wants_playwright = os.getenv("SMARA_BROWSER_ENGINE", "").strip().lower() == "playwright"
+    npx = shutil.which("npx") if browser_origins and wants_playwright else None
     if browser_origins and npx:
         # The browser tool Codex users plug in: Microsoft's Playwright MCP, one plain tool per action.
         from .native_browser import configured_origins, ANY_PUBLIC_SITE
         from .native_playwright import settings as playwright_settings
-        from .munim_bridge import find_browser
+        from .smara_bridge import find_browser
         settings.update(playwright_settings(npx, configured_origins(browser_origins), ANY_PUBLIC_SITE, workspace.resolve(),
                                             (home / "playwright-profile").resolve(), find_browser("auto")))
     elif browser_origins:
-        # No Node.js on this PC: Smara's own browser tools, on the same engine as the hosted agent.
-        from .native_browser import configured_origins, LOOK_ONLY, TOOLS as browser_tools
+        # Smara's own browser tools, on the same engine as the hosted agent.
+        from .native_browser import configured_origins, approval_mode as browser_approval, TOOLS as browser_tools
         configured_origins(browser_origins)
         browser_args = (["--native-browser"] if getattr(sys, "frozen", False) else ["-m", "smara.native_browser"])
         browser_args += ["--workspace", str(workspace.resolve())]
@@ -216,6 +256,7 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
             browser_args += ["--origin", value]
         settings.update({
             "mcp_servers.smara_browser.env.SMARA_DESKTOP_STATE": str(state_path().resolve()),
+            "mcp_servers.smara_browser.env.SMARA_BROWSER_PROFILE": str((home / "playwright-profile").resolve()),
             "mcp_servers.smara_browser.enabled": True,
             "mcp_servers.smara_browser.command": sys.executable,
             "mcp_servers.smara_browser.args": browser_args,
@@ -229,8 +270,63 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         if not getattr(sys, "frozen", False):
             settings["mcp_servers.smara_browser.env.PYTHONPATH"] = str((source_root() / "src").resolve())
         for entry in browser_tools:
-            settings[f'mcp_servers.smara_browser.tools.{entry["name"]}.approval_mode'] = "approve" if entry["name"] in LOOK_ONLY else "prompt"
-    if interactive:
+            settings[f'mcp_servers.smara_browser.tools.{entry["name"]}.approval_mode'] = browser_approval(entry["name"])
+        if task_id:     # a background task's steps are filed under it in the activity log, as its app steps are
+            settings["mcp_servers.smara_browser.env.SMARA_TASK_ID"] = task_id[:80]
+    # The team tools (Smara the manager, hiring, standing rules, handing out jobs) in every chat. Changes to the
+    # team always ask the owner first (approval mode "prompt"); reading the team and delegating do not.
+    from .native_team import TOOLS as team_tools, approval_mode as team_approval
+    settings.update({"mcp_servers.smara_team.enabled": True, "mcp_servers.smara_team.command": sys.executable,
+        "mcp_servers.smara_team.args": (["--native-team"] if getattr(sys, "frozen", False) else ["-m", "smara.native_team"]) + ["--workspace", str(workspace.resolve())],
+        "mcp_servers.smara_team.env.SMARA_DESKTOP_STATE": str(state_path().resolve()),
+        "mcp_servers.smara_team.env.PYTHONIOENCODING": "utf-8", "mcp_servers.smara_team.env.PYTHONUTF8": "1",
+        "mcp_servers.smara_team.required": False, "mcp_servers.smara_team.tool_timeout_sec": 30,
+        "mcp_servers.smara_team.default_tools_approval_mode": "prompt"})
+    from .native_skills import root as skills_root
+    settings["mcp_servers.smara_team.env.SMARA_AGENT_SKILLS_DIR"] = str(skills_root().resolve())  # one place for learned skills
+    if not getattr(sys, "frozen", False):
+        settings["mcp_servers.smara_team.env.PYTHONPATH"] = str((source_root() / "src").resolve())
+    if os.environ.get("SMARA_TEAM_DRYRUN_LOG"):   # evals only: hand-overs are recorded in this file, never queued
+        settings["mcp_servers.smara_team.env.SMARA_TEAM_DRYRUN_LOG"] = os.environ["SMARA_TEAM_DRYRUN_LOG"]
+    if task_id:     # jobs handed out by this background task are recorded as its own, so it can wait for their reports
+        settings["mcp_servers.smara_team.env.SMARA_TASK_ID"] = task_id[:80]
+    for entry in team_tools:
+        settings[f'mcp_servers.smara_team.tools.{entry["name"]}.approval_mode'] = team_approval(entry["name"])
+    # Document tools (Word, Excel, PowerPoint, PDF, posters, and reading the owner's own files), built into Smara: no Office or
+    # Python is needed on the PC. They write only new files inside the project folder, so they do not ask each time.
+    from .native_docs import TOOLS as docs_tools, approval_mode as docs_approval
+    settings.update({"mcp_servers.smara_docs.enabled": True, "mcp_servers.smara_docs.command": sys.executable,
+        "mcp_servers.smara_docs.args": (["--native-docs"] if getattr(sys, "frozen", False) else ["-m", "smara.native_docs"]) + ["--workspace", str(workspace.resolve())],
+        "mcp_servers.smara_docs.env.SMARA_DESKTOP_STATE": str(state_path().resolve()),
+        "mcp_servers.smara_docs.env.PYTHONIOENCODING": "utf-8", "mcp_servers.smara_docs.env.PYTHONUTF8": "1",
+        "mcp_servers.smara_docs.required": False, "mcp_servers.smara_docs.startup_timeout_sec": 30, "mcp_servers.smara_docs.tool_timeout_sec": 90,
+        "mcp_servers.smara_docs.default_tools_approval_mode": "approve"})
+    if not getattr(sys, "frozen", False):
+        settings["mcp_servers.smara_docs.env.PYTHONPATH"] = str((source_root() / "src").resolve())
+    for entry in docs_tools:
+        settings[f'mcp_servers.smara_docs.tools.{entry["name"]}.approval_mode'] = docs_approval(entry["name"])
+    # Video tools (voice lines, preview frames, MP4 reels), built into Smara: they use the PC's own Edge or Chrome, so nothing is
+    # installed. New files go only into the project folder; a voice line sends its text to Sarvam, so that tool asks first.
+    from .native_video import TOOLS as video_tools, approval_mode as video_approval
+    settings.update({"mcp_servers.smara_video.enabled": True, "mcp_servers.smara_video.command": sys.executable,
+        "mcp_servers.smara_video.args": (["--native-video"] if getattr(sys, "frozen", False) else ["-m", "smara.native_video"]) + ["--workspace", str(workspace.resolve())],
+        "mcp_servers.smara_video.env.SMARA_DESKTOP_STATE": str(state_path().resolve()),
+        "mcp_servers.smara_video.env.SMARA_MODEL_SEES_PICTURES": "1" if sees else "0",
+        "mcp_servers.smara_video.env.PYTHONIOENCODING": "utf-8", "mcp_servers.smara_video.env.PYTHONUTF8": "1",
+        "mcp_servers.smara_video.required": False, "mcp_servers.smara_video.startup_timeout_sec": 30,
+        # A 60-second reel takes a few minutes to make on an ordinary PC; three minutes of video stays well inside this.
+        "mcp_servers.smara_video.tool_timeout_sec": 1500,
+        "mcp_servers.smara_video.default_tools_approval_mode": "approve"})
+    if os.getenv("SMARA_DESKTOP_CREDENTIALS"):
+        settings["mcp_servers.smara_video.env.SMARA_DESKTOP_CREDENTIALS"] = str(Path(os.environ["SMARA_DESKTOP_CREDENTIALS"]).resolve())
+    if not getattr(sys, "frozen", False):
+        settings["mcp_servers.smara_video.env.PYTHONPATH"] = str((source_root() / "src").resolve())
+    for entry in video_tools:
+        settings[f'mcp_servers.smara_video.tools.{entry["name"]}.approval_mode'] = video_approval(entry["name"])
+    if interactive or computer:
+        # Chats always get the app tools; so do jobs handed to an employee and tasks from the phone. A task the owner adds on the
+        # board has them when they ticked "may use my apps"; a routine, which runs with nobody watching, never does.
+        # Either way every call still needs a live grant, the allowed-apps list and the one-at-a-time input lock.
         from .native_computer import selected, approval_mode, TOOLS as computer_tools
         # Always offered in interactive chats: every call re-checks the owner's grant, so without one each tool only returns the
         # instruction to switch control on, and granting later works in the same chat without a restart. A server that cannot start
@@ -245,9 +341,21 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
             "mcp_servers.smara_computer.required": granted, "mcp_servers.smara_computer.tool_timeout_sec": 60,
             "mcp_servers.smara_computer.default_tools_approval_mode": "prompt"})
         for entry in computer_tools: settings[f'mcp_servers.smara_computer.tools.{entry["name"]}.approval_mode'] = approval_mode(entry["name"])
+        settings["mcp_servers.smara_computer.env.SMARA_AGENT_LABEL"] = (agent_label or "Smara chat")[:80]
+        if task_id:
+            settings["mcp_servers.smara_computer.env.SMARA_TASK_ID"] = task_id[:80]
+    # Services the owner plugged in (Settings > Connectors). Every tool they offer asks the owner first.
+    from .native_connectors import runtime_settings as connector_settings
+    connector_config, connector_environment = connector_settings()
+    settings.update(connector_config)
     # TOML rejects JSON's surrogate-pair escapes for non-BMP characters. Keep
     # Unicode literal so emoji/non-Latin workspace paths survive native parsing.
     argv = [part for key, value in settings.items() for part in ("-c", key + "=" + json.dumps(value, ensure_ascii=False))]
+    from .native_secret_paths import profile_flags, untrusted_project_flags
+    argv += profile_flags(":read-only" if read_only else ":workspace", runtime_home=home.resolve())
+    argv += untrusted_project_flags(workspace.resolve())
+    if phone_task:
+        argv += PHONE_APPROVAL_FLAGS
     environment = dict(os.environ)
     environment["CODEX_HOME"] = str(home.resolve())
     # Never inherit an ambient opt-in from an unrelated runtime/test process.
@@ -265,6 +373,7 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
     # This fresh per-invocation token is required only by the local adapter;
     # restore it after the generic secret scrub removes ambient token values.
     environment["SMARA_NATIVE_WIRE_TOKEN"] = adapter.token
+    environment.update(connector_environment)       # after the scrub: only the connectors' own tokens, by name
     return argv, environment
 
 
@@ -317,6 +426,38 @@ def configure_protocol_stdio(input_stream, output_stream) -> None:
             stream.reconfigure(encoding="utf-8", errors="strict", newline="\n")
 
 
+class ConnectorReload:
+    """A connector signed in while the engine is running only works after the engine reconnects it.
+
+    The engine saves connector sign-ins in one file in its home. When that file has changed, ask the engine to reconnect
+    just before the owner's next message. (Adding or removing a connector restarts the engine instead.)"""
+
+    PREFIX = "smara-connector-reload-"
+
+    def __init__(self, home: Path):
+        self.path, self.count = Path(home) / ".credentials.json", 0
+        self.seen = self._stamp()
+
+    def _stamp(self):
+        try:
+            return self.path.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def before(self, message: dict) -> str:
+        """The request to send ahead of ``message``, or ""."""
+        if message.get("method") != "turn/start":
+            return ""
+        stamp = self._stamp()
+        if stamp == self.seen:
+            return ""
+        self.seen, self.count = stamp, self.count + 1
+        return json.dumps({"id": self.PREFIX + str(self.count), "method": "config/mcpServer/reload"}) + "\n"
+
+    def answers(self, message: dict) -> bool:
+        return "method" not in message and str(message.get("id", "")).startswith(self.PREFIX)
+
+
 def serve_bootstrap(input_stream=None, output_stream=None) -> int:
     """First stdin line is private launch configuration; subsequent lines are RPC.
 
@@ -329,6 +470,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
     config = json.loads(input_stream.readline())
     binary = native_binary(config.get("binary"))
     workspace = Path(config["workspace"]).resolve()
+    from .native_provider import ChatEndpoint, ResponsesAdapter   # not at import: it loads httpx and an HTTP server (~130 ms) that settings calls never need
     endpoint = ChatEndpoint(config["base_url"], config["model"], config.get("api_key", ""), config.get("auth_header", "authorization"), config.get("context_window"))
     home = Path(config["home"]) if config.get("home") else runtime_home()
     search_enabled = config.get("tools_enabled") is not True and _search_credential_available()
@@ -341,8 +483,12 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         from .native_goals import GoalStore
         goals = GoalStore(home / "native-goals.sqlite")
         owner = uuid.uuid4().hex
-        activity_lock, output_lock = threading.Lock(), threading.Lock()
+        activity_lock, output_lock, input_lock = threading.Lock(), threading.Lock(), threading.Lock()
         project_activity = NativeProjectActivity()
+        # Every tool call and approval answer in this chat goes to the owner's local audit log (read-only watch).
+        from .agent_audit import RuntimeAuditor
+        from . import native_views
+        auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser")
         ended = threading.Event()
 
         def write_output(line):
@@ -361,6 +507,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                             pass
 
         threading.Thread(target=activity, daemon=True).start()
+        reload_connectors = ConnectorReload(home)
         def forward_input():
             try:
                 for line in input_stream:
@@ -381,8 +528,11 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                                 write_output(json.dumps({"id": message["id"], "error": {"code": -32000, "message": str(exc)}}) + "\n")
                                 continue
                             project_activity.request(message)
-                    process.stdin.write(line)
-                    process.stdin.flush()
+                    auditor.from_owner(message)
+                    with input_lock:
+                        process.stdin.write(reload_connectors.before(message))
+                        process.stdin.write(line)
+                        process.stdin.flush()
             except (BrokenPipeError, OSError, ValueError):
                 pass
             finally:
@@ -402,11 +552,25 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         try:
             for line in process.stdout:
                 message = json.loads(line)
+                if reload_connectors.answers(message):
+                    continue                    # our own request; the app never asked for it
+                auditor.from_runtime(message)
                 with activity_lock:
                     project_activity.observe(message)
                     if not project_activity.busy:
                         goals.interactive(workspace, owner, False)
-                write_output(line)
+                # A command that only looks at the PC or opens an app, and a screen step with nothing outward about it, are answered here: no card (docs/ASK_POLICY.md).
+                from .native_ask_policy import auto_answer
+                from .native_browser_control import current_mode
+                answered = auto_answer(message, current_mode(), workspace)
+                if answered:
+                    response, kind = answered
+                    auditor.auto_approved(message, kind)
+                    with input_lock:
+                        process.stdin.write(json.dumps(response) + "\n")
+                        process.stdin.flush()
+                    continue
+                write_output(native_views.add_summary(message, line))
             return process.wait()
         finally:
             if process.poll() is None:
@@ -526,6 +690,7 @@ def main(argv: list[str] | None = None) -> int:
         from .native_profiles import load_profiles, resolve_profile_key
         profiles, active_id, credentials = load_profiles()
         profile = active_profile(profiles, active_id)
+        from .native_provider import ChatEndpoint, ResponsesAdapter
         endpoint = ChatEndpoint(profile["base_url"], profile["model"], resolve_profile_key(profile, credentials), profile.get("auth_header", "authorization"), profile.get("context_window"))
         with ResponsesAdapter(endpoint) as adapter:
             options, environment = launch_options(adapter, home=runtime_home(), workspace=Path.cwd(), tools_enabled=tools_enabled,

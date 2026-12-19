@@ -6,18 +6,21 @@ and puts the owner's Approve/Reject card up; the session then suspends.
 arguments that were frozen in the session when the card was shown.
 """
 import json
+import mimetypes
 import re
 from datetime import date, datetime, timedelta, timezone
 
 from src import clock
-from src.agent.policy import SessionCtx, target_words
+from src.agent import bookkeeping, gst, reminder_text
+from src.agent.policy import BUTTONS, SECRET_FIELD, SessionCtx, target_words
 from src.agent.tools import party_in_tenant
 from src.bridge.coordinator import submit_debtor_claim
-from src.ingest.importer import import_rows
-from src.ingest.media import download_media, read_image
+from src.ingest import owner_files
+from src.ingest.importer import close_invoices, import_rows, open_refs
+from src.ingest.media import MediaError, download_media, read_image
 from src import tenants
 from src.ingest.media import media_token
-from src.ingest.sheet_mapper import SheetRow, map_sheet
+from src.ingest.sheet_mapper import SheetRow, map_sheet_detail
 from src.loop.outbound import record
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import from_shop, reminder_params, owner_approval_card, template_message, text_message
@@ -29,6 +32,11 @@ async def _fetch(app, file_ref: str, ctx: SessionCtx | None = None) -> tuple[byt
     channel, media_id, filename = (file_ref.split(":", 2) + ["", ""])[:3]
     if channel == "sandbox":
         return app.state.sandbox.read_output(media_id, filename), "application/octet-stream", filename
+    if channel == "local":                       # a file the owner sent, kept permanently in the shop's file space (ingest/owner_files.py)
+        if ctx is None:
+            raise MediaError("this file can only be read inside a conversation")
+        data = owner_files.read(app.state.settings.owner_files_dir, ctx.tenant_id, media_id)
+        return data, mimetypes.guess_type(filename)[0] or "application/octet-stream", filename
     if channel == "telegram":
         return await app.state.tg.download(media_id), "application/octet-stream", filename
     number_id = ""
@@ -43,7 +51,7 @@ async def tally_rows(app, filename: str, data: bytes, known: dict) -> tuple[list
     """A Tally Prime XML export's sales invoices. The file is read in the sandbox by the same helper the agent uses
     (it cleans Tally's bad characters), so the XML never gets parsed here."""
     name = re.sub(r"[^A-Za-z0-9._-]", "_", filename)[:80] or "daybook.xml"
-    code = (f"import munim_helpers as mh\n"
+    code = (f"import smara_helpers as mh\n"
             f"rows = mh.tally_receivables('in/{name}')\n"
             "RESULT = [{'party': r['party'], 'phone': r['phone'], 'invoice': r['invoice'],\n"
             "           'due': r['due_date'].isoformat() if r['due_date'] else None, 'rupees': float(r['amount'])} for r in rows]\n")
@@ -66,21 +74,38 @@ async def inspect_and_import_file(app, ctx: SessionCtx, args: dict) -> dict:
     if not is_tally and not filename.lower().endswith((".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".txt")):
         if mime.startswith("image/"):
             return {"kind": "image", "ocr": await read_image(app.state.llm, data, mime)}
-        return {"error": f"unsupported file {filename!r}; send .xlsx, .xls, .csv or a Tally Prime XML export"}
+        return {"error": f"{filename!r} cannot be loaded into the ledger directly (that needs .xlsx, .xls, .csv or a Tally Prime XML export). "
+                         "It is still readable: use read_attachment for the text, or run_python to extract what is needed, and "
+                         "offer to build a sheet from it."}
+    if not is_tally and (refused := gst.not_receivables(filename, data)):      # purchases and supplier bills are not customer dues
+        return refused
     async with app.state.pool.connection() as conn:           # customers already on file supply missing mobile numbers
         known = {r["canonical_name"]: r["whatsapp_phone"] for r in await (await conn.execute(
             "SELECT canonical_name, whatsapp_phone FROM parties WHERE tenant_id = %s", (ctx.tenant_id,))).fetchall()}
+    sheets: list[dict] = []
     if is_tally:
         rows, skipped = await tally_rows(app, filename, data, known)
     else:
-        rows, skipped = map_sheet(filename, data, known)
+        rows, skipped, sheets = map_sheet_detail(filename, data, known)
     total = sum(r.amount_paise for r in rows)
     preview = {"rows_found": len(rows), "sheet_total_rupees": total / 100, "skipped": skipped[:10],
+               **({"sheets_read": sheets} if len(sheets) > 1 else {}),
                "sample": [{"party": r.party, "invoice": r.invoice_ref, "rupees": r.amount_paise / 100,
                            "due": r.due_date.isoformat(), "phone": r.phone} for r in rows[:5]]}
+    missing = []
+    if rows:   # open invoices the file does not list: reported, never closed without the owner saying so
+        listed = {r.invoice_ref for r in rows}
+        missing = [o for o in await open_refs(app.state.pool, ctx.tenant_id, None) if o["invoice_ref"] not in listed]
+        preview["open_in_smara_not_in_file"] = len(missing)
+        preview["not_in_file_sample"] = sorted({o["canonical_name"] for o in missing})[:5]
+    if not rows and not is_tally:
+        preview["next"] = ("Nothing here looks like money customers owe, so nothing was imported. It is still the owner's sheet: "
+                           "use open_spreadsheet to read it (columns, totals, rows) and edit_spreadsheet for any change they ask.")
     if args.get("mode") != "import" or not rows:
         return preview
-    result = await import_rows(app.state.pool, ctx.tenant_id, rows)
+    result = await import_rows(app.state.pool, ctx.tenant_id, rows, source="TALLY" if is_tally else "SHEET")
+    if args.get("close_missing") is True and missing:
+        result["closed_missing"] = await close_invoices(app.state.pool, missing)
     async with app.state.pool.connection() as conn:   # read back for the agent to verify
         cur = await conn.execute(
             "SELECT count(*) n, coalesce(sum(amount_paise), 0) s FROM obligations WHERE tenant_id = %s AND invoice_ref = ANY(%s)",
@@ -95,7 +120,11 @@ async def run_python(app, ctx: SessionCtx, args: dict) -> dict:
     for ref in args.get("file_refs") or []:
         data, _, filename = await _fetch(app, ref, ctx)
         inputs[filename or "file"] = data
-    res = await app.state.sandbox.run(args["code"], inputs)
+    try:
+        timeout = max(10, min(int(args.get("timeout_s") or 60), 300))   # a 500,000-row Excel needs a few minutes
+    except (TypeError, ValueError):
+        timeout = 60
+    res = await app.state.sandbox.run(args["code"], inputs, timeout_s=timeout)
     refs = [f"sandbox:{res['job_id']}:{n}" for n in res.get("outputs") or []] if res.get("job_id") else []
     return {**{k: res.get(k) for k in ("exit_code", "timed_out", "seconds", "stdout", "stderr", "result", "error")
                if res.get(k) not in (None, "")},
@@ -129,16 +158,16 @@ def _compute_amount(args: dict, owed: float) -> str | None:
     return None
 
 
-SECRET_FIELD = re.compile(r"pass(word|wd)|\botp\b|\bm?pin\b(?!.?code)|cvv|card.?number|\bupi.?pin\b|secret", re.I)
-
-
 async def validate_gated(app, ctx: SessionCtx, name: str, args: dict) -> str | None:
     """Concrete checks before any card is shown. Returns an error for the model, or None."""
     pool = app.state.pool
     if name == "send_whatsapp_message":
         p = await party_in_tenant(pool, ctx.tenant_id, args.get("to"))
         if not p:
-            return "to must be 'owner' or a party_id of this shop"
+            return ("to must be 'owner' or a party_id of this shop: the `id` column of the parties table (query_ledger_sql: "
+                    "SELECT id, canonical_name FROM parties ...), not the customer's name or phone number. A supplier, or anyone else "
+                    "who is not a saved customer, cannot be messaged: give the owner the text to send from their own WhatsApp. Do not "
+                    "save them as a customer or record a sale to get an id.")
         if p.get("opted_out_at"):
             return (f"{p['canonical_name']} replied STOP on {p['opted_out_at']:%d %b} and must not be messaged on WhatsApp. "
                     "Tell the owner; they can call the customer themselves.")
@@ -171,6 +200,44 @@ async def validate_gated(app, ctx: SessionCtx, name: str, args: dict) -> str | N
                     return "new_due_date is in the past"
             except ValueError:
                 return "new_due_date must be YYYY-MM-DD"
+    elif name in ("record_sale", "record_payment"):
+        plan, err = await (bookkeeping.plan_sale if name == "record_sale" else bookkeeping.plan_payment)(pool, ctx.tenant_id, args)
+        if err:
+            return err
+        args["_plan"] = plan                     # overwrites anything the model sent: the card and the write use only this
+    elif name == "cancel_followup":
+        args.pop("_what", None)                  # only ever filled in here, from the database
+        try:
+            async with pool.connection() as conn:
+                row = await (await conn.execute(
+                    "SELECT run_at, payload FROM agent_tasks WHERE id::text = %s AND tenant_id = %s AND status = 'PENDING'",
+                    (str(args.get("task_id")), ctx.tenant_id))).fetchone()
+        except Exception:
+            row = None
+        if not row:
+            return "no pending reminder with that task_id: call list_followups and use a task_id from it"
+        p = row["payload"] or {}
+        args["_what"] = {"text": reminder_text.for_reader(p.get("instruction") or p.get("text") or p.get("owner_said"))[:400],
+                         "when": row["run_at"].astimezone(clock.IST).strftime("%d %b %Y, %I:%M %p"),
+                         "repeats": (p.get("recur") or {}).get("every", "")}
+    elif name == "delete_skill":
+        args.pop("_what", None)
+        async with pool.connection() as conn:
+            row = await (await conn.execute("SELECT description FROM owner_skills WHERE tenant_id = %s AND name = %s",
+                                            (ctx.tenant_id, str(args.get("name", "")).strip()))).fetchone()
+        if not row:
+            return "no saved skill with that name; the owner's skills are listed in your instructions"
+        args["_what"] = {"description": row["description"]}
+    elif name == "inspect_and_import_file":      # import that also closes the open invoices missing from the file
+        args.pop("_what", None)
+        preview = await inspect_and_import_file(app, ctx, {**args, "mode": "inspect"})
+        if preview.get("error"):
+            return preview["error"]
+        n = int(preview.get("open_in_smara_not_in_file") or 0)
+        if not n:
+            return "no open invoice is missing from this file, so nothing would be closed: import it without close_missing"
+        args["_what"] = {"count": n, "sample": list(preview.get("not_in_file_sample") or [])[:5],
+                         "file": str(args.get("file_ref", "")).split(":", 2)[-1]}
     elif name == "browser_step" and not app.state.browsers.alive(ctx.id):
         return "no open page: call browser_step with action=navigate first"
     elif name == "browser_step" and args.get("action") == "fill" and SECRET_FIELD.search(
@@ -180,7 +247,7 @@ async def validate_gated(app, ctx: SessionCtx, name: str, args: dict) -> str | N
     return None
 
 
-async def open_gate(app, ctx: SessionCtx, tenant, name: str, args: dict, card: str) -> dict:
+async def open_gate(app, ctx: SessionCtx, tenant, name: str, args: dict, card: str, language: str = "") -> dict:
     """Show the owner the card; returns what must be stored as the session's pending call."""
     if name == "propose_ledger_adjustment":   # reuse the ledger's own PENDING row and Approve/Reject path
         o = await _obligation(app.state.pool, ctx, args["obligation_id"])
@@ -201,27 +268,44 @@ async def open_gate(app, ctx: SessionCtx, tenant, name: str, args: dict, card: s
     who = ""
     if name == "send_whatsapp_message":
         p = await party_in_tenant(app.state.pool, ctx.tenant_id, args["to"])
-        who = f"To: {p['canonical_name']} (+{p['whatsapp_phone']})\n"
+        if app.state.settings.reminder_send_mode == "own" or not p["whatsapp_phone"]:
+            # Smara does not message the customer: the approved text comes back to the owner to send themselves
+            card = f"Message for {p['canonical_name']}, ready for you to send:\n\n\"{str(args.get('text', ''))[:700]}\""
+            who = ("After you approve, I give you a WhatsApp link with this text and you send it from your own number. "
+                   "I do not message them myself.\n\n")
+        else:
+            who = f"To: {p['canonical_name']} (+{p['whatsapp_phone']})\n"
     btn = lambda k, t: {"type": "reply", "reply": {"id": f"{k}:{ctx.id}", "title": t}}
+    titles = BUTTONS.get(language, BUTTONS["english"]) if name == "browser_step" else ("Approve", "Reject")
     await send_to_owner(app, tenant, {
         "messaging_product": "whatsapp", "to": tenant.owner_phone, "type": "interactive", "interactive": {
             "type": "button", "body": {"text": (who + card)[:1024]},
-            "action": {"buttons": [btn("ag_ok", "Done, continue") if name == "hand_off_to_owner" else btn("ag_ok", "Approve"),
-                                   *([btn("ag_site", "Approve + this site")] if name == "browser_step" else []),
-                                   btn("ag_no", "Cancel") if name == "hand_off_to_owner" else btn("ag_no", "Reject")]}}},
+            "action": {"buttons": [btn("ag_ok", titles[0]),
+                                   btn("ag_no", titles[1])]}}},
         kind="owner_agent_card", agent_session_id=ctx.id)
-    return {"card": (who + card)[:1024]}
+    return {"card": (who + card)[:1024], "buttons": list(titles)}
 
 
 async def execute_approved(app, ctx: SessionCtx, tenant, name: str, args: dict) -> dict:
     if name == "browser_step":
         return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id)
-    if name == "pc_files":
-        from src.agent import pc
-        return await pc.pc_files(app, ctx, args)
-    if name == "hand_off_to_owner":
-        page = await app.state.browsers.step(ctx.id, {"action": "read"}, tenant_id=ctx.tenant_id) if app.state.browsers.alive(ctx.id) else {}
-        return {"owner_done": True, "note": "The owner says they finished their part. Check the page below and continue.", **page}
+    if name == "cancel_followup":
+        from src.agent import extras
+        return await extras.cancel_followup(app, ctx, args)
+    if name == "delete_skill":
+        from src.agent import skills
+        return await skills.delete_skill(app, ctx, args)
+    if name == "inspect_and_import_file":
+        return await inspect_and_import_file(app, ctx, args)
+    if name in ("record_sale", "record_payment"):
+        plan = args.get("_plan")
+        if not isinstance(plan, dict):
+            return {"error": "nothing was recorded: the request lost its details; ask the owner again"}
+        try:
+            return await (bookkeeping.apply_sale if name == "record_sale" else bookkeeping.apply_payment)(
+                app.state.pool, ctx.tenant_id, plan)
+        except bookkeeping.LedgerChanged as e:
+            return {"error": f"nothing was recorded: {e}. Look at the ledger again and ask the owner."}
     if name != "send_whatsapp_message":
         return {"error": f"{name} cannot be executed here"}
     s = app.state.settings
@@ -246,7 +330,7 @@ async def deliver_message(app, ctx: SessionCtx, tenant, args: dict) -> dict:
     if p and p.get("opted_out_at"):              # they said STOP after the owner approved: never send
         return {"sent": False, "error": f"{p['canonical_name']} has opted out of WhatsApp messages (STOP)"}
     o = await _obligation(pool, ctx, args["obligation_id"]) if args.get("obligation_id") else None
-    if s.reminder_send_mode == "own" and p:
+    if p and (s.reminder_send_mode == "own" or not p["whatsapp_phone"]):   # no number: the owner copies the text
         # Own-WhatsApp mode: the owner sends the approved text from their own number. Smara messages the customer nothing.
         from src.loop.whatsapp import own_whatsapp_link
         link = own_whatsapp_link(p["whatsapp_phone"], str(args["text"]))

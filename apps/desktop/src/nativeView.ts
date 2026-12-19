@@ -1,5 +1,9 @@
 /** Presentation only; native Rust owns execution and permissions. */
-export type ViewItem = { id: string; kind: string; text: string; status?: string; command?: string; cwd?: string; exitCode?: number; durationMs?: number };
+/** A picture sent with a message: a file on this PC, or the picture itself as a data URL. */
+export type SentPicture = { path?: string; url?: string };
+export type ViewItem = { id: string; kind: string; text: string; status?: string; command?: string; cwd?: string; exitCode?: number; durationMs?: number; pictures?: SentPicture[];
+  /** A tool call's own name (never shown), the name of the saved skill a message was answered with, and the id of a plan a tool call started. */
+  tool?: string; skill?: string; plan?: string };
 export type NativeTurn = { id: string; status: string; items: Record<string, unknown>[] };
 export type WorkerView = { id: string; status: string; cwd?: string; activity?: string; lastActivityAt?: number; observedItems?: number };
 /** Unknown child state is not proof of completion or permission to unlock writes. */
@@ -13,6 +17,9 @@ export function displayRuntimeError(value: unknown): string {
   }
   if (/context.{0,12}(length|window)|maximum context|too many tokens|prompt is too long|exceeds? the (model|context)|context_length_exceeded/i.test(message)) {
     return "This conversation filled the model's context window. Smara compacts older turns automatically, but this request was still too large. Use Continue to resume from the summary, or start a new chat; if your model has a larger window, set it under Settings → Models → Context window.";
+  }
+  if (/No internet connection, so the model|Provider connection failed/i.test(message)) {
+    return "Smara could not reach the model. The internet connection may have dropped. Nothing was lost: check the connection, then send your message again.";
   }
   return message;
 }
@@ -63,7 +70,49 @@ export function mergeWorkers(workers: WorkerView[], item: Record<string, unknown
   return result;
 }
 export function threadLabel(thread: { name?: string | null; preview?: string }): string {
-  return (thread.name?.trim() || thread.preview?.trim() || "New conversation").replace(/\s+/g, " ").slice(0, 96);
+  const text = thread.name?.trim() || readablePreview(thread.preview?.trim() ?? "") || "New conversation";
+  return text.replace(/\s+/g, " ").slice(0, 96);
+}
+/** Background tasks start their chat with a JSON brief; show its objective, never the raw JSON. */
+function readablePreview(preview: string): string {
+  if (!preview.startsWith("{")) return preview;
+  const objective = /"objective"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(preview)?.[1];
+  if (objective) return "Task: " + objective.replace(/\\n/g, " ").replace(/\\"/g, '"');
+  return "Background task";
+}
+const TOOL_TITLES: Record<string, string> = {
+  team_list: "Looked at the team", team_hire: "Hired an employee", team_update: "Changed an employee", team_remember: "Saved a standing rule",
+  team_delegate: "Handed a job to an employee", team_tasks: "Checked the team's work", team_routine: "Set up a routine",
+  team_routines: "Checked routines", team_routine_pause: "Paused or resumed a routine", team_remove: "Removed an employee",
+  job_plan: "Planned a job", computer_request_access: "Asked to use your apps", skill_list: "Checked skills", skill_read: "Followed a skill", skill_save: "Saved a skill", skill_forget: "Forgot a skill",
+};
+/** A tool call in the owner's words: "Hired an employee · Zoya", "Browser · navigate". */
+export function toolTitle(tool: string, args: unknown): string {
+  const params = args && typeof args === "object" ? args as Record<string, unknown> : {};
+  const who = tool.startsWith("skill_") && typeof params.name === "string" ? params.name
+    : typeof params.name === "string" ? params.name : typeof params.employee === "string" ? params.employee : "";
+  if (TOOL_TITLES[tool]) return who ? `${TOOL_TITLES[tool]} · ${who}` : TOOL_TITLES[tool];
+  const [group, ...rest] = tool.split("_");
+  return rest.length ? `${group.charAt(0).toUpperCase()}${group.slice(1)} · ${rest.join(" ")}` : tool || "Tool";
+}
+const SKILL_BLOCK = /<smara-skill name="([^"]*)"[^>]*>[\s\S]*?<\/smara-skill>/;
+/** Smara adds a hidden block to a message when a saved skill fits it. The chat shows a chip with the skill's name, never the block. */
+export function splitSkillBlock(text: string): { text: string; skill?: string } {
+  const found = SKILL_BLOCK.exec(text);
+  if (!found) return { text };
+  return { text: text.replace(SKILL_BLOCK, "").replace(/\n{3,}/g, "\n\n").trim(), skill: found[1].trim() || "a saved skill" };
+}
+/** The id of the plan a finished job_plan call started, read from its result. */
+function planIdOf(result: string): { plan?: string } {
+  try {
+    const value = JSON.parse(result) as { plan_id?: unknown };
+    return typeof value.plan_id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(value.plan_id) ? { plan: value.plan_id } : {};
+  } catch { return {}; }
+}
+function toolResultText(result: unknown): string {
+  const content = result && typeof result === "object" ? (result as { content?: unknown }).content : undefined;
+  if (!Array.isArray(content)) return "";
+  return content.map(part => part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "").join("\n").slice(0, 4000);
 }
 export function answerKey(requestId: number | string, questionId: string): string {
   return JSON.stringify([requestId, questionId]);
@@ -75,6 +124,8 @@ export function routeMessage(message: { id?: number | string; method?: string; p
   const thread = message.params?.threadId;
   return thread && thread !== selectedThread ? "ignore" : "notification";
 }
+/** Matches jobNotices.reportBackText; keep the two in step. */
+const REPORT_BACK = /^(.{1,60}) is (done|stuck) \(task [A-Za-z0-9_-]{1,64}\)\. Read the report and (?:give me the answer I asked for|tell me what is needed to finish it)\.$/;
 export function displayItem(item: Record<string, unknown>): ViewItem {
   const kind = String(item.type ?? "tool");
   const content = item.content;
@@ -86,11 +137,34 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
     exitCode: typeof item.exitCode === "number" ? item.exitCode : undefined,
     durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined,
   };
+  if (kind === "imageView") return { id: String(item.id), kind, text: "Looked at a screenshot", status: "completed" };
+  if (kind === "contextCompaction") return { id: String(item.id), kind: "separator", text: "Earlier steps summarised to keep this chat fast" };
+  if (kind === "mcpToolCall") {
+    const title = toolTitle(String(item.tool ?? ""), item.arguments);
+    const error = item.error && typeof item.error === "object" ? String((item.error as { message?: unknown }).message ?? "") : "";
+    const detail = error || toolResultText(item.result);
+    const tool = String(item.tool ?? "");
+    return { id: String(item.id), kind, text: detail ? `${title}\n\n${detail}` : title, status: typeof item.status === "string" ? item.status : undefined,
+      durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined, tool, ...(tool === "job_plan" && !error ? planIdOf(detail) : {}) };
+  }
+  const pictures: SentPicture[] = [];
   const value = kind === "userMessage" && Array.isArray(content)
-    ? content.map(part => part.type === "text" ? part.text ?? "" : `[${part.type ?? "attachment"}]`).join("\n")
+    ? content.flatMap(part => {
+      if (part.type === "text") return [part.text ?? ""];
+      const picture = part.type === "localImage" && typeof part.path === "string" ? { path: part.path }
+        : part.type === "image" && typeof part.url === "string" && part.url.startsWith("data:image/") ? { url: part.url } : null;
+      if (!picture) return [`[${part.type ?? "attachment"}]`];
+      pictures.push(picture);
+      return [];
+    }).join("\n")
     : item.text ?? item.aggregatedOutput ?? item.command ?? content ?? item;
+  // The message the app sends for the owner when a teammate's job finishes: shown as a quiet line, not as words the owner typed.
+  const finished = kind === "userMessage" && typeof value === "string" ? REPORT_BACK.exec(value.trim()) : null;
+  if (finished) return { id: String(item.id), kind: "separator", text: finished[2] === "stuck" ? `${finished[1]} is stuck on the job` : `${finished[1]} finished the job` };
+  const spoken = kind === "userMessage" && typeof value === "string" ? splitSkillBlock(value) : null;
   return { id: String(item.id), kind: kind === "agentMessage" ? "assistant" : kind === "userMessage" ? "user" : kind,
-    text: typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined };
+    text: spoken ? spoken.text : typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,
+    ...(pictures.length ? { pictures } : {}), ...(spoken?.skill ? { skill: spoken.skill } : {}) };
 }
 export function mergeItem(items: ViewItem[], next: ViewItem, append = false, started = false): ViewItem[] {
   const index = items.findIndex(item => item.id === next.id);

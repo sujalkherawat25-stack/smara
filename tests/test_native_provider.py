@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from smara.native_provider import ChatEndpoint, ResponsesAdapter, UnsupportedWireFeature, response_tool, translate_request
+from smara.native_provider import (KEPT_PICTURES, PICTURE_ATTACHED_UNSEEN, PICTURE_EARLIER, ChatEndpoint, ResponsesAdapter, UnsupportedWireFeature,
+                                   response_tool, translate_request)
 from smara.native_runtime import active_profile, launch_options, native_binary
 
 
@@ -45,8 +46,8 @@ def test_pdf_workflow_guidance_is_capability_scoped_and_preserves_user_request()
     assert payload["messages"][-1]["content"] == "Create a PDF"
     guidance = payload["messages"][0]["content"]
     assert "retain the editable generator" in guidance
-    assert "do not call view_image" in guidance
-    assert "do not prove readable layout" in guidance
+    assert "Do not make page pictures of it, call view_image" in guidance
+    assert "not that you looked at it" in guidance
     without, _ = translate_request({"input": "Hello"}, "other-model")
     assert without["messages"] == [{"role": "user", "content": "Hello"}]
 
@@ -103,11 +104,20 @@ def test_sarvam_image_inputs_are_restricted_to_gemma_inline_data_urls():
     image = {"type": "input_image", "image_url": "data:image/png;base64,c3ludGhldGlj"}
     payload, _ = translate_request({"input": [{"type": "message", "role": "user", "content": [image]}]}, "gemma4", sarvam=True)
     assert payload["messages"][0]["content"][0]["image_url"]["url"] == image["image_url"]
-    with pytest.raises(UnsupportedWireFeature, match="requires Gemma 4"):
-        translate_request({"input": [{"type": "message", "role": "user", "content": [image]}]}, "glm5.3", sarvam=True)
+    blind, _ = translate_request({"input": [{"type": "message", "role": "user", "content": [image]}]}, "glm5.3", sarvam=True)
+    assert blind["messages"][0]["content"] == [{"type": "text", "text": PICTURE_ATTACHED_UNSEEN}]   # said in words, the chat goes on
     remote = {"type": "input_image", "image_url": "https://example.test/image.png"}
     with pytest.raises(UnsupportedWireFeature, match="inline base64"):
         translate_request({"input": [{"type": "message", "role": "user", "content": [remote]}]}, "gemma4", sarvam=True)
+
+
+def test_only_the_latest_pictures_of_a_chat_travel_as_pictures():
+    chat = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": f"picture {n}"},
+             {"type": "input_image", "image_url": f"data:image/png;base64,{n}"}]} for n in range(KEPT_PICTURES + 3)]
+    payload, _ = translate_request({"input": chat}, "smara")
+    parts = [message["content"][1] for message in payload["messages"]]
+    assert [part["type"] for part in parts] == ["text"] * 3 + ["image_url"] * KEPT_PICTURES
+    assert parts[0]["text"] == PICTURE_EARLIER and parts[-1]["image_url"]["url"].endswith(f",{KEPT_PICTURES + 2}")
 
 
 @pytest.mark.parametrize(("model", "context"), [
@@ -326,7 +336,8 @@ def test_credentials_not_in_native_command_or_environment(tmp_path, monkeypatch)
         assert env["SMARA_NATIVE_WIRE_TOKEN"] == adapter.token
         assert env["CODEX_HOME"] == str((tmp_path / "smara-home").resolve())
         assert 'approval_policy="on-request"' in argv
-        assert 'sandbox_mode="workspace-write"' in argv
+        assert 'default_permissions="smara"' in argv and not any(part.startswith("sandbox_mode=") for part in argv)
+        assert any(part.startswith('permissions.smara={extends = ":workspace"') for part in argv)
         assert ('features.prefer_mxc=false' in argv) is (os.name == "nt")
         assert ('windows.sandbox="mxc"' in argv) is (os.name == "nt")
         assert 'windows.sandbox="unelevated"' not in argv
@@ -451,7 +462,7 @@ def test_cli_enables_saved_search_readers_without_enabling_memory(tmp_path, monk
     monkeypatch.setattr(runtime, "native_binary", lambda: tmp_path / "smara-native.exe")
     monkeypatch.setattr(runtime, "runtime_home", lambda: tmp_path / "home")
     monkeypatch.setattr(runtime, "_search_credential_available", lambda: True)
-    monkeypatch.setattr(runtime, "ResponsesAdapter", Adapter)
+    monkeypatch.setattr("smara.native_provider.ResponsesAdapter", Adapter)   # native_runtime imports it when the CLI starts
     monkeypatch.setattr("smara.native_profiles.load_profiles", lambda: ([{"id": "synthetic", "base_url": "http://127.0.0.1", "model": "synthetic"}], "synthetic", {}))
     monkeypatch.setattr("smara.native_profiles.resolve_profile_key", lambda *_args: "")
     monkeypatch.setattr(runtime, "launch_options", lambda _adapter, **kwargs: (captured.update(kwargs) or [], {}))
@@ -472,7 +483,7 @@ def test_isolated_workers_require_explicit_launch_opt_in(tmp_path, monkeypatch):
         assert environment["SMARA_NATIVE_WORKTREE_WORKERS"] == "1"
         assert 'features.multi_agent_v2=false' in on
         assert 'approval_policy="on-request"' in on
-        assert 'sandbox_mode="workspace-write"' in on
+        assert 'default_permissions="smara"' in on
     finally:
         adapter.server.server_close()
         adapter.client.close()
@@ -492,10 +503,17 @@ def test_native_browser_is_opt_in_and_each_tool_requires_prompt(tmp_path, monkey
         assert 'mcp_servers.smara_browser.args=["-m", "smara.native_browser"]' in off
         on, _ = launch_options(adapter, home=tmp_path / "home", workspace=tmp_path, browser_origins=["https://fixture.example"])
         assert "mcp_servers.smara_browser.enabled=true" in on
-        for name in ("browser_act", "browser_upload", "browser_download"):          # anything that changes a page still asks
+        # Anything outward still asks: the confirmed step, sign-in, a code, an upload, a download.
+        for name in ("browser_act_confirmed", "browser_login", "browser_fill_code", "browser_upload", "browser_download"):
             assert f'mcp_servers.smara_browser.tools.{name}.approval_mode="prompt"' in on
-        for name in ("browser_open", "browser_observe", "browser_text_page", "browser_close"):   # looking is free
+        # Looking is free, and so is a routine step: browser_act itself refuses (and sends the model to the confirmed tool)
+        # everything that sends, pays, deletes or submits.
+        for name in ("browser_open", "browser_observe", "browser_text_page", "browser_close", "browser_act"):
             assert f'mcp_servers.smara_browser.tools.{name}.approval_mode="approve"' in on
+        assert 'mcp_servers.smara_browser.default_tools_approval_mode="prompt"' in on     # a tool added later asks until someone decides otherwise
+        assert not any("smara_browser.env.SMARA_TASK_ID" in item for item in on)           # a chat: no task to file its steps under
+        task, _ = launch_options(adapter, home=tmp_path / "home", workspace=tmp_path, browser_origins=["https://fixture.example"], task_id="goal42")
+        assert 'mcp_servers.smara_browser.env.SMARA_TASK_ID="goal42"' in task              # a task's routine steps are logged under it
         with pytest.raises(ValueError):
             launch_options(adapter, home=tmp_path / "home", workspace=tmp_path, browser_origins=["http://private/"])
     finally:
@@ -551,8 +569,25 @@ def test_full_source_import_preserves_runtime_and_sandbox():
     assert (source / "NOTICE").is_file()
 
 
-def test_playwright_mcp_is_the_browser_when_node_is_installed(tmp_path, monkeypatch):
+def test_smaras_own_browser_is_used_even_when_node_is_installed(tmp_path, monkeypatch):
+    """One browser everywhere: the one with saved logins and one-time codes, whatever is installed on the PC."""
     monkeypatch.setattr("smara.native_runtime.shutil.which", lambda _name: "npx")
+    monkeypatch.delenv("SMARA_BROWSER_ENGINE", raising=False)
+    adapter = ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "synthetic", ""))
+    try:
+        for interactive, origins in ((True, None), (False, ["*"])):
+            on, _ = launch_options(adapter, home=tmp_path / "home", workspace=tmp_path, browser_origins=origins, interactive=interactive)
+            assert "mcp_servers.smara_browser.enabled=true" in on and "mcp_servers.playwright.enabled=true" not in on
+            assert "@playwright/mcp" not in " ".join(on)
+            assert 'mcp_servers.smara_browser.tools.browser_login.approval_mode="prompt"' in on
+            assert 'mcp_servers.smara_browser.tools.browser_observe.approval_mode="approve"' in on
+    finally:
+        adapter.server.server_close(); adapter.client.close()
+
+
+def test_playwright_mcp_is_the_browser_when_chosen_and_node_is_installed(tmp_path, monkeypatch):
+    monkeypatch.setattr("smara.native_runtime.shutil.which", lambda _name: "npx")
+    monkeypatch.setenv("SMARA_BROWSER_ENGINE", "playwright")
     adapter = ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "synthetic", ""))
     try:
         on, _ = launch_options(adapter, home=tmp_path / "home", workspace=tmp_path, browser_origins=["*"])
@@ -570,6 +605,7 @@ def test_playwright_mcp_is_the_browser_when_node_is_installed(tmp_path, monkeypa
 
 def test_a_chat_with_the_owner_always_has_the_browser_without_any_setting(tmp_path, monkeypatch):
     monkeypatch.setattr("smara.native_runtime.shutil.which", lambda _name: "npx")
+    monkeypatch.setenv("SMARA_BROWSER_ENGINE", "playwright")
     adapter = ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "synthetic", ""))
     try:
         chat, _ = launch_options(adapter, home=tmp_path / "home", workspace=tmp_path, browser_origins=None, interactive=True)

@@ -7,7 +7,34 @@ import uuid
 from .native_profiles import read_object, write_object, state_path
 from .native_goals import workspace_key
 
-DEFAULTS = {"visible": False, "transfers": False, "max_actions": 80, "seconds": 900}
+# The window is shown by default: the owner should be able to watch what Smara does (they can hide it in Settings).
+DEFAULTS = {"visible": True, "transfers": False, "max_actions": 80, "seconds": 900}
+
+
+MODES = ("ask", "normal", "plan")
+
+
+def mode_path():
+    return state_path().parent / "permission-mode.json"
+
+
+def current_mode():
+    """The mode the owner chose in the app (Ask first, Normal or Plan only), read fresh by the browser helper on every step.
+
+    The app writes it whenever the owner changes it. A missing, unreadable or unknown value counts as "ask": the helper
+    then sends every step through the confirmed tool, which always asks, so a lost file can only make it more careful."""
+    try:
+        value = read_object(mode_path()).get("mode")
+    except (OSError, RuntimeError, ValueError):
+        return "ask"
+    return value if value in MODES else "ask"
+
+
+def set_mode(value):
+    if value not in MODES:
+        raise ValueError("Choose Ask first, Normal or Plan only")
+    write_object(mode_path(), {"mode": value, "updated": time.time()})
+    return value
 
 
 def options(workspace):
@@ -56,7 +83,30 @@ def alive(value):
     except (KeyError, psutil.Error): return False
 
 
+def clear_browser_data():
+    """Sign Smara's own browser out of everything: delete its profile (cookies, history, saved pages) and the sign-ins
+    copied for other chats' windows. Saved site logins in the vault are separate and keep their own Remove buttons.
+    Refused while a Smara browser window is open, because Chromium holds the profile until it closes."""
+    import shutil
+    from .native_runtime import runtime_home
+    directory = state_path().parent / "browser-sessions"
+    if directory.exists() and any(not value.get("closed") and alive(value) for value in map(read_object, directory.glob("*.json"))):
+        raise ValueError("Close Smara's browser first (Stop it here, or finish the chat that uses it), then clear its data")
+    profile = runtime_home() / "playwright-profile"
+    try:
+        if profile.exists():
+            shutil.rmtree(profile)
+    except OSError:
+        raise ValueError("Smara's browser is still open somewhere (perhaps Teach). Close it, then try again") from None
+    for leftover in (profile.parent / (profile.name + "-logins.dat"), profile.parent / (profile.name + "-logins.dat.tmp")):
+        leftover.unlink(missing_ok=True)
+
+
 def manage(request):
+    if request.get("action") == "mode":
+        # Not about one project: the mode applies to every chat in this window. The app asks for it with no "mode" to read it.
+        if set(request) - {"operation", "action", "mode"}: raise ValueError("Invalid mode request")
+        return {"mode": set_mode(request["mode"]) if "mode" in request else current_mode()}
     from .native_management import preferences, management_lock, settings_path
     workspace = request.get("workspace", "")
     if not any(workspace_key(p["workspace"]) == workspace_key(workspace) for p in preferences()["projects"]):
@@ -86,6 +136,8 @@ def manage(request):
         if action == "stop":
             stop_owned(value)
             with management_lock(): write_object(path, {**read_object(path), "closed": True})
+    elif action == "clear_data":
+        clear_browser_data()
     elif action != "status": raise ValueError("Unsupported browser control")
     sessions = []
     directory = state_path().parent / "browser-sessions"
