@@ -247,10 +247,12 @@ def prompt_line() -> str:
                  "the order asks the owner, and a placed order cannot be cancelled from here.")
     if any(item["id"] == "zepto" for item in enabled):
         line += (" Zepto orders go through the Zepto tools, on the owner's own Zepto account. Searching and the cart need no OK. First "
-                 "list_saved_addresses, confirm which address, and select_saved_address: stock and prices depend on it. Cart prices "
-                 "are in paise (100 paise = 1 rupee). This cart is separate from the one in the Zepto app. Ask how to pay from "
+                 "list_saved_addresses, confirm which address, and select_saved_address: stock and prices depend on it. A price "
+                 "written with ₹ is in rupees; a bare number field (price: 4700) is in paise, so that is ₹47. "
+                 "This cart is separate from the one in the Zepto app. Ask how to pay from "
                  "get_payment_methods, then call that order tool with confirmOrder false for the bill, and show each item with "
-                 "quantity and price, the total with fees, the address and the payment in one short message. Then call it once with "
+                 "quantity and price, the total with fees, the address and the payment in one short message (and what to "
+                 "add for free delivery, if the bill says). Then call it once with "
                  "confirmOrder true: that call asks the owner, so do not also ask for a yes in the chat. If it fails or times out, "
                  "look at list_order_history before anything else: never order twice. Give a payment link to the owner; never pay "
                  "it yourself.")

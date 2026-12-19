@@ -43,7 +43,7 @@ def test_add_zepto_once_and_tell_the_agent_how_to_order(tmp_path, monkeypatch):
     assert [item["id"] for item in listed] == ["swiggy_food", "swiggy_instamart", "zepto"] and listed[-1]["sign_in"]
     assert nc.runtime_settings()[0]["mcp_servers.conn_zepto.url"] == "https://mcp.zepto.co.in/mcp"
     line = nc.prompt_line()
-    assert "paise" in line and "confirmOrder true" in line and "never order twice" in line and "Instamart or Zepto" in line
+    assert "written with ₹ is in rupees" in line and "in paise, so that is ₹47" in line and "confirmOrder true" in line and "never order twice" in line and "Instamart or Zepto" in line
 
 
 def test_zepto_sign_in_comes_back_to_localhost_and_swiggy_is_unchanged(tmp_path, monkeypatch):
