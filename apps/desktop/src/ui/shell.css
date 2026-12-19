@@ -782,3 +782,6 @@
 .native-app .member-status[data-tone="working"] { color: var(--smara-ink); opacity: .85; }
 .native-app .load-earlier { padding: 5px 14px; border: 1px solid var(--smara-line); border-radius: 999px; background: var(--smara-surface); color: var(--smara-ink); opacity: .9; font-size: 12.5px; }
 .native-app .load-earlier:hover:not(:disabled) { background: var(--smara-hover); opacity: 1; }
+.connector-offer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}
+.connector-offer p{margin:0}
+.connector-offer button{flex:none}
