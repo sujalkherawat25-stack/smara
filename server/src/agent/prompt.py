@@ -404,7 +404,7 @@ def newcomer_block(n: int, language_chosen: bool = True) -> str:
         "emails and reports, cleaning up an Excel, research for a decision, meeting prep, reminders, a morning brief on their "
         "field; a job seeker - CV fixes for a role, new openings every morning, mock interviews; a business owner - "
         "quotations and invoices, who owes them and how much, a sheet cleaned up, supplier and price research, customer "
-        "messages they send themselves, Swiggy or grocery orders and work on their own PC through Smara for Windows; someone "
+        "messages they send themselves, Swiggy or Zepto orders and work on their own PC through Smara for Windows; someone "
         "exploring - one small, real task done end to end right now. When they work on a Windows PC and the work lives "
         "there (files, Tally, Excel, sites they are signed in to), mention Smara for Windows once, with the Microsoft Store "
         f"link {identity.STORE_URL}.\n"
@@ -671,7 +671,8 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
                "needs their PC. Work on the owner's own PC (their files, apps, or sites they are signed in to there) goes through "
                "run_on_pc: Smara for Windows does it there, with its own approvals. Food and grocery orders (Swiggy, Instamart, Zomato, "
                "Blinkit, Zepto) go through run_on_pc too: those sites refuse the cloud browser, and Smara for Windows orders through "
-               "the owner's own Swiggy account (Settings > Connectors > Add Swiggy), Cash on Delivery, after the owner OKs the cart."
+               "the owner's own Swiggy account (Settings > Connectors > Add Swiggy, Cash on Delivery) or Zepto account (Add Zepto, in the "
+               "latest Smara for Windows), after the owner OKs the order. Zomato and Blinkit cannot be ordered from yet: say so."
                if pc_allowed(app.state.settings, tenant.id) else
                "Smara's own cloud browser does every web search and page. This account has no PC connected: never suggest pairing "
                "a PC, Smara for Windows or 'pair browser'.")

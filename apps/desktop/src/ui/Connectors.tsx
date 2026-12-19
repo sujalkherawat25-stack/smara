@@ -28,6 +28,7 @@ export default function Connectors({ locked, send }: { locked: boolean; send: (o
     catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   };
   const hasSwiggy = list.some(item => item.id.startsWith("swiggy_"));
+  const hasZepto = list.some(item => item.id === "zepto");
   const submit = () => run(async () => {
     const env = form.kind === "stdio" && form.envName.trim() ? { [form.envName.trim()]: form.envValue } : {};
     const result = await call("save", { label: form.label, kind: form.kind, url: form.url, command: form.command, args: splitArgs(form.args), env, token: form.token });
@@ -52,6 +53,8 @@ export default function Connectors({ locked, send }: { locked: boolean; send: (o
     </li>)}</ul>
     {loaded && !hasSwiggy && !adding && <div className="connector-offer"><p><strong>Order food and groceries</strong> through your own Swiggy account, Cash on Delivery. Smara shows you the cart and asks before it places an order.</p>
       <button disabled={locked || busy} onClick={() => void run(() => call("add_swiggy"), "Swiggy added. Press Sign in on each one and sign in with your Swiggy number.")}>Add Swiggy</button></div>}
+    {loaded && !hasZepto && !adding && <div className="connector-offer"><p><strong>Order groceries on Zepto</strong> through your own account. Pay in cash, by UPI or card link, or with Zepto Cash. Smara shows you the bill and asks before it places an order.</p>
+      <button disabled={locked || busy} onClick={() => void run(() => call("add_zepto"), "Zepto added. Press Sign in and use your Zepto number.")}>Add Zepto</button></div>}
     {!adding ? <button className="primary" disabled={locked || busy} onClick={() => setAdding(true)}>Add a connector</button>
       : <form className="settings-form" onSubmit={event => { event.preventDefault(); if (!problem) void submit(); }}>
         <label>Name<input value={form.label} autoComplete="off" placeholder="Gmail" onChange={event => setForm({ ...form, label: event.target.value })} /></label>

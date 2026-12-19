@@ -16,6 +16,11 @@ person's own computer). Swiggy places orders as Cash on Delivery only.
 - From WhatsApp: the hosted agent sends food and grocery orders to the PC with `run_on_pc`; the PC's approvals reach the
   phone as cards. The PC must be on.
 
+**Zepto** (added 19 Dec 2026): Settings > Connectors > **Add Zepto** adds Zepto's own connector
+(https://github.com/zeptonow/mcp), paid in cash, by UPI or card link, or from Zepto Cash. Looking, the cart and the bill preview
+(`confirmOrder` false) run without a card; a real order always asks (`native_ask_policy.routine_zepto_step`). Zepto's sign-in
+server refuses requests that hold `127.0.0.1`, so this sign-in comes back to `http://localhost:<port>/callback`.
+
 ## 2. Directly from the phone (needs Swiggy's OK)
 
 Swiggy's connectors only accept sign-ins that return to Claude, ChatGPT, VS Code, Postman or the person's own computer. For

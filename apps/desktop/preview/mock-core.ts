@@ -317,6 +317,8 @@ function loginPreview(action: string) {
 const connectorStore: Array<Record<string, unknown>> = [{ id: "gmail", label: "Gmail", kind: "http", url: "https://mail.example.com/mcp", command: "", args: [], enabled: true, has_token: true, env_names: [] }];
 function connectorsPreview(request: Record<string, unknown>) {
   if (request.action === "save") connectorStore.push({ id: String(request.label).toLowerCase().replace(/\W+/g, "_"), label: request.label, kind: request.kind, url: request.url ?? "", command: request.command ?? "", args: request.args ?? [], enabled: true, has_token: !!request.token, env_names: [] });
+  const shops = request.action === "add_zepto" ? [["zepto", "Zepto", "https://mcp.zepto.co.in/mcp"]] : request.action === "add_swiggy" ? [["swiggy_food", "Swiggy Food", "https://mcp.swiggy.com/food"], ["swiggy_instamart", "Swiggy Instamart", "https://mcp.swiggy.com/im"]] : [];
+  for (const [id, label, url] of shops) connectorStore.push({ id, label, kind: "http", url, command: "", args: [], enabled: true, has_token: false, env_names: [], sign_in: true });
   if (request.action === "remove") { const i = connectorStore.findIndex(c => c.id === request.id); if (i >= 0) connectorStore.splice(i, 1); }
   if (request.action === "toggle") for (const c of connectorStore) if (c.id === request.id) c.enabled = request.enabled === true;
   return { connectors: connectorStore.map(c => ({ ...c })), limit: 12 };

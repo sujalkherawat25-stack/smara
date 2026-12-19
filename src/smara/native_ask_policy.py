@@ -274,6 +274,24 @@ SWIGGY_COMMIT = re.compile(r"checkout|place|pay|book|reserve|cancel|confirm|subm
 SWIGGY_LOOK = re.compile(r"search|find|get|list|fetch|show|view|menu|detail|cart|address|location|track|status|recommend|suggest|item|product|restaurant", re.I)
 
 
+# Zepto: its tools are known by name, so only these run without a card. The order tools give a free bill preview while
+# confirmOrder is false; true places a real order. Everything else (a new address, the profile, a tool Zepto adds later) asks.
+ZEPTO_SERVER = "conn_zepto"
+ZEPTO_LOOK = {"search_products", "search_multiple_products", "get_product_details", "get_past_order_items", "view_cart", "update_cart",
+              "list_saved_addresses", "select_saved_address", "get_location_serviceability", "select_store", "get_payment_methods",
+              "check_payment_status", "list_order_history", "get_order_detail"}
+ZEPTO_ORDER = {"create_order", "create_online_payment_order", "create_wallet_order", "create_upi_reserve_pay_order"}
+
+
+def routine_zepto_step(params: dict) -> str:
+    """"look" for a Zepto tool that only looks or edits the cart, "preview" for a bill preview, else "" (it asks)."""
+    tool = asked_tool(params)
+    if tool in ZEPTO_LOOK:
+        return "look"
+    args = (params.get("_meta") or {}).get("tool_params")
+    return "preview" if tool in ZEPTO_ORDER and isinstance(args, dict) and args.get("confirmOrder") is False else ""
+
+
 def asked_tool(params: dict) -> str:
     """The tool an engine approval is about. The engine sends no name field, only its own fixed question, so read that."""
     server = re.escape(str(params.get("serverName") or ""))
@@ -310,6 +328,10 @@ def auto_answer(message: dict, mode: str, workspace=None):
             kind = routine_shop_step(params)
             tool = asked_tool(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "swiggy_" + tool) if kind else None
+        if method == "mcpServer/elicitation/request" and params.get("serverName") == ZEPTO_SERVER and _plain_tool_request(params):
+            kind = routine_zepto_step(params)
+            return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}},
+                    "zepto_" + asked_tool(params)) if kind else None
     except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
         return None
     return None
