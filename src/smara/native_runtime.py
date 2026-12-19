@@ -167,6 +167,10 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         "features.apps": False,
         "features.memories": False,
         "features.external_agent_memory_import": False,
+        # The tool that asks the owner a question (an OTP, a choice). The engine keeps it off in ordinary chats and tasks, so
+        # Smara was told to ask for a code with a tool that always refused (19 Dec 2026).
+        "features.default_mode_request_user_input": True,
+        "suppress_unstable_features_warning": True,
         "skills.include_instructions": True,
         # Standard context tools are always available; additional research and
         # memory capabilities are selected by the explicit scope argument.
@@ -489,6 +493,8 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         from .agent_audit import RuntimeAuditor
         from . import native_views
         auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser")
+        from .native_codes import GivenCodes
+        codes = GivenCodes()
         ended = threading.Event()
 
         def write_output(line):
@@ -529,6 +535,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                                 continue
                             project_activity.request(message)
                     auditor.from_owner(message)
+                    codes.answer(message)
                     with input_lock:
                         process.stdin.write(reload_connectors.before(message))
                         process.stdin.write(line)
@@ -562,7 +569,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                 # A command that only looks at the PC or opens an app, and a screen step with nothing outward about it, are answered here: no card (docs/ASK_POLICY.md).
                 from .native_ask_policy import auto_answer
                 from .native_browser_control import current_mode
-                answered = auto_answer(message, current_mode(), workspace)
+                answered = auto_answer(message, current_mode(), workspace, codes)
                 if answered:
                     response, kind = answered
                     auditor.auto_approved(message, kind)
@@ -570,6 +577,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                         process.stdin.write(json.dumps(response) + "\n")
                         process.stdin.flush()
                     continue
+                codes.question(message)
                 write_output(native_views.add_summary(message, line))
             return process.wait()
         finally:

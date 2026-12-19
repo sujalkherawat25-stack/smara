@@ -153,7 +153,7 @@ def ask(tool, args, server="smara_computer"):
     return {"id": 7, "method": "mcpServer/elicitation/request",
             "params": {"threadId": "t", "serverName": server, "mode": "form", "message": f'Allow the {server} MCP server to run tool "{tool}"?',
                        "requestedSchema": {"type": "object", "properties": {}},
-                       "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": args}}}
+                       "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_params": args}}}
 
 
 def look(observation, elements, title="Create new post - Instagram", focused=None):

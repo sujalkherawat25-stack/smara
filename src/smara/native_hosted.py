@@ -25,6 +25,7 @@ from pathlib import Path
 import httpx
 
 from . import agent_audit, native_phone_files as phone_files, native_phone_inbox as inbox
+from .native_codes import asks_for_code
 from .native_goals import employee_name
 from .native_phone_cleanup import clean_up, drop_stale_mentions
 
@@ -32,13 +33,13 @@ POLL_S = 20
 CREDS_RETRY_S = 5
 DONE = {"ready_for_review": "done", "completed": "done", "blocked": "failed", "stopped": "failed", "paused": "failed",
         "failed": "failed"}
-CODE_WORDS = re.compile(r"\b(otp|one[- ]time|verification code|code|pin)\b", re.I)
 # A phone task's work allowance. The goal budget counts request BYTES (a conservative upper bound). A browsing step carries
 # the page, so real phone tasks measured about 170-190 KB a step: at 120 KB a step the "40 steps" ran out after 28, and the
 # owner was asked "keep working?" every few minutes. A step is now budgeted at 200 KB, so the step count is what limits. When
 # it runs out, the owner is asked on the phone whether to keep going (EXTRA more steps each time, at most EXTENSIONS times).
 STEPS, STEP_BYTES, CYCLES = 50, 240_000, 8      # 13 Dec: browsing steps grow to ~280 KB each as the page history grows
 EXTRA, EXTENSIONS = 25, 2
+FREE_EXTENSIONS = 1       # the first time it runs out it simply carries on; only a job that is still not done after that asks
 WRAP_STEPS = 10           # after the last extension: a few steps to write up what it found, no more browsing
 TOKEN_CAP = 20_000_000    # the goal store's ceiling on a goal's total model input (native_goals.goal_spec); never extend past it
 WRAP_BYTES = 2_500_000    # kept free under the ceiling for the write-up
@@ -51,6 +52,10 @@ CANCEL = "cancel:"               # the server's answer when the owner stopped th
 NOTE = "note:"                   # a change or addition the owner gave in the chat for a task already running here
 FILES = "files:"                 # the owner's Send / Don't send for the files a finished task offered
 UPLOAD_S = 180
+# A question that is not for a code has no buttons that could answer it from a phone, so the task gets this instead of waiting.
+DECIDE = ("The owner is on their phone and cannot answer this here. Decide it yourself from their request, choosing the option that "
+          "changes, sends and spends nothing. This is NOT a yes to ordering, paying, sending or deleting anything. If only they can "
+          "decide, stop there and put this question in your summary.")
 ASK_CHARS = 960                  # an Allow/Deny card holds about 1,000 characters
 SECRET_FIELD = re.compile(r"otp|one_?time|passw|passcode|secret|token|cvv|card_?num|api_?key|^(?:code|pin|pass)$", re.I)
 SO_FAR = "What it has so far (Smara's checks were not completed):"
@@ -287,8 +292,11 @@ class HostedConnector:
                      "use_apps": True, "from_phone": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,
                      "objective": f"{task}\n\n(Sent by the owner from their phone. Do it on this PC by yourself. If a site needs "
                                   "a login, use browser_login (the owner's saved login for that site). If it asks for a one-time "
-                                  "code, ask the owner with ONE question that says 'OTP' and then use browser_fill_code; never "
-                                  "guess a code. A captcha or a payment is the owner's: use browser_handoff and say so. Save any "
+                                  "code, press the button that sends it, then ask the owner at once with request_user_input: ONE "
+                                  "question that says 'OTP' and names the site. It reaches their phone and you get the code as the "
+                                  "answer. Then browser_observe, and browser_fill_code with it. Never guess a code, and never use "
+                                  "one written in this request or in notes: those are old. Do not go on with other work while a "
+                                  "code is awaited. A captcha or a payment is the owner's: use browser_handoff and say so. Save any "
                                   "file you make in this project folder. In your final JSON checkpoint, \"summary\" is the whole "
                                   "reply the owner reads on their phone: put the actual result in it (the list itself, the "
                                   "numbers, the answer; one item per line, under 3000 characters; more goes into a file here), "
@@ -353,14 +361,20 @@ class HostedConnector:
         params = json.loads(req["params"])
         if req["method"] == "item/tool/requestUserInput":
             asked = " / ".join(str(q.get("question") or q.get("header") or "") for q in questions(params))[:900]
-            kind = "otp" if CODE_WORDS.search(asked) and len(questions(params)) == 1 else "approval"
-            if kind == "approval":     # a free-text question cannot be answered with Allow/Deny: ask the owner on the PC
-                self.post(f"/bridge/tasks/{task_id}/ask", {"request_id": request_id, "summary": self.card(goal_id,
-                          f"answer a question in Smara: {asked}. (Allow lets you answer it on the PC; Deny stops this step.)")})
+            if not (asks_for_code(asked) and len(questions(params)) == 1):
+                self.reply(goal_id, request_id, params, DECIDE)
                 return
             self.post(f"/bridge/tasks/{task_id}/ask", {"request_id": request_id, "kind": "otp", "summary": self.card(goal_id, asked)})
             return
         self.post(f"/bridge/tasks/{task_id}/ask", {"request_id": request_id, "summary": self.card(goal_id, describe(req["method"], params))})
+
+    def reply(self, goal_id: str, request_id: str, params: dict, words: str) -> bool:
+        """Answer a question the task asked. False when it was answered meanwhile (on the PC, or the task moved on)."""
+        try:
+            self.store.respond(goal_id, request_id, answers={q["id"]: {"answers": [words]} for q in questions(params)})
+        except ValueError:
+            return False
+        return True
 
     # ---- a task that used up its work allowance asks the owner whether to keep going
     def out_of_allowance(self, goal_id: str) -> bool:
@@ -381,6 +395,12 @@ class HostedConnector:
                 return                                 # it writes up what it found; the result reaches the phone as usual
             self.give_up(task_id, goal_id, f"it used all its work ({goal.get('requests', 0)} model steps) without finishing")
             return
+        if n < FREE_EXTENSIONS and not (goal.get("checkpoint") or {}).get("last_answer"):     # an answer it already has is shown at once
+            try:
+                self.more(goal_id, True, task_id)
+                return
+            except ValueError:
+                pass                                   # the round is still closing: ask, as before
         text = ("Keep going? It has worked on this for a while, is not finished, and has written down what it found so far. "
                 "Allow carries on from those notes; Deny stops it here and sends what it has.")
         checkpoint = goal.get("checkpoint") or {}
@@ -435,6 +455,14 @@ class HostedConnector:
         """The owner's follow-up goes to the running task as guidance, read at its next step. A task that already finished
         cannot take it (the server then has its result, and the owner asks again)."""
         if not text.strip():
+            return
+        # It is waiting for a code: what the owner wrote instead ("I typed it myself", "no SMS came") is the answer. As guidance
+        # it would only be read after the code, which would never come.
+        with self.store.connect() as db:
+            waiting = db.execute("SELECT id, params FROM goal_requests WHERE goal_id=? AND state='pending' AND method='item/tool/requestUserInput' "
+                                 "ORDER BY created DESC LIMIT 1", (goal_id,)).fetchone()
+        if waiting and self.reply(goal_id, waiting["id"], json.loads(waiting["params"]), "The owner gave no code here. They wrote instead: "
+                                  + text.strip()[:8000] + "\n(Look at the page again first. Ask for a code again only if the page still needs one.)"):
             return
         try:
             self.store.action({"action": "feedback", "id": goal_id, "feedback_id": request_id, "text": "From the owner's chat: " + text.strip()})

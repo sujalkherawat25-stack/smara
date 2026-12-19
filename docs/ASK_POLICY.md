@@ -22,6 +22,7 @@ Creating and editing files in the owner's project folders, Word/Excel/PDF/PowerP
 - **Sending, posting, publishing, paying, confirming, submitting**: a button or control named like that in any app or page (`CRITICAL` in `native_computer.py` for the owner's apps, `native_browser_policy.refusal` for Smara's browser), and a web form that posts.
 - **Deleting**: every delete command (`native_delete_rules`, written at every start), the Delete key outside a text box, "Delete" or "Remove" in an app.
 - **Choosing a file for a website** (it hands the file over), **uploading**, **downloading**, and **replacing a file that exists**.
+- **A one-time code for money**: any code on a payment, bank, card, UPI, Aadhaar or checkout page, or where the page has a Pay button, or where the button after the code is not a plain sign-in one.
 - **Sign-ins and codes**: password, one-time code, PIN, card, UPI, Aadhaar, PAN, bank fields are refused outright (never typed by Smara); a saved login or a hand-over is used instead.
 - **Another app or a change to Smara's own team and skills** (`computer_request_access` for an app not allowed lately, team changes, `skill_save`), a picture or a voice line sent to an outside service, a connector tool.
 - **A command Smara cannot read with confidence** (see below).
@@ -31,6 +32,13 @@ Creating and editing files in the owner's project folders, Word/Excel/PDF/PowerP
 2. **A command that opens something.** `Start-Process` / `Invoke-Item` of an everyday app by name (Notepad, Excel, Word, Brave ...), a web address (the owner's browser, as `computer_open_url` already does), a document or picture, or a folder. Not a program or script, never with its own arguments, never run as another user, never hidden.
 3. **A screen step with nothing outward about it.** `computer_act_confirmed` on a named control, a plain key or ordinary typing, in a look at a window for which `critical_reason` finds nothing: the plain `computer_act` would have run it with no card, so the card added nothing. The model is also told to use the confirmed tool only after `computer_act` refused. `computer_steps` runs up to 8 such steps in one call; each goes through `computer_act` itself, so it stops at the first one that would need a card and can never approve one.
 4. **The same apps again.** `computer_request_access` for apps the owner allowed in this project within 8 hours, if Stop was not pressed since.
+
+5. **A sign-in code the owner just gave** (19 Dec 2026, `native_codes.py`). Pressing a sign-in page's own "Send OTP" button needs no card: the code goes to the owner's phone and is useless until they hand it over. Smara then asks for it (in the chat, for a phone task), and typing exactly that code, within 10 minutes, on a page that is not about money, needs no second card. A code from anywhere else (the task's words, a page, an old chat) still asks, and a code is never written down.
+6. **A mobile number or email in the box for it on a sign-in page.**
+7. **The first "Keep going?" of a phone task.** It carries on by itself once (unless it already has an answer to show); a task still unfinished after that asks.
+8. **Looking at Swiggy's coupons.** Applying one still asks.
+
+Rules 3 and 4 had never applied on a real PC until 19 Dec 2026: they looked for the tool's name in a field the engine does not send (the tests had added it).
 
 Every one of these is recorded in the activity log with `approval: auto` and the command or step, so the owner can see exactly what ran without a card.
 

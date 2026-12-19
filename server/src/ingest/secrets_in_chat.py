@@ -17,6 +17,9 @@ PATTERNS = (
     ("password", re.compile(r"\b(pass\s?word|passwd|pwd|paswd|passcode)\b\s+(?!\[)((?=\S*[\d@#$%^&*!?_.~-])\S{4,64})", re.I)),
     ("PIN", re.compile(r"\b((?:upi|atm|card|m)\s?pin|\bpin)\b(?!\s*code)" + _LEAD + r"(\d{4,6})\b", re.I)),
     ("one-time code", re.compile(r"\b(otp|one[\s-]?time\s(?:pass(?:word)?|code)|verification\scode|security\scode)\b" + _LEAD + r"(\d{4,8})\b", re.I)),
+    # "482913 is the otp": the number first
+    ("one-time code", re.compile(r"(?<![\d.,-])()(\d{4,8})(?=\s*(?:(?:is|hai|h|-|:|=)\s*)?(?:(?:the|my|your|ye|yeh)\s+)?(?:otp|one[\s-]?time\s(?:password|code)|"
+                                 r"verification\scode|security\scode)\b)", re.I)),
     ("CVV", re.compile(r"\b(cvv|cvc)\b" + _LEAD + r"(\d{3,4})\b", re.I)),
 )
 CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
@@ -63,6 +66,16 @@ def hide(text: str, keep_password: bool = False) -> tuple[str, list[str]]:
         return m.group(0)
     out = CARD.sub(card, out)
     return out, list(dict.fromkeys(found))
+
+
+def without_codes(text: str) -> str:
+    """Text for the PC with any one-time code taken out: a code works once and for minutes, so one carried in a task is always
+    old (19 Dec 2026: the PC typed a 12-minute-old code from the task instead of asking for the new one)."""
+    out = text or ""
+    for kind, pattern in PATTERNS:
+        if kind == "one-time code":
+            out = pattern.sub(lambda m: m.group(0)[: m.start(2) - m.start(0)] + "[old code removed: ask the owner for a fresh one]", out)
+    return out
 
 
 def note(kinds: list[str]) -> str:

@@ -168,4 +168,14 @@ class LogicTest {
         assertEquals("https://maps.google.com/?q=26.912400,75.787300", Place(26.9124, 75.7873, 12f, "").link)
         assertEquals("My location", Place(0.0, 0.0, null, "").title)
     }
+
+    @Test fun `what the PC waits for is read with its buttons`() {
+        val p = com.syntarus.smara.data.page(org.json.JSONObject("""{"messages":[],"busy":false,"waiting":{"message":7,"code":false,"text":"Press Pay",
+            "buttons":[{"id":"pc_ok:1","title":"Allow"},{"id":"pc_no:1","title":"Deny"}]}}"""))
+        org.junit.Assert.assertEquals(7L, p.waiting!!.line!!.id)
+        org.junit.Assert.assertEquals(listOf("Allow", "Deny"), p.waiting!!.line!!.choices.map { it.title })
+        val code = com.syntarus.smara.data.page(org.json.JSONObject("""{"messages":[],"waiting":{"message":null,"code":true,"text":"OTP?","buttons":[]}}"""))
+        org.junit.Assert.assertTrue(code.waiting!!.code && code.waiting!!.line == null)
+        org.junit.Assert.assertNull(com.syntarus.smara.data.page(org.json.JSONObject("""{"messages":[],"waiting":null}""")).waiting)
+    }
 }

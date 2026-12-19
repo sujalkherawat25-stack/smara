@@ -205,7 +205,7 @@ async def test_updates_wait_for_the_next_line_and_say_when_smara_is_working(env)
     async with api(env) as http:
         h = await sign_in(env, http)
         last = (await page(http, h))[-1]["id"]
-        assert (await http.get(f"/app/v1/updates?after={last}&wait=0", headers=h)).json() == {"messages": [], "busy": False}
+        assert (await http.get(f"/app/v1/updates?after={last}&wait=0", headers=h)).json() == {"messages": [], "busy": False, "waiting": None}
         waiting = asyncio.create_task(http.get(f"/app/v1/updates?after={last}&wait=10", headers=h))
         await asyncio.sleep(0.3)
         tenant = await tenants.by_id(env.pool, env.t.id)

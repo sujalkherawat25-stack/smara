@@ -146,7 +146,10 @@ def _browser(tool: str, args: dict) -> str:
     if tool == "browser_login":
         return f"Sign in {where} with the login you saved for this site. Smara never sees the password."
     if tool == "browser_fill_code":
-        return f"Type the code you gave into {named(args.get('ref'))} {where}."
+        pressed = f", then press {named(args.get('submit_ref'))}" if args.get("submit_ref") else ""
+        ending = str(args.get("code") or "").strip()[-2:]             # the card is kept in the chat: never the whole code
+        return (f"Type the code ending in {ending} into {named(args.get('ref'))}{pressed}, {where}. If that is an old code, or you "
+                "already typed it yourself, say No and Smara looks at the page again.")
     if tool == "browser_upload":
         return f"SEND the file “{_words(args.get('path'), 200)}” to {where.removeprefix('on ')}, into {named(args.get('ref'))}."
     if tool == "browser_download":

@@ -249,8 +249,20 @@ def run_out(store, goal):
                  "paused", "Cumulative goal inference budget reached; extend its limits before resuming")
 
 
+def carried_on(store, conn, server, goal):
+    """The first time a job runs out it goes on by itself, with no card."""
+    before = len(server.sent("/t-1/ask"))
+    run_out(store, goal)
+    conn.relay()
+    assert len(server.sent("/t-1/ask")) == before
+    again = store.claim()
+    assert again["id"] == goal["id"]
+    return again
+
+
 def test_a_job_out_of_work_asks_the_phone_and_the_task_keeps_waiting_for_the_answer(tmp_path, monkeypatch):
     store, server, conn, owner, kiran, nisha = phone_task(tmp_path, monkeypatch)
+    kiran = carried_on(store, conn, server, kiran)
     run_out(store, kiran)
     assert store.claim() is None                                     # even before the question has gone out
     conn.relay()
@@ -263,6 +275,7 @@ def test_a_job_out_of_work_asks_the_phone_and_the_task_keeps_waiting_for_the_ans
 
 def test_denying_a_job_more_work_stops_only_that_job_and_the_task_reports_it(tmp_path, monkeypatch):
     store, server, conn, owner, kiran, nisha = phone_task(tmp_path, monkeypatch)
+    kiran = carried_on(store, conn, server, kiran)
     run_out(store, kiran)
     conn.relay()
     ask = server.sent("/t-1/ask")[-1]

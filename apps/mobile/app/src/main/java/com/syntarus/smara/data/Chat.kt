@@ -20,6 +20,7 @@ data class ChatState(
     val more: Boolean = false,          // older messages can be loaded
     val loaded: Boolean = false,
     val offline: Boolean = false,
+    val waiting: Waiting? = null,       // the PC does nothing until this is answered
 )
 
 /** What is picked for the next message. */
@@ -53,7 +54,7 @@ class Chat(private val app: Context, private val api: Api, private val session: 
                     _state.update { s ->
                         val gap = s.messages.none { it.id != 0L && it.id >= (page.messages.firstOrNull()?.id ?: 0) }
                         val keep = if (gap) s.messages.filter { it.id == 0L } else s.messages
-                        s.copy(messages = merge(keep, page.messages), busy = page.busy, more = if (gap) page.more else s.more, loaded = true, offline = false)
+                        s.copy(messages = merge(keep, page.messages), busy = page.busy, waiting = page.waiting, more = if (gap) page.more else s.more, loaded = true, offline = false)
                     }
                     fresh = false
                     _state.value.messages.filter { it.failed && it.clientId in waiting }.forEach(::retry)
@@ -77,7 +78,7 @@ class Chat(private val app: Context, private val api: Api, private val session: 
 
     fun newest(): Long = _state.value.messages.maxOfOrNull { it.id } ?: 0
 
-    private fun take(page: Page) = _state.update { it.copy(messages = merge(it.messages, page.messages), busy = page.busy, offline = false) }
+    private fun take(page: Page) = _state.update { it.copy(messages = merge(it.messages, page.messages), busy = page.busy, waiting = page.waiting, offline = false) }
 
     suspend fun older() {
         val first = _state.value.messages.firstOrNull { it.id != 0L }?.id ?: return
@@ -193,7 +194,12 @@ class Chat(private val app: Context, private val api: Api, private val session: 
         _state.update { s -> if (s.messages.any { !it.mine && it.id > after }) s else s.copy(busy = true) }
 
     private fun answered(id: Long, choice: String) =
-        _state.update { s -> s.copy(messages = s.messages.map { if (it.id == id) it.copy(tapped = choice) else it }) }
+        _state.update { s -> 
+            s.copy(
+                messages = s.messages.map { if (it.id == id) it.copy(tapped = choice) else it },
+                waiting = s.waiting?.takeIf { it.line?.id != id },
+            )
+        }
 
     fun clear() {
         waiting.clear()

@@ -34,7 +34,10 @@ data class Message(
     val key get() = clientId ?: "m$id"
 }
 
-data class Page(val messages: List<Message>, val more: Boolean, val busy: Boolean)
+/** What the PC is stopped at until the person answers. [line] carries its buttons; a code is typed as a message instead. */
+data class Waiting(val text: String, val code: Boolean, val line: Message?)
+
+data class Page(val messages: List<Message>, val more: Boolean, val busy: Boolean, val waiting: Waiting? = null)
 
 data class Login(val secret: String, val code: String, val message: String, val whatsapp: String?, val telegram: String?, val intervalS: Long)
 
@@ -67,7 +70,13 @@ fun message(o: JSONObject): Message = Message(
     files = o.optJSONArray("files").map { SentFile(it.optString("name", "file"), it.optString("mime", "application/octet-stream"), it.optLong("bytes")) },
 )
 
-fun page(o: JSONObject) = Page(o.optJSONArray("messages").map(::message), o.optBoolean("more"), o.optBoolean("busy"))
+fun page(o: JSONObject) = Page(o.optJSONArray("messages").map(::message), o.optBoolean("more"), o.optBoolean("busy"), o.optJSONObject("waiting")?.let(::waiting))
+
+private fun waiting(o: JSONObject): Waiting {
+    val choices = o.optJSONArray("buttons").map { Choice(it.getString("id"), it.getString("title")) }
+    val line = if (o.isNull("message") || choices.isEmpty()) null else Message(o.getLong("message"), false, "", Instant.now(), choices = choices)
+    return Waiting(o.optString("text"), o.optBoolean("code"), line)
+}
 
 fun pcState(o: JSONObject) = PcState(
     pcs = o.optJSONArray("pcs").map { Pc(it.getString("id"), it.optString("name", "PC"), it.optBoolean("online"), time(it.textOrNull("last_seen"))) },
