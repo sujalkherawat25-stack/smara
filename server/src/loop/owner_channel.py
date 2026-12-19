@@ -251,8 +251,34 @@ async def nudge(app, tenant) -> None:
         n = (await cur.fetchone())["n"]
         await conn.execute("UPDATE tenants SET owner_nudged_at = now() WHERE id = %s", (tenant.id,))
     s = app.state.settings
-    await app.state.wa.send(template_message(tenant.owner_phone, s.wa_owner_template, s.wa_reminder_lang, [str(max(n, 1))]),
+    param = await waiting_topic(app.state.pool, tenant.id) if getattr(s, "wa_owner_param", "count") == "topic" else str(max(n, 1))
+    await app.state.wa.send(template_message(tenant.owner_phone, s.wa_owner_template, s.wa_reminder_lang, [param]),
                             number_id=None)
+
+
+TOPIC_CHARS = 80
+_KIND_TOPIC = {"owner_reminder_card": "a payment reminder waiting for your OK", "owner_agent_card": "a step waiting for your OK",
+               "owner_claim_card": "a payment someone says they made", "owner_note": "a message you asked for"}
+
+
+def topic_text(text: str) -> str:
+    """A template value as WhatsApp takes it: one line, no tabs or long runs of spaces, short, no closing full stop."""
+    one = " ".join(str(text or "").split()).strip().rstrip(".!:;,")
+    if len(one) > TOPIC_CHARS:
+        one = one[:TOPIC_CHARS - 1].rsplit(" ", 1)[0].rstrip(".!:;,") + "…"
+    return one
+
+
+async def waiting_topic(pool, tenant_id) -> str:
+    """What the newest held item (the one that brought on this nudge) is about, for a template like 'Update on something you asked Smara to do: {{1}}.'"""
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            """SELECT kind, payload FROM outbound_messages WHERE tenant_id = %s AND status = 'held'
+                ORDER BY created_at DESC LIMIT 1""", (tenant_id,))).fetchone()
+    if row is None:
+        return "an update you asked for"
+    body = ((row["payload"] or {}).get("text") or {}).get("body", "") if isinstance(row["payload"], dict) else ""
+    return topic_text(body) or _KIND_TOPIC.get(row["kind"], "an update you asked for")
 
 
 async def resend_undelivered(app, tenant, channel: str, only: list[str] | None = None, kinds: tuple = ()) -> int:
