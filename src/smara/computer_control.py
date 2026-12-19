@@ -27,7 +27,11 @@ DEFAULT_APPS = ("excel.exe", "tallyprime.exe", "tally.exe", "explorer.exe", "not
 KNOWN_APPS = {"excel.exe": "Excel", "tallyprime.exe": "TallyPrime", "tally.exe": "Tally.ERP 9", "explorer.exe": "File Explorer",
               "notepad.exe": "Notepad", "calc.exe": "Calculator", "calculatorapp.exe": "Calculator", "winword.exe": "Word",
               "busywin.exe": "Busy", "chrome.exe": "Chrome", "msedge.exe": "Edge", "brave.exe": "Brave", "firefox.exe": "Firefox",
-              "acrord32.exe": "Adobe Reader", "mspaint.exe": "Paint", "outlook.exe": "Outlook"}
+              "acrord32.exe": "Adobe Reader", "mspaint.exe": "Paint", "outlook.exe": "Outlook", "powerpnt.exe": "PowerPoint",
+              "telegram.exe": "Telegram", "whatsapp.exe": "WhatsApp", "whatsapp.root.exe": "WhatsApp", "ms-teams.exe": "Teams",
+              "spotify.exe": "Spotify", "vlc.exe": "VLC"}
+# One app, two program names (the Store WhatsApp changed its own): access to one is access to the app.
+SAME_APP = {"whatsapp.exe": ("whatsapp.root.exe",), "calc.exe": ("calculatorapp.exe",)}
 _EXE = re.compile(r"^[a-z0-9][a-z0-9 ._()-]{0,80}\.exe$")
 HOTKEY = "Ctrl+Alt+Esc"
 
@@ -138,7 +142,10 @@ _ALIASES = {"chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msed
             "firefox": "firefox.exe", "brave": "brave.exe", "excel": "excel.exe", "word": "winword.exe", "tally": "tallyprime.exe",
             "tallyprime": "tallyprime.exe", "tally prime": "tallyprime.exe", "busy": "busywin.exe", "notepad": "notepad.exe",
             "calculator": "calc.exe", "calc": "calc.exe", "paint": "mspaint.exe", "outlook": "outlook.exe", "explorer": "explorer.exe",
-            "file explorer": "explorer.exe", "files": "explorer.exe", "pdf": "acrord32.exe", "adobe reader": "acrord32.exe"}
+            "file explorer": "explorer.exe", "files": "explorer.exe", "pdf": "acrord32.exe", "adobe reader": "acrord32.exe",
+            "telegram": "telegram.exe", "telegram desktop": "telegram.exe", "whatsapp": "whatsapp.exe", "whatsapp desktop": "whatsapp.exe",
+            "teams": "ms-teams.exe", "microsoft teams": "ms-teams.exe", "powerpoint": "powerpnt.exe", "microsoft word": "winword.exe",
+            "microsoft excel": "excel.exe", "spotify": "spotify.exe", "vlc": "vlc.exe", "vlc media player": "vlc.exe"}
 
 
 def app_names(values) -> tuple[list[str], list[str]]:
@@ -150,8 +157,7 @@ def app_names(values) -> tuple[list[str], list[str]]:
         key = str(value or "").strip().lower()
         name = _ALIASES.get(key) or (key if key.endswith(".exe") else "")
         if name and _EXE.match(name):
-            if name not in known:
-                known.append(name)
+            known.extend(n for n in (name, *SAME_APP.get(name, ())) if n not in known)
         elif key:
             unknown.append(str(value)[:40])
     return known, unknown

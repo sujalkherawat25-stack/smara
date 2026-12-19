@@ -58,12 +58,32 @@ def parse_chord(chord):
         elif len(part) == 1 and part.isalnum() and part.isascii(): key = ord(part.upper())
         else: raise ValueError("Unknown key: " + part[:20])
     if key is None: raise ValueError("Chord has no key")
+    # These do what the Windows key does: open the Start menu or Task Manager, or jump to another window. The app being worked
+    # in loses the keyboard, and Windows then refuses to bring it back (19 Dec 2026: Control+Escape ended a task that way).
+    if key == VK["escape"] and (0x11 in mods or 0x12 in mods) or key == VK["tab"] and 0x12 in mods:
+        raise ValueError("That key leaves the app for Windows itself and is never allowed; to open an app use computer_launch")
     return mods, key
 
 
 LAUNCH = {"notepad": ["notepad.exe"], "calc": ["calc.exe"], "paint": ["mspaint.exe"],
           "excel": ["C:/Program Files/Microsoft Office/root/Office16/EXCEL.EXE", "C:/Program Files (x86)/Microsoft Office/root/Office16/EXCEL.EXE"],
           "tally": ["C:/Program Files/TallyPrime/tally.exe", "C:/Program Files (x86)/TallyPrime/tally.exe", "C:/Program Files/Tally.ERP9/tally.exe", "C:/Program Files (x86)/Tally.ERP9/tally.exe"]}
+# Apps found by their own entry in the Start menu, wherever they came from (Microsoft Store or an installer).
+START_MENU = {"telegram": ("Telegram Desktop", "Telegram"), "whatsapp": ("WhatsApp",), "word": ("Word",), "powerpoint": ("PowerPoint",),
+              "teams": ("Microsoft Teams",), "spotify": ("Spotify",), "vlc": ("VLC media player",)}
+
+
+def start_menu_entry(names):
+    """What opens the installed app with one of these exact names, or None."""
+    import pythoncom
+    import win32com.client as client
+    pythoncom.CoInitialize()
+    try:
+        wanted = [n.lower() for n in names]
+        found = {str(item.Name).lower(): str(item.Path) for item in client.Dispatch("Shell.Application").NameSpace("shell:AppsFolder").Items()
+                 if str(item.Name).lower() in wanted}
+        return next(("shell:AppsFolder\\" + found[n] for n in wanted if n in found), None)
+    finally: pythoncom.CoUninitialize()
 
 
 def resolve_launch(name):
@@ -72,6 +92,9 @@ def resolve_launch(name):
         if os.path.isabs(candidate):
             if os.path.exists(candidate): return candidate
         else: return candidate
+    if name in START_MENU:
+        entry = start_menu_entry(START_MENU[name])
+        if entry: return entry
     raise ValueError("App is not installed or not launchable: " + str(name))
 
 

@@ -109,7 +109,7 @@ def test_the_pc_says_it_can_send_files_when_it_asks_for_work(pc):
     seen = []
     pc.conn.post = lambda path, body=None, timeout=15: seen.append(path) or {}
     pc.conn.pick_up(wait=0)
-    assert seen == ["/bridge/tasks/next?wait=0&files=1&notes=1"]
+    assert seen == ["/bridge/tasks/next?wait=0&files=1&notes=1&inbox=1"]
 
 
 def test_nothing_is_uploaded_until_the_owner_taps_send_and_then_exactly_that_file(pc):

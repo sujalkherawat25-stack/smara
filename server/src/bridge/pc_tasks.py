@@ -6,8 +6,10 @@ device token) picks it up, runs it with the desktop agent at full speed, and rep
 the desktop agent needs comes to the owner's chat as an Allow / Deny card, and a one-time code (OTP) it needs is asked in
 the chat and typed in on the PC. Reminders and scheduled jobs stay on the hosted side. Nothing here gives the server
 access to the PC: the PC connects out and fetches only its own shop's tasks and answers. Files the owner asked to get are
-offered with the result and uploaded only after they tap Send (src/bridge/pc_send.py)."""
+offered with the result and uploaded only after they tap Send (src/bridge/pc_send.py). Files they sent in the chat go to the PC
+with the task (src/bridge/pc_files.py)."""
 import asyncio
+import json
 import logging
 import re
 import time
@@ -16,7 +18,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from src import tenants
-from src.bridge import device
+from src.bridge import device, pc_files
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import text_message
 
@@ -109,7 +111,7 @@ async def _earlier(pool, tenant_id: str) -> dict | None:
             (tenant_id, EARLIER_HOURS))).fetchone()
 
 
-async def add_to_open(app, tenant_id: str, change: str) -> dict | None:
+async def add_to_open(app, tenant_id: str, change: str, ctx=None, args: dict | None = None) -> dict | None:
     """A change or addition for the task already on the PC goes into that task, so two tasks never work on the same thing at
     once (17 Dec 2026: 'also add the website links' became a second task editing the same Gmail draft, and the draft came
     back with its text twice). A task the PC has not picked up yet just gets the words added. None when nothing is open or
@@ -118,16 +120,21 @@ async def add_to_open(app, tenant_id: str, change: str) -> dict | None:
     if not tasks:
         return None
     target = tasks[-1]
-    added = f"Added by the owner after sending: {change}"
+    files = await pc_files.pick(app, ctx, args, target["chat_files"]) if ctx is not None else []
+    added = pc_files.named(f"Added by the owner after sending: {change}", target["chat_files"] + files)
     async with app.state.pool.connection() as conn:
         if target["status"] == "queued":
             row = await (await conn.execute(
                 """UPDATE pc_tasks SET task = task || %s, updated_at = now() WHERE id = %s AND status = 'queued' RETURNING id""",
                 ("\n\n" + added, target["id"]))).fetchone()
             if row is not None:
+                if files:
+                    await pc_files.attach(conn, target["id"], files)
                 return {"task_id": str(target["id"]), "added_to": "the task waiting for the PC"}
-        if not _note_takers(app).get(str(tenant_id)):
+        if not _note_takers(app).get(str(tenant_id)) or files and not pc_files.takers(app).get(str(tenant_id)):
             return None
+        if files:
+            await pc_files.attach(conn, target["id"], files)
         import uuid
         await conn.execute(
             """INSERT INTO pc_task_asks (tenant_id, task_id, request_id, kind, summary, answer, answered_at)
@@ -138,10 +145,11 @@ async def add_to_open(app, tenant_id: str, change: str) -> dict | None:
 
 # ------------------------------------------------------------------ the hosted agent's side
 
-async def queue(pool, tenant_id: str, task: str) -> dict:
+async def queue(pool, tenant_id: str, task: str, files: list | None = None) -> dict:
     async with pool.connection() as conn:
         row = await (await conn.execute(
-            "INSERT INTO pc_tasks (tenant_id, task) VALUES (%s, %s) RETURNING id", (tenant_id, task))).fetchone()
+            "INSERT INTO pc_tasks (tenant_id, task, chat_files) VALUES (%s, %s, %s) RETURNING id",
+            (tenant_id, task, json.dumps(files or [])))).fetchone()
     return {"task_id": str(row["id"])}
 
 
@@ -157,7 +165,12 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
     if await device.paired_device(pool, ctx.tenant_id) is None:
         return {"error": "no PC is connected to this account. Tell the owner: open the Smara app on the laptop and press "
                          "Sign in (one tap in this chat). Then ask again."}
-    if args.get("follow_up") is True and (added := await add_to_open(app, ctx.tenant_id, task)):
+    try:
+        added = await add_to_open(app, ctx.tenant_id, task, ctx, args) if args.get("follow_up") is True else None
+        files = [] if added else await pc_files.pick(app, ctx, args)
+    except pc_files.CannotSend as err:
+        return {"error": str(err)}
+    if added:
         return {**added, "note": f"Added to {added['added_to']}; no second task was started. Tell the owner in one line that "
                                  "their PC got the change and the result will come here."}
     async with pool.connection() as conn:
@@ -166,10 +179,15 @@ async def run_on_pc(app, ctx, args: dict) -> dict:
             (ctx.tenant_id,))).fetchone())["n"]
     if busy >= 3:
         return {"error": "three PC tasks are already waiting or running; tell the owner to wait for those first"}
+    if files and worker_online(app, ctx.tenant_id) and not pc_files.takers(app).get(str(ctx.tenant_id)):
+        return {"error": "Smara for Windows on this PC is too old to receive files from the chat, so nothing was sent. Tell the owner to "
+                         "update the Smara app on the PC (open it and press Update; from the Microsoft Store it updates there), then ask again."}
     owner = await _owner(app, ctx.tenant_id)
-    out = await queue(pool, ctx.tenant_id, brief(task, args, getattr(ctx, "owner_last", ""),
-                                                  (owner.owner_last_channel or "") if owner else "",
-                                                  await _earlier(pool, ctx.tenant_id)))
+    words = brief(task, args, getattr(ctx, "owner_last", ""), (owner.owner_last_channel or "") if owner else "",
+                  await _earlier(pool, ctx.tenant_id))
+    out = await queue(pool, ctx.tenant_id, pc_files.named(words, files), files)
+    if files:
+        out["files_from_chat"] = [f["name"] for f in files]
     # Online here means the PC's task worker is asking for work, not just that the device token was used: the browser
     # helper shares the token, so it kept the PC "online" while no worker was there to start the task.
     online = worker_online(app, ctx.tenant_id)
@@ -227,7 +245,7 @@ async def open_tasks(pool, tenant_id: str) -> list[dict]:
     """Tasks on the owner's PC that have not ended, oldest first, each with the Allow/Deny it is waiting on (if any)."""
     async with pool.connection() as conn:
         return await (await conn.execute(
-            """SELECT t.id, t.task, t.status, t.created_at,
+            """SELECT t.id, t.task, t.status, t.created_at, t.chat_files,
                       (SELECT a.summary FROM pc_task_asks a WHERE a.task_id = t.id AND a.answered_at IS NULL
                          AND a.kind IN ('approval', 'otp') ORDER BY a.created_at DESC LIMIT 1) AS asking,
                       (SELECT min(a.created_at) FROM pc_task_asks a WHERE a.task_id = t.id AND a.answered_at IS NULL
@@ -371,7 +389,7 @@ async def _claim(pool, tenant_id) -> dict | None:
             row = await (await conn.execute(
                 """UPDATE pc_tasks SET status = 'running', started_at = now(), updated_at = now()
                     WHERE id = (SELECT id FROM pc_tasks WHERE tenant_id = %s AND status = 'queued' ORDER BY created_at
-                                 LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, task, created_at""", (tenant_id,))).fetchone()
+                                 LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, task, created_at, chat_files""", (tenant_id,))).fetchone()
     return {"expired": [r["task"] for r in gone], "task": row}
 
 
@@ -415,12 +433,13 @@ FILE_NOTES = {
 
 @router.post("/next")
 async def next_task(request: Request, authorization: str | None = Header(default=None), wait: int = POLL_S, files: int = 0,
-                    notes: int = 0):
+                    notes: int = 0, inbox: int = 0):
     dev = await _device(request, authorization)
     app, tid = request.app, str(dev["tenant_id"])
     _worker_polls(app)[tid] = time.monotonic()
     _file_senders(app)[tid] = files == 1
     _note_takers(app)[tid] = notes == 1
+    pc_files.takers(app)[tid] = inbox == 1
     try:
         await expire_unanswered(app, tid)
     except Exception:
@@ -433,7 +452,9 @@ async def next_task(request: Request, authorization: str | None = Header(default
                                  "Ask again when the laptop is on.")
         if got["task"]:
             t = got["task"]
-            return {"task_id": str(t["id"]), "task": t["task"], "created_at": t["created_at"].isoformat()}
+            words = t["task"] if inbox == 1 or not t["chat_files"] else f"{t['task']}\n\n{pc_files.TOO_OLD}"
+            return {"task_id": str(t["id"]), "task": words, "created_at": t["created_at"].isoformat(),
+                    **({"chat_files": pc_files.listed(t["chat_files"])} if inbox == 1 and t["chat_files"] else {})}
         if asyncio.get_running_loop().time() >= deadline:
             return {}
         await asyncio.sleep(1)

@@ -18,7 +18,7 @@ KEEP_SECONDS = 6 * 3600         # and none older than this
 IDENTITY = re.compile(r"[A-Za-z0-9_-]{6,80}")
 APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox",
              "excel.exe": "Excel", "winword.exe": "Word", "explorer.exe": "File Explorer", "notepad.exe": "Notepad",
-             "tally.exe": "Tally", "tallyprime.exe": "TallyPrime"}
+             "tally.exe": "Tally", "tallyprime.exe": "TallyPrime", "powerpnt.exe": "PowerPoint", "whatsapp.exe": "WhatsApp"}
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
          "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "option": "option", "document": "page"}

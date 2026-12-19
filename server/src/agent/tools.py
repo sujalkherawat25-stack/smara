@@ -361,7 +361,9 @@ TOOLS = [
         {"task": {"type": "string", "description": "What to do, where, and how, in plain words, complete on its own"},
          "facts": {"type": "array", "items": {"type": "string"}, "description": "Facts from this chat the PC needs, one per item "
                    "(e.g. 'Email to: hello@example.com', 'Visit before 20 Dec')"},
-         "files": {"type": "array", "items": {"type": "string"}, "description": "Files on the PC to use or make, by name or folder"},
+         "files": {"type": "array", "items": {"type": "string"}, "description": "Files already on the PC to use, or to make there, by name or folder"},
+         "chat_files": {"type": "array", "items": {"type": "string"}, "description": "file_refs of files from THIS chat the PC needs "
+                        "(photos, PDFs the owner sent, or a file you made). They are copied to the PC with the task; the PC cannot get them any other way"},
          "send_back": {"type": "string", "description": "What the result sent to the chat must contain, e.g. 'the draft text, not sent'"},
          "follow_up": {"type": "boolean", "description": "true when this only changes or adds to the task already on the PC"}},
         ["task"]),

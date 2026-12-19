@@ -10,6 +10,7 @@ out and only sees its own shop's tasks:
   code) is asked there too; the answers come back through ``/bridge/tasks/answers``;
 - when the goal finishes, its summary goes back to the chat. Jobs it handed to employees ask for their approvals in the
   same chat, under their names, and the goal reports only after they have;
+- files the owner sent in the chat come with the task and are saved here first (native_phone_inbox);
 - files the owner asked to get are offered with the summary and uploaded only after they tap Send (native_phone_files).
 
 Everything the owner sees on the PC (the goal, its activity and outputs) stays in Smara as usual."""
@@ -23,7 +24,7 @@ from pathlib import Path
 
 import httpx
 
-from . import agent_audit, native_phone_files as phone_files
+from . import agent_audit, native_phone_files as phone_files, native_phone_inbox as inbox
 from .native_goals import employee_name
 from .native_phone_cleanup import clean_up, drop_stale_mentions
 
@@ -240,6 +241,13 @@ class HostedConnector:
         reply.raise_for_status()
         return reply.json()
 
+    def get(self, path: str, timeout: float = 120) -> bytes:
+        reply = self.http.get(self.server + path, headers=self.headers, timeout=timeout)
+        if reply.status_code == 401:
+            raise PermissionError("signed out")
+        reply.raise_for_status()
+        return reply.content
+
     # ---- tasks in
     def defaults(self) -> dict | None:
         from .native_profiles import load_profiles
@@ -249,8 +257,9 @@ class HostedConnector:
         return {"workspace": phone_project(), "profile_id": active}
 
     def pick_up(self, wait: int = POLL_S) -> bool:
-        # files=1: this PC can send files; notes=1: a follow-up from the chat goes into the running task (see apply_answers)
-        got = self.post(f"/bridge/tasks/next?wait={wait}&files=1&notes=1", timeout=wait + 15)
+        # files=1: this PC can send files; notes=1: a follow-up from the chat goes into the running task (see apply_answers);
+        # inbox=1: files the owner sent in the chat come with the task, and this PC downloads them
+        got = self.post(f"/bridge/tasks/next?wait={wait}&files=1&notes=1&inbox=1", timeout=wait + 15)
         if not got.get("task_id"):
             return False
         task_id, task = got["task_id"], got["task"]
@@ -263,6 +272,16 @@ class HostedConnector:
         identity = uuid.uuid5(uuid.NAMESPACE_URL, f"smara-hosted:{task_id}").hex
         from .native_goals import operate
         to_phone = phone_files.instruction(phone_files.outbox(config["workspace"], identity))
+        try:
+            here = inbox.told(inbox.fetch(self.get, task_id, got.get("chat_files") or [], inbox.folder(config["workspace"], identity)))
+        except PermissionError:
+            raise                                    # signed out: the worker handles that
+        except (ValueError, OSError) as err:
+            self.post(f"/bridge/tasks/{task_id}/result", {"state": "failed", "summary": "Your PC could not get the files you sent in "
+                      f"the chat ({err}), so it did not start. Please ask again."})
+            return True
+        if here:
+            task = f"{task}\n\n{here}"
         try:
             operate({**config, "action": "create", "identity": identity, "task_kind": "general", "sandbox": "workspace-write",
                      "use_apps": True, "from_phone": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,
@@ -284,7 +303,7 @@ class HostedConnector:
                                   "task by Smara itself: do not delete them yourself (that would ask the owner for an "
                                   "approval) and do not say they are saved. The owner never sees evidence, plan "
                                   "or completed_steps, so never point to them. Leave out of the reply whatever the owner asked "
-                                  f"you not to include. {to_phone})",
+                                  f"you not to include. {inbox.NOT_HERE} {to_phone})",
                      "success_criteria": "The owner's request is done on this PC, or it is clear exactly what blocked it."},
                     store=self.store)
         except ValueError as err:
@@ -421,6 +440,21 @@ class HostedConnector:
             self.store.action({"action": "feedback", "id": goal_id, "feedback_id": request_id, "text": "From the owner's chat: " + text.strip()})
         except ValueError:
             pass
+
+    def more_files(self, task_id: str, goal_id: str) -> str:
+        """Files that came with a follow-up: downloaded before the running task reads the words about them."""
+        workspace = str(((self.store.get(goal_id) or {}).get("spec") or {}).get("workspace") or "")
+        if not workspace:
+            return ""
+        try:
+            listed = json.loads(self.get(f"/bridge/tasks/{task_id}/chat-files", timeout=20) or b"{}").get("files") or []
+            return inbox.told(inbox.fetch(self.get, task_id, listed, inbox.folder(workspace, goal_id), only_new=True))
+        except PermissionError:
+            raise
+        except httpx.HTTPStatusError:
+            return ""                                # an older server has no such list; a finished task has none to give
+        except (ValueError, OSError, httpx.HTTPError) as err:
+            return f"The files the owner sent with this could not be downloaded ({err}). Do not search for them; say so."
 
     def cancel(self, task_id: str, goal_id: str) -> None:
         """The owner said stop in the chat: the task and every job it handed over stop now, on this PC too. The server has
@@ -645,7 +679,7 @@ class HostedConnector:
                 self.cancel(a["task_id"], root_id)
                 continue
             if str(a.get("request_id") or "").startswith(NOTE):      # the owner added to the task from the chat
-                self.add_note(root_id, a["request_id"], str(a.get("answer") or ""))
+                self.add_note(root_id, a["request_id"], "\n\n".join(filter(None, [str(a.get("answer") or ""), self.more_files(a["task_id"], root_id)])))
                 continue
             # The answer may belong to a job the phone task handed over; it must be one of this task's own.
             request_id = str(a.get("request_id") or "")
