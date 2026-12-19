@@ -73,13 +73,13 @@ async def tapped(pool, tenant_id: str, button_id: str) -> None:
 
 
 async def record(pool, tenant_id: str, channel: str, role: str, text: str, *, kind: str = "text", session_id: str | None = None,
-                 ref: str | None = None, buttons: list[dict] | None = None) -> int | None:
+                 ref: str | None = None, buttons: list[dict] | None = None, file: dict | None = None) -> int | None:
     """Add one line. Returns its id, or None when there was nothing to keep or the write failed."""
     text = (text or "").strip()
     if not text:
         return None
     try:
-        return await add(pool, tenant_id, channel, role, text, kind=kind, session_id=session_id, ref=ref, buttons=buttons)
+        return await add(pool, tenant_id, channel, role, text, kind=kind, session_id=session_id, ref=ref, buttons=buttons, file=file)
     except Exception:
         log.warning("could not record a chat message for %s", tenant_id, exc_info=True)
         return None

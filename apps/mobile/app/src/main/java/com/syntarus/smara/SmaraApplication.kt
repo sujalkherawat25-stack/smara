@@ -16,7 +16,7 @@ class SmaraApplication : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val session by lazy { Session(this) }
     val api by lazy { Api { session.token.value } }
-    val chat by lazy { Chat(api, session, scope) }
+    val chat by lazy { Chat(this, api, session, scope) }
     val voice by lazy { VoiceMode(api, chat, Audio(this), session, scope) }
 
     override fun onCreate() {

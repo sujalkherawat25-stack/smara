@@ -184,5 +184,6 @@ async def admit(app, tenant, msg) -> str | None:
             language = (await prefs.get(pool, tenant.id)).get("language", "auto")
             log.info("account %s stopped by its daily %s limit", tenant.id, hit.what)
             return stop_message(hit, told, hinglish=language in ("hinglish", "hindi"))
-    await record(pool, tenant.id, kind)
+    for _ in range(max(1, len(getattr(msg, "uploads", ())))):        # each file of one message counts, as on WhatsApp
+        await record(pool, tenant.id, kind)
     return None

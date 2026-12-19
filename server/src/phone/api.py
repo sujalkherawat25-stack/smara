@@ -4,8 +4,9 @@
     GET  /app/v1/me                            whose account this is
     GET  /app/v1/messages?before=              the conversation from every channel, newest page first
     GET  /app/v1/updates?after=&busy=          waits until there is something new (or WAIT_S passes)
-    POST /app/v1/messages, /messages/{id}/tap  what the person said or chose
-    GET  /app/v1/messages/{id}/file            a file Smara sent
+    POST /app/v1/files/{upload_id}             one photo or file, uploaded before the message that names it
+    POST /app/v1/messages, /messages/{id}/tap  what the person said (with files or a place) or chose
+    GET  /app/v1/messages/{id}/file?n=         a file Smara sent, or the nth file the person sent
     POST /app/v1/messages/{id}/report          "this answer is wrong or harmful"
     GET  /app/v1/pc, POST /pc/stop, POST /pc/{id}/disconnect
     POST /app/v1/push, /logout, /account/delete
@@ -21,7 +22,9 @@ from pydantic import BaseModel, Field
 
 from src import tenants
 from src.bridge import login, pc_tasks
-from src.ingest.payload import InboundMessage
+from src.ingest import owner_files
+from src.ingest.media import MediaError
+from src.ingest.payload import InboundMessage, shared_text
 from src.phone import auth, channel, push
 
 log = logging.getLogger(__name__)
@@ -40,10 +43,29 @@ class Poll(BaseModel):
     secret: str = Field(min_length=10, max_length=100)
 
 
+UPLOAD_ID = r"^[A-Za-z0-9_-]{16,64}$"
+MAX_FILES = 10
+
+
+class Attachment(BaseModel):
+    id: str = Field(pattern=UPLOAD_ID)
+    name: str = Field(min_length=1, max_length=200)
+    mime: str = Field(default="application/octet-stream", max_length=100, pattern=r"^[\w.+-]+/[\w.+-]+$")
+
+
+class Place(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    accuracy: float | None = Field(default=None, ge=0, le=1_000_000)      # metres
+    address: str = Field(default="", max_length=300)
+
+
 class Say(BaseModel):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")     # made by the app: a message sent twice on a bad line is read once
-    text: str = Field(min_length=1, max_length=8000)
+    text: str = Field(default="", max_length=8000)
     voice: bool = False
+    files: list[Attachment] = Field(default=[], max_length=MAX_FILES)
+    place: Place | None = None
 
 
 class Tap(BaseModel):
@@ -111,16 +133,25 @@ async def me(request: Request, authorization: str | None = Header(default=None))
 _COLS = "id, channel, role, kind, content, ref, buttons, tapped, file, created_at"
 
 
+_PLACE = re.compile(r"^\[Shared location\] (?:(.*?), )?(https://maps\.google\.com/\?q=[-\d.,]+\d)(?:, accurate to about \d+ m)?")
 _SENT_FILE = re.compile(r"^\[sent file: ([^\]\n]*)\] ?")        # how the log writes a file down for Smara; people see the file itself
 
 
 def _view(r: dict) -> dict:
     ref, f = r["ref"] or "", r["file"]
+    sent = (f or {}).get("items") or []                 # files the person sent from the app, with the words they wrote
+    if sent:
+        f = None
     text = _SENT_FILE.sub("" if f else r"Sent a file: \1\n", r["content"], count=1).strip() if r["role"] == "smara" else r["content"]
+    if sent:
+        text = r["file"].get("caption") or ""
+    if r["role"] == "owner":                            # a shared place as people like to see it; the log keeps it as it came
+        text = _PLACE.sub(lambda m: f"📍 {m[1] or 'My location'}\n{m[2]}", text, count=1)
     return {"id": r["id"], "from": r["role"], "channel": r["channel"], "text": text, "at": r["created_at"].isoformat(),
             "client_id": ref.rsplit(":", 1)[-1] if r["role"] == "owner" and ref.startswith("app:") else None,
             "buttons": r["buttons"] or [], "tapped": r["tapped"],
-            "file": {"name": f["name"], "mime": f["mime"], "bytes": f["bytes"]} if f else None}
+            "file": {"name": f["name"], "mime": f["mime"], "bytes": f["bytes"]} if f else None,
+            "files": [{"name": i["name"], "mime": i["mime"], "bytes": i["bytes"]} for i in sent]}
 
 
 @router.get("/messages")
@@ -196,14 +227,51 @@ async def _sender(request: Request, tenant_id: str) -> str:
     return t.owner_phone if t else ""
 
 
+@router.post("/files/{upload_id}")
+async def upload(upload_id: str, request: Request, authorization: str | None = Header(default=None)):
+    """The bytes of one file. The same id again replaces it, so a broken upload is simply sent again."""
+    phone = await _phone(request, authorization)
+    if not re.fullmatch(UPLOAD_ID, upload_id):
+        raise HTTPException(status_code=422, detail="not an upload id")
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > owner_files.MAX_BYTES:
+        raise HTTPException(status_code=413, detail=owner_files.too_large_text(int(declared)))
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > owner_files.MAX_BYTES:
+            raise HTTPException(status_code=413, detail=owner_files.too_large_text(len(data)))
+    if not data:
+        raise HTTPException(status_code=400, detail="That file is empty.")
+    base = request.app.state.settings.owner_files_dir
+    if not await asyncio.to_thread(channel.put_upload, base, phone["tenant_id"], upload_id, bytes(data)):
+        raise HTTPException(status_code=429, detail="Too many files are waiting to be sent. Please send a message first.")
+    return {"ok": True}
+
+
+async def _seen(pool, wamid: str) -> bool:
+    async with pool.connection() as conn:
+        return await (await conn.execute("SELECT 1 FROM processed_messages WHERE wamid = %s", (wamid,))).fetchone() is not None
+
+
 @router.post("/messages", status_code=202)
 async def say(body: Say, request: Request, authorization: str | None = Header(default=None)):
     phone = await _phone(request, authorization)
-    tid, text = phone["tenant_id"], body.text.strip()
-    if not text:
+    tid, text, wamid = phone["tenant_id"], body.text.strip(), f"app:{phone['tenant_id']}:{body.id}"
+    if body.place:
+        text = "\n".join([shared_text({"type": "location", "location": body.place.model_dump()}), text]).strip()
+    if not text and not body.files:
         raise HTTPException(status_code=422, detail="nothing to send")
-    new = await _accept(request.app, tid, InboundMessage(wamid=f"app:{tid}:{body.id}", sender=await _sender(request, tid), kind="text",
-                                                         text=text, channel="app", spoken=body.voice))
+    more = {"kind": "text", "text": text}
+    if body.files:
+        if await _seen(request.app.state.pool, wamid):              # sent again after a lost answer: its files are already used
+            return {"ok": True, "repeat": True}
+        base = request.app.state.settings.owner_files_dir
+        if not all(channel.has_upload(base, tid, f.id) for f in body.files):
+            raise HTTPException(status_code=409, detail="That file did not arrive. Please pick it again.")
+        more = {"kind": "document", "caption": text, "uploads": tuple(f.model_dump() for f in body.files)}
+    new = await _accept(request.app, tid, InboundMessage(wamid=wamid, sender=await _sender(request, tid), channel="app",
+                                                         spoken=body.voice, **more))
     return {"ok": True, "repeat": not new}
 
 
@@ -235,10 +303,19 @@ async def tap(message_id: int, body: Tap, request: Request, authorization: str |
 
 
 @router.get("/messages/{message_id}/file")
-async def file(message_id: int, request: Request, authorization: str | None = Header(default=None)):
+async def file(message_id: int, request: Request, n: int = 0, authorization: str | None = Header(default=None)):
     phone = await _phone(request, authorization)
     row = await _line(request.app.state.pool, phone["tenant_id"], message_id)
-    data = await asyncio.to_thread(channel.read_file, request.app, phone["tenant_id"], (row["file"] or {}).get("token", ""))
+    kept = row["file"] or {}
+    if sent := kept.get("items"):                       # from their own file space: gone there ('delete 3') is gone here
+        if not 0 <= n < len(sent):
+            raise HTTPException(status_code=404, detail="no such file")
+        try:
+            data = await asyncio.to_thread(owner_files.read, request.app.state.settings.owner_files_dir, phone["tenant_id"], sent[n]["token"])
+        except MediaError:
+            raise HTTPException(status_code=410, detail="You deleted this file, or it is no longer kept.") from None
+    else:
+        data = await asyncio.to_thread(channel.read_file, request.app, phone["tenant_id"], kept.get("token", ""))
     if data is None:
         raise HTTPException(status_code=410, detail="this file is no longer kept; ask Smara to send it again")
     return Response(data, media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})

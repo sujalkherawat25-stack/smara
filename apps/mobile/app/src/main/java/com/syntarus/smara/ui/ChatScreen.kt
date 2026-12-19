@@ -83,10 +83,12 @@ import com.syntarus.smara.R
 import com.syntarus.smara.SmaraApplication
 import com.syntarus.smara.data.ApiError
 import com.syntarus.smara.data.Choice
+import com.syntarus.smara.data.Draft
 import com.syntarus.smara.data.Message
+import com.syntarus.smara.data.keptFile
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -99,6 +101,7 @@ private const val MAX_TEXT = 8_000
 @Composable
 fun ChatScreen(app: SmaraApplication, onVoice: () -> Unit, onSettings: () -> Unit) {
     val state by app.chat.state.collectAsStateWithLifecycle()
+    val draft by app.chat.draft.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
@@ -145,17 +148,18 @@ fun ChatScreen(app: SmaraApplication, onVoice: () -> Unit, onSettings: () -> Uni
                     Column {
                         if (before == null || day(before.at) != day(m.at)) DayLine(day(m.at))
                         Line(
-                            m,
+                            app, m,
                             onTap = { choice -> scope.launch { app.chat.tap(m, choice)?.let(context::toast) } },
                             onRetry = { app.chat.retry(m) },
-                            onFile = { scope.launch { openFile(app, m)?.let(context::toast) } },
+                            onFile = { n -> scope.launch { openFile(app, m, n)?.let(context::toast) } },
                             onReport = { report = m },
                         )
                     }
                 }
             }
         }
-        Composer(onSend = { app.chat.send(it) }, onVoice = onVoice)
+        Picked(draft, app.chat::drop) { app.chat.draft.update { it.copy(place = null) } }
+        Composer(app, draft, onSend = { app.chat.send(it, with = draft); app.chat.draft.value = Draft() }, onVoice = onVoice)
     }
     report?.let { m ->
         ReportDialog(onClose = { report = null }) { reason ->
@@ -173,9 +177,10 @@ fun ChatScreen(app: SmaraApplication, onVoice: () -> Unit, onSettings: () -> Uni
 }
 
 @Composable
-private fun Composer(onSend: (String) -> Unit, onVoice: () -> Unit) {
+private fun Composer(app: SmaraApplication, draft: Draft, onSend: (String) -> Unit, onVoice: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+        Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) { AttachButton(app) }
         TextField(
             value = text, onValueChange = { text = it.take(MAX_TEXT) }, modifier = Modifier.weight(1f),
             placeholder = { Text("Message Smara") }, maxLines = 6, shape = RoundedCornerShape(26.dp),
@@ -186,16 +191,16 @@ private fun Composer(onSend: (String) -> Unit, onVoice: () -> Unit) {
             ),
         )
         Spacer(Modifier.width(8.dp))
-        val writing = text.isNotBlank()
-        FilledIconButton(onClick = { if (writing) { onSend(text); text = "" } else onVoice() }, modifier = Modifier.size(54.dp)) {
+        val writing = text.isNotBlank() || !draft.empty || draft.working > 0
+        FilledIconButton(enabled = draft.working == 0, onClick = { if (writing) { onSend(text); text = "" } else onVoice() }, modifier = Modifier.size(54.dp)) {
             if (writing) Icon(painterResource(R.drawable.ic_send), "Send") else Icon(painterResource(R.drawable.ic_voice), "Talk to Smara")
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Line(m: Message, onTap: (Choice) -> Unit, onRetry: () -> Unit, onFile: () -> Unit, onReport: () -> Unit) {
+private fun Line(app: SmaraApplication, m: Message, onTap: (Choice) -> Unit, onRetry: () -> Unit, onFile: (Int) -> Unit, onReport: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -210,25 +215,30 @@ private fun Line(m: Message, onTap: (Choice) -> Unit, onRetry: () -> Unit, onFil
                     .clip(RoundedCornerShape(20.dp, 20.dp, if (m.mine) 6.dp else 20.dp, if (m.mine) 20.dp else 6.dp))
                     .background(if (m.mine) colors.primaryContainer else colors.surfaceVariant)
                     .combinedClickable(
-                        onLongClickLabel = if (m.mine) "Copy" else "Copy or report", onLongClick = { menu = true }, onClick = { if (m.failed) onRetry() else if (m.file != null) onFile() },
+                        onLongClickLabel = if (m.mine) "Copy" else "Copy or report", onLongClick = { menu = true }, onClick = { if (m.failed) onRetry() else if (m.attached.size == 1) onFile(0) },
                     )
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                m.file?.let { f ->
-                    Row(
-                        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Open", onClick = onFile).padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_file), null, tint = colors.primary)
-                        Column(Modifier.padding(start = 10.dp)) {
-                            Text(f.name, fontWeight = FontWeight.Medium)
-                            Text(
-                                "${Formatter.formatShortFileSize(LocalContext.current, f.bytes)} · tap to open",
-                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                            )
+                FlowRow {
+                    m.attached.forEachIndexed { n, f ->
+                        Photo(app, m, n, m.attached.size > 1, { onFile(n) }) {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Open", onClick = { onFile(n) }).padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(painterResource(R.drawable.ic_file), null, tint = colors.primary)
+                                Column(Modifier.padding(start = 10.dp)) {
+                                    Text(f.name, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "${Formatter.formatShortFileSize(LocalContext.current, f.bytes)} · tap to open",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                m.place?.let { Text("📍 ${it.title}\n${it.link}", color = colors.onPrimaryContainer) }
                 if (m.text.isNotBlank()) {
                     val link = SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline)
                     Text(remember(m.text, link) { rich(m.text, link) }, color = if (m.mine) colors.onPrimaryContainer else colors.onSurface)
@@ -244,7 +254,7 @@ private fun Line(m: Message, onTap: (Choice) -> Unit, onRetry: () -> Unit, onFil
         }
         Choices(m, onTap)
         val foot = when {
-            m.failed -> "Not sent. Tap to try again"
+            m.failed -> "${m.why ?: "Not sent."} Tap to try again"
             m.sending -> "Sending…"
             else -> clock(m.at) + when (m.channel) { "whatsapp" -> " · WhatsApp"; "telegram" -> " · Telegram"; else -> "" }
         }
@@ -328,12 +338,11 @@ private fun day(at: Instant): LocalDate = at.atZone(ZoneId.systemDefault()).toLo
 private fun clock(at: Instant): String = at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
 
 /** Downloads once, then hands the file to the app the person picks. null when it opened. */
-private suspend fun openFile(app: SmaraApplication, m: Message): String? {
-    val sent = m.file ?: return null
-    val name = sent.name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").trimStart('.').takeLast(80).ifBlank { "file" }
-    val file = File(app.cacheDir, "files/${m.id}/$name")
+private suspend fun openFile(app: SmaraApplication, m: Message, n: Int): String? {
+    val sent = m.attached.getOrNull(n) ?: return null
+    val file = keptFile(app, m, n)
     try {
-        if (file.length() != sent.bytes) app.api.download(m.id, file)
+        if (file.length() != sent.bytes) app.api.download(m.id, n, file)
     } catch (error: ApiError) {
         file.delete()
         return error.message
