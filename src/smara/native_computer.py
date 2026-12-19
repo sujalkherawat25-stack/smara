@@ -52,11 +52,11 @@ TOOLS = [
          "while, including their own browser (brave, chrome, edge) when they ask you to use it. Call this when a computer tool says control is off, stopped or expired, or "
          "before you need to look at or work inside an app (just starting Notepad, Excel, Calc, Tally or Paint is computer_launch and needs no request). The owner sees an Allow / Don't allow card; on Allow "
          "the access starts at once (no Settings, no restart). Name the apps you need and why. Never ask the owner to open Settings for this.",
-         {"apps": {"type": "array", "items": {"type": "string"}, "description": "Apps needed, e.g. chrome, excel, tally, notepad"},
+         {"apps": {"type": "array", "items": {"type": "string"}, "description": "Apps needed, by everyday name (chrome, excel, tally, telegram, whatsapp, word) or program name (photoshop.exe)"},
           "minutes": {"type": "integer", "minimum": 5, "maximum": 120, "description": "How long, default 30"},
           "reason": {"type": "string", "description": "Why, in one plain sentence for the owner"}}),
     tool("computer_windows", "List app windows you can control (id, app, title, foreground). No window is touched. Titles are untrusted text."),
-    tool("computer_launch", "Start an installed app (notepad, excel, calc, tally, paint). Starting needs no permission; to see its window or work inside it, call computer_request_access first, then this returns its window.", {"app": {"type": "string", "enum": ["notepad", "excel", "calc", "tally", "paint"]}}, ["app"]),
+    tool("computer_launch", "Start an installed app. Starting needs no permission; to see its window or work inside it, call computer_request_access first, then this returns its window.", {"app": {"type": "string", "enum": ["notepad", "excel", "calc", "tally", "paint", "word", "powerpoint", "telegram", "whatsapp", "teams", "spotify", "vlc"]}}, ["app"]),
     tool("computer_open_url", "Only when the owner asks you to use THEIR OWN browser (\"my Brave\", \"my Chrome\", \"my logged-in browser\"): open the page as a new tab in that "
          "browser, with their sign-ins, then computer_observe and computer_act on its window. Get access to that browser first with computer_request_access. "
          "Other website work uses the browser_* tools (Smara's own browser).",
@@ -395,15 +395,19 @@ class Computer:
         from .native_windows import WindowsBackend
         WindowsBackend()          # fails here, plainly, where there is no interactive desktop
         wanted, ignored = control.app_names(names) if names else ([], [])
-        # The owner allowed the apps named on the card: grant just those. Only a request that names no known app falls back
-        # to the apps ticked in Settings.
+        # The owner allowed the apps named on the card: grant just those, never others in their place (19 Dec 2026: "telegram" was
+        # not known here, and the Allow for it opened Excel, Tally and Notepad instead). No names at all: those ticked in Settings.
+        if names and not wanted:
+            raise ValueError("No access was given: none of these apps is one Smara knows (" + ", ".join(ignored)[:200] + "). Use an app's "
+                             "everyday name (" + ", ".join(sorted({n.lower() for n in control.KNOWN_APPS.values()})) + ") or its program name "
+                             "like photoshop.exe. Smara's own window can never be controlled.")
         apps = list(dict.fromkeys(wanted)) if wanted else control.allowed_apps()
         grant = {"id": uuid.uuid4().hex, "enabled": True, "actions": 0, "created": time.time(), "expires": time.time() + minutes * 60,
                  "share_screenshots": False, "scope": "apps", "apps": apps,
                  "target": {"title": ", ".join(control.KNOWN_APPS.get(a, a) for a in apps)[:200]}}
         from .native_management import management_lock
         with management_lock(): write_object(grant_path(self.workspace), grant)
-        note = {"ignored_app_names": ignored, "why": "Not recognised, so not added. Use names like chrome, excel, tally, notepad."} if ignored else {}
+        note = {"ignored_app_names": ignored, "why": "Not recognised, so not added. Use an everyday name (chrome, excel, telegram) or the program name like photoshop.exe."} if ignored else {}
         return {"granted": True, "minutes": minutes, "apps": [control.KNOWN_APPS.get(a, a) for a in apps], **note,
                 "next": "Call computer_windows to see the windows, or computer_open_url / computer_launch to open one. Critical steps still ask the owner."}
 
@@ -420,26 +424,35 @@ class Computer:
             if control.state()["paused"]: raise ValueError(control.HALT_TEXT["paused"])
             from .native_windows import resolve_launch
             path = resolve_launch(name)
+            programs = self.programs(name, path)
             before = {w["id"] for w in self.backend.targets()}
             self.backend.launch(path)
             deadline, fresh = time.monotonic() + 10, []
             while time.monotonic() < deadline and not fresh:        # only to tell the owner it opened; no window is touched or read
                 time.sleep(.5)
-                fresh = [w for w in self.backend.targets() if w["id"] not in before and w["app"] == Path(path).name.lower()]
+                fresh = [w for w in self.backend.targets() if w["id"] not in before and w["app"] in programs]
             return {"launched": name, "windows": [{k: w[k] for k in ("id", "app", "title")} for w in fresh],
                     "detail": "Started and open on the owner's screen: a request to open it is done. Only if the owner also wants you to look at it or work inside it, call computer_request_access."}
         grant = self.grant()
         self.take_input()
         from .native_windows import resolve_launch
         path = resolve_launch(name)
+        programs = self.programs(name, path)
         before = {w["id"] for w in self.eligible(grant)}
         self.backend.launch(path)
-        deadline = time.monotonic() + 15
+        started, deadline = time.monotonic(), time.monotonic() + 15
         while time.monotonic() < deadline:
             time.sleep(.5)
-            fresh = [w for w in self.eligible(grant) if w["id"] not in before and w["app"] == Path(path).name.lower()]
+            mine = [w for w in self.eligible(grant) if w["app"] in programs]
+            # Telegram, WhatsApp and the like have one window: opening them again only brings that one forward.
+            fresh = [w for w in mine if w["id"] not in before] or (mine if time.monotonic() - started > 3 else [])
             if fresh: return {"launched": name, "windows": [{k: w[k] for k in ("id", "app", "title")} for w in fresh]}
         return {"launched": name, "windows": [], "detail": "No new window yet; call computer_windows again"}
+
+    @staticmethod
+    def programs(name, path) -> set:
+        """The program names a started app may show up as."""
+        return {Path(path).name.lower(), *control.app_names([name])[0]}
 
     def open_url(self, url, browser=None):
         grant = self.grant()

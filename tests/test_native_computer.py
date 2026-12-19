@@ -306,6 +306,39 @@ def test_an_app_name_that_is_not_understood_is_ignored_not_fatal(tmp_path, monke
     assert "chrome.exe" in nc.selected(tmp_path)["apps"]
 
 
+def test_access_is_never_given_to_other_apps_than_the_ones_asked_for(tmp_path, monkeypatch):
+    import smara.native_windows as windows
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(windows, "WindowsBackend", lambda: Fake())
+    computer = Computer(tmp_path, Fake())
+    with pytest.raises(ValueError, match="No access was given"):          # used to open Excel, Tally and Notepad instead
+        computer.call("computer_request_access", {"apps": ["Smara Desktop app"]})
+    assert nc.selected(tmp_path) is None
+    assert computer.call("computer_request_access", {"apps": ["smara", "Telegram"]})["apps"] == ["Telegram"]
+    computer.call("computer_request_access", {"apps": ["WhatsApp"]})
+    assert nc.selected(tmp_path)["apps"] == ["whatsapp.exe", "whatsapp.root.exe"]
+
+
+def test_opening_an_app_that_is_already_open_returns_its_window(setup, monkeypatch):
+    import smara.native_windows as windows
+    computer, backend, _, _ = setup
+    monkeypatch.setattr(windows, "resolve_launch", lambda name: "shell:AppsFolder\\\\Notes!App")
+    monkeypatch.setattr(backend, "launch", lambda path: None, raising=False)
+    backend.window = dict(backend.window, app="telegram.exe", exe="telegram.exe")
+    ticks = iter(range(0, 1000, 2))
+    monkeypatch.setattr(nc.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(nc.time, "sleep", lambda s: None)
+    out = computer.call("computer_launch", {"app": "telegram"})
+    assert [w["app"] for w in out["windows"]] == ["telegram.exe"], out
+
+
+def test_keys_that_leave_the_app_for_windows_are_refused():
+    for chord in ("Control+Escape", "ctrl+shift+esc", "Alt+Escape", "Alt+Tab", "alt+shift+tab"):
+        with pytest.raises(ValueError, match="leaves the app"):
+            parse_chord(chord)
+    assert parse_chord("Escape")[1] == 0x1B and parse_chord("Shift+Tab") == ([0x10], 0x09) and parse_chord("ctrl+Tab")[1] == 0x09
+
+
 def test_browser_windows_are_observed_again_until_the_page_appears(setup):
     computer, backend, _, _ = setup
     backend.window = dict(backend.window, app="brave.exe", exe="brave.exe")

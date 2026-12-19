@@ -23,6 +23,7 @@ from src.bridge.device_api import router as device_router
 from src.bridge.llm_proxy import router as desktop_llm_router
 from src.bridge.stt import router as desktop_stt_router
 from src.bridge.tts import router as desktop_tts_router
+from src.bridge.pc_files import router as pc_files_router
 from src.bridge.pc_send import router as pc_send_router
 from src.box.signin_link import router as signin_router
 from src.bridge.pc_tasks import router as pc_tasks_router
@@ -103,6 +104,7 @@ app.include_router(desktop_tts_router)
 app.include_router(pc_tasks_router)
 app.include_router(phone_router)
 app.include_router(pc_send_router)
+app.include_router(pc_files_router)
 app.include_router(signin_router)
 app.include_router(google_router)
 app.include_router(pay_router)

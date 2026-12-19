@@ -336,11 +336,19 @@ fn prune_unavailable_volume_roots(paths: &mut NativePaths, volume_roots: &HashSe
         if !volume_roots.contains(key) && path.parent().is_some() {
             return true;
         }
-        match std::fs::read_dir(path) {
-            Ok(_) => true,
+        match std::fs::read_dir(&*path) {
+            Ok(_) => verifiable_volume(path),
             Err(error) => !inaccessible_volume(&error),
         }
     });
+}
+
+// A disc (a CD or DVD, a mounted ISO image, the driver disc a phone shows when it
+// is plugged in) can be listed, but its root has no object identity, and MXC then
+// rejects the whole policy: no command runs on any drive. Leave such a volume out,
+// so it is not readable from the sandbox and everything else keeps working.
+fn verifiable_volume(path: &std::path::Path) -> bool {
+    compare_existing_filesystem_objects(path, path) == ExistingObjectComparison::Same
 }
 
 // Bind :root to every executor volume before canonical precedence and carveout
@@ -388,6 +396,7 @@ fn expand_volume_roots(
     for (key, path) in paths {
         if volume_roots.contains(&key) || path.parent().is_none() {
             match std::fs::read_dir(&path).and_then(Iterator::collect::<std::io::Result<Vec<_>>>) {
+                Ok(_) if !verifiable_volume(&path) => continue,
                 Ok(entries) => {
                     for entry in entries {
                         let child = entry.path();
