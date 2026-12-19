@@ -10,11 +10,21 @@ vm.runInNewContext(code, { module, exports: module.exports });
 const s = module.exports;
 
 test("the waiting line tells the owner the one next thing", () => {
-  assert.match(s.waitingText("pending"), /Tap a link/);
-  assert.match(s.waitingText(undefined), /Tap a link/);
+  assert.match(s.waitingText("pending"), /just press Send/);
+  assert.match(s.waitingText(undefined), /WhatsApp or Telegram/);
   assert.match(s.waitingText("asked"), /Tap Yes/);
   assert.match(s.waitingText("denied"), /nothing was connected/);
   assert.match(s.waitingText("expired"), /new code/);
+});
+
+test("the card shows the whole message to send, and where, from the server's own links", () => {
+  const at = s.chatAddresses({ whatsapp: "https://wa.me/919800000001?text=login%20ABCD-EFGH", telegram: "https://t.me/demo_bot?start=login_ABCD-EFGH" });
+  assert.equal(at.whatsapp, "+91 98000 00001");
+  assert.equal(at.telegram, "@demo_bot");
+  const none = s.chatAddresses({ whatsapp: "https://evil.example/wa.me/919800000001" });
+  assert.equal(none.whatsapp + none.telegram, "");
+  const source = readFileSync(new URL("../src/ui/SignInCard.tsx", import.meta.url), "utf8");
+  assert.match(source, /aria-label="The message to send">\{state\.message\}/);
 });
 
 test("minutes left never goes below zero and rounds up", () => {

@@ -8,8 +8,10 @@ The account is keyed "tg<chat id>" (there is no phone number to key it by). Some
 the admins can invite them with one tap (admin_tg.py).
 """
 import logging
+import re
 
 from src import identity, tenants
+from src.bridge import login
 from src.ingest import onboarding
 from src.ingest.onboarding import _code_from, _valid_invite, display_name, welcome_done
 from src.loop.wa_format import to_telegram_html
@@ -52,7 +54,8 @@ async def handle(app, m: dict, chat_id: int, text: str) -> None:
     if sess and sess["state"] in LEGACY_STATES:
         return await _join(app, m, chat_id, sess["invite_code"])
 
-    code = _code_from(text)
+    app_code = login.parse_code(re.sub(r"^(?:/start|join)\s+", "", text or ""))      # the sign-in message of Smara for Windows, not an invite
+    code = None if app_code else _code_from(text)
     invite = await _valid_invite(pool, code, key) if code else None
     if invite or getattr(app.state.settings, "signup_mode", "invite") == "open":
         return await _join(app, m, chat_id, invite["code"] if invite else None)
@@ -68,11 +71,11 @@ async def handle(app, m: dict, chat_id: int, text: str) -> None:
         from src.ingest import admin_tg
         await admin_tg.tell_admins_about_waitlist(app, m, chat_id, f"[used or expired invite link {code}]")
     elif fresh:                                     # the first time: the full welcome, and the admins can invite with one tap
-        await _say(app, chat_id, NOT_INVITED)
+        await _say(app, chat_id, onboarding.APP_FIRST if app_code else NOT_INVITED)
         from src.ingest import admin_tg
         await admin_tg.tell_admins_about_waitlist(app, m, chat_id, text)
     else:
-        await _say(app, chat_id, STILL_WAITING)
+        await _say(app, chat_id, onboarding.APP_FIRST if app_code else STILL_WAITING)
 
 
 async def _join(app, m: dict, chat_id: int, code: str | None) -> None:

@@ -12,6 +12,7 @@ import re
 import secrets
 
 from src import identity, tenants
+from src.bridge import login
 from src.config import normalize_phone
 from src.loop.whatsapp import text_message
 
@@ -24,6 +25,10 @@ INVITE_ONLY = (f"Hi! {identity.ABOUT}\n\nAccess is by invite for now, and you're
                "when you're in. WhatsApp doesn't always let me message first, so if you haven't heard from me in a few days, "
                "just send 'hi' again.\n\nIf you have an invite code, send 'JOIN CODE'.")
 WAITLISTED = "You're on the waitlist. I'll message you here when you have access; if you haven't heard in a few days, send 'hi' again."
+# Someone installed Smara for Windows first and sent its sign-in code from a chat that has no account yet.
+APP_FIRST = ("I got the sign-in code from your Smara app 👍 The app signs in to a Smara account, and this chat doesn't have one yet: "
+             "access is by invite for now, and you're on the waitlist. Once you're in, press Sign in in the app again (the code changes) "
+             "and send me the new message.\n\nIf you have an invite code, send 'JOIN CODE' first.")
 BAD_CODE = ("That invite code isn't working: it may have expired or been used already. Please ask whoever sent it for a new "
             "one. You're on the waitlist meanwhile.")
 CODE_TRIED = re.compile(r"^\s*join\b|\b[A-Za-z]{2,5}-[A-Za-z0-9]{6}\s*$", re.I)       # clearly sending a code, not just a word
@@ -103,7 +108,7 @@ async def handle_stranger(app, msg) -> None:
         await _send(app, msg.sender, BAD_CODE, msg.number_id)     # always answered (up to the guess limit), never silence
     elif row["due"]:
         first = row["messages"] <= 1 or not text or code is not None
-        await _send(app, msg.sender, INVITE_ONLY if first else WAITLISTED, msg.number_id)
+        await _send(app, msg.sender, APP_FIRST if login.parse_code(text) else INVITE_ONLY if first else WAITLISTED, msg.number_id)
     if row["messages"] <= 1:                                   # the admins hear about each new person once
         try:
             from src.ingest import admin_wa

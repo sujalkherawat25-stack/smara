@@ -35,22 +35,28 @@ async def site_file(name: str) -> FileResponse:
 async def windows(request: Request):
     """Smara for Windows: what it is, the public download, and how it signs in. The app does nothing until it is signed in."""
     from src.desktop_updates import DEFAULT_BASE, manifest
+    from src.identity import STORE_URL
     base = (getattr(request.app.state.settings, "public_base_url", "") or DEFAULT_BASE).rstrip("/")
-    button = ('<p><a class="btn btn-primary" href="desktop/windows" download>Download for Windows</a></p>' if manifest(request.app) else
+    button = ('<p><a class="btn" href="desktop/windows" download>Download for Windows</a></p>' if manifest(request.app) else
               "<p><strong>The Windows app is not ready to download yet.</strong> Please check again in a few days.</p>")
     return _doc(request, "Smara for Windows", """
 <p>Smara for Windows lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally.
 It is a <strong>beta</strong> and runs on <strong>Windows only</strong>.</p>
-""" + button + """
-<h2>Easiest: one line, no Windows warning</h2>
+<h2>Easiest: the Microsoft Store</h2>
+<p>No Windows warning, and the Store keeps it up to date.</p>
+<p><a class="btn btn-primary" href='""" + STORE_URL + """' target="_blank" rel="noopener">Get it from the Microsoft Store</a></p>
+<h2>Then sign in</h2>
+<ol><li>Open Smara and press <strong>Sign in</strong>. It shows a message to send, like <code>login ABCD-EFGH</code> with your own code.</li>
+<li>Press <strong>Open WhatsApp</strong> or <strong>Open Telegram</strong> and send that message to Smara, from the chat you already use with it.</li>
+<li>Tap <strong>Yes</strong> when Smara asks in the chat. The app signs in by itself. There is no password, and nobody can sign in to your account without that tap in your own chat.</li></ol>
+<h2>No Store on your PC? One line, no Windows warning</h2>
 <p>Open <strong>PowerShell</strong> (Start menu, type PowerShell), paste this line and press Enter. It downloads the installer, checks its fingerprint and opens the normal installer.
 Windows shows no blue box, because nothing was downloaded through a browser. You can <a href="desktop/install.ps1">read the script</a> first.</p>
 <pre><code>irm """ + base + """/desktop/install.ps1 | iex</code></pre>
-<h2>Or use the button, and click through the warning</h2>
-<ol><li>Run the installer. If Windows shows a blue box, click <strong>More info</strong>, then <strong>Run anyway</strong>
-(the installer is not signed with a paid Windows certificate yet).</li>
-<li>Open Smara and press <strong>Sign in</strong>, then <strong>Open WhatsApp</strong> or <strong>Open Telegram</strong> and send the message it fills in.</li>
-<li>Tap <strong>Yes</strong> when Smara asks in the chat. The app signs in by itself. There is no password, and nobody can sign in to your account without that tap in your own chat.</li></ol>
+<h2>Or download the installer, and click through the warning</h2>
+""" + button + """
+<p>If Windows shows a blue box, click <strong>More info</strong>, then <strong>Run anyway</strong>
+(the installer is not signed with a paid Windows certificate yet).</p>
 <p>New to Smara? Message it on WhatsApp or Telegram first: the app signs in through that chat. Questions: <a href="mailto:""" + EMAIL + """">""" + EMAIL + """</a>.
 The app checks every update against a signature built into it before installing one.</p>
 <h2>What it never has</h2>
@@ -90,7 +96,7 @@ sell Google data, does not use it for advertising, does not use it to develop or
 with your permission, for security, or where the law requires. Smara's use of information received from Google APIs adheres to the Google API
 Services User Data Policy, including the Limited Use requirements. Send "disconnect google" (or remove Smara at
 myaccount.google.com/permissions) and the token is revoked and deleted.</li>
-<li><strong>Jobs on the owner's PC (in private testing):</strong> the words of a job given from the chat, its result, and the short description shown with
+<li><strong>Jobs on the owner's PC (through Smara for Windows):</strong> the words of a job given from the chat, its result, and the short description shown with
 each approval pass through and are kept on our server, so the owner can answer from their chat. If a job needs a one-time code, Smara may ask the owner to
 reply with it: the reply is passed to the PC, is not added to Smara's chat history, and is cleared from the request on our server once delivered. It
 remains a message in the owner's own chat app.</li>

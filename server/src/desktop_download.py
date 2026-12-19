@@ -25,6 +25,7 @@ async def reply_for(app, tenant_id: str) -> str:
         return NOT_READY
     base = app.state.settings.public_base_url.rstrip("/")
     return (f"Here you go 💻 Get Smara for Windows from the Microsoft Store:\n{identity.STORE_URL}\n\n"
-            "Then open it, press Sign in, tap Open WhatsApp (or Telegram), send the message it fills in, and tap Yes when I ask. "
+            "Then open it, press Sign in, and send me the message it shows (like 'login ABCD-EFGH', with your own code), here or on "
+            "Telegram. Then tap Yes when I ask. "
             "Nobody can sign in to your account without that tap 🔒\n\n"
             f"No Store on your PC? Download it here instead: {base}/windows\n{UNSIGNED}")

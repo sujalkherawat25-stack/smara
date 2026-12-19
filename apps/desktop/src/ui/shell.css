@@ -687,7 +687,8 @@
 .signin-card { display: grid; gap: var(--smara-space-2); padding: var(--smara-space-3) 18px; border: 1px solid var(--smara-line); border-radius: var(--smara-radius); background: var(--smara-surface); }
 .signin-card h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .signin-help { margin: 0; color: var(--smara-muted); font-size: 14px; line-height: 1.5; }
-.signin-code { justify-self: start; font: 600 28px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 0.14em; padding: 8px 14px; border-radius: var(--smara-radius); background: var(--smara-bg, transparent); border: 1px dashed var(--smara-line); user-select: all; }
+.signin-code { justify-self: start; font: 600 22px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 0.04em; padding: 8px 14px; border-radius: var(--smara-radius); background: var(--smara-bg, transparent); border: 1px dashed var(--smara-line); user-select: all; }
+.signin-message { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .signin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .signin-status { display: flex; align-items: center; gap: 10px; }
 .signin-status small { display: block; color: var(--smara-muted); }

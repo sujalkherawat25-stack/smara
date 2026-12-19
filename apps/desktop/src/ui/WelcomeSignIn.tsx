@@ -15,8 +15,8 @@ export default function WelcomeSignIn({ onSignedIn, onOwnKey }: { onSignedIn: ()
       <p className="welcome-lead">Your assistant on this PC. Sign in once with the WhatsApp or Telegram you use with Smara. Smara’s model and memory are then ready, with nothing to set up.</p>
       <SignInCard helperLabel="" locked={false} onChange={onSignedIn} />
       <ol className="welcome-steps" aria-label="How sign-in works">
-        <li>Press <strong>Sign in</strong>.</li>
-        <li>Tap <strong>Open WhatsApp</strong> (or Telegram) and send the message it fills in.</li>
+        <li>Press <strong>Sign in</strong>. You get a message to send, like <strong>login ABCD-EFGH</strong> with your own code.</li>
+        <li>Tap <strong>Open WhatsApp</strong> (or Telegram) and send it to Smara. It is already typed for you.</li>
         <li>Tap <strong>Yes</strong> when Smara asks. This window carries on by itself.</li>
       </ol>
       <p className="welcome-note">New to Smara? <button type="button" className="text-button" onClick={() => open(SMARA_HOME)}>Get Smara on WhatsApp</button> first. Once your account is ready, come back and sign in.</p>

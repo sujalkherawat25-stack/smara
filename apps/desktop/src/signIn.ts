@@ -15,7 +15,15 @@ export function waitingText(state: SignInState | undefined): string {
   if (state === "asked") return "Smara asked you to confirm in the chat. Tap Yes there to finish.";
   if (state === "denied") return "You answered NO, so nothing was connected.";
   if (state === "expired") return "That sign-in timed out. Press Sign in to get a new code.";
-  return "Tap a link below, send the message it opens, then tap Yes when Smara asks.";
+  return "Use the WhatsApp or Telegram you already chat with Smara on. The buttons open that chat with the message typed: just press Send.";
+}
+
+/** Where to send the sign-in message by hand, read from the links the server gave: the number and the Telegram name. */
+export function chatAddresses(links: SignIn["links"]): { whatsapp: string; telegram: string } {
+  const number = /^https:\/\/wa\.me\/(\d{8,15})(?:[?/]|$)/.exec(links.whatsapp || "")?.[1] || "";
+  const name = /^https:\/\/t\.me\/([A-Za-z0-9_]{4,})(?:[?/]|$)/.exec(links.telegram || "")?.[1] || "";
+  const india = /^91(\d{5})(\d{5})$/.exec(number);
+  return { whatsapp: india ? `+91 ${india[1]} ${india[2]}` : number && `+${number}`, telegram: name && `@${name}` };
 }
 
 /** Whole minutes the code stays valid, never negative. */

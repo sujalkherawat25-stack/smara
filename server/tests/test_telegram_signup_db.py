@@ -88,6 +88,15 @@ async def test_without_an_invite_a_telegram_stranger_is_waitlisted_and_gets_no_s
     assert (await one(pool, "select count(*) as n from tenants"))["n"] == 0
 
 
+async def test_a_sign_in_code_from_the_windows_app_gets_a_clear_answer_when_there_is_no_account(pool):
+    app = make_app(pool)
+    await tgmod.handle_update(app, msg("/start login_ABCD-EFGH"))         # the app's own Telegram button
+    assert "sign-in code from your Smara app" in last(app)["text"] and "invite link has expired" not in last(app)["text"]
+    await tgmod.handle_update(app, msg("login ABCD-EFGH"))
+    assert "waitlist" in last(app)["text"] and "press Sign in in the app again" in last(app)["text"]
+    assert await tenants.by_owner_phone(pool, tgo.owner_key(CHAT)) is None
+
+
 async def test_open_sign_up_needs_no_code_and_a_revoked_invite_is_refused(pool):
     app = make_app(pool, signup_mode="open")
     await tgmod.handle_update(app, msg("hello"))
