@@ -98,6 +98,9 @@ def resolve_launch(name):
     raise ValueError("App is not installed or not launchable: " + str(name))
 
 
+OWN_BAR = "Smara is controlling your PC"       # the window title set in apps/desktop/src-tauri/src/control_bar.rs
+
+
 class ForegroundRequired(ValueError):
     """Window could not be brought forward; no input was sent."""
 
@@ -359,6 +362,18 @@ class WindowsBackend:
                 "rect": [left, top, right, bottom], "title": self.gui.GetWindowText(hwnd), "foreground": bool(shown),
                 "truncated": bool(len(elements) >= max_elements or visited >= 2500)}
 
+    def _drawn_part(self, hwnd):
+        """How much of its on-screen size an app draws itself at: under 1 for an older app that Windows enlarges on a scaled display
+        (96 of 120 at 125%). Its picture comes back in the small size, in the top left corner."""
+        try:
+            own = int(self.user32.GetDpiForWindow(hwnd))
+            monitor = self.user32.MonitorFromWindow
+            monitor.restype = ctypes.c_void_p
+            x, y = wintypes.UINT(), wintypes.UINT()
+            ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(monitor(hwnd, 2)), 0, ctypes.byref(x), ctypes.byref(y))
+            return own / x.value if own and x.value and own < x.value else 1
+        except (OSError, AttributeError): return 1
+
     def _capture(self, hwnd, rect):
         from PIL import Image, ImageGrab
         import win32ui
@@ -373,6 +388,9 @@ class WindowsBackend:
         try:
             if self.user32.PrintWindow(hwnd, memory.GetSafeHdc(), 2):
                 image = Image.frombuffer("RGB", (width, height), bitmap.GetBitmapBits(True), "raw", "BGRX", 0, 1).copy()
+                part = self._drawn_part(hwnd)
+                if part < 1:          # bring the picture to the size the window has on screen, so places on it are places to click
+                    image = image.crop((0, 0, max(1, round(width * part)), max(1, round(height * part)))).resize((width, height), Image.LANCZOS)
         finally:
             memory.SelectObject(previous)
             self.gui.DeleteObject(bitmap.GetHandle()); memory.DeleteDC(); source.DeleteDC(); self.gui.ReleaseDC(hwnd, dc)
@@ -444,8 +462,29 @@ class WindowsBackend:
             return f"“{info['title'][:60]}” ({info['app']})" if info["title"] else info["app"]
         except Exception: return "another window"
 
+    def read_words(self, picture):
+        """The words on a picture of a window, read by Windows on this PC (see native_ocr)."""
+        from .native_ocr import read
+        return read(picture)
+
+    def _bar_aside(self, x, y):
+        """Smara's own "is controlling your PC" bar must not sit on what Smara has to click: it goes to the other edge of the screen,
+        still on top with its Stop button. 20 Dec 2026: it covered the top of a page. True when it moved."""
+        try:
+            import win32api
+            bar = self.gui.GetAncestor(self.user32.WindowFromPoint(wintypes.POINT(int(x), int(y))), 2)
+            if self.gui.GetWindowText(bar) != OWN_BAR or not self._info(bar)["app"].startswith("smara"): return False
+            left, top, right, bottom = self.gui.GetWindowRect(bar)
+            area = win32api.GetMonitorInfo(win32api.MonitorFromPoint((int(x), int(y)), 2))["Work"]
+            at_top = (top + bottom) // 2 < (area[1] + area[3]) // 2
+            self.gui.SetWindowPos(bar, 0, left, area[3] - (bottom - top) - 8 if at_top else area[1] + 8, 0, 0, 0x0001 | 0x0004 | 0x0010)
+            time.sleep(.05)
+            return True
+        except Exception: return False
+
     def _assert_target_point(self, hwnd, x, y):
         over = self._over(hwnd, x, y)
+        if over and self._bar_aside(x, y): over = self._over(hwnd, x, y)
         if over:
             raise ForegroundRequired(f"That point is covered by {over}, so nothing was clicked. Use the element's index instead of a point, "
                                      "or scroll or move so it is clear of that window")
@@ -478,6 +517,7 @@ class WindowsBackend:
         window = self.gui.GetWindowRect(hwnd)
         points = self._points(rect, window, page)
         if not points: raise ElementStale("Element is scrolled out of view; scroll to it and re-observe")
+        if self._over(hwnd, *points[0]): self._bar_aside(*points[0])
         free = [p for p in points if self._over(hwnd, *p) is None]
         if not free:
             how = self._press(hwnd, element) if button == "left" and count == 1 else None

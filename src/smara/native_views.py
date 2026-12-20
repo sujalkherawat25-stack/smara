@@ -21,7 +21,7 @@ APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
              "tally.exe": "Tally", "tallyprime.exe": "TallyPrime", "powerpnt.exe": "PowerPoint", "whatsapp.exe": "WhatsApp"}
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
-         "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "option": "option", "document": "page"}
+         "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "picturetext": "text", "option": "option", "document": "page"}
 DESCRIBED = {"smara_computer", "smara_browser"}
 
 

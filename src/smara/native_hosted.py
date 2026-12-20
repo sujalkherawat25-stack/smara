@@ -287,6 +287,9 @@ class HostedConnector:
             return True
         if here:
             task = f"{task}\n\n{here}"
+        from .native_connectors import shop_line
+        if shop := shop_line(task):
+            task = f"{task}\n\n{shop}"
         try:
             operate({**config, "action": "create", "identity": identity, "task_kind": "general", "sandbox": "workspace-write",
                      "use_apps": True, "from_phone": True, "max_cycles": CYCLES, "max_requests": STEPS, "max_token_estimate": STEPS * STEP_BYTES,

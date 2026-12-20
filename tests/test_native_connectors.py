@@ -76,7 +76,7 @@ def test_names_cannot_shadow_smara_tools_or_repeat_or_exceed_the_limit(store):
 
 def test_disable_remove_and_the_prompt_line(store):
     nc.save({"label": "Sheets", "kind": "http", "url": "https://s.example/mcp"})
-    assert "Sheets" in nc.prompt_line() and "asks the owner first" in nc.prompt_line()
+    assert "Sheets" in nc.prompt_line() and "ask the owner" in nc.prompt_line()
     nc.toggle("sheets", False)
     assert nc.runtime_settings() == ({}, {}) and nc.prompt_line() == ""
     nc.remove("sheets")

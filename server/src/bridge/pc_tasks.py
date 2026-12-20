@@ -73,6 +73,7 @@ class Result(BaseModel):
     needs_owner: bool = False      # it did what it could and the rest is the owner's (approve a draft, sign in, pay)
 
 
+SHOPS = re.compile(r"\b(swiggy|instamart|zepto)\b", re.I)
 NOTE = "note:"            # request_id of an answer that carries a follow-up the owner gave for a task already on the PC
 EARLIER_HOURS = 3         # a PC task that ended this recently travels with the next one as context
 CHANNELS = {"whatsapp": "WhatsApp", "telegram": "Telegram", "app": "the Smara phone app"}
@@ -95,6 +96,11 @@ def brief(task: str, args: dict, said: str = "", channel: str = "", earlier: dic
     facts = _lines(args.get("facts"), 12, 300)
     if facts:
         parts.append("What Smara already knows:\n" + "\n".join(f"- {f}" for f in facts))
+    if shops := sorted({w.capitalize() for w in SHOPS.findall(task + " " + said)} if SHOPS.search(task + " " + said) else set()):
+        # 20 Dec 2026: a task that said "open Swiggy in Brave" drove the site by screen for ten minutes and never filled the cart,
+        # on a PC where Swiggy was connected. How to reach the shop is the PC's to choose, best way first.
+        parts.append(f"How to reach {' and '.join(shops)}: if it is a connected service in Smara on this PC, use its own tools for the address, "
+                     "menu and cart, not a browser. Use a browser only if it is not connected or its tools fail.")
     files = _lines(args.get("files"), 10, 200)
     if files:
         parts.append("Files: " + "; ".join(files))
@@ -112,7 +118,7 @@ def brief(task: str, args: dict, said: str = "", channel: str = "", earlier: dic
 async def _earlier(pool, tenant_id: str) -> dict | None:
     async with pool.connection() as conn:
         return await (await conn.execute(
-            """SELECT task, status, result FROM pc_tasks WHERE tenant_id = %s AND status NOT IN ('queued', 'running', 'waiting')
+            """SELECT task, status, result, updated_at FROM pc_tasks WHERE tenant_id = %s AND status NOT IN ('queued', 'running', 'waiting')
                   AND updated_at > now() - make_interval(hours => %s) ORDER BY updated_at DESC LIMIT 1""",
             (tenant_id, EARLIER_HOURS))).fetchone()
 
@@ -399,7 +405,7 @@ async def open_tasks_note(pool, tenant_id: str) -> str:
     nor loses track of a task the owner has to answer."""
     tasks = await open_tasks(pool, tenant_id)
     if not tasks:
-        return ""
+        return await _ended_note(pool, tenant_id)
     lines = []
     for t in tasks:
         state = {"queued": "waiting for the PC to pick it up", "running": "running on the PC"}.get(t["status"], "running")
@@ -417,6 +423,20 @@ async def open_tasks_note(pool, tenant_id: str) -> str:
             "answer to the PC: tell them to tap Allow or Deny on the card. A STOPPED task does nothing until it is answered: when they "
             "ask about it or say 'done', say what it waits for, never that it is working or when it will finish. A one-time code "
             "for the PC is typed in THIS chat, never on the laptop; never write a code into a task.\n")
+
+
+async def _ended_note(pool, tenant_id: str) -> str:
+    """The PC task that ended last, when nothing runs now. Its result went to the chat by itself, so the running conversation does
+    not hold it: 20 Dec 2026 the owner answered a finished job with "Okay so do it" and was told, twice, that it was still running."""
+    last = await _earlier(pool, tenant_id)
+    if last is None:
+        return ""
+    ended = {"done": "ended and reported back", "failed": "did not finish", "cancelled": "was stopped by the owner"}.get(last["status"], "was dropped")
+    said = f" It reported: {clip(last['result'], 900)}" if str(last.get("result") or "").strip() else ""
+    return (f"\nThe owner's PC: NOTHING is running there now. The last task, \"{clip(last['task'], 200)}\", {ended} "
+            f"{clock_ago(last['updated_at'])}.{said}\nThis is newer than anything earlier in this conversation about it. Never say it is still "
+            "running or on its way. If the owner now says to go on ('do it', 'yes', 'try again') and it was left unfinished, "
+            "send it again with run_on_pc, with what it found and what is left; add what the owner decided.\n")
 
 
 async def waiting_for(pool, tenant_id: str) -> dict | None:

@@ -286,7 +286,7 @@ RECENT_TOOL_RESULTS = 8
 OLD_RESULT_CHARS = 8000
 OLD_RESULT_HEAD, OLD_RESULT_TAIL = 3000, 1000
 PICTURE_UNSEEN = ("[A picture was opened here, but this model reads text only: it has NOT seen the picture. Do not describe "
-                  "it or say you checked it. If you must read it, use image_analyze or document_ocr when available (they "
+                  "it or say you checked it. If it shows an app or browser window, computer_observe lists the words on it. Otherwise, if you must read it, use image_analyze or document_ocr when available (they "
                   "ask the owner before uploading). If that is declined or not available, say you could not read the picture; do not "
                   "spend steps writing or installing your own picture reader.]")
 PICTURE_FOLLOWS = "[The picture from this tool is attached in the next message.]"

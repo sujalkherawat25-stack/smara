@@ -330,6 +330,8 @@ class NativeBrowser:
         if name == "browser_open":
             if not self.allowed(arguments["url"]):
                 raise ValueError("URL is outside approved public origins")
+            from .native_connectors import instead_of_site
+            if note := instead_of_site(arguments["url"]): raise ValueError(note)
             self.typed = []   # a new page: what was typed on the last one is not in play here
             reopened = bool(self.session) and not self.engine.has_window(self.session)
             context = {"accept_downloads": self.options["transfers"], "service_workers": "block", "permissions": []}

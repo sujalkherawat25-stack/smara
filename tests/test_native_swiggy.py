@@ -45,3 +45,24 @@ def test_sign_in_starts_the_engine_login_for_that_connector(tmp_path, monkeypatc
     argv, home = started[0]
     assert argv[1:4] == ["mcp", "login", "conn_swiggy_instamart"] and 'mcp_servers.conn_swiggy_instamart.url="https://mcp.swiggy.com/im"' in argv
     assert home.endswith("home") and "browser" in result["notice"]
+
+
+def test_a_connected_shop_is_used_instead_of_its_site(tmp_path, monkeypatch):
+    """20 Dec 2026: a job that said "open Swiggy in Brave" was driven by screen though Swiggy was connected."""
+    monkeypatch.setenv("SMARA_CONNECTORS_FILE", str(tmp_path / "connectors.json")); monkeypatch.setattr(nc, "_told", set())
+    assert nc.instead_of_site("https://www.swiggy.com/") == "" and nc.shop_line("add a pizza on Swiggy") == ""      # not connected
+    nc.manage({"operation": "connectors", "action": "add_swiggy"})
+    line = nc.shop_line("Open Swiggy in the owner's browser and add a pizza")
+    assert "mcp__conn_swiggy_food__*" in line and "not in a browser" in line
+    assert nc.shop_line("open the bank site") == ""
+    assert nc.instead_of_site("https://www.zepto.com/") == "" and nc.instead_of_site("https://notswiggy.com/") == ""
+    assert "mcp__conn_swiggy_food__*" in nc.instead_of_site("https://www.swiggy.com/restaurants")
+    assert nc.instead_of_site("https://www.swiggy.com/restaurants") == ""                   # said once; then the site opens
+    nc.toggle("swiggy_food", False); nc.toggle("swiggy_instamart", False); nc._told.clear()
+    assert nc.instead_of_site("https://www.swiggy.com/") == ""
+
+
+def test_both_browsers_point_to_the_connected_shop_first(tmp_path, monkeypatch):
+    import inspect
+    from smara import native_browser, native_computer
+    assert "instead_of_site" in inspect.getsource(native_computer.Computer.open_url) and "instead_of_site" in inspect.getsource(native_browser)
