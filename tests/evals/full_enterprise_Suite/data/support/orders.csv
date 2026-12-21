@@ -1,0 +1,37 @@
+Order ID,Customer,Phone,Items,Amount (Rs),Payment,Order date,Delivered on,Status
+NT-5101,Arvind Bansal,9000005000,Toor dal 30 kg x3 @ 4200; Basmati rice 25 kg x3 @ 2450,19950,UPI,2026-12-01,2026-12-02,Delivered
+NT-5102,Ramesh Purohit,9000005013,Toor dal 30 kg x1 @ 4200; Atta 10 kg x1 @ 420; Tea 1 kg x1 @ 480,5100,UPI,2026-12-16,2026-12-18,Delivered
+NT-5103,Meena Kumawat,9000005026,Tea 1 kg x1 @ 480,480,COD,2026-11-27,2026-11-30,Delivered
+NT-5104,Bhavna Goyal,9000005039,Sugar 50 kg x2 @ 2300; Basmati rice 25 kg x3 @ 2450; Atta 10 kg x3 @ 420,13210,NEFT,2026-11-30,2026-12-01,Delivered
+NT-5105,Deepak Yadav,9000005052,Mustard oil 15 L x4 @ 2350; Sugar 50 kg x1 @ 2300; Atta 10 kg x1 @ 420,12120,NEFT,2026-12-14,2026-12-16,Delivered
+NT-5106,Sunita Qureshi,9000005065,Tea 1 kg x2 @ 480,960,COD,2026-12-06,2026-12-07,Delivered
+NT-5107,Naresh Purohit,9000005078,Basmati rice 25 kg x3 @ 2450; Atta 10 kg x1 @ 420; Tea 1 kg x3 @ 480,9210,UPI,2026-12-13,2026-12-16,Delivered
+NT-5108,Komal Verma,9000005091,Biscuit carton x2 @ 860,1720,COD,2026-12-15,2026-12-17,Delivered
+NT-5109,Shweta Rathore,9000005104,Basmati rice 25 kg x1 @ 2450; Soyabean oil 15 L x3 @ 2150,8900,NEFT,2026-12-10,2026-12-12,Delivered
+NT-5110,Kamal Joshi,9000005117,Soyabean oil 15 L x2 @ 2150,4300,UPI,2026-12-04,2026-12-06,Delivered
+NT-5111,Mohan Purohit,9000005130,Biscuit carton x2 @ 860; Basmati rice 25 kg x2 @ 2450,6620,NEFT,2026-11-20,2026-11-22,Delivered
+NT-5112,Mohan Singh,9000005143,Tea 1 kg x1 @ 480; Soyabean oil 15 L x3 @ 2150,6930,UPI,2026-12-01,2026-12-04,Delivered
+NT-5113,Kavita Singh,9000005156,Detergent carton x1 @ 1150; Besan 25 kg x1 @ 2100; Tea 1 kg x2 @ 480,4210,NEFT,2026-12-17,2026-12-19,Delivered
+NT-5114,Mahesh Kumawat,9000005169,Tea 1 kg x2 @ 480; Soyabean oil 15 L x3 @ 2150,7410,UPI,2026-12-08,2026-12-10,Delivered
+NT-5115,Hemant Verma,9000005182,Tea 1 kg x1 @ 480; Atta 10 kg x3 @ 420,1740,COD,2026-11-29,2026-11-30,Delivered
+NT-5116,Anita Yadav,9000005195,Sugar 50 kg x2 @ 2300,4600,COD,2026-12-19,,Shipped
+NT-5117,Kavita Sharma,9000005208,Basmati rice 25 kg x1 @ 2450,2450,COD,2026-11-23,2026-11-26,Delivered
+NT-5118,Kavita Yadav,9000005221,Toor dal 30 kg x3 @ 4200,12600,NEFT,2026-11-30,2026-12-01,Delivered
+NT-5119,Meena Purohit,9000005234,Tea 1 kg x3 @ 480,1440,COD,2026-12-06,2026-12-07,Delivered
+NT-5120,Amit Goyal,9000005247,Sugar 50 kg x3 @ 2300,6900,NEFT,2026-12-13,2026-12-16,Delivered
+NT-5121,Seema Singh,9000005260,Soyabean oil 15 L x3 @ 2150; Basmati rice 25 kg x3 @ 2450,13800,UPI,2026-11-25,2026-11-27,Delivered
+NT-5122,Payal Rathore,9000005273,Besan 25 kg x2 @ 2100,4200,NEFT,2026-12-01,2026-12-04,Delivered
+NT-5123,Yogesh Bansal,9000005286,Mustard oil 15 L x1 @ 2350,2350,NEFT,2026-11-25,2026-11-28,Delivered
+NT-5124,Ankit Khan,9000005299,Basmati rice 25 kg x1 @ 2450; Tea 1 kg x2 @ 480,3410,NEFT,2026-12-04,2026-12-06,Delivered
+NT-5125,Salim Goyal,9000005312,Tea 1 kg x3 @ 480; Toor dal 30 kg x2 @ 4200; Biscuit carton x1 @ 860,10700,NEFT,2026-11-29,2026-12-02,Delivered
+NT-5126,Rakesh Khandelwal,9000005325,Sugar 50 kg x1 @ 2300; Atta 10 kg x2 @ 420; Biscuit carton x3 @ 860,5720,COD,2026-12-05,2026-12-07,Delivered
+NT-5127,Payal Yadav,9000005338,Biscuit carton x3 @ 860; Sugar 50 kg x1 @ 2300,4880,UPI,2026-12-01,2026-12-03,Delivered
+NT-5128,Farhan Bansal,9000005351,Toor dal 30 kg x3 @ 4200,12600,UPI,2026-12-12,2026-12-15,Delivered
+NT-5129,Meena Jain,9000005364,Mustard oil 15 L x1 @ 2350; Atta 10 kg x2 @ 420; Basmati rice 25 kg x3 @ 2450,10540,COD,2026-11-24,2026-11-25,Delivered
+NT-5130,Sanjay Singh,9000005377,Basmati rice 25 kg x3 @ 2450,7350,COD,2026-12-07,2026-12-09,Delivered
+NT-5131,Vijay Agarwal,9000005390,Biscuit carton x3 @ 860; Sugar 50 kg x3 @ 2300; Detergent carton x1 @ 1150,10630,COD,2026-12-02,2026-12-05,Delivered
+NT-5132,Pankaj Singh,9000005403,Toor dal 30 kg x2 @ 4200; Mustard oil 15 L x2 @ 2350,13100,NEFT,2026-11-23,2026-11-25,Delivered
+NT-5133,Ankit Kumawat,9000005416,Toor dal 30 kg x1 @ 4200; Tea 1 kg x1 @ 480,4680,COD,2026-12-07,2026-12-09,Delivered
+NT-5134,Payal Shekhawat,9000005429,Biscuit carton x1 @ 860,860,NEFT,2026-12-10,2026-12-12,Delivered
+NT-5135,Rajesh Soni,9000005442,Besan 25 kg x3 @ 2100,6300,COD,2026-12-10,2026-12-12,Delivered
+NT-5136,Salim Shekhawat,9000005455,Detergent carton x2 @ 1150,2300,NEFT,2026-12-01,2026-12-04,Delivered
