@@ -252,6 +252,7 @@ def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir:
     tools = [i for i in engine.items if i.get("type") == "mcpToolCall"]
     commands = engine.commands()
     record["chat_tool_calls"] = [i.get("tool") for i in tools]
+    record["chat_tool_args"] = [{"tool": i.get("tool"), "arguments": json.dumps(i.get("arguments"), ensure_ascii=False)[:600]} for i in tools]
     record["chat_commands"] = [str(c.get("command", ""))[:200] for c in commands]
     record["steps"] = len(tools) + len(commands) + sum(g["requests"] for g in goals.values())
     record["gateway_calls"] = len(gateway.calls)
