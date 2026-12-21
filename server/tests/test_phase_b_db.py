@@ -134,6 +134,7 @@ async def test_closed_window_holds_card_nudges_once_then_resends_on_reply(pool):
     await tick(app, NOW)
     (nudge,) = app.state.wa.sent
     assert nudge["type"] == "template" and nudge["template"]["name"] == "owner_waiting"
+    assert nudge["template"]["components"][0]["parameters"] == [{"type": "text", "text": "a payment reminder waiting for your OK"}]
     assert (await one(pool, "SELECT status FROM outbound_messages"))["status"] == "held"
     await import_rows(pool, t.id, [SheetRow("Ravi", DEBTOR, "INV-2", 50_000, date(2026, 11, 1))])
     await tick(app, NOW)

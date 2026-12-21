@@ -394,6 +394,8 @@ async def test_scheduled_note_to_owner_waits_when_their_window_is_closed_and_arr
     tenant = await tenants.by_id(env.pool, env.t.id)
     await start_session(env.app, tenant=tenant, trust="SYSTEM", trigger="scheduled_followup", content="tell the owner", background=False)
     assert [m["type"] for m in env.app.state.wa.sent] == ["template"]            # one nudge, not the note itself
+    (what,) = env.app.state.wa.sent[0]["template"]["components"][0]["parameters"]
+    assert what["text"] == "Ravi ne abhi tak pay nahi kiya."                     # the template names what is waiting
     assert (await one(env.pool, "select count(*) n from outbound_messages where status = 'held' and kind = 'owner_note'"))["n"] == 1
     env.app.state.llm = ScriptLLM(say("hello"))
     await dispatch(env.app, owner("r1", "hi"))

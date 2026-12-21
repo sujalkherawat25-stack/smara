@@ -443,3 +443,9 @@ async def test_the_agent_is_told_that_figures_from_earlier_in_the_chat_may_be_st
     from src.agent.prompt import build_system
     text = await build_system(env.app, env.t, "TRUSTED")
     assert "may be out of date" in text and "The ledger line above is current" in text
+
+
+def test_a_template_value_is_one_short_line():
+    assert owner_channel.template_text("Call the bank\n\tat  5 pm     today") == "Call the bank at 5 pm today"
+    long = owner_channel.template_text("word " * 100)
+    assert len(long) <= owner_channel.TEMPLATE_TEXT_MAX and long.endswith("…") and "\n" not in long
