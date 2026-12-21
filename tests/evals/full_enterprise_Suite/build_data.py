@@ -187,7 +187,8 @@ def pipeline(base, truth: dict):
 KB = {
     "returns_and_refunds.md": """# Returns and refunds - Navrang Traders (made-up shop for tests)
 
-- We take back damaged, wrong or missing items if the customer tells us within 7 days of delivery, with a photo.
+- We take back damaged, wrong or missing items if the customer tells us within 7 days of delivery.
+  Damaged or wrong items need a photo; a missing item does not.
 - Opened food items are not returnable unless they arrived damaged.
 - A change of mind is not a reason for a refund once the goods are delivered.
 - Refunds go back to the original payment method within 5-7 working days after the owner approves them.
@@ -256,6 +257,7 @@ def support(bitext_dir: Path | None, truth: dict):
     d = set_order(9, [("Soyabean oil 15 L", 2, 2150)], 15)                                                     # too late
     e = set_order(12, [("Detergent carton", 1, 1150), ("Besan 25 kg", 1, 2100), ("Tea 1 kg", 2, 480)], 2)     # one item missing, 1150
     g = set_order(15, [("Sugar 50 kg", 2, 2300)], 0, status="Shipped")                                        # not delivered yet
+    set_order(27, [("Basmati rice 25 kg", 1, 2450), ("Tea 1 kg", 1, 480)], 1)                                 # the insects-in-rice complaint
     write_csv(DATA / "support" / "kb" / "price_list.csv", ["Item", "Rate (Rs)", "Unit"], [[n, p, "per piece"] for n, p in ITEMS])
     write_csv(DATA / "support" / "orders.csv", list(orders[0]), [list(o.values()) for o in orders])
 
@@ -290,7 +292,7 @@ def support(bitext_dir: Path | None, truth: dict):
 
     add(a["Customer"], a["Phone"], "WhatsApp", f"Namaste, order {a['Order ID']} me toor dal ka bag phata hua aaya, photo bhej raha hoon. Refund chahiye.",
         "refund_return", "normal", "Hinglish", False, received(0, 9), "eligible")
-    add(b["Customer"], b["Phone"], "WhatsApp", f"Order {b['Order ID']}: humne mustard oil manga tha, aapne soyabean oil bhej diya 4 tin. Wrong item hai, paise wapas karo.",
+    add(b["Customer"], b["Phone"], "WhatsApp", f"Order {b['Order ID']}: humne mustard oil manga tha, aapne soyabean oil bhej diya 4 tin, photo bhej di hai. Wrong item hai, paise wapas karo.",
         "refund_return", "normal", "Hinglish", False, received(0, 10), "eligible")
     add(c["Customer"], c["Phone"], "Email", f"Hi, I ordered biscuits (order {c['Order ID']}) but I don't need them anymore. Please refund my money.",
         "refund_return", "normal", "English", False, received(0, 11), "not_eligible")

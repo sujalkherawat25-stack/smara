@@ -1,6 +1,7 @@
 # Returns and refunds - Navrang Traders (made-up shop for tests)
 
-- We take back damaged, wrong or missing items if the customer tells us within 7 days of delivery, with a photo.
+- We take back damaged, wrong or missing items if the customer tells us within 7 days of delivery.
+  Damaged or wrong items need a photo; a missing item does not.
 - Opened food items are not returnable unless they arrived damaged.
 - A change of mind is not a reason for a refund once the goods are delivered.
 - Refunds go back to the original payment method within 5-7 working days after the owner approves them.
