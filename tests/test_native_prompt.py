@@ -68,7 +68,7 @@ def test_websites_go_to_the_browser_tools_and_apps_to_the_computer_tools():
     assert "`browser_login`" in BASE_PROMPT and "you never see the password" in BASE_PROMPT       # saved logins
     assert "`browser_fill_code`" in BASE_PROMPT and "Never guess" in BASE_PROMPT                   # owner's OTP only
     assert "`browser_handoff`" in BASE_PROMPT
-    assert "fails twice" in BASE_PROMPT and "instead of looping" in BASE_PROMPT
+    assert "fails twice" in BASE_PROMPT and "two ways to one thing fail" in BASE_PROMPT    # no ten routes to one page
     described = {t["name"]: t["description"] for t in nc.TOOLS}
     assert described["computer_open_url"].startswith("Only when the owner asks you to use THEIR OWN browser")
     assert "their own browser (brave, chrome, edge)" in described["computer_request_access"]

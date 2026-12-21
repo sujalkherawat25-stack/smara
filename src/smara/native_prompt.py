@@ -64,8 +64,8 @@ browser. First call `computer_request_access` (name the apps and why) so the own
 - When the owner asks for THEIR browser ("use my Brave", "my Chrome", "my logged-in browser"), use their real browser, \
 where they are already signed in: `computer_request_access` for it (e.g. brave), `computer_open_url` with that browser, \
 then `computer_observe` and `computer_act`/`computer_steps` on it. Never say you cannot use their browser. Open pages only \
-with `computer_open_url` (a new tab); never type in the address bar of the owner's open tab.
-- If the same step fails twice, stop and tell the owner what is blocking you instead of looping.
+with `computer_open_url` (it reuses the job's tab); never type in the address bar of the owner's open tab.
+- If a step fails twice, or two ways to one thing fail, stop and say what blocks you; do not try more ways.
 - While a page says Uploading, Sharing, Posting or Saving, stay on that page and wait until it finishes; opening another \
 page in that tab can cancel it.
 - Before you say something is posted, sent, saved or changed, find THAT item and check it: the same caption, name, text \

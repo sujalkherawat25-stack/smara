@@ -22,6 +22,7 @@ ATTEMPTS = 3
 STT_PIECE_S = 29        # the speech service refuses a recording over 30 s
 STT_CUT_FROM_S = 20     # a longer one is cut at its quietest moment between this and STT_PIECE_S
 STT_AT_ONCE = 3
+STT_LANGUAGES = ("unknown", "hi-IN", "en-IN")     # guessed first; told the language only when the guess heard no words
 MAX_VOICE_S = 300       # longer than this is refused with a plain message (speech is paid for by the second)
 
 
@@ -140,12 +141,12 @@ def split_wav(wav: bytes) -> list[bytes]:
     return pieces
 
 
-async def _speech_to_text(http: httpx.AsyncClient, api_key: str, url: str, wav: bytes) -> str:
+async def _speech_to_text(http: httpx.AsyncClient, api_key: str, url: str, wav: bytes, language: str = "unknown") -> str:
     for attempt in range(ATTEMPTS):
         resp = await http.post(
             url, headers={"api-subscription-key": api_key},
             files={"file": ("voice.wav", wav, "audio/wav")},
-            data={"model": "saarika:v2.5", "language_code": "unknown"},
+            data={"model": "saarika:v2.5", "language_code": language},
         )
         busy = resp.status_code == 429 or resp.status_code >= 500
         if not busy or attempt == ATTEMPTS - 1:
@@ -165,22 +166,34 @@ async def transcribe(api_key: str, audio: bytes, mime: str = "audio/ogg",
         return ""
     pieces = split_wav(await to_wav(audio))
     http = client or httpx.AsyncClient(timeout=60)
+    try:
+        # The service guesses the language; on Hinglish or a noisy note that guess can come back with no words at all
+        # (two of the owner's notes on 21 Dec). Then it is asked again, told the language: Hindi, then English.
+        for language in STT_LANGUAGES:
+            said = await _all_pieces(http, api_key, url or SARVAM_STT, pieces, language)
+            text = said[0] if len(said) == 1 else " ".join(part.strip() for part in said if part.strip())
+            if text.strip():
+                return text
+        return ""
+    finally:
+        if client is None:
+            await http.aclose()
+
+
+async def _all_pieces(http, api_key: str, url: str, pieces: list[bytes], language: str) -> list[str]:
     gate = asyncio.Semaphore(STT_AT_ONCE)
 
     async def one(piece: bytes) -> str:
         async with gate:
-            return await _speech_to_text(http, api_key, url or SARVAM_STT, piece)
+            return await _speech_to_text(http, api_key, url, piece, language)
 
     jobs = [asyncio.ensure_future(one(piece)) for piece in pieces]
     try:
-        said = await asyncio.gather(*jobs)
+        return await asyncio.gather(*jobs)
     finally:
         for job in jobs:
             job.cancel()                                    # no effect on the finished ones
         await asyncio.gather(*jobs, return_exceptions=True)
-        if client is None:
-            await http.aclose()
-    return said[0] if len(said) == 1 else " ".join(part.strip() for part in said if part.strip())
 
 
 async def read_image(llm: LLM, image: bytes, mime: str) -> dict:
