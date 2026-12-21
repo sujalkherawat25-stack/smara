@@ -138,6 +138,22 @@ fun ChatScreen(app: SmaraApplication, onVoice: () -> Unit, onSettings: () -> Uni
             }
             IconButton(onClick = onSettings) { Icon(painterResource(R.drawable.ic_settings), "Settings") }
         }
+        val update by app.update.collectAsStateWithLifecycle()
+        var later by rememberSaveable { mutableStateOf(false) }
+        update?.takeIf { !later }?.let { release ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "A new version of Smara (${release.version}) is out.", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { later = true }) { Text("Later") }
+                TextButton(onClick = { context.open(release.page) }) { Text("Get it", fontWeight = FontWeight.SemiBold) }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !state.loaded && lines.isEmpty() && !state.offline -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))

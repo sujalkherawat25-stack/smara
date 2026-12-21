@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.syntarus.smara.BuildConfig
 import com.syntarus.smara.R
@@ -150,6 +151,9 @@ fun SettingsScreen(app: SmaraApplication, onBack: () -> Unit) {
                     "Notifications",
                     if (account?.push == true) "Choose sounds in phone settings" else "When the app is closed, they can come 15 minutes late or more",
                 ) { context.open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
+            }
+            app.update.collectAsStateWithLifecycle().value?.let { release ->
+                Group("Update") { Item("Get Smara ${release.version}", "A newer version is out. Your chat stays.") { context.open(release.page) } }
             }
             Group("Account") {
                 account?.let { Item(it.name.ifBlank { "Your account" }, "This phone: ${it.phone}") }

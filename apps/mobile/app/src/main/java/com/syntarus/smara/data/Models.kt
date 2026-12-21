@@ -43,6 +43,17 @@ data class Login(val secret: String, val code: String, val message: String, val 
 
 data class LoginResult(val status: String, val token: String?, val name: String)
 
+/** A newer Smara for Android on the download page. Outside the Play Store nothing else would tell the person. */
+data class Release(val version: String, val code: Int, val notes: String, val page: String)
+
+/** The release, when it is newer than the app that asked ([mine] is its versionCode); else null. */
+fun release(o: JSONObject, mine: Int): Release? {
+    val code = o.optInt("code")
+    val page = o.optString("page")
+    if (code <= mine || o.optString("version").isBlank() || !page.startsWith("https://")) return null
+    return Release(o.optString("version"), code, o.optString("notes"), page)
+}
+
 data class Account(val name: String, val phone: String, val push: Boolean, val voice: Boolean)
 
 data class Pc(val id: String, val name: String, val online: Boolean, val lastSeen: Instant?)
