@@ -271,3 +271,24 @@ def test_the_hourly_report_hides_secrets_in_its_examples():
     finally:
         health_watch.reset()
         logging.getLogger().removeHandler(health_watch._handler)
+
+
+async def test_a_note_the_service_hears_no_words_in_is_asked_again_as_hindi_then_english(no_ffmpeg_needed):
+    asked = []
+
+    def service(request: httpx.Request):
+        language = request.content.split(b'name="language_code"')[1].split(b"\r\n\r\n")[1].split(b"\r\n")[0].decode()
+        asked.append(language)
+        return httpx.Response(200, json={"transcript": "Britannia fifty fifty add karo" if language == "hi-IN" else ""})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
+        assert await media.transcribe("k-test", b"x", client=client, url="https://stt.test/x") == "Britannia fifty fifty add karo"
+    assert asked == ["unknown", "hi-IN"]                      # English is not asked once Hindi heard the words
+
+    asked.clear()
+    def silent(request: httpx.Request):
+        asked.append(1)
+        return httpx.Response(200, json={"transcript": "  "})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(silent)) as client:
+        assert await media.transcribe("k-test", b"x", client=client, url="https://stt.test/x") == ""
+    assert len(asked) == 3                                    # guessed, Hindi, English: then the owner is asked to type

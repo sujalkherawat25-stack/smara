@@ -46,7 +46,8 @@ SAMPLE_CMDS = ("sample", "sample file")
 FILE_KINDS = ("document", "image", "video", "sticker")
 VOICE_OFF = "Voice notes are not enabled on Smara yet. Please type your message instead."
 VOICE_FAILED = "I could not turn that voice note into text right now. Please type it, or send it again."
-VOICE_UNCLEAR = "Voice note samajh nahi aaya. Kripya type karke bhejiye ya dobara bolkar bhejiye."
+VOICE_UNCLEAR = ("Is voice note mein mujhe koi saaf shabd nahi mile (shayad shor tha ya awaaz bahut dheemi thi). "
+                 "Kripya type karke bhejiye, ya thodi shaant jagah se phone paas rakhkar dobara boliye.")
 FILE_FAILED = "I could not download that file. Please send it again."
 UNREADABLE_KINDS = ("unsupported", "unknown", "order")      # polls, view-once media and other things WhatsApp does not pass on
 CANT_OPEN = "I can't open that kind of message. Please type it, or send it as a file, photo or voice note."

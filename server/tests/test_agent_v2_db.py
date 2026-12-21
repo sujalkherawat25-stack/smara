@@ -368,7 +368,7 @@ async def test_owner_voice_note_is_transcribed_and_answered(env, monkeypatch):
         return ""
     monkeypatch.setattr(owner_flow, "transcribe", silent)
     await dispatch(env.app, InboundMessage(wamid="v2", sender=OWNER, kind="audio", media_id="A2"))
-    assert "Voice note samajh nahi aaya" in env.app.state.wa.sent[-1]["text"]["body"]
+    assert "koi saaf shabd nahi mile" in env.app.state.wa.sent[-1]["text"]["body"]
     assert len(llm.seen) == 1                                                    # the model was not asked about silence
 
 

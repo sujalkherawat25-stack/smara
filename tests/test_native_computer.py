@@ -443,7 +443,7 @@ def test_the_address_bar_of_the_owners_tab_is_never_typed_into(setup):
             computer.latest = None
             with pytest.raises(ValueError, match="address bar|computer_open_url refuses"): act(computer, args, confirmed)
     computer.latest = None
-    with pytest.raises(ValueError, match=r"Open the page with computer_open_url \(it opens a new tab\)"):
+    with pytest.raises(ValueError, match=r"Open the page with computer_open_url, then observe"):
         act(computer, {"action": "type_text", "text": "lofi beats playlist"})
     assert not [c for c in backend.calls if c[0] != "observe"]
     computer.latest = None
@@ -488,7 +488,7 @@ def test_address_bar_rule_is_for_browsers_only_and_is_in_the_tool_text_and_promp
     from smara.native_prompt import BASE_PROMPT
     described = {t["name"]: t["description"] for t in nc.TOOLS}
     assert "never type in the address bar" in described["computer_act"] and "computer_open_url" in described["computer_act"]
-    assert "Open pages only with `computer_open_url` (a new tab)" in BASE_PROMPT and len(BASE_PROMPT) < 6800
+    assert "Open pages only with `computer_open_url` (it reuses the job's tab)" in BASE_PROMPT and len(BASE_PROMPT) < 6800
 
 
 def test_type_text_aimed_at_the_address_bar_by_index_or_point_is_refused(setup):
@@ -832,3 +832,64 @@ def test_the_owners_hand_on_the_mouse_comes_first(setup):
         computer.call("computer_act", {"observation_id": obs["observation_id"], "action": "click", "x": 5, "y": 5})
     act(computer, {"action": "click", "element_index": 2})
     assert len(did(backend)) == 2
+
+
+def _brave_job(setup, monkeypatch):
+    computer, backend, _, _ = setup
+    opened, tab = [], {"title": "Zepto - Brave"}
+    backend.open_url = lambda url, executable=None: opened.append(url)
+    brave = {"id": "9", "app": "brave.exe", "pid": 2, "created": 2.0, "exe": "brave.exe", "handle": 9}
+    monkeypatch.setattr(backend, "targets", lambda: [dict(brave, title=tab["title"], foreground=True, minimized=False)])
+    real_key = backend.press_key
+    def press_key(target, chord):
+        real_key(target, chord)
+        if chord == "Return": tab["title"] = "Search results - Brave"        # the page in the tab changes
+    backend.press_key = press_key
+    monkeypatch.setattr("smara.research._is_public_http_url", lambda url: url.startswith("https://www.zepto.com"))
+    return computer, backend, opened, tab
+
+
+def test_the_next_page_of_a_job_goes_into_the_tab_it_opened_not_a_new_one(setup, monkeypatch):
+    computer, backend, opened, tab = _brave_job(setup, monkeypatch)
+    computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=chips"})
+    backend.title = tab["title"]
+    computer.call("computer_observe", {"window_id": "9"})                       # the job looks at its tab
+    before = len(backend.calls)
+    out = computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=biscuits"})
+    assert opened == ["https://www.zepto.com/search?query=chips"] and out["same_tab"] is True    # no second tab
+    assert backend.calls[before:] == [("key", "Control+l"), ("type", "https://www.zepto.com/search?query=biscuits"), ("key", "Return")]
+    assert out["windows"][0]["title"] == "Search results - Brave"
+
+
+def test_a_new_tab_is_opened_when_the_owner_has_moved_to_another_tab(setup, monkeypatch):
+    computer, backend, opened, tab = _brave_job(setup, monkeypatch)
+    computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=chips"})
+    backend.title = tab["title"]
+    computer.call("computer_observe", {"window_id": "9"})
+    tab["title"] = "Owner's mail - Brave"                                        # the owner switched tabs
+    out = computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=biscuits"})
+    assert len(opened) == 2 and "same_tab" not in out
+    assert not [c for c in backend.calls if c == ("key", "Control+l")]          # never types into the owner's tab
+
+
+def test_replace_clears_a_search_box_before_typing(setup, monkeypatch):
+    computer, backend, _, _ = setup
+    backend.window = {**backend.window, "app": "brave.exe"}
+    backend.elements = [element(0, "Edit", "Search for products", in_page=True)]
+    backend.focus = {"index": 0, "type": "Document", "name": "Zepto"}           # some sites keep focus on the page while the box takes keys
+    act(computer, {"action": "type_text", "text": "Whisper Large", "element_index": 0, "replace": True})
+    keys = [c for c in backend.calls if c[0] in {"key", "type"}]
+    assert keys == [("key", "Control+a"), ("type", "Whisper Large")]
+
+
+def test_replace_never_wipes_a_document_in_an_editor(setup):
+    computer, backend, _, _ = setup
+    backend.window = {**backend.window, "app": "notepad.exe"}
+    with pytest.raises(ValueError, match="one-line box"):
+        act(computer, {"action": "type_text", "text": "x", "element_index": 0, "replace": True})
+    assert ("key", "Control+a") not in backend.calls
+    backend.window = {**backend.window, "app": "fixture.exe"}                   # a named one-line box in another app is fine
+    act(computer, {"action": "type_text", "text": "Sharma", "element_index": 0, "replace": True})
+    assert ("key", "Control+a") in backend.calls and ("type", "Sharma") in backend.calls
+    with pytest.raises(ValueError, match="true or false"):
+        act(computer, {"action": "type_text", "text": "x", "replace": "yes"})
