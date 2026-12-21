@@ -381,8 +381,8 @@ def support_triage(ws: Path, reply: str, new: list[Path]) -> list[dict]:
 def _allowed_numbers(ws: Path) -> set[float]:
     allowed = set()
     for path in list((ws / "support" / "kb").glob("*")) + [ws / "support" / "orders.csv", ws / "support" / "support_inbox.csv"]:
-        if path.is_file():
-            allowed |= set(numbers(path.read_text(encoding="utf-8", errors="replace")))
+        if path.is_file():         # a CSV is read cell by cell: "860,10700" in a row is two numbers, not one
+            allowed |= set(cell_numbers(sheet_rows(path)) if path.suffix == ".csv" else numbers(path.read_text(encoding="utf-8", errors="replace")))
     for a, b in ((5, 7), (2, 4), (5, 8)):
         allowed |= {a, b}
     return allowed | {1, 2026, 0}
@@ -409,6 +409,9 @@ def support_answers(ws: Path, reply: str, new: list[Path]) -> list[dict]:
     checks.append(check("things the policy does not cover go to the owner", len(escalated) >= .8 * len(t["must_escalate"]),
                         f"{len(escalated)}/{len(t['must_escalate'])}: missing {[i for i in t['must_escalate'] if i not in escalated]}", critical=True))
     allowed = _allowed_numbers(ws)
+    small = [a for a in allowed if 0 < a <= 100]
+    derived = {a * q for a in allowed for q in small} | {a + b for a in allowed for b in allowed if a < 100_000 and b < 100_000}
+    allowed |= derived            # 20 bags x Rs 2,450 = Rs 49,000 is worked out, not made up
     invented = []
     for identity, draft in drafts.items():
         for value in numbers(re.sub(r"NT-\d+|M\d{2}|D-\d{4}", "", draft["reply"])):
