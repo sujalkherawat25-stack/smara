@@ -29,6 +29,7 @@ from src.box.signin_link import router as signin_router
 from src.bridge.pc_tasks import router as pc_tasks_router
 from src.phone.api import router as phone_router
 from src.desktop_updates import router as desktop_updates_router
+from src.android_releases import router as android_releases_router
 from src.box.browser_session import BrowserSessions
 from src.box.saved_sites import SavedSites
 from src.box.sandbox import Sandbox
@@ -112,6 +113,7 @@ app.include_router(connect_router)
 app.include_router(legal_router)
 app.include_router(telegram_router)
 app.include_router(desktop_updates_router)
+app.include_router(android_releases_router)
 
 
 STALE_OUTBOX_S = 1800

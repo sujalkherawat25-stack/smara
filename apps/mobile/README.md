@@ -26,6 +26,22 @@ JDK 17 and Android SDK 36.
 ./gradlew :app:assembleDebug -Psmara.server=http://10.0.2.2:8099     # a server on this computer, from the emulator
 ```
 
+## Release for testers (outside the Play Store)
+
+```
+./gradlew :app:testDebugUnitTest :app:assembleRelease
+powershell -File ..\..\scripts\publish-android.ps1 -Notes "What changed, one line"
+```
+
+The release is signed with Smara's own key, kept outside the repository (`~/smara-secrets/android/signing.properties` and the
+key file next to it, or `-Psmara.signing=<path>`). Without it a release build stays unsigned. Keep a copy of that key somewhere
+safe: phones that installed the app can only update to an APK signed with the same key. Never publish a build signed with
+Android's debug key: everyone has it, so anyone could make an "update" that installs over the app.
+
+The publish script refuses any other key or a debuggable build, then puts the APK on the server; `/smara/android` is the
+download page, `/smara/android/smara.apk` always the current file. Raise `versionCode` for every release: when the app opens
+it asks `/smara/android/latest`, and if a higher one is out it shows "A new version of Smara is out" in the chat and in Settings.
+
 ## Notifications
 
 Without Firebase the app looks for news by itself; Android allows that about every 15 minutes. For instant ones, create a Firebase

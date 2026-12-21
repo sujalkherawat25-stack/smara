@@ -30,6 +30,9 @@ class Api(private val base: String = BuildConfig.SERVER, private val token: () -
         LoginResult(it.optString("status"), it.optString("token").ifBlank { null }, it.optString("name"))
     }
 
+    /** A newer app on the download page, or null (also when there is no release: the server answers 204). */
+    suspend fun latest(): Release? = release(get("/android/latest"), BuildConfig.VERSION_CODE)
+
     suspend fun me(): Account = get("/app/v1/me").let { Account(it.optString("name"), it.optString("phone"), it.optBoolean("push"), it.optBoolean("voice")) }
 
     suspend fun messages(before: Long = 0): Page = page(get("/app/v1/messages?before=$before"))

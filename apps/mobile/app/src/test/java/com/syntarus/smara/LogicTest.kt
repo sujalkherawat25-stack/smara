@@ -8,6 +8,7 @@ import com.syntarus.smara.data.ChatState
 import com.syntarus.smara.data.Message
 import com.syntarus.smara.data.merge
 import com.syntarus.smara.data.page
+import com.syntarus.smara.data.release
 import com.syntarus.smara.data.said
 import com.syntarus.smara.ui.chatLink
 import com.syntarus.smara.ui.pcCode
@@ -177,5 +178,14 @@ class LogicTest {
         val code = com.syntarus.smara.data.page(org.json.JSONObject("""{"messages":[],"waiting":{"message":null,"code":true,"text":"OTP?","buttons":[]}}"""))
         org.junit.Assert.assertTrue(code.waiting!!.code && code.waiting!!.line == null)
         org.junit.Assert.assertNull(com.syntarus.smara.data.page(org.json.JSONObject("""{"messages":[],"waiting":null}""")).waiting)
+    }
+
+    @Test fun aNewerReleaseIsOfferedAndNothingElse() {
+        val latest = JSONObject().put("version", "0.3.0").put("code", 5).put("page", "https://ai.example.com/smara/android").put("notes", "x")
+        assertEquals("0.3.0", release(latest, 4)?.version)
+        assertNull(release(latest, 5))                      // this app is that version
+        assertNull(release(latest, 6))                      // or newer
+        assertNull(release(JSONObject(), 4))                // no release: the server answered 204
+        assertNull(release(JSONObject(latest.toString()).put("page", "http://elsewhere.example/smara.apk"), 4))
     }
 }

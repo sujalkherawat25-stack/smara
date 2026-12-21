@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -11,8 +13,8 @@ android {
         applicationId = "com.syntarus.smara"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.1"
+        versionCode = 5
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -27,8 +29,24 @@ android {
         buildConfigField("String", "FCM_SENDER", text("smara.fcm.sender", ""))
     }
 
+    // The release key never lives in the repository. Its file and passwords are in a properties file outside it:
+    // -Psmara.signing=<path>, or ~/smara-secrets/android/signing.properties on the release PC. Without one, a release build is
+    // left unsigned (and cannot be installed), so a test key can never be published by mistake.
+    val signing = (providers.gradleProperty("smara.signing").orNull?.let(::File)
+        ?: File(System.getProperty("user.home"), "smara-secrets/android/signing.properties")).takeIf { it.isFile }
+    signingConfigs {
+        if (signing != null) create("release") {
+            val p = Properties().apply { signing.inputStream().use(::load) }
+            storeFile = signing.parentFile.resolve(p.getProperty("storeFile"))
+            storePassword = p.getProperty("storePassword")
+            keyAlias = p.getProperty("keyAlias")
+            keyPassword = p.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
+            if (signing != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

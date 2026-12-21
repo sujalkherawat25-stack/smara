@@ -320,6 +320,7 @@ details p { padding: 0 0 18px; color: var(--ink-2); animation: rise .4s var(--ea
 .doc-page p, .doc-page ul, .doc-page ol { margin: 12px 0; }
 .doc-page li { margin: 8px 0; }
 .updated { color: var(--ink-2); font-size: .9rem; }
+.fingerprint { display: inline-block; max-width: 100%; overflow-wrap: anywhere; font-size: .85rem; }
 .glance { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 28px 0 8px; }
 .glance div { padding: 18px; border-radius: 18px; background: var(--sage); animation: rise .8s var(--ease) both; animation-delay: calc(var(--i) * 120ms); }
 .glance div:nth-child(2) { background: var(--sand); } .glance div:nth-child(3) { background: var(--sky); }
