@@ -4,6 +4,7 @@ The code and the Yes / No in the person's own chat are the same as for Smara for
 collects is different: one token (``smp_...``) that can read and write this person's chat, use voice, and see or stop their PC.
 It is never accepted where a PC's tokens are, and a PC's secret cannot collect a phone's token or the other way round.
 """
+import re
 import secrets
 
 from src.bridge.login import _hash
@@ -53,13 +54,22 @@ async def _refresh(conn, tenant_id) -> None:
             WHERE id = %(t)s""", {"t": tenant_id})
 
 
-async def phone_for_token(pool, token: str) -> dict | None:
+VERSION = re.compile(r"\bSmara-Android/(\d{1,3}\.\d{1,3}\.\d{1,3})\b")
+
+
+def app_version(user_agent: str | None) -> str | None:
+    """The app's version from its User-Agent (Smara-Android/0.3.0); None for anything else."""
+    found = VERSION.search(user_agent or "")
+    return found.group(1) if found else None
+
+
+async def phone_for_token(pool, token: str, version: str | None = None) -> dict | None:
     if not token or not token.startswith(TOKEN_PREFIX):
         return None
     async with pool.connection() as conn:
         return await (await conn.execute(
-            """UPDATE app_devices SET last_seen_at = now() WHERE token_hash = %s AND revoked_at IS NULL
-               RETURNING id, tenant_id, name""", (_hash(token),))).fetchone()
+            """UPDATE app_devices SET last_seen_at = now(), app_version = coalesce(%s, app_version)
+                WHERE token_hash = %s AND revoked_at IS NULL RETURNING id, tenant_id, name""", (version, _hash(token)))).fetchone()
 
 
 async def voice_owner(pool, token: str) -> dict | None:

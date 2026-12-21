@@ -554,3 +554,16 @@ async def test_deleting_the_account_needs_the_phrase_and_leaves_nothing(env):
         assert await tenants.by_id(env.pool, env.t.id) is None and not folder.exists()
         assert (await one(env.pool, "select count(*) n from processed_messages where wamid like 'app:%%'"))["n"] == 0
         assert await tenants.by_id(env.pool, env.other.id) is not None
+
+
+async def test_each_phone_keeps_the_app_version_it_last_reported(env):
+    """The app names its version in every call (User-Agent Smara-Android/x.y.z); the dashboard shows who runs which one."""
+    async with api(env) as http:
+        h = await sign_in(env, http, "Pixel")
+        await http.get("/app/v1/me", headers=h)                                         # an app from before 0.3.0: no version
+        assert (await one(env.pool, "SELECT app_version FROM app_devices"))["app_version"] is None
+        await http.get("/app/v1/me", headers={**h, "User-Agent": "Smara-Android/0.3.0"})
+        await http.get("/app/v1/me", headers={**h, "User-Agent": "okhttp/4.0"})          # anything else keeps what was known
+        assert (await one(env.pool, "SELECT app_version FROM app_devices"))["app_version"] == "0.3.0"
+    assert auth.app_version("Smara-Android/0.10.2 (Linux)") == "0.10.2"
+    assert auth.app_version("Smara-Android/latest") is None and auth.app_version(None) is None
