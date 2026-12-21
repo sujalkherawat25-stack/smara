@@ -69,7 +69,7 @@ class Settings:
     pc_browser_tenants: str = "*"
     # Approved template that tells the owner "N items waiting" when their 24h window is closed
     wa_owner_template: str = ""
-    wa_approved_template: str = ""   # approved template (one variable: the name) telling a waitlisted person they are in
+    wa_approved_template: str = ""   # approved template (one variable: what happened) telling a waitlisted person they are in
     telegram_bot_token: str = ""
     # Python sandbox: container (prod, isolated smara_sandbox), local (dev/tests only), off
     sandbox_mode: str = "local"

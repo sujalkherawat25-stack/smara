@@ -155,7 +155,7 @@ async def test_an_approved_template_is_used_when_one_is_set_up(env):
     await dispatch(env.app, say(ADMIN, f"/approve {STRANGER}"))
     sent = [m for m in env.app.state.wa.sent if m["to"] == STRANGER][-1]
     assert sent["type"] == "template" and sent["template"]["name"] == "smara_wait_over"
-    assert sent["template"]["components"][0]["parameters"] == [{"type": "text", "text": "Meera K"}]
+    assert sent["template"]["components"][0]["parameters"] == [{"type": "text", "text": "your request to join Smara is approved"}]
 
 
 async def test_only_someone_on_the_waitlist_can_be_approved(env):
@@ -196,3 +196,66 @@ def test_a_pick_from_a_whatsapp_list_reaches_the_app():
     body = {"entry": [{"changes": [{"value": {"messages": [{"id": "w1", "from": ADMIN, "type": "interactive",
             "interactive": {"type": "list_reply", "list_reply": {"id": f"adm:approve:{STRANGER}", "title": "Meera"}}}]}}]}]}
     assert parse_messages(body)[0].button_id == f"adm:approve:{STRANGER}"
+
+
+class FakeTG:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, payload):
+        self.sent.append(payload)
+
+    async def username(self):
+        return "smara_test_bot"
+
+
+TG_ADMIN = 900000001
+
+
+def as_telegram_admin(env):
+    env.app.state.tg = FakeTG()
+    env.app.state.settings = Settings(**{**env.app.state.settings.__dict__, "admin_telegram_ids": (TG_ADMIN,),
+                                         "smara_wa_number": "916375168132"})
+
+
+def tg_taps(env):
+    return [b["callback_data"] for m in env.app.state.tg.sent for row in (m.get("reply_markup") or {}).get("inline_keyboard", [])
+            for b in row]
+
+
+async def test_a_telegram_admin_is_told_of_a_whatsapp_request_and_approves_it_with_one_tap(env):
+    from src.ingest import admin_tg
+    as_telegram_admin(env)
+    await wrote_without_an_invite(env)
+    note = env.app.state.tg.sent[-1]
+    assert note["chat_id"] == TG_ADMIN and "Meera K" in note["text"] and tg_taps(env) == [f"adm:approve:{STRANGER}"]
+    assert await admin_tg.handle_callback(env.app, TG_ADMIN, f"adm:approve:{STRANGER}")
+    assert await accounts(env, STRANGER) == 1
+    assert "approved" in env.app.state.tg.sent[-1]["text"] and env.app.state.tg.sent[-1]["chat_id"] == TG_ADMIN
+    assert any("you're in!" in t for t in said(env, STRANGER))                   # they wrote just now: told at once
+    await admin_tg.handle_callback(env.app, TG_ADMIN, f"adm:approve:{STRANGER}")   # a second tap makes nothing new
+    assert await accounts(env, STRANGER) == 1 and "pehle se" in env.app.state.tg.sent[-1]["text"]
+
+
+async def test_a_telegram_admin_sees_the_waitlist_with_a_button_for_each_person(env):
+    from src.ingest import admin_tg
+    as_telegram_admin(env)
+    other = "919811100999"
+    await wrote_without_an_invite(env)
+    await wrote_without_an_invite(env, other, "Ravi")
+    assert await admin_tg.handle(env.app, TG_ADMIN, "/waitlist")
+    listing = env.app.state.tg.sent[-1]
+    assert "Meera K" in listing["text"] and "Ravi" in listing["text"]
+    assert {b["callback_data"] for row in listing["reply_markup"]["inline_keyboard"] for b in row} == {
+        f"adm:approve:{STRANGER}", f"adm:approve:{other}"}
+    assert await admin_tg.handle(env.app, TG_ADMIN, f"/approve {other}")         # typed works too
+    assert await accounts(env, other) == 1 and await accounts(env, STRANGER) == 0
+
+
+async def test_nobody_but_a_telegram_admin_can_tap_approve(env):
+    from src.ingest import admin_tg
+    as_telegram_admin(env)
+    await wrote_without_an_invite(env)
+    assert not await admin_tg.handle_callback(env.app, 111222333, f"adm:approve:{STRANGER}")
+    assert not await admin_tg.handle(env.app, 111222333, f"/approve {STRANGER}")
+    assert await accounts(env, STRANGER) == 0

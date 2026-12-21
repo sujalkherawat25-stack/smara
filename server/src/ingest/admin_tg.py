@@ -4,7 +4,9 @@ An admin invites people from the chat, without a server login:
     /invite                       a one-use code (20 hours) and its link, to forward to anyone (or tap "New invite link" in /admin)
     /invite 6765688446 Ramesh     the same, and the bot sends the link to that Telegram user itself
                                   (works for anyone who has written to the bot, e.g. someone on the waitlist)
-    /waitlist                     who asked for access and is not invited yet
+    /waitlist                     who asked for access, each with a one-tap Approve (WhatsApp) or Invite (Telegram) button
+    /approve 9000000001           approve a WhatsApp waitlist request: the account is made at once (same as admin WhatsApp)
+    /limit 9000000001 [2x 30d]    see or raise someone's daily limit
     /invites                      codes that can still be used
     /revoke SMA-AB12              switch a code off
     /admin                        this list
@@ -20,15 +22,18 @@ from src.ingest.onboarding import new_code
 from src.loop.wa_format import to_telegram_html
 
 log = logging.getLogger(__name__)
-COMMANDS = ("invite", "waitlist", "invites", "revoke", "admin")
+COMMANDS = ("invite", "waitlist", "invites", "revoke", "approve", "limit", "admin")
 CODE_HOURS = 20          # a link stops working 20 hours after it is made; make a fresh one when you need one
 BUTTONS = {"inline_keyboard": [[{"text": "➕ New invite link", "callback_data": "adm:new"}],
                                [{"text": "📋 Open links", "callback_data": "adm:list"}, {"text": "⏳ Waitlist", "callback_data": "adm:wait"}]]}
 MORE = {"inline_keyboard": [[{"text": "➕ Another link", "callback_data": "adm:new"}]]}
+INVITE_BUTTON = "adm:invtg:"       # followed by a Telegram id: sends that person a one-use invite link
 HELP = ("Smara admin:\n"
         "• /invite : ek invite code + link banata hai (aap kisi ko bhi forward kar sakte hain)\n"
         "• /invite 6765688446 naam : code banakar us Telegram user ko bot khud bhej deta hai\n"
-        "• /waitlist : jinhone access maanga aur abhi invite nahi hue\n"
+        "• /waitlist : jinhone access maanga, har ek ke saath Approve/Invite button\n"
+        "• /approve 9000000001 : WhatsApp waale ko seedha access (account turant banta hai)\n"
+        "• /limit 9000000001 : kisi ki daily limit dekhiye ya badhaiye\n"
         "• /invites : jo codes abhi chal sakte hain\n"
         "• /revoke CODE : ek code band karta hai\n"
         "Har link banne ke 20 ghante baad apne aap band ho jata hai aur sirf ek insaan ke liye chalta hai. "
@@ -44,6 +49,17 @@ def admin_ids(settings) -> set[int]:
 
 def is_admin(settings, chat_id: int) -> bool:
     return chat_id in admin_ids(settings)
+
+
+def keys(choices: list[tuple[str, str]]) -> dict:
+    """Telegram buttons under a message, one per row: [(callback data, label)]."""
+    return {"inline_keyboard": [[{"text": label, "callback_data": data[:64]}] for data, label in choices]}
+
+
+def _as_admin(chat_id: int):
+    """The WhatsApp admin commands answer whoever sent them; this lets them answer a Telegram admin."""
+    from types import SimpleNamespace
+    return SimpleNamespace(sender=f"tg:{chat_id}", number_id=None, channel="telegram")
 
 
 async def _reply(app, chat_id: int, text: str, keys: dict | None = None) -> None:
@@ -65,6 +81,16 @@ async def handle_callback(app, chat_id: int, data: str) -> bool:
             await _invites(app, chat_id)
         elif action == "wait":
             await _waitlist(app, chat_id)
+        elif data.startswith(INVITE_BUTTON):
+            await _invite(app, chat_id, data.removeprefix(INVITE_BUTTON))
+        else:
+            from src.ingest import admin_wa
+            if data.startswith(admin_wa.APPROVE_BUTTON):
+                await admin_wa._approve(app, _as_admin(chat_id), data.removeprefix(admin_wa.APPROVE_BUTTON))
+            elif data.startswith(admin_wa.LIMIT_BUTTON):
+                await admin_wa._limit(app, _as_admin(chat_id), " ".join(data.removeprefix(admin_wa.LIMIT_BUTTON).rsplit(":", 2)))
+            else:
+                return False
     except Exception:
         log.exception("admin button failed")
         await _reply(app, chat_id, "Ye nahi chala. Dobara try kijiye.")
@@ -87,6 +113,12 @@ async def handle(app, chat_id: int, text: str) -> bool:
             await _invites(app, chat_id)
         elif name == "revoke":
             await _revoke(app, chat_id, rest)
+        elif name == "approve":
+            from src.ingest import admin_wa
+            await admin_wa._approve(app, _as_admin(chat_id), rest)
+        elif name == "limit":
+            from src.ingest import admin_wa
+            await admin_wa._limit(app, _as_admin(chat_id), rest)
         else:
             await _reply(app, chat_id, HELP, BUTTONS)
     except Exception:
@@ -135,16 +167,22 @@ async def _invite(app, chat_id: int, rest: str) -> None:
 async def _waitlist(app, chat_id: int) -> None:
     async with app.state.pool.connection() as conn:
         rows = await (await conn.execute(
-            """SELECT phone, first_text, messages, created_at FROM waitlist WHERE invited_at IS NULL
+            """SELECT phone, name, first_text, messages, created_at FROM waitlist WHERE invited_at IS NULL
                 ORDER BY created_at DESC LIMIT 15""")).fetchall()
     if not rows:
         return await _reply(app, chat_id, "Waitlist khali hai.")
-    lines = []
+    from src.ingest import admin_wa
+    lines, choices = [], []
     for r in rows:
+        tg = r["phone"].startswith("tg:")
         who = r["phone"].removeprefix("tg:")
-        lines.append(f"• {who}: {r['messages']} msg, \"{(r['first_text'] or '')[:50]}\"" +
-                     (f"  -> /invite {who}" if r["phone"].startswith("tg:") else "  (WhatsApp)"))
-    await _reply(app, chat_id, "Waitlist (nayi pehle):\n" + "\n".join(lines))
+        label = r["name"] or (who if tg else f"+{who}")
+        lines.append(f"• {label}{f' (Telegram {who})' if tg and r['name'] else ' (Telegram)' if tg else f' (WhatsApp +{who})' if r['name'] else ' (WhatsApp)'}: "
+                     f"{r['messages']} msg, \"{(r['first_text'] or '')[:50]}\"")
+        choices.append((INVITE_BUTTON + who, f"📨 Invite {label}"[:40]) if tg
+                       else (admin_wa.APPROVE_BUTTON + who, f"✅ Approve {label}"[:40]))
+    await _reply(app, chat_id, "Waitlist (nayi pehle):\n" + "\n".join(lines) + "\n\nButton dabate hi access mil jata hai.",
+                 keys(choices))
 
 
 async def _invites(app, chat_id: int) -> None:
@@ -179,6 +217,7 @@ async def tell_admins_about_waitlist(app, m: dict, chat_id: int, text: str) -> N
     for admin in admin_ids(app.state.settings):
         try:
             await _reply(app, admin, f"Naya waitlist request: {name}{handle}, Telegram id {chat_id}.\n"
-                                     f"Unhone likha: \"{text[:120]}\"\nAccess dene ke liye: /invite {chat_id}")
+                                     f"Unhone likha: \"{text[:120]}\"\nInvite dabaiye, ya /invite {chat_id}",
+                         keys([(f"{INVITE_BUTTON}{chat_id}", "📨 Invite")]))
         except Exception:
             log.warning("could not tell admin %s about the waitlist", admin)

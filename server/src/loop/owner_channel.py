@@ -262,19 +262,52 @@ async def flush_held(app) -> int:
     return delivered
 
 
+# What a held card is, in the words that fill the one approved template ("Update on something you asked Smara to do: {{1}}.")
+_HELD_WORDS = {"owner_reminder_card": "a payment reminder waiting for your OK",
+               "owner_claim_card": "a payment someone says they made, for you to check",
+               "owner_agent_card": "a step waiting for your OK",
+               "owner_note": "a message from Smara"}
+TEMPLATE_TEXT_MAX = 120
+
+
+def template_text(text: str, limit: int = TEMPLATE_TEXT_MAX) -> str:
+    """One line WhatsApp accepts as a template value: no new lines or tabs, no long runs of spaces, kept short."""
+    flat = " ".join((text or "").split())
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip(" ,.;:") + "…"
+
+
+def _said(payload) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    return (payload.get("text") or {}).get("body") or ((payload.get("interactive") or {}).get("body") or {}).get("text") or ""
+
+
+async def waiting_summary(pool, tenant_id) -> str:
+    """Names what is waiting, newest first: the words of a held note (a reminder the owner set reads as itself),
+    else what kind of card it is, and how many more are behind it."""
+    async with pool.connection() as conn:
+        rows = await (await conn.execute(
+            """SELECT kind, payload FROM outbound_messages WHERE tenant_id = %s AND status = 'held'
+                ORDER BY created_at DESC LIMIT 20""", (tenant_id,))).fetchall()
+        total = (await (await conn.execute(
+            "SELECT count(*) AS n FROM outbound_messages WHERE tenant_id = %s AND status = 'held'", (tenant_id,))).fetchone())["n"]
+    if not rows:
+        return "an update waiting for you"
+    first = rows[0]
+    words = template_text(_said(first["payload"]), 90) or _HELD_WORDS.get(first["kind"], "an update waiting for you")
+    return template_text(words + (f" (and {total - 1} more)" if total > 1 else ""))
+
+
 async def nudge(app, tenant) -> None:
-    """One approved template per closed window: 'You have N items waiting, reply to see them.'"""
+    """One approved template per closed window, naming what waits: "Update on something you asked Smara to do: <what>.
+    Reply to this message to see it." The held messages follow the moment the owner replies."""
     if tenant.owner_nudged_at and (not tenant.owner_last_inbound_at or tenant.owner_nudged_at > tenant.owner_last_inbound_at):
         return
+    what = await waiting_summary(app.state.pool, tenant.id)
     async with app.state.pool.connection() as conn:
-        cur = await conn.execute(
-            """SELECT (SELECT count(*) FROM obligations WHERE tenant_id = %(t)s AND state = 'WAITING_OWNER_APPROVAL')
-                    + (SELECT count(*) FROM proposed_adjustments a JOIN obligations o ON o.id = a.obligation_id
-                        WHERE o.tenant_id = %(t)s AND a.status = 'PENDING') AS n""", {"t": tenant.id})
-        n = (await cur.fetchone())["n"]
         await conn.execute("UPDATE tenants SET owner_nudged_at = now() WHERE id = %s", (tenant.id,))
     s = app.state.settings
-    await app.state.wa.send(template_message(tenant.owner_phone, s.wa_owner_template, s.wa_reminder_lang, [str(max(n, 1))]),
+    await app.state.wa.send(template_message(tenant.owner_phone, s.wa_owner_template, s.wa_reminder_lang, [what]),
                             number_id=None)
 
 

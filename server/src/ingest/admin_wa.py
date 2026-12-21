@@ -57,8 +57,22 @@ def is_admin(settings, sender: str) -> bool:
     return bool(sender) and sender in admin_numbers(settings)
 
 
+def on_telegram(to: str) -> bool:
+    """An admin on Telegram runs the same commands; their replies go to their Telegram chat ("tg:<chat id>")."""
+    return str(to).startswith("tg:")
+
+
 async def _reply(app, to: str, text: str, number_id: str | None = None) -> None:
+    if on_telegram(to):
+        return await admin_tg._reply(app, int(to[3:]), text)
     await app.state.wa.send(text_message(to, text), number_id=number_id or None)
+
+
+async def _choices(app, to: str, body: str, choices: list[tuple[str, str]], number_id: str | None = None) -> None:
+    """A question with tap answers: WhatsApp reply buttons, or Telegram buttons under the message."""
+    if on_telegram(to):
+        return await admin_tg._reply(app, int(to[3:]), body, admin_tg.keys(choices))
+    await app.state.wa.send(_button_message(to, body, choices), number_id=number_id or None)
 
 
 def _link(settings, code: str) -> str:
@@ -156,7 +170,8 @@ async def _tell_approved(app, tenant, phone: str, name: str, wrote_recently: boo
     template = getattr(app.state.settings, "wa_approved_template", "")
     if template:
         try:
-            await app.state.wa.send(template_message(phone, template, app.state.settings.wa_reminder_lang, [name]))
+            await app.state.wa.send(template_message(phone, template, app.state.settings.wa_reminder_lang,
+                                                      ["your request to join Smara is approved"]))
             return "template"
         except httpx.HTTPError:
             log.warning("approval template not accepted for %s", phone[-4:])
@@ -305,7 +320,7 @@ async def _limit(app, msg, rest: str) -> None:
                 f"{_usage_line(await limits.usage(pool, tenant.id), limits.allowance(s, tenant))}\nAbhi: {now_has}.")
         choices = [(f"{LIMIT_BUTTON}{account}:2:1", "2x, 24 ghante"), (f"{LIMIT_BUTTON}{account}:2:30", "2x, 30 din"),
                    (f"{LIMIT_BUTTON}{account}:1:0", "Normal limit")]
-        return await app.state.wa.send(_button_message(msg.sender, body, choices), number_id=msg.number_id or None)
+        return await _choices(app, msg.sender, body, choices, msg.number_id)
     if not 1 <= times <= limits.MAX_TIMES or (times > 1 and not 1 <= days <= limits.MAX_DAYS):
         return await _reply(app, msg.sender, LIMIT_HELP, msg.number_id)
     stopped = bool(tenant.limit_alerted_at) and datetime.now(timezone.utc) - tenant.limit_alerted_at < timedelta(hours=24)
@@ -338,11 +353,20 @@ async def tell_admins_about_limit(app, tenant, hit) -> bool:
     about = (f"⚠️ {_who(tenant)} ki daily limit poori ho gayi: {LIMIT_NAMES[hit.what]} {used}/{cap}. "
              f"Lagbhag {limits.when_text(hit.free_at, hinglish=True)} IST tak ruke rahenge.")
     offer = min(max(limits.times(tenant) * 2, 2), limits.MAX_TIMES)
-    told = await ops_alert(app, f"limit-{tenant.id}", f"{about}\nBadhane ke liye admin WhatsApp par: /limit {tenant.owner_phone}")
+    button = [(f"{LIMIT_BUTTON}{tenant.owner_phone}:{offer}:1", f"{offer}x, 24 ghante")]
+    told = False
+    if getattr(app.state, "tg", None) is not None:
+        for admin in admin_tg.admin_ids(app.state.settings):
+            try:
+                await admin_tg._reply(app, admin, f"{about}\nButton dabaiye, ya /limit {tenant.owner_phone}", admin_tg.keys(button))
+                told = True
+            except Exception:
+                log.warning("could not tell admin %s about the limit", admin)
+    if not told:
+        told = await ops_alert(app, f"limit-{tenant.id}", f"{about}\nBadhane ke liye: /limit {tenant.owner_phone}")
     for number in admin_numbers(app.state.settings):
         try:
-            await app.state.wa.send(_button_message(number, f"{about}\nButton dabaiye, ya /limit {tenant.owner_phone}",
-                                                    [(f"{LIMIT_BUTTON}{tenant.owner_phone}:{offer}:1", f"{offer}x, 24 ghante")]))
+            await app.state.wa.send(_button_message(number, f"{about}\nButton dabaiye, ya /limit {tenant.owner_phone}", button))
             told = True
         except Exception:
             log.info("WhatsApp admin %s not reachable now (outside the 24h window)", number[-4:])
@@ -353,11 +377,11 @@ async def tell_admins_about_waitlist(app, phone: str, name: str, text: str) -> N
     """Someone wrote to Smara's WhatsApp number without an invite: every admin (Telegram, and WhatsApp numbers that
     wrote in the last 24 hours) gets one message with what is needed to invite them."""
     about = f"Naya WhatsApp waitlist request: {name or '?'}, +{phone}.\nUnhone likha: \"{text[:120]}\""
-    note = f"{about}\nAccess dene ke liye: /invite {phone}"           # Telegram has no approve command yet
     if getattr(app.state, "tg", None) is not None:
         for admin in admin_tg.admin_ids(app.state.settings):
             try:
-                await admin_tg._reply(app, admin, note)
+                await admin_tg._reply(app, admin, f"{about}\nApprove dabaiye, ya /approve {phone}",
+                                      admin_tg.keys([(APPROVE_BUTTON + phone, "✅ Approve")]))
             except Exception:
                 log.warning("could not tell admin %s about the WhatsApp waitlist", admin)
     for number in admin_numbers(app.state.settings):

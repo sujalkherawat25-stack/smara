@@ -143,3 +143,18 @@ async def test_an_expired_link_is_refused_and_shown_as_expired(pool):
     assert (await one(pool, "select count(*) as n from tenants"))["n"] == 0
     out = await ops_summary.build(pool, 30, {"ok": True})
     assert next(x for x in out["invite_links"] if x["label"] == "Late Lala")["status"] == "expired"
+
+
+async def test_a_telegram_request_comes_with_an_invite_button_that_sends_the_link(pool):
+    app = make_app(pool, admin_telegram_ids=(ADMIN,))
+    await tgmod.handle_update(app, msg("hello", STRANGER))
+    note = [m for m in app.state.tg.sent if m["chat_id"] == ADMIN][-1]
+    (tap,) = [b["callback_data"] for row in note["reply_markup"]["inline_keyboard"] for b in row]
+    assert tap == f"adm:invtg:{STRANGER}"
+    await tgmod.handle_update(app, msg("/waitlist", ADMIN))
+    listing = [m for m in app.state.tg.sent if m["chat_id"] == ADMIN][-1]
+    assert [b["callback_data"] for row in listing["reply_markup"]["inline_keyboard"] for b in row] == [tap]
+    assert await admin_tg.handle_callback(app, ADMIN, tap)
+    assert "You now have access" in texts(app, STRANGER)[-1]
+    assert (await one(pool, "select invited_at is not null as i from waitlist where phone = %s", f"tg:{STRANGER}"))["i"] is True
+    assert not await admin_tg.handle_callback(app, OTHER, tap)                   # not an admin: nothing happens
