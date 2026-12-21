@@ -52,7 +52,9 @@ def goal_instructions(spec, base):
 
 # Whoever waits for this job (the next employee, or the task that handed it over) reads the summary, not the steps.
 REPORT_NOTE = ('In your final checkpoint, "summary" is your report and is all the others get: put the actual results in it '
-               '(the figures with their names, the list, the answer), not just a description of what you did.')
+               '(the figures with their names, the list, the answer), not just a description of what you did. The report is cut at '
+               '6,000 characters, so save anything longer (drafts for several people, a list or table of more than about 20 lines) '
+               'as a file in the project with doc_make_xlsx or table_calc save_as, put its path in "outputs" and name it in the summary.')
 
 _FAILURE_STAGE_LABELS = {
     "load_provider_profile": "loading the model profile",

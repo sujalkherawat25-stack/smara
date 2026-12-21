@@ -305,3 +305,4 @@ def test_an_employees_task_is_told_its_summary_must_carry_the_results():
     assert goal_instructions({"objective": "x"}, "BASE") == "BASE"
     text = goal_instructions({"agent_id": "kiran", "objective": "x"}, "BASE")
     assert text.startswith("BASE") and "put the actual results in it" in text and "You are Kiran" in text
+    assert "cut at 6,000 characters" in text and "table_calc save_as" in text            # long drafts go to a file, not a clipped report
