@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 from src.desktop_updates import DEFAULT_BASE, releases_dir, sha256_of
 from src.ingest import site_pages
+from src.phone.auth import app_version
 
 router = APIRouter(prefix="/android")
 logger = logging.getLogger(__name__)
@@ -68,6 +69,7 @@ async def _count(request: Request, kind: str, version: str) -> None:
 async def latest(request: Request):
     """What the app asks when it opens: the newest version and where to get it. 204 when there is no release."""
     found = manifest(request.app)
+    await _count(request, "android_open", app_version(request.headers.get("user-agent")) or "unknown")   # each time an app opens
     if found is None:
         return Response(status_code=204)
     base = _base(request)
@@ -89,6 +91,7 @@ async def apk(request: Request):
 @router.get("", response_class=HTMLResponse)
 async def page(request: Request):
     found = manifest(request.app)
+    await _count(request, "android_page", found["version"] if found else "none")
     if found is None:
         body = '<p>The Android app is not out yet. Smara works on WhatsApp and Telegram meanwhile.</p>'
     else:

@@ -85,7 +85,8 @@ class Delete(BaseModel):
 
 
 async def _phone(request: Request, authorization: str | None) -> dict:
-    phone = await auth.phone_for_token(request.app.state.pool, (authorization or "").removeprefix("Bearer ").strip())
+    phone = await auth.phone_for_token(request.app.state.pool, (authorization or "").removeprefix("Bearer ").strip(),
+                                       auth.app_version(request.headers.get("user-agent")))
     if phone is None:
         raise HTTPException(status_code=401, detail="signed out")
     return {**phone, "tenant_id": str(phone["tenant_id"])}

@@ -13,7 +13,7 @@ from src.ingest.site_pages import EMAIL
 
 router = APIRouter()
 CONTACT = "Message 'delete my data' to Smara on WhatsApp (or Telegram, if you use Smara there), then confirm with DELETE MY ACCOUNT"
-UPDATED = "19 December 2026"
+UPDATED = "21 December 2026"
 
 
 def _doc(request: Request, title: str, content: str) -> HTMLResponse:
@@ -109,6 +109,9 @@ what it did on the PC stays on that PC, where the owner can view and delete it.<
 it made on that PC, the app version and whether it came from the Microsoft Store. It carries no name, account, phone number, files or chats, and
 we do not keep the PC's address with it. We use it only to count how many copies are in use. Turn it off in the Smara app (Settings, Help,
 Count this install). The app's update check also tells our server the installed version.</li>
+<li><strong>Smara for Android:</strong> our server counts downloads of the app, visits to its download page and app openings, as numbers
+per day and version, with no name, account or address. For a phone signed in to Smara, we keep the phone's model name, when it signed in
+and was last used, and the app version it runs, so we can tell people with an old version to update.</li>
 <li><strong>A file from the owner's PC, only when they ask for it:</strong> after a task on the PC, Smara shows the file's name and size. Only if the
 owner taps Send does the file pass through our server to the owner's own chat. Our server keeps its name and size, not a copy of the file.</li>
 <li><strong>About the owner's customers and suppliers:</strong> the name, phone number, bill amounts and dates the owner shares, and messages those

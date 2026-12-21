@@ -166,6 +166,24 @@ async def build(pool, days: int, health: dict) -> dict:
         feed = await many(f"""SELECT kind, coalesce(sum(n), 0) AS n FROM desktop_feed_counts
                                WHERE day > (now() - make_interval(days => {days}))::date GROUP BY kind""")
         feed_today = await many("""SELECT kind, coalesce(sum(n), 0) AS n FROM desktop_feed_counts WHERE day = current_date GROUP BY kind""")
+        feed_all = await many("""SELECT kind, coalesce(sum(n), 0) AS n FROM desktop_feed_counts WHERE starts_with(kind, 'android') GROUP BY kind""")
+        android = await one(f"""
+            SELECT (SELECT count(*) FROM app_devices WHERE revoked_at IS NULL) AS signed_in_phones,
+                   (SELECT count(DISTINCT tenant_id) FROM app_devices WHERE revoked_at IS NULL) AS accounts,
+                   (SELECT count(DISTINCT tenant_id) FROM app_devices) AS accounts_ever,
+                   (SELECT count(*) FROM app_devices WHERE revoked_at IS NULL AND last_seen_at > now() - interval '1 day') AS seen_today,
+                   (SELECT count(*) FROM app_devices WHERE revoked_at IS NULL AND last_seen_at > now() - interval '7 days') AS seen_week,
+                   (SELECT count(*) FROM app_devices WHERE created_at > {window}) AS new_sign_ins,
+                   (SELECT count(*) FROM chat_messages WHERE channel = 'app' AND role = 'owner' AND created_at > {window}) AS messages""")
+        phone_versions = await many("""SELECT coalesce(app_version, 'before 0.3.0') AS version, count(*) AS phones FROM app_devices
+                                        WHERE revoked_at IS NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 8""")
+        phones = await many(f"""
+            SELECT d.name, d.app_version, d.created_at, d.last_seen_at, d.revoked_at IS NOT NULL AS signed_out,
+                   t.name AS account, t.owner_phone,
+                   (SELECT count(*) FROM chat_messages m WHERE m.tenant_id = d.tenant_id AND m.channel = 'app' AND m.role = 'owner'
+                       AND m.created_at > {window}) AS messages
+              FROM app_devices d JOIN tenants t ON t.id = d.tenant_id
+             ORDER BY d.revoked_at IS NOT NULL, d.last_seen_at DESC LIMIT {MAX_ACCOUNTS}""")
         versions = await many("""SELECT version, sum(n) AS checks FROM desktop_feed_counts
                                   WHERE kind = 'update_check' AND day > current_date - 7 GROUP BY version
                                   ORDER BY string_to_array(version, '.')::int[] DESC LIMIT 8""")
@@ -201,14 +219,28 @@ async def build(pool, days: int, health: dict) -> dict:
         "llm": {**dict(llm), "cost_inr": float(cost["cost_inr"]), "by_model": [dict(r) for r in by_model],
                 "by_surface": {s: _surface(by_surface, s) for s in ("hosted", "desktop")}},
         "desktop": {**dict(desktop),
-                    "feed": {r["kind"]: int(r["n"]) for r in feed},
-                    "feed_today": {r["kind"]: int(r["n"]) for r in feed_today},
+                    "feed": {r["kind"]: int(r["n"]) for r in feed if not r["kind"].startswith("android")},
+                    "feed_today": {r["kind"]: int(r["n"]) for r in feed_today if not r["kind"].startswith("android")},
                     "installs": {**dict(installs),
                                  "versions_week": [{"version": r["version"], "installs": r["installs"]} for r in install_versions]},
                     "versions_week": [{"version": r["version"], "checks": int(r["checks"])} for r in versions],
                     "apps": [{"name": a["name"], "account": a["account"], "contact": _tail(a["owner_phone"]),
                               "created_at": a["created_at"], "last_seen": a["last_seen_at"], "signed_out": a["signed_out"]}
                              for a in desktop_apps]},
+        # Smara for Android outside the Play Store: downloads and app opens are anonymous counts (any phone, signed in or
+        # not); phones are the signed-in ones, with the app version each last reported.
+        "android": {**dict(android),
+                    "downloads": {"all_time": next((int(r["n"]) for r in feed_all if r["kind"] == "android_download"), 0),
+                                  "in_window": next((int(r["n"]) for r in feed if r["kind"] == "android_download"), 0),
+                                  "today": next((int(r["n"]) for r in feed_today if r["kind"] == "android_download"), 0)},
+                    "page_views": {"in_window": next((int(r["n"]) for r in feed if r["kind"] == "android_page"), 0),
+                                   "today": next((int(r["n"]) for r in feed_today if r["kind"] == "android_page"), 0)},
+                    "app_opens": {"in_window": next((int(r["n"]) for r in feed if r["kind"] == "android_open"), 0),
+                                  "today": next((int(r["n"]) for r in feed_today if r["kind"] == "android_open"), 0)},
+                    "versions": [{"version": r["version"], "phones": r["phones"]} for r in phone_versions],
+                    "phones": [{"name": p["name"], "account": p["account"], "contact": _tail(p["owner_phone"]),
+                                "version": p["app_version"], "messages": p["messages"], "created_at": p["created_at"],
+                                "last_seen": p["last_seen_at"], "signed_out": p["signed_out"]} for p in phones]},
         "by_role": [{"role": r["role"], "accounts": r["accounts"], "returned": r["returned"],
                      "return_rate": round(r["returned"] / r["accounts"], 2), "messages": r["messages"],
                      "cost_inr": float(r["cost_inr"]), "cost_per_account_inr": round(float(r["cost_inr"]) / r["accounts"], 2)}

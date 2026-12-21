@@ -124,3 +124,31 @@ async def test_the_anonymous_install_count_counts_each_install_once_a_day_and_ig
     assert inst["total"] == 2 and inst["today"] == 2 and inst["week"] == 2 and inst["new_installs"] == 2
     assert inst["store"] == 1 and inst["direct"] == 1 and inst["versions_week"] == [{"version": "0.2.54", "installs": 2}]
     assert out["daily"][-1]["desktop_installs"] == 2
+
+
+async def test_the_summary_shows_android_downloads_opens_and_each_signed_in_phone(env):
+    """Smara for Android outside the Play Store: anonymous downloads, page visits and app opens, and each signed-in phone with
+    its account and app version. Android counts stay out of the Desktop numbers."""
+    from types import SimpleNamespace
+
+    from src import android_releases
+    async with env.pool.connection() as c:
+        await c.execute("INSERT INTO app_devices (tenant_id, name, token_hash, app_version) VALUES (%s, 'Pixel', 'p1', '0.3.0')",
+                        (env.t.id,))
+        await c.execute("INSERT INTO app_devices (tenant_id, name, token_hash, revoked_at) VALUES (%s, 'Old phone', 'p2', now())",
+                        (env.t.id,))
+        await c.execute("INSERT INTO chat_messages (tenant_id, channel, role, content) VALUES (%s, 'app', 'owner', 'hi')", (env.t.id,))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=env.pool)))
+    for kind in ("android_download", "android_download", "android_page", "android_open"):
+        await android_releases._count(request, kind, "0.3.0")
+    out = await ops_summary.build(env.pool, 30, {"ok": True})
+    a = out["android"]
+    assert a["signed_in_phones"] == 1 and a["accounts"] == 1 and a["accounts_ever"] == 1 and a["seen_today"] == 1
+    assert a["new_sign_ins"] == 2 and a["messages"] == 1
+    assert a["downloads"] == {"all_time": 2, "in_window": 2, "today": 2}
+    assert a["page_views"]["today"] == 1 and a["app_opens"]["in_window"] == 1
+    assert a["versions"] == [{"version": "0.3.0", "phones": 1}]
+    assert [(p["name"], p["version"], p["signed_out"], p["messages"]) for p in a["phones"]] == [
+        ("Pixel", "0.3.0", False, 1), ("Old phone", None, True, 1)]
+    assert OWNER not in str(a)
+    assert not any(k.startswith("android") for k in out["desktop"]["feed"])

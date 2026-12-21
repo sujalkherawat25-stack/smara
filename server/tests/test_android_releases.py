@@ -26,7 +26,7 @@ def client(tmp_path, latest=None, apk=APK):
 
 
 def test_the_app_learns_of_the_current_release(tmp_path):
-    got = client(tmp_path, RELEASE).get("/android/latest")
+    got = client(tmp_path, RELEASE).get("/android/latest", headers={"User-Agent": "Smara-Android/0.2.1"})
     assert got.status_code == 200
     assert got.json() == {"version": "0.3.0", "code": 5, "notes": "Tells you about updates", "page": "https://ai.example.com/smara/android",
                           "url": "https://ai.example.com/smara/android/smara.apk", "sha256": RELEASE["sha256"]}
