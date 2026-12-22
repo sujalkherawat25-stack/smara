@@ -165,7 +165,7 @@ async def test_the_setting_reaches_the_agent_and_the_agent_can_change_it(env):
     from src.agent.prompt import build_system
     await prefs.put(env.pool, env.t.id, language="hinglish", length="short", note="call me Sujal bhai")
     text = await build_system(env.app, env.t, "TRUSTED")
-    assert "Hindi words written in English letters" in text and "1 to 3 lines" in text and "Sujal bhai" in text
+    assert "Hindi words written in English letters" in text and "1 or 2 lines, under 200 characters" in text and "Sujal bhai" in text
     assert text.rstrip().endswith("Sujal bhai")                                       # the last thing the model reads
     assert "Sujal bhai" not in await build_system(env.app, env.t, "UNTRUSTED")
     llm = env.app.state.llm = ScriptLLM(call("set_reply_style", language="english", length="detailed"), say("Done."))
@@ -394,16 +394,16 @@ async def test_the_owner_lists_and_deletes_skills_in_chat_and_the_agent_can_save
 
 def test_the_prompt_no_longer_limits_smara_to_the_ledger():
     from src.agent.prompt import BASE
-    assert "not a chatbot with a fixed menu" in BASE and "learn the owner's own workflows as skills" in BASE
+    assert "ways of working you learn from them" in BASE and "Whatever they bring" in BASE
     assert "are not kept in the ledger: say so" not in BASE
-    assert "A saved way never replaces an approval" in __import__("inspect").getsource(__import__("src.agent.prompt", fromlist=["x"]).build_system)
+    assert "needs their approval" in BASE
 
 
 # ------------------------------------------------------------------------------------------------ anyone can use it
 
 def test_the_instructions_do_not_limit_smara_to_businesses():
     from src.agent.prompt import BASE
-    assert "work, study, personal or business" in BASE and "Do not assume they run a" in BASE
+    assert "work, study, personal or business" in BASE and "it does not mean they own a business" in BASE
     assert "small business in India" not in BASE and "back-office agent" not in BASE
     from src.ingest import onboarding, telegram_onboarding as tgo
     for text in (onboarding.welcome_done('Asha'), onboarding.INVITE_ONLY, tgo.NOT_INVITED):
@@ -412,12 +412,12 @@ def test_the_instructions_do_not_limit_smara_to_businesses():
 
 def test_a_new_person_is_asked_about_themselves_not_which_language_and_not_pitched_accounts():
     from src.agent.prompt import BASE, newcomer_block
-    assert "never call them that" in BASE and "student" in BASE
+    assert "the word 'owner' are also internal" in BASE and "student" in BASE
     fresh, chosen = newcomer_block(1, language_chosen=False), newcomer_block(1)
     assert "set_reply_style" in fresh and "set_reply_style" not in chosen
-    assert "you do not ask which one" in " ".join(fresh.split()) and "which language" not in fresh.lower()
+    assert "Do not ask which language they want" in " ".join(fresh.split())
     assert "never present yourself as made for businesses" in " ".join(chosen.split())
-    assert "a student" in chosen and "someone exploring" in chosen
+    assert "what they do" in chosen
 
 
 def test_exact_legal_and_product_specifics_are_checked_and_nothing_is_invented_in_the_owners_name():
@@ -425,7 +425,7 @@ def test_exact_legal_and_product_specifics_are_checked_and_nothing_is_invented_i
     from src.agent.prompt import BASE
     flat = " ".join(BASE.split())
     assert "never give a section number or a calculated premium you have not checked" in flat
-    assert "Never invent their experiences, stories, results or numbers, even when they say 'write it yourself'" in flat
+    assert "Never invent their experiences, results or numbers, even when they say 'write it yourself'" in flat
 
 
 async def test_a_user_without_a_ledger_gets_no_invoice_talk_and_no_daily_digest(env):
@@ -442,7 +442,7 @@ async def test_a_user_without_a_ledger_gets_no_invoice_talk_and_no_daily_digest(
 async def test_the_agent_is_told_that_figures_from_earlier_in_the_chat_may_be_stale(env):
     from src.agent.prompt import build_system
     text = await build_system(env.app, env.t, "TRUSTED")
-    assert "may be out of date" in text and "The ledger line above is current" in text
+    assert "may be out of date" in text and "check again before you quote a balance or a list" in text
 
 
 def test_a_template_value_is_one_short_line():

@@ -263,7 +263,7 @@ async def _whatsapp_cannot_reach(app, tenant_id: str, at: datetime) -> str | Non
     if pick_channel(app, tenant, at) != "whatsapp" or window_open(tenant, at):
         return None
     due = at.astimezone(clock.IST).strftime("%I:%M %p on %d %b").lstrip("0")
-    return ("IMPORTANT, say this to the owner in one short line in their language: WhatsApp only lets Smara message them within "
+    return ("IMPORTANT, say this to the owner in ONE line of at most 20 words, in their language: WhatsApp only lets Smara message them within "
             f"24 hours of their own last message, and this is due later than that. If they send any message in the 24 hours "
             f"before {due}, it will arrive on time; otherwise it arrives the next time they write.")
 

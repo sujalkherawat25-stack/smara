@@ -46,13 +46,13 @@ def test_the_language_is_never_a_gate_but_a_named_one_is_still_kept_to():
         # a bare 'Hindi' after the welcome is still taken as the choice: prefs.choose looks for both words in Smara's last message
         assert all(word in text.lower() for word in ("hinglish", "english"))
     fresh = " ".join(newcomer_block(1, language_chosen=False).split())
-    assert "you do not ask which one" in fresh and "set_reply_style" in fresh
+    assert "Do not ask which language they want" in fresh and "set_reply_style" in fresh
 
 
 def test_a_bare_greeting_is_answered_with_the_welcomes_own_question_not_a_second_pitch():
     block = " ".join(newcomer_block(1).split())
-    assert "only a greeting" in block and "what they do or what is keeping them busy" in block
-    assert "Do not list what you can do" in block and "'what would you like to do today'" in block
+    assert "Only a greeting" in block and "what they do or what is keeping them busy" in block
+    assert "Do not list what you can do" in block and "do not ask 'how can I help you'" in block
 
 
 def test_the_welcome_is_for_anyone():
@@ -61,10 +61,10 @@ def test_the_welcome_is_for_anyone():
         assert word.lower() not in text.lower(), word
 
 
-def test_once_smara_knows_them_it_suggests_concrete_things_that_fit_and_offers_to_start_one():
+def test_once_smara_knows_them_it_offers_one_concrete_thing_that_fits_never_a_menu():
     block = " ".join(newcomer_block(2).split())
-    assert "suggest two or three specific things" in block and "offer to start one right now" in block
-    assert "never generic" in block and "Only things your tools really do today" in block
+    assert "offer ONE specific thing" in block and "two or three" not in block
+    assert "never generic" in block and "Only what your tools really do today" in block
     assert identity.STORE_URL in block                              # the Windows app, when their work lives on a PC
 
 

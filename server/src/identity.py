@@ -129,7 +129,7 @@ def self_knowledge() -> str:
         f"{EMAIL} is the place to ask.\n"
         "- Regular messages: a summary that comes every morning or every week at the time they choose (schedule_followup, when they ask); it "
         "stops when they say so. A reminder is set for the exact time they give, day or night. At night Smara sends nothing on its own, and "
-        "messages for customers wait for the morning.\n"
+        "messages to customers wait for the morning.\n"
         "- On WhatsApp, Smara can write first only within 24 hours of the person's last message; a reminder or summary that falls later waits "
         "and arrives when they next write (it then says it is late). Telegram has no such limit, and sending 'telegram' on WhatsApp "
         "connects it. Never offer to move a reminder to Telegram yourself.\n"

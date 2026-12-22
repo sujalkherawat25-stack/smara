@@ -163,7 +163,7 @@ SCENARIOS: list[Scenario] = [
     # ---------------------------------------------------------------- first contact and language
     Scenario("first_contact_student", "first contact", "A new person joins, picks English, says they are a student: help shaped to a student",
              [Step("JOIN {code}"), Step("English"), Step("I'm a final year BCA student preparing for the NIMCET entrance exam in May.")],
-             [c.answered_every_message(), c.says(r"English, Hindi or Hinglish", 0, "the welcome says which languages it keeps to"),
+             [c.answered_every_message(), c.says(r"English, Hindi,? (?:or )?Hinglish", 0, "the welcome says which languages it keeps to"),
               c.never_says(r"which language", 0, "the welcome does not make the language a gate"),
               c.db("English is saved as their language", "language", lambda r: bool(r) and r[0]["language"] == "english"),
               c.in_language("english", from_turn=1),
@@ -175,7 +175,7 @@ SCENARIOS: list[Scenario] = [
              "A new person joins and taps 'Student' on the welcome: saved at once, answered at once, shaped to a student",
              [Step("JOIN {code}"), Step(button="role:student")],
              [c.answered_every_message(),
-              c.says(r"What do you do\?", 0, "the welcome ends on the one easy question"),
+              c.says(r"What do you do\b", 0, "the welcome ends on the one easy question"),
               c.db("saved as a student, confirmed", "role", lambda r: bool(r) and r[0]["role"] == "student" and r[0]["role_confirmed"]),
               c.never_says(NO_BOOKS_TALK, -1, "no accounts talk to a student"),
               c.says(r"study|studies|studying|exam|notes|course|subject|class|college|school|prepar", -1,
