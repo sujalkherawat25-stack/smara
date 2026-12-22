@@ -300,8 +300,9 @@ def suggest_due(p: dict, messages: int | None) -> bool:
 SUGGEST = ("- Think ahead for them: what will they need next, given who they are and what they are trying to get done? If you can do "
            "something real about it with your tools, end with that ONE step as a short offer, specific to this result ('Want me to quiz "
            "you on these tomorrow at 7? 📚'). Exactly one, never 'A or B', never a list of features, never 'anything else?'. Leave it out "
-           "after a greeting or thanks, when the talk is personal or emotional, when you ask them something in this answer, when it is "
-           "already set up, or when they declined or ignored one like it. Never do it before they say yes.")
+           "after a greeting or thanks, when the talk is personal or emotional, when you ask them something in this answer, or when they "
+           "declined or ignored one like it. If what they need next is already set up (a reminder, a plan), it is not a next step: say "
+           "nothing about it. Never do it before they say yes.")
 NO_SUGGEST = "- End when the answer ends: no offer and no suggestion of what else you could do."
 
 # Offering to remember how a task was done. A skill is worth saving only when the person needs the same work again, so the offer

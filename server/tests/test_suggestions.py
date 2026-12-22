@@ -30,7 +30,7 @@ def test_suggestions_off_stops_them_and_the_brief_is_never_in_the_same_answer():
 def test_the_suggestion_line_is_in_the_instructions_only_when_allowed():
     assert prefs.SUGGEST in prefs.prompt_block(person(), "make my cv", 5, suggest=True)
     assert prefs.SUGGEST not in prefs.prompt_block(person(), "make my cv", 5)
-    for rule in ("Exactly one", "never 'A or B'", "personal or emotional", "declined or ignored", "already set up", "before they say yes"):
+    for rule in ("Exactly one", "never 'A or B'", "personal or emotional", "declined or ignored", "already set up (a reminder, a plan)", "before they say yes"):
         assert rule in prefs.SUGGEST
 
 
