@@ -14,9 +14,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import html
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -34,6 +36,26 @@ COOKIE = "smara_signin"
 
 def _hash(v: str) -> str:
     return hashlib.sha256(v.encode()).hexdigest()
+
+
+def _origin_ok(request: Request) -> bool:
+    """Defense-in-depth CSRF check alongside SameSite=Strict cookie; reverse-proxy safe."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return True
+    parsed = urlparse(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    origin_host = parsed.netloc.lower()
+    allowed = set()
+    for hdr in ("x-forwarded-host", "host"):
+        val = (request.headers.get(hdr) or "").split(",")[0].strip().lower()
+        if val:
+            allowed.add(val)
+    pub = urlparse(getattr(request.app.state.settings, "public_base_url", "") or "").netloc.lower()
+    if pub:
+        allowed.add(pub)
+    return origin_host in allowed
 
 
 def _server(app):
@@ -163,13 +185,15 @@ async def signin_page(token: str, request: Request):
         return HTMLResponse(GONE, status_code=410, headers=_NO_STORE)
     if not _server(app).alive(row["chat_id"]):
         return HTMLResponse(GONE.replace("This link has ended", "Smara's browser has closed"), status_code=410, headers=_NO_STORE)
-    page = PAGE.replace("{SITE}", row["site"]).replace("{START}", "true" if start else "false")
+    page = PAGE.replace("{SITE}", html.escape(str(row["site"]), quote=True)).replace("{START}", "true" if start else "false")
     return HTMLResponse(page, headers={**_NO_STORE, "X-Robots-Tag": "noindex, nofollow"})
 
 
 @router.post("/signin/{token}/open")
 async def signin_open(token: str, request: Request):
     """The person tapped Open: this phone takes the link (no other phone can use it after), and the browser turns phone-sized."""
+    if not _origin_ok(request):
+        return JSONResponse({"error": "origin"}, status_code=403)
     app = request.app
     row, device = await _link(app, token, request, claim=True)
     if row is None:
@@ -199,6 +223,8 @@ async def signin_shot(token: str, request: Request):
 @router.post("/signin/{token}/act")
 async def signin_act(token: str, request: Request):
     """A tap, typing, a key or a scroll from the person. Typed text goes straight to the browser and is never kept."""
+    if not _origin_ok(request):
+        return JSONResponse({"error": "origin"}, status_code=403)
     row, _ = await _link(request.app, token, request)
     if row is None:
         return JSONResponse({"error": "ended"}, status_code=410)
@@ -216,6 +242,8 @@ async def signin_act(token: str, request: Request):
 
 @router.post("/signin/{token}/done")
 async def signin_done(token: str, request: Request):
+    if not _origin_ok(request):
+        return JSONResponse({"error": "origin"}, status_code=403)
     app = request.app
     row, _ = await _link(app, token, request)
     if row is None:
@@ -233,6 +261,8 @@ async def signin_done(token: str, request: Request):
 
 @router.post("/signin/{token}/cancel")
 async def signin_cancel(token: str, request: Request):
+    if not _origin_ok(request):
+        return JSONResponse({"error": "origin"}, status_code=403)
     app = request.app
     row, _ = await _link(app, token, request)
     if row is None:
