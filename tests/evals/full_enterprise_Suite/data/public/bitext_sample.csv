@@ -1,0 +1,1081 @@
+instruction,category,intent
+question about cancelling order {{Order Number}},ORDER,cancel_order
+i have a question about cancelling oorder {{Order Number}},ORDER,cancel_order
+i need help cancelling puchase {{Order Number}},ORDER,cancel_order
+I need to cancel purchase {{Order Number}},ORDER,cancel_order
+"I cannot afford this order, cancel purchase {{Order Number}}",ORDER,cancel_order
+can you help me cancel order {{Order Number}}?,ORDER,cancel_order
+"I can no longer afford order {{Order Number}}, cancel it",ORDER,cancel_order
+I am trying to cancel purchase {{Order Number}},ORDER,cancel_order
+I have got to cancel purchase {{Order Number}},ORDER,cancel_order
+i need help canceling purchase {{Order Number}},ORDER,cancel_order
+i dont know what to do to cancel order {{Order Number}},ORDER,cancel_order
+I have a problem with cancelling purchase {{Order Number}},ORDER,cancel_order
+problem with canceling purchase {{Order Number}},ORDER,cancel_order
+can you help me canceling order {{Order Number}}?,ORDER,cancel_order
+help  me canceling purchase {{Order Number}},ORDER,cancel_order
+can you help me cancel purchase {{Order Number}}?,ORDER,cancel_order
+what do I have to do to cancel purchase {{Order Number}}?,ORDER,cancel_order
+"I bought the same item twice, cancel order {{Order Number}}",ORDER,cancel_order
+need help with canceling order {{Order Number}},ORDER,cancel_order
+i want assistance canceling order {{Order Number}},ORDER,cancel_order
+I'm trying to cancel order {{Order Number}},ORDER,cancel_order
+i have problems with canceling order {{Order Number}},ORDER,cancel_order
+assistance with cancelling pucrhase {{Order Number}},ORDER,cancel_order
+need help with canceling purchase {{Order Number}},ORDER,cancel_order
+help cnceling order {{Order Number}},ORDER,cancel_order
+i want assistance cancelling order {{Order Number}},ORDER,cancel_order
+need assistance cancelling order {{Order Number}},ORDER,cancel_order
+problem with cancelling order {{Order Number}},ORDER,cancel_order
+assistnace cancelling order {{Order Number}},ORDER,cancel_order
+have a problem with canceling order {{Order Number}},ORDER,cancel_order
+i need help with canceling purchase {{Order Number}},ORDER,cancel_order
+assistance with cancelling pucrhase {{Order Number}},ORDER,cancel_order
+want assistance to cancel order  {{Order Number}},ORDER,cancel_order
+i do not know how i can cancel purchase {{Order Number}},ORDER,cancel_order
+need assistance to cancel order {{Order Number}},ORDER,cancel_order
+can you help me cancel purchase {{Order Number}}?,ORDER,cancel_order
+I can no longer afford purchase {{Order Number}},ORDER,cancel_order
+i need assistance canceling purchase {{Order Number}},ORDER,cancel_order
+I would like to cancel purchase {{Order Number}},ORDER,cancel_order
+i do not want these article i try to cancel order {{Order Number}},ORDER,cancel_order
+want help adding an item to order {{Order Number}},ORDER,change_order
+need to change order {{Order Number}} how to do it,ORDER,change_order
+edit purchase {{Order Number}},ORDER,change_order
+remove item from order {{Order Number}},ORDER,change_order
+help me remove a product from purchase {{Order Number}},ORDER,change_order
+i need assistance to add some products to order {{Order Number}},ORDER,change_order
+how to edit order {{Order Number}}?,ORDER,change_order
+can you help me correcting purchase {{Order Number}}?,ORDER,change_order
+can I modify purchase {{Order Number}}?,ORDER,change_order
+"I want to remove an item from order {{Order Number}}, I need hepl",ORDER,change_order
+want  help adding an item to purchase {{Order Number}},ORDER,change_order
+change several articles of order {{Order Number}},ORDER,change_order
+"I want to delete an item from purchase {{Order Number}}, help me",ORDER,change_order
+add something to order {{Order Number}},ORDER,change_order
+I cannot modify purchase {{Order Number}},ORDER,change_order
+I want help to remove some products from order {{Order Number}},ORDER,change_order
+i cannot remove some fucking items from order {{Order Number}},ORDER,change_order
+need help with switching an item of purchase {{Order Number}},ORDER,change_order
+need to swap an article of  purchase {{Order Number}},ORDER,change_order
+help removing an article from order {{Order Number}},ORDER,change_order
+need help t add an item to order {{Order Number}},ORDER,change_order
+i have to switch some bloody products of order {{Order Number}},ORDER,change_order
+want assistance to remove some items from order {{Order Number}},ORDER,change_order
+correct purchase {{Order Number}},ORDER,change_order
+I have to remove an item from order {{Order Number}},ORDER,change_order
+i have got to correct purcgase {{Order Number}},ORDER,change_order
+I have problems with deleting an item from order {{Order Number}},ORDER,change_order
+I have a question about correcting order {{Order Number}},ORDER,change_order
+I mised a product in purchase {{Order Number}},ORDER,change_order
+help me changing a fucking product of purchase {{Order Number}},ORDER,change_order
+i need help removing several items from order {{Order Number}},ORDER,change_order
+can I delete some article from order {{Order Number}}?,ORDER,change_order
+need help to edit order {{Order Number}},ORDER,change_order
+i have got to remove something from order {{Order Number}},ORDER,change_order
+I need to add some articles to purchase {{Order Number}},ORDER,change_order
+I need to remove an article from purchase {{Order Number}},ORDER,change_order
+how to update order {{Order Number}}?,ORDER,change_order
+modifying order {{Order Number}},ORDER,change_order
+I can't swap an article of order {{Order Number}},ORDER,change_order
+I want information about modifying order {{Order Number}},ORDER,change_order
+can you help me correct my delivery address?,SHIPPING,change_shipping_address
+i have troubles editing my delivery address,SHIPPING,change_shipping_address
+I want to modify my delivery address,SHIPPING,change_shipping_address
+where do I correct my address?,SHIPPING,change_shipping_address
+I want to know about correcting the address,SHIPPING,change_shipping_address
+want support modifying the delivery address,SHIPPING,change_shipping_address
+tell me about a delivery address change,SHIPPING,change_shipping_address
+I would like to modify my address,SHIPPING,change_shipping_address
+i need assistance changing the delivery address,SHIPPING,change_shipping_address
+I have an issue trying to correct my delivery address,SHIPPING,change_shipping_address
+"my shipping address changed, can I update it?",SHIPPING,change_shipping_address
+i have problems editing my address,SHIPPING,change_shipping_address
+i want support trying to change my delivery address,SHIPPING,change_shipping_address
+I need help trying to change my shipping address,SHIPPING,change_shipping_address
+i have an error trying to correct my address,SHIPPING,change_shipping_address
+there are problems trying to modify the shipping address,SHIPPING,change_shipping_address
+I want support trying to change my address,SHIPPING,change_shipping_address
+i submitted an wrong address i need help to edit it,SHIPPING,change_shipping_address
+support coprrecting the address,SHIPPING,change_shipping_address
+there is an error trying to change my address,SHIPPING,change_shipping_address
+help trying to modify the damn address,SHIPPING,change_shipping_address
+i have issues trying to modify my shipping address,SHIPPING,change_shipping_address
+"I chose a wrong shipping address, help me editing it",SHIPPING,change_shipping_address
+I need help correcting my address,SHIPPING,change_shipping_address
+can you give me information about editing my address?,SHIPPING,change_shipping_address
+support trying to update mh address,SHIPPING,change_shipping_address
+need assistance correcting the address,SHIPPING,change_shipping_address
+help me to change the delivery address,SHIPPING,change_shipping_address
+wanna know more about updating my delivery address,SHIPPING,change_shipping_address
+could you help me to correct my shipping address?,SHIPPING,change_shipping_address
+help me updating my shipping address,SHIPPING,change_shipping_address
+"the shipping address changed, how can I correct it?",SHIPPING,change_shipping_address
+I want help to edit the address,SHIPPING,change_shipping_address
+I don't know how I can correct the address,SHIPPING,change_shipping_address
+can you tell me more about modifying my shipping address?,SHIPPING,change_shipping_address
+i have issues editing the address,SHIPPING,change_shipping_address
+where do i edit my delivery address,SHIPPING,change_shipping_address
+"my address has changed, could you help me changing it?",SHIPPING,change_shipping_address
+what do I have to do to change the address?,SHIPPING,change_shipping_address
+where can i correct the delivery address,SHIPPING,change_shipping_address
+want help to see the termination charge,CANCEL,check_cancellation_fee
+what do I have to do to check the cancellation charges?,CANCEL,check_cancellation_fee
+help to check the early termination charge,CANCEL,check_cancellation_fee
+show me the cancellation penalty,CANCEL,check_cancellation_fee
+where can I check the bloody cancellation penalties?,CANCEL,check_cancellation_fee
+I want assistance to see the early exit penalty,CANCEL,check_cancellation_fee
+assistance checking the withdrawal penalties,CANCEL,check_cancellation_fee
+is it possible to see the early exit fees?,CANCEL,check_cancellation_fee
+is it possible to check the withdrawal charges,CANCEL,check_cancellation_fee
+wanna see the fucking withdrawal charges how can i do it,CANCEL,check_cancellation_fee
+what do I need to do to see the early exit penalty?,CANCEL,check_cancellation_fee
+I try to check the early termination fees,CANCEL,check_cancellation_fee
+I tryh to check the termination fees,CANCEL,check_cancellation_fee
+can you help me to check the early termination charge ?,CANCEL,check_cancellation_fee
+assistance to see thd early termination fee,CANCEL,check_cancellation_fee
+where to see the cancellation fee?,CANCEL,check_cancellation_fee
+where can i see the early termination fees,CANCEL,check_cancellation_fee
+i need help to check the cancellation penalty,CANCEL,check_cancellation_fee
+where do i see the withdrawal penalty,CANCEL,check_cancellation_fee
+I want help to see the termination charges,CANCEL,check_cancellation_fee
+how to see the cancellation fees?,CANCEL,check_cancellation_fee
+what are the early exit penalties?,CANCEL,check_cancellation_fee
+"I can't find the cancellation penalty, can you help me?",CANCEL,check_cancellation_fee
+I do not know how to check the early termination penalties,CANCEL,check_cancellation_fee
+wannasee the cancellation penalties can uhelp me,CANCEL,check_cancellation_fee
+I need help to see the cancellation fee,CANCEL,check_cancellation_fee
+what do i need to do to see the early terminaion charges,CANCEL,check_cancellation_fee
+see early exit penalties,CANCEL,check_cancellation_fee
+is it possible to see the withdrawal penalties,CANCEL,check_cancellation_fee
+can you help me see the withdrawal charge?,CANCEL,check_cancellation_fee
+could ya help me to check the termination fee,CANCEL,check_cancellation_fee
+how to see the early exit charge?,CANCEL,check_cancellation_fee
+how can I check the early exit fees?,CANCEL,check_cancellation_fee
+I have to see the withdrawal fees,CANCEL,check_cancellation_fee
+"I can't find the early termination penalties, help me",CANCEL,check_cancellation_fee
+I do not know how I can see the cancellation fees,CANCEL,check_cancellation_fee
+need assistance seeing the termination charge,CANCEL,check_cancellation_fee
+I have to see the early termination penalty,CANCEL,check_cancellation_fee
+wanna check the termination penalties,CANCEL,check_cancellation_fee
+see cancellation charge,CANCEL,check_cancellation_fee
+I do not know what I have to do to check my bill #12588,INVOICE,check_invoice
+can you help me to check the bills from {{Person Name}}?,INVOICE,check_invoice
+what do i need to do to give a quick look at the bill #00108,INVOICE,check_invoice
+need to give a quick look at the invoice #85632,INVOICE,check_invoice
+I want assistance giving a quick look at the invoice #00108,INVOICE,check_invoice
+help locating my bill from {{Person Name}},INVOICE,check_invoice
+see my blls from {{Person Name}},INVOICE,check_invoice
+looking for invoice from {{Person Name}},INVOICE,check_invoice
+help to give a quick look at my invoices from {{Person Name}},INVOICE,check_invoice
+checking invoices from last purchase,INVOICE,check_invoice
+need help lpocating the bloody invoice from {{Person Name}},INVOICE,check_invoice
+help me to give a quick look at my invoice from {{Person Name}},INVOICE,check_invoice
+is it possible tocheck invoice #37777,INVOICE,check_invoice
+see bill #85632,INVOICE,check_invoice
+i need assistance locating invoice #12588,INVOICE,check_invoice
+I want assistance to see my invoices from {{Person Name}},INVOICE,check_invoice
+where can I locate bill #37777?,INVOICE,check_invoice
+I do not know how to look for the bill from {{Person Name}},INVOICE,check_invoice
+is it possible to look for my bill #85632,INVOICE,check_invoice
+"I have got to see the bills from {{Person Name}}, help me",INVOICE,check_invoice
+show me bill #00108,INVOICE,check_invoice
+how can I check my fucking bill from {{Person Name}}?,INVOICE,check_invoice
+find my bills from {{Person Name}},INVOICE,check_invoice
+find my bill #85632,INVOICE,check_invoice
+where to check my bill #00108?,INVOICE,check_invoice
+want assistance to find the bill #85632,INVOICE,check_invoice
+"I lost bill #85632, could you find it for me?",INVOICE,check_invoice
+I don't know how I could give a quick look at invoice #00108,INVOICE,check_invoice
+check the bill from {{Person Name}},INVOICE,check_invoice
+where can I check my invoices from {{Person Name}}?,INVOICE,check_invoice
+I do not know what I have to do to find my bill #37777,INVOICE,check_invoice
+I want assistance seeing the bill from {{Person Name}},INVOICE,check_invoice
+i want assistance to look for my bill #85632,INVOICE,check_invoice
+I awnt assistance finding my invoice #37777,INVOICE,check_invoice
+what do i have to do to locate my bill from {{Person Name}},INVOICE,check_invoice
+seeing bills from {{Person Name}},INVOICE,check_invoice
+I don't know what I need to do to check bill #37777,INVOICE,check_invoice
+I need help to give a quick look at the bill #85632,INVOICE,check_invoice
+assistance giving a quick look at my bill from {{Person Name}},INVOICE,check_invoice
+how can I give a quick look at my bill #00108?,INVOICE,check_invoice
+see what payment optionsx are allowed,PAYMENT,check_payment_methods
+where to see the payment methods?,PAYMENT,check_payment_methods
+I want assistance listing the accepted paymment options,PAYMENT,check_payment_methods
+assistance listing your available payment methods,PAYMENT,check_payment_methods
+where to list the accepted payment options,PAYMENT,check_payment_methods
+help me checking what payment options are allowed,PAYMENT,check_payment_methods
+want help to see what payment methods are allowed,PAYMENT,check_payment_methods
+how can I see the allowed payment methods?,PAYMENT,check_payment_methods
+can ya help me to see what payment option are allowed,PAYMENT,check_payment_methods
+need help seeing your allowed payment modalities,PAYMENT,check_payment_methods
+i need help checking ur accepted payment methods,PAYMENT,check_payment_methods
+I want help to see what payment options you accept,PAYMENT,check_payment_methods
+I don't know what I have to do to list the payment methods,PAYMENT,check_payment_methods
+need assistance seeing the payment methods,PAYMENT,check_payment_methods
+what do I have to do to see the allowed payment methods?,PAYMENT,check_payment_methods
+want help checking ur payment options,PAYMENT,check_payment_methods
+where do i see the accepted payment options,PAYMENT,check_payment_methods
+i want help seeing what payment methods uaccept,PAYMENT,check_payment_methods
+want assistance listing your available payment options,PAYMENT,check_payment_methods
+"I would like to see the payment methods, will you help me?",PAYMENT,check_payment_methods
+help me seeing what payment options you accept,PAYMENT,check_payment_methods
+I want help seeing your allowed payment modalities,PAYMENT,check_payment_methods
+help me to see what payment payment modalities are allowed,PAYMENT,check_payment_methods
+I need assistance checking what payment options are allowed,PAYMENT,check_payment_methods
+need to check ur allowed payment methods,PAYMENT,check_payment_methods
+I don't know how to list the payment  methods,PAYMENT,check_payment_methods
+list ur available payment methods,PAYMENT,check_payment_methods
+help me listing the available payment options,PAYMENT,check_payment_methods
+how do I list the accepted payment options?,PAYMENT,check_payment_methods
+wanna list the bloody accepted payment options how to do it,PAYMENT,check_payment_methods
+assistance checking your allowed payment modalities,PAYMENT,check_payment_methods
+where to check what payment methods are allowed?,PAYMENT,check_payment_methods
+how can I check your available payment modalities?,PAYMENT,check_payment_methods
+need to see what payment methods are available can uhelp me,PAYMENT,check_payment_methods
+show me your payment options,PAYMENT,check_payment_methods
+how do I check the accepted payment methods?,PAYMENT,check_payment_methods
+I have got to see the available payment methods,PAYMENT,check_payment_methods
+help checking what payment methods are accepted,PAYMENT,check_payment_methods
+how can i list the allowedd payment options,PAYMENT,check_payment_methods
+help me listing the allowed payment modalities,PAYMENT,check_payment_methods
+can you help me see how long refunds take?,REFUND,check_refund_policy
+help seeing under what circumstances can I request refunds,REFUND,check_refund_policy
+I try to see in which situationscan I ask for refunds,REFUND,check_refund_policy
+i need help checking in what cases can i ask  to be refunded,REFUND,check_refund_policy
+check in what situations can I request a reimbursement,REFUND,check_refund_policy
+i cant see ur money back policy,REFUND,check_refund_policy
+I need to see in which cases can I request the damn refunds,REFUND,check_refund_policy
+I am trying to check your money back guarantee,REFUND,check_refund_policy
+help seeing your reimbursement policy,REFUND,check_refund_policy
+in what cases can I ask foir a refund?,REFUND,check_refund_policy
+I want to see how long refunds take,REFUND,check_refund_policy
+i want help to see in what cases can irequest refunds,REFUND,check_refund_policy
+"I have to see how long reimbursements take, I need help",REFUND,check_refund_policy
+need to check in which cases can i request an reimbursement,REFUND,check_refund_policy
+I have to see in which situations can I ask to be refunded,REFUND,check_refund_policy
+help to see your fucking money back policy,REFUND,check_refund_policy
+help me check in which casesx can I ask for reimbursements,REFUND,check_refund_policy
+could I see in what situations can I request my money back?,REFUND,check_refund_policy
+could you show me inwhat cases can I ask for refunds?,REFUND,check_refund_policy
+I have to see in what situations can I ask for a refund,REFUND,check_refund_policy
+can I check in what cases can I request the damn refunds?,REFUND,check_refund_policy
+"I have to see how long reimbursements usually take, help me",REFUND,check_refund_policy
+in what situations can i ask for a refund,REFUND,check_refund_policy
+I need help seeing your refund policy,REFUND,check_refund_policy
+are the charges of ur services reimbursable,REFUND,check_refund_policy
+I am trying to see in which cases can I ask for refunds,REFUND,check_refund_policy
+I need to see in which situations can I ask for a refund,REFUND,check_refund_policy
+could I check in what cases can I ask to be reimbursed?,REFUND,check_refund_policy
+"I need to check your refund policy , how to do it?",REFUND,check_refund_policy
+help me see in what cases can i request a reimbursement,REFUND,check_refund_policy
+help me seeing ur refund policy,REFUND,check_refund_policy
+in which situations can I ask for a goddamn reimbursement?,REFUND,check_refund_policy
+want assistance seeing your money back policy,REFUND,check_refund_policy
+could you help me check your money back guarantee?,REFUND,check_refund_policy
+help seeing in what situations can I ask to be refunded,REFUND,check_refund_policy
+"I wouls like to see your money back guarantee, help me",REFUND,check_refund_policy
+"I want to see in what cases can I request refunds, help me",REFUND,check_refund_policy
+I have to check how long reimbursements usually take,REFUND,check_refund_policy
+can you help me seeing your refund policy?,REFUND,check_refund_policy
+I want help seeing in which cases can I ask for a refund,REFUND,check_refund_policy
+I'm dissatisfied with ur work help me making a complaint,FEEDBACK,complaint
+help me to file a consumer reclamation against your company,FEEDBACK,complaint
+I want to file a consumer complaint,FEEDBACK,complaint
+where to lodge a customer complaint,FEEDBACK,complaint
+can uhelp me lodge a claim against ur business,FEEDBACK,complaint
+I call to make a customer claim,FEEDBACK,complaint
+can i lodge a claim against ur business,FEEDBACK,complaint
+can i file a complaint against ur organization,FEEDBACK,complaint
+I need help making a claim against your organization,FEEDBACK,complaint
+"I am unsatisfied with your work, how do I lodge a claim?",FEEDBACK,complaint
+help me to lodgea complaint against ur business,FEEDBACK,complaint
+where to file a customer reclamation against ur company,FEEDBACK,complaint
+help me to make a customer reclamation against your company,FEEDBACK,complaint
+I want to oldge a claim against your business,FEEDBACK,complaint
+how to make a complaint against your organization?,FEEDBACK,complaint
+want assistance to make a consumer reclamation,FEEDBACK,complaint
+"my experience with you has been bad, make a customer claim",FEEDBACK,complaint
+want help to file a customer reclamation against ur business,FEEDBACK,complaint
+I need to make a customer complaint against your company,FEEDBACK,complaint
+is it possible to lodge an complaint against ur business,FEEDBACK,complaint
+assistance filing a customer reclamation against ur business,FEEDBACK,complaint
+I  have got to lodge a consumer complaint,FEEDBACK,complaint
+I don't know how I could file a goddamn customer claim,FEEDBACK,complaint
+want help to lodge a customer complaint,FEEDBACK,complaint
+I'm trying to lodge a customer claim against ur organization,FEEDBACK,complaint
+can I make a customer reclamation?,FEEDBACK,complaint
+i need assistance making a claim against ur company,FEEDBACK,complaint
+assistance to make a caim against ur business,FEEDBACK,complaint
+I try to file a complaint against your organization,FEEDBACK,complaint
+where can ilodge a customer reclamation against ur company,FEEDBACK,complaint
+is it possible to lodge a claim?,FEEDBACK,complaint
+I want help to make a complaint against your organization,FEEDBACK,complaint
+could you help me lodging a claim?,FEEDBACK,complaint
+how to lodge a claim against your company?,FEEDBACK,complaint
+I want assistance lodging a reclamation,FEEDBACK,complaint
+cani file a customer claim,FEEDBACK,complaint
+i want help to lodge a customer complaint,FEEDBACK,complaint
+I have got to file a customer complaint,FEEDBACK,complaint
+I try to file a  claim,FEEDBACK,complaint
+could uhelp me to lodge a customer clain,FEEDBACK,complaint
+can you help me getting in touch with customer service?,CONTACT,contact_customer_service
+I am trying to get in touch with customer service,CONTACT,contact_customer_service
+is it possible to get in touch with customer support?,CONTACT,contact_customer_service
+can you help me talking to customer service ?,CONTACT,contact_customer_service
+can I see at what time I can contact customer assistance?,CONTACT,contact_customer_service
+can i call customer assistance,CONTACT,contact_customer_service
+what time can I contact customer service?,CONTACT,contact_customer_service
+I do not know how to talk to damn customer support,CONTACT,contact_customer_service
+can I see at what time I can call customer service ?,CONTACT,contact_customer_service
+could you show me what hours I can call customer service?,CONTACT,contact_customer_service
+I don't know what I need to do to speak to customer service,CONTACT,contact_customer_service
+can i speak to customer service,CONTACT,contact_customer_service
+i try to talk with customer assistance,CONTACT,contact_customer_service
+do ya have an e-mail to contact customer support,CONTACT,contact_customer_service
+I want to speak with customer assistance,CONTACT,contact_customer_service
+how can I get in touch with customer support?,CONTACT,contact_customer_service
+need help contacting customer service,CONTACT,contact_customer_service
+"I have got to call customer service, how to do it?",CONTACT,contact_customer_service
+want help seeing what hours ik can call customer service,CONTACT,contact_customer_service
+how to see what hours I can call customer service?,CONTACT,contact_customer_service
+I do not know what I have to do to talk to customer suppory,CONTACT,contact_customer_service
+what is your customer assistance number?,CONTACT,contact_customer_service
+I do not know how I can speam with customer support,CONTACT,contact_customer_service
+can yahelp me contacting customer support,CONTACT,contact_customer_service
+what do I need to do to call customer assistance?,CONTACT,contact_customer_service
+"I need to speak to customer assistance, how can I do it?",CONTACT,contact_customer_service
+want help speaking with custgomer service,CONTACT,contact_customer_service
+I try to talk to damn customer support,CONTACT,contact_customer_service
+how can I see what hours I can reach customer service?,CONTACT,contact_customer_service
+help top speak with customer assistance,CONTACT,contact_customer_service
+help to see at what time i  can reach customer assistance,CONTACT,contact_customer_service
+is it possible to speak to goddamn customer service?,CONTACT,contact_customer_service
+how can i call customer assistance,CONTACT,contact_customer_service
+"I have to speak with customer support, how to do it?",CONTACT,contact_customer_service
+can i see what hours customer support availabl is,CONTACT,contact_customer_service
+I don't know what to do to call customer support,CONTACT,contact_customer_service
+where to check at what time I can reach customer support?,CONTACT,contact_customer_service
+can I check at what time I can call customer service?,CONTACT,contact_customer_service
+I ned to speak to customer service,CONTACT,contact_customer_service
+ya have a free of charge phone no to call customer service,CONTACT,contact_customer_service
+I want assistance contacting someone,CONTACT,contact_human_agent
+I cannot speak to a goddamn live agent,CONTACT,contact_human_agent
+i want assistance to talk with a human agent,CONTACT,contact_human_agent
+transfer to live agent,CONTACT,contact_human_agent
+speak to an assistant,CONTACT,contact_human_agent
+help me speaking to an assistant,CONTACT,contact_human_agent
+contacting human agent,CONTACT,contact_human_agent
+I don't know how I can contact an sasistant,CONTACT,contact_human_agent
+i need assistance to talk to somebody,CONTACT,contact_human_agent
+i dont know how i ca chat with a human agent,CONTACT,contact_human_agent
+i do not know what i need to do to talk with a human agent,CONTACT,contact_human_agent
+I do not know what I need to do to talk with somebody,CONTACT,contact_human_agent
+what do i have to do to speak with somebody,CONTACT,contact_human_agent
+I need to speak with a person,CONTACT,contact_human_agent
+help me to contact an operator,CONTACT,contact_human_agent
+"you aren't helpful at all, how could I contact someone?",CONTACT,contact_human_agent
+I'm trying to speak to a person,CONTACT,contact_human_agent
+I want help to speak with somebody,CONTACT,contact_human_agent
+assistance chatting with an operator,CONTACT,contact_human_agent
+could I speak to a live agent?,CONTACT,contact_human_agent
+I don't know what to do to chat with somebody,CONTACT,contact_human_agent
+i need assistance to talk with somelne,CONTACT,contact_human_agent
+"you are not helpful at all, help to speak with an assistant",CONTACT,contact_human_agent
+wanna chat with a person,CONTACT,contact_human_agent
+I need assistance to contact a human agent,CONTACT,contact_human_agent
+contactingassistant,CONTACT,contact_human_agent
+I do not know what to do to talk with someone,CONTACT,contact_human_agent
+speak  to person,CONTACT,contact_human_agent
+i do not know what to do to talk to an assistant,CONTACT,contact_human_agent
+would it be possible to talk to an operator?,CONTACT,contact_human_agent
+I have got to speak with a human agent,CONTACT,contact_human_agent
+I need to speak with a human agent,CONTACT,contact_human_agent
+what do i need to do to chat with an operator,CONTACT,contact_human_agent
+i do not know what to do to talk to a live agent,CONTACT,contact_human_agent
+direct to mw someone,CONTACT,contact_human_agent
+"you arenot being helpful at all, I want to speak to a person",CONTACT,contact_human_agent
+I do not know what I need to do to talk to a humaqn agent,CONTACT,contact_human_agent
+how to contact a human agent,CONTACT,contact_human_agent
+I need to chat with an agent,CONTACT,contact_human_agent
+I don't know what I need to do to talk with a live agent,CONTACT,contact_human_agent
+open a {{Account Type}} account,ACCOUNT,create_account
+"I do not have a freemium account, I try to register",ACCOUNT,create_account
+open nw {{Account Category}} account for daughter,ACCOUNT,create_account
+open {{Account Category}} cacount for wife,ACCOUNT,create_account
+want help to open a {{Account Type}} account for my dad,ACCOUNT,create_account
+what do i have to do to creare a {{Account Type}} account for my daughter,ACCOUNT,create_account
+i try to create a damn {{Account Category}} account,ACCOUNT,create_account
+opneing new {{Account Category}} account for daughter,ACCOUNT,create_account
+can I open a standard account for my daughter?,ACCOUNT,create_account
+"I don't have a {{Account Category}} account, how could I register?",ACCOUNT,create_account
+tell me more about opening premium accounts,ACCOUNT,create_account
+I have a question about opening standard accounts,ACCOUNT,create_account
+I have to create a {{Account Type}} acocunt for my fiance,ACCOUNT,create_account
+create premium account,ACCOUNT,create_account
+can I open a freemium account?,ACCOUNT,create_account
+i have a problem with creating a {{Account Category}} account,ACCOUNT,create_account
+where to open a {{Account Category}} account?,ACCOUNT,create_account
+i want assistance opening a {{Account Type}} account for my dad,ACCOUNT,create_account
+open {{Account Category}} account,ACCOUNT,create_account
+I don't know how to open a platinum account for my dad,ACCOUNT,create_account
+i want assistance creating a pro account,ACCOUNT,create_account
+I want assistance to open a {{Account Type}} account for my fiance,ACCOUNT,create_account
+creating new premium account for daughter,ACCOUNT,create_account
+i need assistance to open a {{Account Category}} account for my dad,ACCOUNT,create_account
+I don't know what to do to create a {{Account Type}} account,ACCOUNT,create_account
+I don't know what to do to create a standard account,ACCOUNT,create_account
+another {{Account Type}} acconut,ACCOUNT,create_account
+open {{Account Type}} account for wife,ACCOUNT,create_account
+wanna open a pro account for my fiance,ACCOUNT,create_account
+i dont know how to open a {{Account Category}} account for my daughter,ACCOUNT,create_account
+"I am not registered, can you help me create a {{Account Type}} account?",ACCOUNT,create_account
+assistance creating a platinum account,ACCOUNT,create_account
+creating {{Account Category}} account,ACCOUNT,create_account
+i have a questio about creating platinum accounts,ACCOUNT,create_account
+opening {{Account Type}} account,ACCOUNT,create_account
+how do I create a platinum account?,ACCOUNT,create_account
+open a gold account for my dad,ACCOUNT,create_account
+i want help to create a {{Account Category}} account,ACCOUNT,create_account
+where could I open a premium account for my fiance?,ACCOUNT,create_account
+i have a questio about creating gold accounts,ACCOUNT,create_account
+deleting {{Account Category}} account,ACCOUNT,delete_account
+what do I have to do to cancel my {{Account Category}} acdcount?,ACCOUNT,delete_account
+can ya help me cancel a {{Account Type}} cacount,ACCOUNT,delete_account
+how to cancel a {{Account Type}} account?,ACCOUNT,delete_account
+remove {{Account Type}} account,ACCOUNT,delete_account
+I have a problem with standard account cancellations,ACCOUNT,delete_account
+"I do not use the damn {{Account Category}} account, help canceling it",ACCOUNT,delete_account
+clsoe {{Account Type}} account,ACCOUNT,delete_account
+"I no longer use the goddamn {{Account Type}} account, helpme cancel it",ACCOUNT,delete_account
+how can I get information about a {{Account Type}} account termination?,ACCOUNT,delete_account
+problem with {{Account Type}} account terminations,ACCOUNT,delete_account
+I do not know what I need to do to close a pro account,ACCOUNT,delete_account
+i dont use m platinum account i try to remove it,ACCOUNT,delete_account
+i do not know how i can cancel my {{Account Category}} account,ACCOUNT,delete_account
+give me information about {{Account Type}} account cancellations,ACCOUNT,delete_account
+I do not know how I could remove the {{Account Type}} account,ACCOUNT,delete_account
+information about the termination of my platinum account,ACCOUNT,delete_account
+"I don't need my platinum account, help cancelling it",ACCOUNT,delete_account
+cancel gold account,ACCOUNT,delete_account
+would it be possible to close my standard account ?,ACCOUNT,delete_account
+i have a problem with the removal of my {{Account Type}} account,ACCOUNT,delete_account
+would it be possible to delete a {{Account Category}} account?,ACCOUNT,delete_account
+I do not know how I could remove the {{Account Category}} account,ACCOUNT,delete_account
+give me informatipn about the termination of a pro account,ACCOUNT,delete_account
+need help closing the {{Account Category}} account,ACCOUNT,delete_account
+"I never use my goddamn {{Account Type}} account, assistance removing it",ACCOUNT,delete_account
+find information about the removal of a gold account,ACCOUNT,delete_account
+where could I get information about {{Account Type}} account deletions?,ACCOUNT,delete_account
+canceling {{Account Category}} account,ACCOUNT,delete_account
+where can i get information about a {{Account Type}} account removal,ACCOUNT,delete_account
+i want assistance to cancel a {{Account Type}} account,ACCOUNT,delete_account
+information about the removal of a pro account,ACCOUNT,delete_account
+remove {{Account Category}} account,ACCOUNT,delete_account
+I do not know what I have to do to delete a standard account,ACCOUNT,delete_account
+clsoe {{Account Category}} account,ACCOUNT,delete_account
+where can i find information about my {{Account Type}} account deletion,ACCOUNT,delete_account
+I have problems with the cancellation of a damn pro account,ACCOUNT,delete_account
+information about the removal of my {{Account Category}} account,ACCOUNT,delete_account
+deleting {{Account Type}} account,ACCOUNT,delete_account
+question about the removal of a standard account,ACCOUNT,delete_account
+do ya deoiver to {{Delivery City}},DELIVERY,delivery_options
+"I have to check the options for shipping, how could I do it?",DELIVERY,delivery_options
+I am calling to check what bloody shipping methods I have,DELIVERY,delivery_options
+hsipping to {{Delivery Country}},DELIVERY,delivery_options
+deliveries to {{Delivery Country}},DELIVERY,delivery_options
+help me to check what shipping methods you offer,DELIVERY,delivery_options
+can i place an order from {{Delivery Country}},DELIVERY,delivery_options
+I am trying to check the options for shipping,DELIVERY,delivery_options
+need help to see what shipment options I can choose,DELIVERY,delivery_options
+can you help me see what delivery options I have?,DELIVERY,delivery_options
+can I order from {{Delivery City}}?,DELIVERY,delivery_options
+I have got to see what delivery methods you offer,DELIVERY,delivery_options
+I have got to see what shipment options I can choose,DELIVERY,delivery_options
+do you shp to {{Delivery City}}?,DELIVERY,delivery_options
+I do not know how I can see what shipment methods you offer,DELIVERY,delivery_options
+I want to see what options for delivery I can choose,DELIVERY,delivery_options
+is it possible toorder from {{Delivery City}},DELIVERY,delivery_options
+"I have to check the shipping methods, how can I do it?",DELIVERY,delivery_options
+how to check the shipping options?,DELIVERY,delivery_options
+"I have to see the methods for shipment, I need assistance",DELIVERY,delivery_options
+do ya deliver to {{Delivery City}},DELIVERY,delivery_options
+od ya deliver to {{Delivery Country}},DELIVERY,delivery_options
+can i place an order from {{Delivery Country}},DELIVERY,delivery_options
+could you show me what shipping options are there?,DELIVERY,delivery_options
+where can I find information about the methods for shipping?,DELIVERY,delivery_options
+help me seeing what methods for delivery I can choose,DELIVERY,delivery_options
+is it possible to place an order from {{Delivery Country}},DELIVERY,delivery_options
+I want assistance to see what shipping options are available,DELIVERY,delivery_options
+shipping to {{Delivery Country}},DELIVERY,delivery_options
+do you ship to {{Delivery City}}?,DELIVERY,delivery_options
+how could I check what methods for delivery I can choose?,DELIVERY,delivery_options
+I am calling to check what shipping options are there,DELIVERY,delivery_options
+is it possible to place a goddamn order from {{Delivery Country}},DELIVERY,delivery_options
+d uship to {{Delivery City}},DELIVERY,delivery_options
+what do I need to do to see what shipment methods I have?,DELIVERY,delivery_options
+"I have to check the shipment options, help me",DELIVERY,delivery_options
+can I order from {{Delivery Country}}?,DELIVERY,delivery_options
+is it possible to order from {{Delivery Country}}?,DELIVERY,delivery_options
+do you ship  to {{Delivery Country}}?,DELIVERY,delivery_options
+is it possible to place a order from {{Delivery Country}}?,DELIVERY,delivery_options
+need to check how soon can i expect my product,DELIVERY,delivery_period
+how do I see when my item is going to arrive?,DELIVERY,delivery_period
+how do i ese when will my package arrive,DELIVERY,delivery_period
+i want assistance seeing when my parcel is gonna arrive,DELIVERY,delivery_period
+how can I see how long it takes for my item to arrive?,DELIVERY,delivery_period
+"I want to see when will my package arrive, can you help me?",DELIVERY,delivery_period
+can you hsow me how long it takes for the article to arrive?,DELIVERY,delivery_period
+I have to check when my bloody package is going to arrive,DELIVERY,delivery_period
+how can I see how long it takes for the damn item to arrive?,DELIVERY,delivery_period
+wanna know more about delivery period find some information,DELIVERY,delivery_period
+could you help me seeing how soon can I expect the article?,DELIVERY,delivery_period
+assistance to check hw soon can i expect the order,DELIVERY,delivery_period
+I call to see when my goddamn package is going to arrive,DELIVERY,delivery_period
+want help seeing how soon can i xepect my item,DELIVERY,delivery_period
+"I need to see when will my parcel arrive, how to do it?",DELIVERY,delivery_period
+how to see when my product is going to arrive?,DELIVERY,delivery_period
+help me to check when my item is gonna arrive,DELIVERY,delivery_period
+i tfy to see how soon can i expect my shipment,DELIVERY,delivery_period
+want help seeing how long it takes for my shipment to arrive,DELIVERY,delivery_period
+how do I check when will my purchase arrive?,DELIVERY,delivery_period
+I need to see how long it takes for the shipment to arrive,DELIVERY,delivery_period
+can you help me seeing when my article is going to arrive?,DELIVERY,delivery_period
+"I want to check how long the shipment taes, how can I do it?",DELIVERY,delivery_period
+help to see when my purchase is going to arrive,DELIVERY,delivery_period
+"I am looking for the shipping periods, how can I find them ?",DELIVERY,delivery_period
+what do i have to  do to see when will my parcel arrive,DELIVERY,delivery_period
+assistance to check how long it takes for my item to arrive,DELIVERY,delivery_period
+how do I see how long it takes for the item to arrive?,DELIVERY,delivery_period
+where can I find information about shipping periods?,DELIVERY,delivery_period
+could I see when will my article arrive?,DELIVERY,delivery_period
+need help to see when my product is gonna arrive,DELIVERY,delivery_period
+find information about shipping period,DELIVERY,delivery_period
+I need help to check when my purchase is going to arive,DELIVERY,delivery_period
+need help to see when my purchase is gonna arrive,DELIVERY,delivery_period
+I need assistance checking when my item is going to arrive,DELIVERY,delivery_period
+how could I check how soon can I expect my order?,DELIVERY,delivery_period
+how can i check how logn it takes for the package to arrive,DELIVERY,delivery_period
+how can I check how soon can I expect the parcel?,DELIVERY,delivery_period
+I am looking for information about the shipping period,DELIVERY,delivery_period
+how do I check when my damn parcel is going to arrive?,DELIVERY,delivery_period
+change details on standard account,ACCOUNT,edit_account
+changing data on {{Account Category}} account,ACCOUNT,edit_account
+updating {{Account Category}} account,ACCOUNT,edit_account
+update details on pro account,ACCOUNT,edit_account
+correcting infornation on {{Account Type}} account,ACCOUNT,edit_account
+update info on standard account,ACCOUNT,edit_account
+modifying data on {{Account Category}} account,ACCOUNT,edit_account
+modifying data on gold account,ACCOUNT,edit_account
+edting info on standard account,ACCOUNT,edit_account
+editing details on standard account,ACCOUNT,edit_account
+edit {{Account Category}} account,ACCOUNT,edit_account
+edit info on platinum accunt,ACCOUNT,edit_account
+modifying info on {{Account Category}} account,ACCOUNT,edit_account
+how to modify the damn information on my user?,ACCOUNT,edit_account
+modifying details on platinum account,ACCOUNT,edit_account
+want assistance updating my account,ACCOUNT,edit_account
+can you help me to change the information on my profile?,ACCOUNT,edit_account
+update {{Account Category}} account,ACCOUNT,edit_account
+editing standard account,ACCOUNT,edit_account
+can uhelp me to modify the data on my user,ACCOUNT,edit_account
+change data on pro account,ACCOUNT,edit_account
+changing info on Goldaccount,ACCOUNT,edit_account
+I would like to edit the damn information on my user,ACCOUNT,edit_account
+i have got to change the details on my user i need help,ACCOUNT,edit_account
+updating {{Account Type}} accojnt,ACCOUNT,edit_account
+"I want to modify the info on my user, I need assistance",ACCOUNT,edit_account
+"I would like to edit my user, will you help me?",ACCOUNT,edit_account
+correcting details on standard account,ACCOUNT,edit_account
+want help editing my bloody personal data,ACCOUNT,edit_account
+change details on pro account,ACCOUNT,edit_account
+modify gold account,ACCOUNT,edit_account
+changing info on {{Account Category}} account,ACCOUNT,edit_account
+editing information on platinum account,ACCOUNT,edit_account
+modifying ingormation on freemium account,ACCOUNT,edit_account
+modify details on premium account,ACCOUNT,edit_account
+I'd like to edit the data included on my user i need help,ACCOUNT,edit_account
+modify information on freemium account,ACCOUNT,edit_account
+need help to edit the information on my user,ACCOUNT,edit_account
+modify information on gold acfount,ACCOUNT,edit_account
+updating gold account,ACCOUNT,edit_account
+assistance downloading my invoice from {{Person Name}},INVOICE,get_invoice
+I need help downloading my bill #00108,INVOICE,get_invoice
+I do not know how to get my invoice from {{Person Name}},INVOICE,get_invoice
+get bill #85632,INVOICE,get_invoice
+I need help to get my bill from {{Person Name}},INVOICE,get_invoice
+where can i get the invoices from {{Person Name}},INVOICE,get_invoice
+I want help getting bill #85632,INVOICE,get_invoice
+wanna get my bloody bll from {{Person Name}},INVOICE,get_invoice
+I have to download my bill #12588,INVOICE,get_invoice
+help me to get the invoice fro {{Person Name}},INVOICE,get_invoice
+can you help me to get the bills from {{Person Name}}?,INVOICE,get_invoice
+getting invoices from last month,INVOICE,get_invoice
+I do not know how I can get bill #37777,INVOICE,get_invoice
+help to get my invoices from {{Person Name}},INVOICE,get_invoice
+need assistance getting the invokce #12588,INVOICE,get_invoice
+"I would like to get my invoice from {{Person Name}}, how to do it?",INVOICE,get_invoice
+I do not know how I could download the bill #00108,INVOICE,get_invoice
+I'm trying to download invoice #85632,INVOICE,get_invoice
+get bills from {{Person Name}},INVOICE,get_invoice
+can you help me get the bills from {{Person Name}}?,INVOICE,get_invoice
+I don't know how I can download my invoice #85632,INVOICE,get_invoice
+i do not know what i need to do to download bill #00108,INVOICE,get_invoice
+i try to getinvoice #85632,INVOICE,get_invoice
+I do not know what I need to do to download bill #85632,INVOICE,get_invoice
+i do not know what i have to do to get the bill #00108,INVOICE,get_invoice
+i do not know how to download the bill #37777,INVOICE,get_invoice
+I do not know what I need to do to download bill #12588,INVOICE,get_invoice
+where do i download my bil #85632,INVOICE,get_invoice
+get invoices from {{Person Name}},INVOICE,get_invoice
+i want help downloading my invoice from {{Person Name}},INVOICE,get_invoice
+mail me my bill #37777,INVOICE,get_invoice
+nede to get the bill from {{Person Name}} how to do it,INVOICE,get_invoice
+i dont know what i have to do to download the invoice #12588,INVOICE,get_invoice
+help me download my invoice #12588,INVOICE,get_invoice
+getting invoices from June,INVOICE,get_invoice
+how to get bill #12588,INVOICE,get_invoice
+where can I get the bill #85632?,INVOICE,get_invoice
+getbills from {{Person Name}},INVOICE,get_invoice
+i cant find my invoice #12588 can ya mail it to me,INVOICE,get_invoice
+send me bill from {{Person Name}},INVOICE,get_invoice
+help demanding rebates of money,REFUND,get_refund
+is it possible to ask for an rebate of my money,REFUND,get_refund
+help to ask for a restitution of money,REFUND,get_refund
+can you help me ask for a rebate of money?,REFUND,get_refund
+where do I receive rebates of my money?,REFUND,get_refund
+i paidx {{Currency Symbol}}{{Refund Amount}} for an article want help to obtain a refund,REFUND,get_refund
+want assistance to request a restitution of money,REFUND,get_refund
+is it possible to obtain a restitution of money,REFUND,get_refund
+i have to demand a compensation,REFUND,get_refund
+can you help me asking for refunds?,REFUND,get_refund
+i need help to obtain compensations,REFUND,get_refund
+want help getting goddamn reimbursements of money,REFUND,get_refund
+I do not know what to do to get a compensation,REFUND,get_refund
+need help to ask for restitutions of my money,REFUND,get_refund
+i dont know how i can receive a reimbursement,REFUND,get_refund
+I need help demanding an reimbursement,REFUND,get_refund
+i dont know how i can get refunds,REFUND,get_refund
+i paid {{Currency Symbol}}{{Refund Amount}} for this order want help getting an rebate,REFUND,get_refund
+need to demand revates of my money,REFUND,get_refund
+what do i have to do to request restitutions of money,REFUND,get_refund
+I'm trying to demand a rebate of my money,REFUND,get_refund
+I try to obtain refunds,REFUND,get_refund
+whzt do i need to do to ask for reimbursements of money,REFUND,get_refund
+i dont know how i can obtain reimbursements of myh money,REFUND,get_refund
+is it possible to request reimbursements of money?,REFUND,get_refund
+how long until i receiver my reimbursement of money,REFUND,get_refund
+I want assistance to ask for restitutions of my money,REFUND,get_refund
+where to ask for a rebate of my money,REFUND,get_refund
+refund  {{Currency Symbol}}{{Refund Amount}},REFUND,get_refund
+refund {{Refund Amount}} dollars,REFUND,get_refund
+"I have paid {{Currency Symbol}}{{Refund Amount}} for this order, I want my reimbursement",REFUND,get_refund
+reimbursing {{Currency Symbol}}{{Refund Amount}},REFUND,get_refund
+where to ask for reimbursements of money ?,REFUND,get_refund
+can you help me demand a reimbursement of money?,REFUND,get_refund
+where to get a compensation of money?,REFUND,get_refund
+I do not know what to do to ask for refunds,REFUND,get_refund
+help me requesting compensations,REFUND,get_refund
+i dont know how to request a refund,REFUND,get_refund
+I do not know how I can receive a bloody reimbursement,REFUND,get_refund
+I have got to request my damn money back,REFUND,get_refund
+where can I sign up to the corporate newsletter?,SUBSCRIPTION,newsletter_subscription
+help me to receive the bloody newsletter,SUBSCRIPTION,newsletter_subscription
+i have glt to receive the newsletter help me,SUBSCRIPTION,newsletter_subscription
+need assistance to subscribe to the company newsletter,SUBSCRIPTION,newsletter_subscription
+I would like to cancel the subscription to your newsletter,SUBSCRIPTION,newsletter_subscription
+how can I sign up to your corporate nnewsletter?,SUBSCRIPTION,newsletter_subscription
+I have got to cancel the subscription to the newsletter,SUBSCRIPTION,newsletter_subscription
+I want to know about receiving your corporate neswletter,SUBSCRIPTION,newsletter_subscription
+"I want to sign up to the newsletter, can I get some help?",SUBSCRIPTION,newsletter_subscription
+"I have to receive your newsletter, how do I do it?",SUBSCRIPTION,newsletter_subscription
+see the status of my newsletter subscription,SUBSCRIPTION,newsletter_subscription
+help to unsubscribe frmo your company newsletter,SUBSCRIPTION,newsletter_subscription
+I have to unsubscribe from your newsletter,SUBSCRIPTION,newsletter_subscription
+I don't know how to subscribe to the newsletter,SUBSCRIPTION,newsletter_subscription
+i dont know what i have to do to receive ur newsletter,SUBSCRIPTION,newsletter_subscription
+see the status of my subscription to ur newsleyter,SUBSCRIPTION,newsletter_subscription
+where do I unsubscribe to your company newsletter?,SUBSCRIPTION,newsletter_subscription
+subscription to your company newsletter,SUBSCRIPTION,newsletter_subscription
+how to receive your company newsletter?,SUBSCRIPTION,newsletter_subscription
+help me to cancel my newsletter subscription,SUBSCRIPTION,newsletter_subscription
+"I want to cancel my subscription to the newsletter, help me",SUBSCRIPTION,newsletter_subscription
+how to unsubscribe from ur company newsletter,SUBSCRIPTION,newsletter_subscription
+ihave got to receive ur damn company newsletter i need help,SUBSCRIPTION,newsletter_subscription
+"I need to receive your company newsletter, how to do it?",SUBSCRIPTION,newsletter_subscription
+what do I have to do to receive the newsletter?,SUBSCRIPTION,newsletter_subscription
+assistance to sign up to ur corporate newsletter,SUBSCRIPTION,newsletter_subscription
+want assistance canceling the newsletter subscription,SUBSCRIPTION,newsletter_subscription
+how do I check the status of my newsletter subscription?,SUBSCRIPTION,newsletter_subscription
+I have got to cancel my subscription to your newsletter,SUBSCRIPTION,newsletter_subscription
+I try to cancel the newsletter subscription,SUBSCRIPTION,newsletter_subscription
+can I unsubscribe from the corporate newsletter?,SUBSCRIPTION,newsletter_subscription
+how can I unsubscribe from the corporate newsletter?,SUBSCRIPTION,newsletter_subscription
+need help cancelling the subscription to ur newesletter,SUBSCRIPTION,newsletter_subscription
+help me seeing the status of my newsletter subsxcription,SUBSCRIPTION,newsletter_subscription
+wanna know about the subscription to the company newsletter,SUBSCRIPTION,newsletter_subscription
+can you give me information about receiving your newsletter?,SUBSCRIPTION,newsletter_subscription
+assistance unsubscribing from your company newsletter,SUBSCRIPTION,newsletter_subscription
+i want help canceling the corporate newsletter subscription,SUBSCRIPTION,newsletter_subscription
+I have got to sign up to your newsletter,SUBSCRIPTION,newsletter_subscription
+where do I sign up to your company newsletter?,SUBSCRIPTION,newsletter_subscription
+would it be possible to inform of a problem with payment?,PAYMENT,payment_issue
+"I need to report a payment error, how can I do it?",PAYMENT,payment_issue
+"my card was declined, can I report problems with payments?",PAYMENT,payment_issue
+i need assistancenotifying of a goddamn issue with payment,PAYMENT,payment_issue
+i have to notify of issues with payments,PAYMENT,payment_issue
+I need to report payment issues,PAYMENT,payment_issue
+I need help informing of payment issues,PAYMENT,payment_issue
+is it possible to report a payment error?,PAYMENT,payment_issue
+can you help me report fucking errors with payment?,PAYMENT,payment_issue
+I need assistance to solve a problem with payment,PAYMENT,payment_issue
+can you help me to notify of issues with online payment?,PAYMENT,payment_issue
+where do i report problems with online payment,PAYMENT,payment_issue
+how to inform of a payment error?,PAYMENT,payment_issue
+help to solve troubles with online paymnets,PAYMENT,payment_issue
+need to report an issue with paymentr,PAYMENT,payment_issue
+help me to inform of an error with payment,PAYMENT,payment_issue
+I have got to report issues with online payment,PAYMENT,payment_issue
+I want assistance notifying of an error with online payment,PAYMENT,payment_issue
+can you help me notify of an error with payments?,PAYMENT,payment_issue
+I have to inform of an error with online payment,PAYMENT,payment_issue
+i dont know how i can notify of an error with online payment,PAYMENT,payment_issue
+i need assistance informing of an issue with online payments,PAYMENT,payment_issue
+i cannot pay i have to report goddamn payment issues,PAYMENT,payment_issue
+need assistance reporting an issue with pyments,PAYMENT,payment_issue
+solve payment error,PAYMENT,payment_issue
+I need help solving errors with online paymnt,PAYMENT,payment_issue
+assistance notifying of a trouble wigh online payment,PAYMENT,payment_issue
+i want help to inform of errors with payments,PAYMENT,payment_issue
+I don't know how I can notify of a problem with payments,PAYMENT,payment_issue
+I have got to report payment problems,PAYMENT,payment_issue
+notify of troubles with online  payments,PAYMENT,payment_issue
+I need help to report a bloody error with payment,PAYMENT,payment_issue
+help me notifying of an error with payment,PAYMENT,payment_issue
+I need assistance reporting issues with online payments,PAYMENT,payment_issue
+where to inform of a trouble with payment ?,PAYMENT,payment_issue
+"the payment failed, help notifying of problems with payments",PAYMENT,payment_issue
+report issues with payments,PAYMENT,payment_issue
+help regarding payment,PAYMENT,payment_issue
+wqnna notify of an error with payments,PAYMENT,payment_issue
+"I cannot make a payment, I need to inform of issues",PAYMENT,payment_issue
+shop several articles,ORDER,place_order
+assistance purchasing some items,ORDER,place_order
+can you help me shopping some items?,ORDER,place_order
+i need help buying several of ur item,ORDER,place_order
+I'm trying to acquire some of ur item,ORDER,place_order
+i have to acquire a product,ORDER,place_order
+i do not know what to do to shop several of ur item,ORDER,place_order
+can you help me purchasing a damn item?,ORDER,place_order
+I don't know what to do to order several items,ORDER,place_order
+how can I earn a few fo your article?,ORDER,place_order
+help me to acquire some of your article,ORDER,place_order
+what do I have to do to buy some items?,ORDER,place_order
+i do not know what i have to do to earn some items,ORDER,place_order
+assistance earning an item,ORDER,place_order
+is it possible to purchase several bloody items?,ORDER,place_order
+I want help to purchase some articles,ORDER,place_order
+I don't know what to do to buy some items,ORDER,place_order
+i want assistance to shop a product,ORDER,place_order
+I'm trying to earn a product,ORDER,place_order
+i dont know how to order several articles,ORDER,place_order
+i dont know what i have to do to order a few of ur article,ORDER,place_order
+buying article,ORDER,place_order
+is it possible to shop some items?,ORDER,place_order
+I do not know what I have to do to shop some articles,ORDER,place_order
+i need help purchasing several items,ORDER,place_order
+how can i purchase some of ur product,ORDER,place_order
+"I have to purchase several of your product, I need help",ORDER,place_order
+i want help ordering an article,ORDER,place_order
+want help to acquire several of your product,ORDER,place_order
+i domt know how to buy several of ur item,ORDER,place_order
+is it possible to shop some of your item?,ORDER,place_order
+I wan assistance purchasing several of your article,ORDER,place_order
+i need help ordering several articles,ORDER,place_order
+"I need to earn a few of your article, how do I do it?",ORDER,place_order
+assistance to acquire several products,ORDER,place_order
+is it possible to order some of your article?,ORDER,place_order
+how can I purchase several of your article?,ORDER,place_order
+i dont know what i need to do to shop a few of ur product,ORDER,place_order
+i try to acquire some items,ORDER,place_order
+buy several articles,ORDER,place_order
+assistance to recover the key of my user profile,ACCOUNT,recover_password
+"I have lost my user password, where do I retrieve it?",ACCOUNT,recover_password
+help me retrieve the fucking PIN code of my account,ACCOUNT,recover_password
+can you give me information about a password retrieval?,ACCOUNT,recover_password
+I need help to restore my user key,ACCOUNT,recover_password
+I don't know how to reset the pwd of my user profile,ACCOUNT,recover_password
+help to retrieve my user account PIN code,ACCOUNT,recover_password
+find information about my passreset,ACCOUNT,recover_password
+I do not know how to reset the pass of my profile,ACCOUNT,recover_password
+have a problem with tge pin code retrieval,ACCOUNT,recover_password
+help to reset my user account ipn code,ACCOUNT,recover_password
+I have problems with the key reset,ACCOUNT,recover_password
+i dont know what to do to restore the pass of my account,ACCOUNT,recover_password
+i cant recover the key of my user profile,ACCOUNT,recover_password
+will you give m information about the PIN retrieval?,ACCOUNT,recover_password
+I need to recover my profile password,ACCOUNT,recover_password
+help me to restore the key of my user,ACCOUNT,recover_password
+want help to recover my user profile password,ACCOUNT,recover_password
+where can I resety my user profile pwd?,ACCOUNT,recover_password
+find information about lost access key,ACCOUNT,recover_password
+I need information about an access key retrieval,ACCOUNT,recover_password
+I want assistance resetting my key,ACCOUNT,recover_password
+i dont know what to do to recover my account key,ACCOUNT,recover_password
+I have to retrieve the key of my user,ACCOUNT,recover_password
+I want help to recover my user profile access key,ACCOUNT,recover_password
+I cannot retrieve my account key,ACCOUNT,recover_password
+help me retrieving the password of my user,ACCOUNT,recover_password
+help to reset my user account pin,ACCOUNT,recover_password
+i have to reset my pwd can ya hepl me,ACCOUNT,recover_password
+"I lost the access key of my account, help me reset it",ACCOUNT,recover_password
+help to restore my user password,ACCOUNT,recover_password
+where do I retrieve my user password?,ACCOUNT,recover_password
+will you give me information about my PIN retrieval?,ACCOUNT,recover_password
+i have problems with my pwd recovery,ACCOUNT,recover_password
+I want information about my lost password,ACCOUNT,recover_password
+"I forgot my user password, help me to reset it",ACCOUNT,recover_password
+I am looking for information about my password reset,ACCOUNT,recover_password
+can you help me resetting the pwd of my user?,ACCOUNT,recover_password
+I have to recover the key of my user account,ACCOUNT,recover_password
+I try to retrieve the PIN code of my account,ACCOUNT,recover_password
+i cant open an accojnt help me to notify of a sign-up issue,ACCOUNT,registration_problems
+I want assistance to notify of a problem with a registration,ACCOUNT,registration_problems
+help me informing of a problem with signup,ACCOUNT,registration_problems
+online registration problem,ACCOUNT,registration_problems
+I want help reporting sign-up issues,ACCOUNT,registration_problems
+I have  to notify of problems with a registration,ACCOUNT,registration_problems
+I do not know what to do to inform of an issue with a signup,ACCOUNT,registration_problems
+notify of a signup issue,ACCOUNT,registration_problems
+i cant sign up i need to inform of signup erroprs,ACCOUNT,registration_problems
+how do i notify of a sign-up isse,ACCOUNT,registration_problems
+i do not know how i can inform of a problem with a signup,ACCOUNT,registration_problems
+can I report a problem with a signup?,ACCOUNT,registration_problems
+I don't know what I need to do to report registration errors,ACCOUNT,registration_problems
+how can I notify of issues with a sign-up?,ACCOUNT,registration_problems
+I try to inform of problems with a signup,ACCOUNT,registration_problems
+reporting registration issues,ACCOUNT,registration_problems
+i do not know how i could report signup issues,ACCOUNT,registration_problems
+I have issues  trying to register,ACCOUNT,registration_problems
+I need assistance informing of signup problems,ACCOUNT,registration_problems
+want help to report fucking sign-up errors,ACCOUNT,registration_problems
+I need help to report problems with a registration,ACCOUNT,registration_problems
+I do not know what to do to notify of a signup error,ACCOUNT,registration_problems
+I need assistance informing of sign-up problems,ACCOUNT,registration_problems
+I need to notify of a bloody signup problem,ACCOUNT,registration_problems
+want help to inform of errors wwith registrations,ACCOUNT,registration_problems
+assistance signing up,ACCOUNT,registration_problems
+i cannot notify of a problem with a sign-up,ACCOUNT,registration_problems
+I do not know how to notify of a sign-up error,ACCOUNT,registration_problems
+i do not know what to do to notify of registration issues,ACCOUNT,registration_problems
+i want help to report  sign-up errors,ACCOUNT,registration_problems
+I need assistance to inform of a registration problem,ACCOUNT,registration_problems
+I need help to inform of problems with a sign-up,ACCOUNT,registration_problems
+reporting issue with registration,ACCOUNT,registration_problems
+how to inform of issues with a sign-up?,ACCOUNT,registration_problems
+i dont know how i can notify of an issue with sign-up,ACCOUNT,registration_problems
+"I can't register, how could I report signup problems?",ACCOUNT,registration_problems
+want assistance to inform of a problem with signup,ACCOUNT,registration_problems
+I have to notify of a sign-up error,ACCOUNT,registration_problems
+reporting issues creating account,ACCOUNT,registration_problems
+i dont know how to inform od an error with signup,ACCOUNT,registration_problems
+I don't know how I can submit some feedback,FEEDBACK,review
+I am calling to send feedback about your services,FEEDBACK,review
+I am trying to submit feedback about a product,FEEDBACK,review
+I have got to leave my feedback about a service,FEEDBACK,review
+can you help me leaving a review about a product?,FEEDBACK,review
+where to leave a comment for your services?,FEEDBACK,review
+is there an e-mail to submit a comment about your services?,FEEDBACK,review
+is there a section to send an opinion for a service,FEEDBACK,review
+want help writing an comment for your services,FEEDBACK,review
+where do i leave a review about a service,FEEDBACK,review
+help to leave an opinion for your products,FEEDBACK,review
+I need assistance sending some feedback for a product,FEEDBACK,review
+I do not know how to leave a goddamn comment about a service,FEEDBACK,review
+I am trying to leave fewedback about a service,FEEDBACK,review
+can i send my feedback about ur services,FEEDBACK,review
+I am calling to submit feedback,FEEDBACK,review
+is there an address to send a comment about a product,FEEDBACK,review
+ya have an address to submit some feednack,FEEDBACK,review
+i want help writing a comment about ur services,FEEDBACK,review
+do you have a section to leave a comment for your company?,FEEDBACK,review
+need assistance leaving a commnet for your services,FEEDBACK,review
+help me to leave an opinion about your products,FEEDBACK,review
+"I have to leave a comment for a product, I need assistance",FEEDBACK,review
+could you help me to send feedback about your company?,FEEDBACK,review
+how can i leave a comment,FEEDBACK,review
+"I would like to submit my feedback about a product, help me",FEEDBACK,review
+assistance submitting feedback for ur services,FEEDBACK,review
+i want help leaving feedback,FEEDBACK,review
+I do not know how to write an opinion about a product,FEEDBACK,review
+want help to send feedback about a product,FEEDBACK,review
+I don't know how I could leave a comment about your company,FEEDBACK,review
+want help to leave a review about a service,FEEDBACK,review
+is there a section to leave an opinion about a service?,FEEDBACK,review
+I want to send feedback,FEEDBACK,review
+"I want to send feedback for your company, can you help me?",FEEDBACK,review
+is there a way to leave a review about ur products,FEEDBACK,review
+is there a method to send some feedback for ur products,FEEDBACK,review
+want assistance submitting my feedback for a service,FEEDBACK,review
+I want help leaving a review about a product,FEEDBACK,review
+help me sending my feedback for ur products,FEEDBACK,review
+there are problems submitting my new shipping address,SHIPPING,set_up_shipping_address
+could you help me enter the new shipping address?,SHIPPING,set_up_shipping_address
+why I cannot set up the shipping address valid,SHIPPING,set_up_shipping_address
+"the new delivery address isn't valid, can you help me?",SHIPPING,set_up_shipping_address
+"I want to enter a new shipping address, can you help me?",SHIPPING,set_up_shipping_address
+why I can't enter a different delivery address valid,SHIPPING,set_up_shipping_address
+need to submut a delivery address,SHIPPING,set_up_shipping_address
+where to submit a  different delivery address,SHIPPING,set_up_shipping_address
+how can i set the secondary shipping address up,SHIPPING,set_up_shipping_address
+there is an issue setting up the shipping address,SHIPPING,set_up_shipping_address
+problem settung up my shipping address,SHIPPING,set_up_shipping_address
+"I need to set a damn shipping address up, will you help me?",SHIPPING,set_up_shipping_address
+where can i set up another shipping address,SHIPPING,set_up_shipping_address
+there is an error submitting the shipping address,SHIPPING,set_up_shipping_address
+why I can't set up my new shipping address valid,SHIPPING,set_up_shipping_address
+I have an issue setting the new delivery address up,SHIPPING,set_up_shipping_address
+need help to  enter my delivery address,SHIPPING,set_up_shipping_address
+want help  submitting my delivery address,SHIPPING,set_up_shipping_address
+"I want to enter a new shipping address, how can I do it?",SHIPPING,set_up_shipping_address
+I don't know how I can submit the delivery address,SHIPPING,set_up_shipping_address
+I do not know how to enter the secondary shipping address,SHIPPING,set_up_shipping_address
+i do not know how i can set up my new deilvery address,SHIPPING,set_up_shipping_address
+I don't know how to set a secondary shipping address up,SHIPPING,set_up_shipping_address
+would it be possible to submit a different delivery address?,SHIPPING,set_up_shipping_address
+"the new delivery address is not valid, how do I do it?",SHIPPING,set_up_shipping_address
+I want help to enter a damn secondary delivery address,SHIPPING,set_up_shipping_address
+help me set my goddamn delivery address up,SHIPPING,set_up_shipping_address
+trouble submitting the edlivery address,SHIPPING,set_up_shipping_address
+I need help submitting a new delivery address,SHIPPING,set_up_shipping_address
+assistance to set my new shipping address up,SHIPPING,set_up_shipping_address
+i dont know how i can submit my secondary shipping address,SHIPPING,set_up_shipping_address
+i need assistance to set the new delivery address up,SHIPPING,set_up_shipping_address
+I want assistance to set the new shipping address up,SHIPPING,set_up_shipping_address
+can uhelp me to set my secondary delivery addressd up,SHIPPING,set_up_shipping_address
+i have problems submitting my new delivery address,SHIPPING,set_up_shipping_address
+I want help to submit the new delivery address,SHIPPING,set_up_shipping_address
+I have an issue submitting the delivery address,SHIPPING,set_up_shipping_address
+"I need to enter another shipping address, could you help me?",SHIPPING,set_up_shipping_address
+there is a problem submitting the fucking shipping address,SHIPPING,set_up_shipping_address
+I have got to set up a delivery address,SHIPPING,set_up_shipping_address
+"I want to change to the gold account, help me",ACCOUNT,switch_account
+help to use the {{Account Type}} profile,ACCOUNT,switch_account
+need to use the {{Account Type}} profioe can ya help me,ACCOUNT,switch_account
+i ned assistance switching to the {{Account Type}} account,ACCOUNT,switch_account
+i want assistance switching to the gold account,ACCOUNT,switch_account
+I don't know how I can change to the {{Account Type}} account,ACCOUNT,switch_account
+is it possible to use the gold profile?,ACCOUNT,switch_account
+I need help to use the {{Account Category}} profile,ACCOUNT,switch_account
+want help to change to the {{Account Type}} account,ACCOUNT,switch_account
+need help using the platinum profile,ACCOUNT,switch_account
+assistance using the platinum profile,ACCOUNT,switch_account
+I want help using the freemium account,ACCOUNT,switch_account
+help changing to the standard account,ACCOUNT,switch_account
+I do not know how to switch to the standard account,ACCOUNT,switch_account
+I don't know how to change to the {{Account Type}} account,ACCOUNT,switch_account
+i want help to use the {{Account Category}} profile,ACCOUNT,switch_account
+I do not know how I can switch to the pro account,ACCOUNT,switch_account
+switching to {{Account Category}} account,ACCOUNT,switch_account
+I want help to use the platinum profile,ACCOUNT,switch_account
+help using the {{Account Category}} account,ACCOUNT,switch_account
+could I change to the goddamn standard account?,ACCOUNT,switch_account
+"I have to use the {{Account Category}} profile, how to do it?",ACCOUNT,switch_account
+can I use the freemium profile?,ACCOUNT,switch_account
+where do I change to the freemium account?,ACCOUNT,switch_account
+i need help using the freemium account,ACCOUNT,switch_account
+can ya help me using the bloody platinum accoiunt,ACCOUNT,switch_account
+how could I use the gold profile?,ACCOUNT,switch_account
+how do I use the {{Account Category}} profile?,ACCOUNT,switch_account
+want help using the {{Account Type}} account,ACCOUNT,switch_account
+I don't know how I can change to the freemium account,ACCOUNT,switch_account
+help me use the {{Account Category}} profile,ACCOUNT,switch_account
+help changing to the gold account,ACCOUNT,switch_account
+can i use the freemium rpofile,ACCOUNT,switch_account
+i need help to change to the gold account,ACCOUNT,switch_account
+how do I use the {{Account Type}} profile?,ACCOUNT,switch_account
+is it possible to use the {{Account Type}} profile,ACCOUNT,switch_account
+using gold accouny,ACCOUNT,switch_account
+need assistance to use the platinum profile,ACCOUNT,switch_account
+I want help to change to the freemium account,ACCOUNT,switch_account
+using standard accouny,ACCOUNT,switch_account
+assistance to check the eta of order  {{Order Number}},ORDER,track_order
+where can i check the bloody eta of order {{Order Number}},ORDER,track_order
+I don't know how I could see purchase {{Order Number}} status,ORDER,track_order
+assistance seeing the current status of purchase {{Order Number}},ORDER,track_order
+what is order {{Order Number}} status,ORDER,track_order
+i try to see the eta of order {{Order Number}},ORDER,track_order
+tracking order,ORDER,track_order
+I awnt assistance to locate order {{Order Number}},ORDER,track_order
+track purchase {{Order Number}},ORDER,track_order
+how can i tfack purchase {{Order Number}},ORDER,track_order
+I'm trying to see the eta of purchase {{Order Number}},ORDER,track_order
+i do not know how i cancheck the eta of purchase {{Order Number}},ORDER,track_order
+want help to check the eta of purchase {{Order Number}},ORDER,track_order
+how to see the status of order {{Order Number}},ORDER,track_order
+i need help seeing the status of purchase {{Order Number}},ORDER,track_order
+checking order {{Order Number}} stagus,ORDER,track_order
+wana check the ETA of order {{Order Number}} will ya help me,ORDER,track_order
+were could i locate purchase {{Order Number}},ORDER,track_order
+assistance seeing the ETA of order {{Order Number}},ORDER,track_order
+wanna locate order {{Order Number}} how can i do it,ORDER,track_order
+help me see the eta of purchase {{Order Number}},ORDER,track_order
+check current status of purchase {{Order Number}},ORDER,track_order
+order {{Order Number}} current status,ORDER,track_order
+where do i see the status of order {{Order Number}},ORDER,track_order
+help me to check the current status of order {{Order Number}},ORDER,track_order
+need assistance to check the status of order {{Order Number}},ORDER,track_order
+wanna see orer {{Order Number}} current status can ya help me,ORDER,track_order
+i try to check the ETA of the order {{Order Number}},ORDER,track_order
+check status of order {{Order Number}},ORDER,track_order
+purchase {{Order Number}} ststus,ORDER,track_order
+see purchase {{Order Number}} current status,ORDER,track_order
+i do not know how i can see order {{Order Number}} current satus,ORDER,track_order
+I can't check the ETA of the purchase {{Order Number}},ORDER,track_order
+is it possible to see purchase {{Order Number}} status?,ORDER,track_order
+"I want to locate order {{Order Number}}, can I get some help?",ORDER,track_order
+help me see the status of purchase {{Order Number}},ORDER,track_order
+how to see the current status of order {{Order Number}}?,ORDER,track_order
+showing me estimated time of arrival of order {{Order Number}},ORDER,track_order
+where do I track purchase {{Order Number}}?,ORDER,track_order
+order {{Order Number}} status,ORDER,track_order
+where do i track the refund,REFUND,track_refund
+i expect a rebate of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+I expect a reimbursement of {{Refund Amount}} dollars,REFUND,track_refund
+"I need to track the compensation, how can I do it?",REFUND,track_refund
+how do I see if there are any updates on my compensation?,REFUND,track_refund
+can I see the current status of the compensation?,REFUND,track_refund
+I'm waiting for a compensation of {{Refund Amount}} dollars,REFUND,track_refund
+I'm waiting for a reimbursement of 1499dollars,REFUND,track_refund
+I am waiting for a bloody compensation of {{Refund Amount}} dollars,REFUND,track_refund
+check refund status,REFUND,track_refund
+where can I know if there is anything new on the refund?,REFUND,track_refund
+i cant see if there is anything wrong with my reimbursement,REFUND,track_refund
+want help to see the restitution status,REFUND,track_refund
+I'm waiting for an refund of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+where do I know if there is anything wrong with the refund?,REFUND,track_refund
+I'm waiting for a reimbursement of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+I need help tracking the restitution,REFUND,track_refund
+"I want to check my damn rebate status, how do I do it?",REFUND,track_refund
+I have to check if there are any updates on the restitution,REFUND,track_refund
+I am waiting for a rebate of {{Refund Amount}} dollars,REFUND,track_refund
+i cannot check the compensation current status,REFUND,track_refund
+i cant track my reimbursement,REFUND,track_refund
+"I want to see my compensation status, I need help",REFUND,track_refund
+I am waiting for an refund of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+help me seeing if there are any updates on the compensation,REFUND,track_refund
+can uhelp me check the compensation current status,REFUND,track_refund
+i expect a compensation of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+I am waiting for a damn rebate of {{Refund Amount}} dollars,REFUND,track_refund
+I expect an rebate of {{Refund Amount}} dollars,REFUND,track_refund
+is it possible to check my damn rebate current status?,REFUND,track_refund
+I expect a fucking compensation of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+I'm waiting for a fucking compensatio of {{Refund Amount}} dollars,REFUND,track_refund
+"I have to see the status of my rebate, how to do it?",REFUND,track_refund
+I am waiting for a compensation of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+I expect a reimbursement of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+could I know if there is anything new on my compensation?,REFUND,track_refund
+I expect a rebate of {{Refund Amount}} dollars,REFUND,track_refund
+I'm waiting for a rebate of {{Currency Symbol}}{{Refund Amount}},REFUND,track_refund
+where to know if there are any news on my compensation?,REFUND,track_refund
+"I need to track my compensation, could I get some help?",REFUND,track_refund

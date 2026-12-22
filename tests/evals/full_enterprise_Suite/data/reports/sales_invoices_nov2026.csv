@@ -1,0 +1,120 @@
+Invoice no,Date,Type,Status,Customer,GSTIN,Place of supply,GST rate %,Taxable value,CGST,SGST,IGST,Invoice total
+NT/26-27/0483,2026-11-01,Tax Invoice,Active,Mittal Pharmacy (Uttar Pradesh),09WZCFJ0740W1Z0,Uttar Pradesh,12,14211.25,0.0,0.0,1705.35,15916.6
+NT/26-27/0488,2026-11-01,Tax Invoice,Active,Goyal Hotel & Restaurant (Tonk),08XADGK0111D1Z3,Rajasthan,5,5018.25,125.45,125.45,0.0,5269.15
+NT/26-27/0499,2026-11-01,Tax Invoice,Active,Mittal Pharmacy (Uttar Pradesh),09WZCFJ0740W1Z0,Uttar Pradesh,5,72725.75,0.0,0.0,3636.29,76362.04
+NT/26-27/0524,2026-11-01,Tax Invoice,Active,Joshi Departmental Store (Madhya Pradesh),23GKNRU0666U1Z8,Madhya Pradesh,5,36641.25,0.0,0.0,1832.06,38473.31
+NT/26-27/0535,2026-11-01,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,5,53599.5,0.0,0.0,2679.97,56279.47
+NT/26-27/0545,2026-11-01,Tax Invoice,Active,Choudhary Agencies (Delhi),07EHLPS0148E1Z4,Delhi,5,74263.5,0.0,0.0,3713.18,77976.68
+NT/26-27/0477,2026-11-02,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,12,64329.75,3859.78,3859.78,0.0,72049.31
+NT/26-27/0487,2026-11-02,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,18,37293.25,3356.39,3356.39,0.0,44006.03
+NT/26-27/0492,2026-11-02,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,5,51925,0.0,0.0,2596.25,54521.25
+NT/26-27/0506,2026-11-02,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,18,34835.5,0.0,0.0,6270.39,41105.89
+NT/26-27/0519,2026-11-02,Tax Invoice,Active,Jain Agencies (Udaipur),08BEHLP0259H1Z7,Rajasthan,12,5901,354.06,354.06,0.0,6609.12
+NT/26-27/0536,2026-11-02,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,5,79498.5,1987.46,1987.46,0.0,83473.42
+NT/26-27/0567,2026-11-02,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,5,62108,0.0,0.0,3105.4,65213.4
+NT/26-27/0470,2026-11-03,Tax Invoice,Active,Gupta General Store (Delhi),07VYBEH0481P1Z3,Delhi,12,55153,0.0,0.0,6618.36,61771.36
+NT/26-27/0515,2026-11-03,Tax Invoice,Cancelled,Joshi Dairy & Sweets (Bhilwara),08NRUXA0444N1Z2,Rajasthan,5,45258,1131.45,1131.45,0.0,47520.9
+NT/26-27/0554,2026-11-03,Tax Invoice,Active,Shekhawat Pharmacy (Uttar Pradesh),09ZCFJM0629T1Z7,Uttar Pradesh,5,54348.75,0.0,0.0,2717.44,57066.19
+NT/26-27/0476,2026-11-04,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,12,68677.5,4120.65,4120.65,0.0,76918.8
+NT/26-27/0509,2026-11-04,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,12,13761,825.66,825.66,0.0,15412.32
+NT/26-27/0530,2026-11-04,Tax Invoice,Active,Choudhary Hotel & Restaurant (Udaipur),08FJMQT0407M1Z1,Rajasthan,12,73404.25,4404.26,4404.26,0.0,82212.77
+NT/26-27/0491,2026-11-05,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,12,56912.5,3414.75,3414.75,0.0,63742.0
+NT/26-27/0498,2026-11-05,Tax Invoice,Active,Mittal Pharmacy (Uttar Pradesh),09WZCFJ0740W1Z0,Uttar Pradesh,5,69197.25,0.0,0.0,3459.86,72657.11
+NT/26-27/0534,2026-11-05,Tax Invoice,Active,Choudhary Agencies (Delhi),07EHLPS0148E1Z4,Delhi,12,44716.5,0.0,0.0,5365.98,50082.48
+NT/26-27/0556,2026-11-05,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,12,23920.5,1435.23,1435.23,0.0,26790.96
+NT/26-27/0501,2026-11-06,Tax Invoice,Active,Jain Agencies (Udaipur),08BEHLP0259H1Z7,Rajasthan,5,42179,1054.47,1054.47,0.0,44287.94
+NT/26-27/0518,2026-11-06,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,5,88824.75,2220.62,2220.62,0.0,93265.99
+NT/26-27/0539,2026-11-06,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,12,12620.25,757.22,757.22,0.0,14134.69
+NT/26-27/0548,2026-11-06,Tax Invoice,Active,Goyal Hotel & Restaurant (Tonk),08XADGK0111D1Z3,Rajasthan,12,54802.25,3288.14,3288.14,0.0,61378.53
+NT/26-27/0563,2026-11-06,Tax Invoice,Active,Choudhary Hotel & Restaurant (Udaipur),08FJMQT0407M1Z1,Rajasthan,12,62363.5,3741.81,3741.81,0.0,69847.12
+NT/26-27/0481,2026-11-07,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,5,67591.25,0.0,0.0,3379.56,70970.81
+NT/26-27/0505,2026-11-07,Tax Invoice,Active,Purohit Agencies (Jaipur),08UXADG0222G1Z6,Rajasthan,12,24256.5,1455.39,1455.39,0.0,27167.28
+NT/26-27/0513,2026-11-07,Tax Invoice,Active,Singh Medical Hall (Uttar Pradesh),09JMQTW0296J1Z8,Uttar Pradesh,12,88986.5,0.0,0.0,10678.38,99664.88
+NT/26-27/0523,2026-11-07,Tax Invoice,Active,Joshi Departmental Store (Madhya Pradesh),23GKNRU0666U1Z8,Madhya Pradesh,5,58986.25,0.0,0.0,2949.31,61935.56
+NT/26-27/0531,2026-11-07,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,5,40173.75,1004.35,1004.35,0.0,42182.45
+NT/26-27/0560,2026-11-07,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,5,9560.25,239.0,239.0,0.0,10038.25
+NT/26-27/0561,2026-11-07,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,5,60938.25,1523.45,1523.45,0.0,63985.15
+NT/26-27/0474,2026-11-08,Tax Invoice,Active,Singh Medical Hall (Uttar Pradesh),09JMQTW0296J1Z8,Uttar Pradesh,12,22687,0.0,0.0,2722.44,25409.44
+NT/26-27/0478,2026-11-08,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,18,6574.5,0.0,0.0,1183.41,7757.91
+NT/26-27/0514,2026-11-08,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,5,67325.5,0.0,0.0,3366.28,70691.78
+NT/26-27/0552,2026-11-08,Tax Invoice,Active,Mittal Pharmacy (Uttar Pradesh),09WZCFJ0740W1Z0,Uttar Pradesh,5,82782,0.0,0.0,4139.1,86921.1
+NT/26-27/0482,2026-11-09,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,12,64698,3881.88,3881.88,0.0,72461.76
+NT/26-27/0494,2026-11-09,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,5,47009.75,0.0,0.0,2350.49,49360.24
+NT/26-27/0517,2026-11-09,Tax Invoice,Active,Jain Agencies (Udaipur),08BEHLP0259H1Z7,Rajasthan,18,48500.75,4365.07,4365.07,0.0,57230.89
+NT/26-27/0529,2026-11-09,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,18,21569.25,1941.23,1941.23,0.0,25451.71
+NT/26-27/0456,2026-11-10,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,5,27730.75,0.0,0.0,1386.54,29117.29
+NT/26-27/0459,2026-11-10,Tax Invoice,Active,Gupta General Store (Delhi),07VYBEH0481P1Z3,Delhi,12,15246.75,0.0,0.0,1829.61,17076.36
+NT/26-27/0467,2026-11-10,Tax Invoice,Active,Joshi Dairy & Sweets (Bhilwara),08NRUXA0444N1Z2,Rajasthan,12,87204.75,5232.28,5232.28,0.0,97669.31
+NT/26-27/0516,2026-11-10,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,5,76023.75,1900.6,1900.6,0.0,79824.95
+NT/26-27/0527,2026-11-10,Tax Invoice,Active,Choudhary Agencies (Delhi),07EHLPS0148E1Z4,Delhi,5,17710.25,0.0,0.0,885.51,18595.76
+NT/26-27/0542,2026-11-10,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,12,78404,0.0,0.0,9408.48,87812.48
+NT/26-27/0543,2026-11-10,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,5,10289.5,257.24,257.24,0.0,10803.98
+NT/26-27/0558,2026-11-10,Tax Invoice,Active,Choudhary Agencies (Delhi),07EHLPS0148E1Z4,Delhi,5,89105,0.0,0.0,4455.25,93560.25
+NT/26-27/0496,2026-11-11,Tax Invoice,Active,Choudhary Hotel & Restaurant (Udaipur),08FJMQT0407M1Z1,Rajasthan,5,64311.25,1607.78,1607.78,0.0,67526.81
+NT/26-27/0559,2026-11-11,Tax Invoice,Active,Joshi Dairy & Sweets (Bhilwara),08NRUXA0444N1Z2,Rajasthan,5,35862,896.55,896.55,0.0,37655.1
+NT/26-27/0464,2026-11-12,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,12,19581.25,1174.88,1174.88,0.0,21931.01
+NT/26-27/0511,2026-11-12,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,12,24761.25,1485.67,1485.67,0.0,27732.59
+NT/26-27/0525,2026-11-12,Tax Invoice,Active,Jain Agencies (Udaipur),08BEHLP0259H1Z7,Rajasthan,5,72839.75,1820.99,1820.99,0.0,76481.73
+NT/26-27/0453,2026-11-13,Tax Invoice,Active,Mittal Pharmacy (Uttar Pradesh),09WZCFJ0740W1Z0,Uttar Pradesh,12,88109.75,0.0,0.0,10573.17,98682.92
+NT/26-27/0455,2026-11-13,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,12,24038.25,0.0,0.0,2884.59,26922.84
+NT/26-27/0458,2026-11-13,Tax Invoice,Active,Goyal Hotel & Restaurant (Tonk),08XADGK0111D1Z3,Rajasthan,5,85307,2132.68,2132.68,0.0,89572.36
+NT/26-27/0462,2026-11-13,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,5,29858,0.0,0.0,1492.9,31350.9
+NT/26-27/0480,2026-11-13,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,5,12877.25,0.0,0.0,643.86,13521.11
+NT/26-27/0512,2026-11-13,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,18,20016.5,1801.48,1801.48,0.0,23619.46
+NT/26-27/0540,2026-11-13,Tax Invoice,Active,Singh Medical Hall (Uttar Pradesh),09JMQTW0296J1Z8,Uttar Pradesh,5,10049.75,0.0,0.0,502.49,10552.24
+NT/26-27/0541,2026-11-13,Tax Invoice,Active,Choudhary Hotel & Restaurant (Udaipur),08FJMQT0407M1Z1,Rajasthan,12,48054,2883.24,2883.24,0.0,53820.48
+NT/26-27/0547,2026-11-13,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,12,86877.5,0.0,0.0,10425.3,97302.8
+NT/26-27/0555,2026-11-13,Tax Invoice,Active,Gupta General Store (Delhi),07VYBEH0481P1Z3,Delhi,5,88320.75,0.0,0.0,4416.04,92736.79
+NT/26-27/0565,2026-11-13,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,5,24975.75,0.0,0.0,1248.79,26224.54
+NT/26-27/0469,2026-11-15,Tax Invoice,Active,Singh Medical Hall (Uttar Pradesh),09JMQTW0296J1Z8,Uttar Pradesh,5,83954.5,0.0,0.0,4197.73,88152.23
+NT/26-27/0508,2026-11-16,Tax Invoice,Active,Choudhary Hotel & Restaurant (Udaipur),08FJMQT0407M1Z1,Rajasthan,5,18629.25,465.73,465.73,0.0,19560.71
+NT/26-27/0486,2026-11-17,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,12,59750.25,0.0,0.0,7170.03,66920.28
+NT/26-27/0490,2026-11-17,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,5,70616.75,0.0,0.0,3530.84,74147.59
+NT/26-27/0504,2026-11-17,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,5,12099.75,302.5,302.5,0.0,12704.75
+NT/26-27/0550,2026-11-17,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,18,52467,4722.03,4722.03,0.0,61911.06
+NT/26-27/0466,2026-11-18,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,12,65549.75,0.0,0.0,7865.97,73415.72
+NT/26-27/0471,2026-11-18,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,5,64985.25,1624.63,1624.63,0.0,68234.51
+NT/26-27/0549,2026-11-18,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,5,56520.75,0.0,0.0,2826.04,59346.79
+NT/26-27/0468,2026-11-19,Tax Invoice,Cancelled,Choudhary Agencies (Delhi),07EHLPS0148E1Z4,Delhi,12,22193.5,0.0,0.0,2663.22,24856.72
+NT/26-27/0485,2026-11-19,Tax Invoice,Active,Purohit Agencies (Jaipur),08UXADG0222G1Z6,Rajasthan,18,89418,8047.62,8047.62,0.0,105513.24
+NT/26-27/0566,2026-11-19,Tax Invoice,Active,Joshi Departmental Store (Madhya Pradesh),23GKNRU0666U1Z8,Madhya Pradesh,5,3515,0.0,0.0,175.75,3690.75
+NT/26-27/0454,2026-11-20,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,5,55707.75,0.0,0.0,2785.39,58493.14
+NT/26-27/0532,2026-11-20,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,18,48266.5,0.0,0.0,8687.97,56954.47
+NT/26-27/0568,2026-11-20,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,12,10981.5,658.89,658.89,0.0,12299.28
+NT/26-27/0463,2026-11-21,Tax Invoice,Active,Purohit Agencies (Jaipur),08UXADG0222G1Z6,Rajasthan,12,56169.25,3370.16,3370.16,0.0,62909.57
+NT/26-27/0520,2026-11-21,Tax Invoice,Active,Gupta General Store (Delhi),07VYBEH0481P1Z3,Delhi,5,55453.75,0.0,0.0,2772.69,58226.44
+NT/26-27/0461,2026-11-22,Tax Invoice,Active,Gupta General Store (Delhi),07VYBEH0481P1Z3,Delhi,5,80718.25,0.0,0.0,4035.91,84754.16
+NT/26-27/0473,2026-11-22,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,5,82650.5,2066.26,2066.26,0.0,86783.02
+NT/26-27/0507,2026-11-22,Tax Invoice,Active,Jain Agencies (Udaipur),08BEHLP0259H1Z7,Rajasthan,18,22895,2060.55,2060.55,0.0,27016.1
+NT/26-27/0553,2026-11-22,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,5,83614.5,0.0,0.0,4180.73,87795.23
+NT/26-27/0564,2026-11-22,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,5,9307.25,232.68,232.68,0.0,9772.61
+NT/26-27/0484,2026-11-23,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,5,4553,113.83,113.83,0.0,4780.66
+NT/26-27/0489,2026-11-23,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,5,34725.75,0.0,0.0,1736.29,36462.04
+NT/26-27/0500,2026-11-23,Tax Invoice,Active,Mittal Pharmacy (Uttar Pradesh),09WZCFJ0740W1Z0,Uttar Pradesh,18,30183.25,0.0,0.0,5432.98,35616.23
+NT/26-27/0522,2026-11-23,Tax Invoice,Active,Shekhawat Pharmacy (Uttar Pradesh),09ZCFJM0629T1Z7,Uttar Pradesh,5,23871.25,0.0,0.0,1193.56,25064.81
+NT/26-27/0510,2026-11-24,Tax Invoice,Active,Choudhary Agencies (Delhi),07EHLPS0148E1Z4,Delhi,5,87548.5,0.0,0.0,4377.43,91925.93
+NT/26-27/0460,2026-11-25,Tax Invoice,Active,Singh Medical Hall (Uttar Pradesh),09JMQTW0296J1Z8,Uttar Pradesh,5,5910,0.0,0.0,295.5,6205.5
+NT/26-27/0475,2026-11-25,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,5,28152,703.8,703.8,0.0,29559.6
+NT/26-27/0497,2026-11-25,Tax Invoice,Active,Joshi Dairy & Sweets (Bhilwara),08NRUXA0444N1Z2,Rajasthan,5,73682.75,1842.07,1842.07,0.0,77366.89
+NT/26-27/0528,2026-11-25,Tax Invoice,Active,Goyal Hotel & Restaurant (Tonk),08XADGK0111D1Z3,Rajasthan,12,29033.25,1741.99,1741.99,0.0,32517.23
+NT/26-27/0537,2026-11-25,Tax Invoice,Active,Singh Medical Hall (Uttar Pradesh),09JMQTW0296J1Z8,Uttar Pradesh,18,56256.75,0.0,0.0,10126.22,66382.97
+NT/26-27/0557,2026-11-25,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,12,89333.75,0.0,0.0,10720.05,100053.8
+NT/26-27/0533,2026-11-26,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,18,38634.25,3477.08,3477.08,0.0,45588.41
+NT/26-27/0451,2026-11-27,Tax Invoice,Active,Agarwal Medical Hall (Sikar),08SVYBE0592S1Z6,Rajasthan,5,6803,170.07,170.07,0.0,7143.14
+NT/26-27/0465,2026-11-27,Tax Invoice,Active,Jain Agencies (Udaipur),08BEHLP0259H1Z7,Rajasthan,5,14929.25,373.23,373.23,0.0,15675.71
+NT/26-27/0479,2026-11-27,Tax Invoice,Active,Goyal Hotel & Restaurant (Tonk),08XADGK0111D1Z3,Rajasthan,5,5536.25,138.41,138.41,0.0,5813.07
+NT/26-27/0521,2026-11-27,Tax Invoice,Active,Jain Agencies (Udaipur),08BEHLP0259H1Z7,Rajasthan,5,31646.5,791.16,791.16,0.0,33228.82
+NT/26-27/0546,2026-11-27,Tax Invoice,Active,Verma Departmental Store (Haryana),06CFJMQ0518Q1Z4,Haryana,5,16425,0.0,0.0,821.25,17246.25
+NT/26-27/0472,2026-11-28,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,18,29543,2658.87,2658.87,0.0,34860.74
+NT/26-27/0503,2026-11-28,Tax Invoice,Active,Joshi Departmental Store (Madhya Pradesh),23GKNRU0666U1Z8,Madhya Pradesh,5,49789.75,0.0,0.0,2489.49,52279.24
+NT/CN/26-27/0012,2026-11-28,Credit Note,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,5,-2500.0,0.0,0.0,-125.0,-2625.0
+NT/26-27/0452,2026-11-29,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,5,31953.5,798.84,798.84,0.0,33551.18
+NT/26-27/0493,2026-11-29,Tax Invoice,Active,Meena Super Bazaar (Ajmer),08KNRUX0555R1Z5,Rajasthan,5,32297.75,807.45,807.45,0.0,33912.65
+NT/26-27/0538,2026-11-29,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,5,27462,0.0,0.0,1373.1,28835.1
+NT/26-27/0544,2026-11-29,Tax Invoice,Active,Singh Agencies (Haryana),06MQTWZ0185F1Z5,Haryana,12,43713.25,0.0,0.0,5245.59,48958.84
+NT/26-27/0562,2026-11-29,Tax Invoice,Active,Joshi Hotel & Restaurant (Jaipur),08PSVYB0703V1Z9,Rajasthan,18,37829.75,3404.68,3404.68,0.0,44639.11
+NT/26-27/0457,2026-11-30,Tax Invoice,Active,Bansal Super Bazaar (Sikar),08RUXAD0333K1Z9,Rajasthan,18,76920,6922.8,6922.8,0.0,90765.6
+NT/26-27/0495,2026-11-30,Tax Invoice,Active,Joshi Dairy & Sweets (Bhilwara),08NRUXA0444N1Z2,Rajasthan,18,49885,4489.65,4489.65,0.0,58864.3
+NT/26-27/0502,2026-11-30,Tax Invoice,Active,Shekhawat Pharmacy (Uttar Pradesh),09ZCFJM0629T1Z7,Uttar Pradesh,5,40656.75,0.0,0.0,2032.84,42689.59
+NT/26-27/0526,2026-11-30,Tax Invoice,Active,Qureshi Traders (Madhya Pradesh),23YBEHL0370L1Z0,Madhya Pradesh,5,56294.5,0.0,0.0,2814.72,59109.22
+NT/26-27/0551,2026-11-30,Tax Invoice,Active,Choudhary Agencies (Delhi),07EHLPS0148E1Z4,Delhi,5,86564.25,0.0,0.0,4328.21,90892.46
