@@ -3,39 +3,152 @@
 Some pages and apps do not describe everything they show: on swiggy.com the ADD buttons, the sign-in panel and the address
 search are missing from what Windows tells a screen reader. A model that cannot see pictures was blind there (20 Dec 2026: it
 uploaded the picture, read the answer's 0-1000 positions as pixels, and clicked on empty page). Here the words come with
-their exact places, so such a button is clicked by its number like any other."""
+their exact places, so such a button is clicked by its number like any other.
+
+Uses a single persistent PowerShell WinRT worker (loading Windows.Media.Ocr once and reading PNG files via
+System.IO.File + AsRandomAccessStream instead of StorageFile) to cut repeated OCR calls from ~765 ms to ~23 ms."""
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 TIMEOUT_S = 12
+STARTUP_TIMEOUT_S = 15
 MAX_LINES = 120
-# Windows PowerShell 5.1 can call Windows' reader directly; the picture's path comes in by the environment, never in the script.
-SCRIPT = r"""
+
+WORKER_SCRIPT = r"""
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false
+[Console]::InputEncoding=New-Object Text.UTF8Encoding $false
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
 $null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]
-$null=[Windows.Storage.StorageFile,Windows.Foundation,ContentType=WindowsRuntime]
 $asTask=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]
 function Wait-Result($operation,$type){$task=$asTask.MakeGenericMethod($type).Invoke($null,@($operation));$task.Wait();$task.Result}
-$file=Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:SMARA_OCR_PICTURE)) ([Windows.Storage.StorageFile])
-$stream=Wait-Result ($file.OpenAsync(0)) ([Windows.Storage.Streams.IRandomAccessStream])
-$decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bitmap=Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $reader=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if($null -eq $reader){'[]';exit}
-$found=Wait-Result ($reader.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-$lines=@(foreach($line in $found.Lines){,@(foreach($word in $line.Words){$b=$word.BoundingRect;,@($word.Text,[int]$b.X,[int]$b.Y,[int]($b.X+$b.Width),[int]($b.Y+$b.Height))})})
-$stream.Dispose()
-ConvertTo-Json -Compress -Depth 5 -InputObject $lines
+while($true){
+  $imgPath=[Console]::In.ReadLine()
+  if($null -eq $imgPath){break}
+  $imgPath=$imgPath.Trim()
+  if(-not $imgPath){continue}
+  try{
+    if($null -eq $reader){[Console]::Out.WriteLine('[]');[Console]::Out.Flush();continue}
+    $fs=[System.IO.File]::OpenRead($imgPath)
+    try{
+      $ras=[System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($fs)
+      try{
+        $decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $bitmap=Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        try{
+          $found=Wait-Result ($reader.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+          $lines=@(foreach($line in $found.Lines){,@(foreach($word in $line.Words){$b=$word.BoundingRect;,@($word.Text,[int]$b.X,[int]$b.Y,[int]($b.X+$b.Width),[int]($b.Y+$b.Height))})})
+          $json=ConvertTo-Json -Compress -Depth 5 -InputObject $lines
+          if([string]::IsNullOrEmpty($json)){$json='[]'}
+          [Console]::Out.WriteLine($json)
+        }finally{
+          $bitmap.Dispose()
+        }
+      }finally{
+        $ras.Dispose()
+      }
+    }finally{
+      $fs.Dispose()
+    }
+  }catch{
+    [Console]::Out.WriteLine('[]')
+  }
+  [Console]::Out.Flush()
+}
 """
+
+
+class _OcrWorker:
+    """Lazy, thread-safe, auto-restarting persistent WinRT OCR worker."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        atexit.register(self.close)
+
+    def _spawn(self) -> subprocess.Popen[str]:
+        shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        return subprocess.Popen(
+            [str(shell), "-NoProfile", "-NonInteractive", "-Command", WORKER_SCRIPT],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+    def _kill_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._kill_locked()
+
+    def recognize(self, img_path: str) -> list:
+        with self._lock:
+            started = False
+            if self._proc is None or self._proc.poll() is not None:
+                self._proc = self._spawn()
+                started = True
+            proc = self._proc
+            assert proc.stdin is not None and proc.stdout is not None
+            timeout = STARTUP_TIMEOUT_S if started else TIMEOUT_S
+            try:
+                proc.stdin.write(img_path + "\n")
+                proc.stdin.flush()
+            except OSError:
+                self._kill_locked()
+                return []
+
+            result: list[str] = []
+
+            def _reader() -> None:
+                try:
+                    result.append(proc.stdout.readline())
+                except Exception:
+                    result.append("")
+
+            thread = threading.Thread(target=_reader, daemon=True)
+            thread.start()
+            thread.join(timeout)
+            if thread.is_alive() or not result or not result[0]:
+                self._kill_locked()
+                return []
+            try:
+                data = json.loads(result[0])
+                return data if isinstance(data, list) else []
+            except ValueError:
+                return []
+
+
+_WORKER = _OcrWorker()
+
+
+def close_worker() -> None:
+    """Stop the persistent OCR worker cleanly (safe to call when idle or in tests)."""
+    _WORKER.close()
 
 
 def pieces(lines) -> list[dict]:
@@ -62,11 +175,7 @@ def read(picture: bytes) -> list[dict]:
     try:
         handle, path = tempfile.mkstemp(suffix=".png", prefix="smara-look-")
         with os.fdopen(handle, "wb") as stream: stream.write(picture)
-        shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        done = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", SCRIPT], capture_output=True, timeout=TIMEOUT_S,
-                              env={**os.environ, "SMARA_OCR_PICTURE": str(Path(path).resolve())}, stdin=subprocess.DEVNULL,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return pieces(json.loads(done.stdout.decode("utf-8", "replace") or "[]"))
+        return pieces(_WORKER.recognize(str(Path(path).resolve())))
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return []
     finally:

@@ -19,7 +19,7 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from html import unescape
+from html import escape, unescape
 from urllib.parse import urlencode
 
 import httpx
@@ -128,7 +128,7 @@ _HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Fr
 
 
 def _page(title: str, text: str, status: int = 200) -> HTMLResponse:
-    return HTMLResponse(PAGE.format(title=title, text=text), status_code=status, headers=_HEADERS)
+    return HTMLResponse(PAGE.format(title=escape(str(title), quote=True), text=escape(str(text), quote=True)), status_code=status, headers=_HEADERS)
 
 
 async def _open_link(pool, token: str):

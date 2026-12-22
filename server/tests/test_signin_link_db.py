@@ -100,6 +100,33 @@ async def test_cancel_clears_the_site_and_nothing_is_saved(env, monkeypatch):
     assert "chose not to sign in" in resumed[0]
 
 
+async def test_another_website_cannot_press_the_links_buttons(env, monkeypatch):
+    server, resumed, client = setup(env, monkeypatch)
+    await env.app.state.signin_ready
+    await signin_link.sign_in_link(env.app, SimpleNamespace(trust="TRUSTED", id="chat-3", tenant_id=str(env.t.id)), {})
+    token = env.app.state.wa.sent[-1]["text"]["body"].split("/signin/")[1].split()[0]
+    async with client() as phone:
+        for evil in ("https://evil.example", "null", "javascript:alert(1)"):
+            assert (await phone.post(f"/signin/{token}/open", headers={"Origin": evil})).status_code == 403
+        assert "chat-3" not in server.held                                          # refused before the link was used
+        assert (await phone.post(f"/signin/{token}/open", headers={"Origin": "https://signin.test"})).json()["ok"]
+        assert (await phone.post(f"/signin/{token}/act", headers={"Origin": "https://evil.example"},
+                                 json={"do": "type", "text": "x"})).status_code == 403
+        assert (await phone.post(f"/signin/{token}/cancel")).json()["ok"]           # no Origin (older phones): allowed
+
+
+async def test_the_site_name_is_shown_as_text(env, monkeypatch):
+    server, resumed, client = setup(env, monkeypatch)
+    await env.app.state.signin_ready
+    await signin_link.sign_in_link(env.app, SimpleNamespace(trust="TRUSTED", id="chat-4", tenant_id=str(env.t.id)), {})
+    token = env.app.state.wa.sent[-1]["text"]["body"].split("/signin/")[1].split()[0]
+    async with env.pool.connection() as c:
+        await c.execute("update signin_links set site = %s where chat_id = %s", ("<b>x</b>.com", "chat-4"))
+    async with client() as phone:
+        page = (await phone.get(f"/signin/{token}")).text
+    assert "<b>x</b>" not in page and "&lt;b&gt;x&lt;/b&gt;.com" in page
+
+
 async def test_only_the_persons_own_chat_can_send_a_link(env, monkeypatch):
     setup(env, monkeypatch)
     await env.app.state.signin_ready
