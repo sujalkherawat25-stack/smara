@@ -18,7 +18,7 @@ export function AgentForm({ draft, problem, disabled, onChange, onSubmit, onCanc
       <h2>{title}</h2>
       <label>Name<input autoFocus value={draft.name} maxLength={40} disabled={disabled} onChange={event => onChange({ name: event.target.value })} /></label>
       <label>Role<input value={draft.role} maxLength={60} placeholder="For example: Accounts" disabled={disabled} onChange={event => onChange({ role: event.target.value })} /></label>
-      <label>Instructions<textarea rows={3} value={draft.instructions} maxLength={1500} disabled={disabled} onChange={event => onChange({ instructions: event.target.value })} /></label>
+      <label>Instructions<textarea rows={3} value={draft.instructions} maxLength={2000} disabled={disabled} onChange={event => onChange({ instructions: event.target.value })} /></label>
       <small>Instructions guide this agent in new chats. They cannot change Smara's rules or what the project allows.</small>
       {problem && <p role="alert">{problem}</p>}
       <div className="agent-form-actions">

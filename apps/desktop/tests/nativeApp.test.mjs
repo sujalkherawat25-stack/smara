@@ -186,6 +186,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/WelcomeSignIn")) return { default: () => null, __esModule: true };
     if (name === "./permissionMode") return permissionModule;
     if (name.endsWith("ui/TeachPanel")) return { default: () => null, __esModule: true };
+    if (name.endsWith("ui/HirePanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/UpdateBanner")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/BrowserHandoff")) return { default: () => null, __esModule: true };
     if (name === "./handoff") return { handoffsAsked: () => 0, waitingBrowsers: () => [] };

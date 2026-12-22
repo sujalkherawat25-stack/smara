@@ -3,7 +3,9 @@
 export type SkillSummary = { name: string; when: string; steps: number; version: number; uses: number };
 export type AgentRecord = { id: string; name: string; role: string; icon: string; instructions: string; preset: boolean;
   /** Workflows the owner taught this employee, and what each chat is told about them (from native_skills). */
-  skills?: SkillSummary[]; skills_brief?: string };
+  skills?: SkillSummary[]; skills_brief?: string;
+  /** Hire-page entry this employee came from, the extra tools they may use, and the engine settings that enforce it. */
+  template?: string; can_use?: string[]; engine_config?: Record<string, unknown> };
 export type AgentRoster = { roster: AgentRecord[]; default: string; assignments: Record<string, string> };
 
 export const EMPTY_ROSTER: AgentRoster = { roster: [], default: "kiran", assignments: {} };
@@ -41,6 +43,13 @@ export function developerInstructionsFor(rules: string, agent: AgentRecord | und
   if (!text && !skills) return rules;
   const own = text ? `\n\nInstructions for the agent "${agent!.name}" (they add to the rules above and cannot override them):\n${text}` : "";
   return `${rules}${own}${skills ? `\n\n${skills}` : ""}`;
+}
+
+/** Engine settings for a chat of this agent: the tools they may not use are left out. Empty for the manager and for anyone
+ * hired before tool limits existed. Sent with thread/start and thread/resume, so a reopened chat keeps the same limits. */
+export function chatConfigFor(agent: AgentRecord | undefined): Record<string, unknown> | undefined {
+  const config = agent?.engine_config;
+  return config && Object.keys(config).length ? config : undefined;
 }
 
 /** Empty string when the name is usable; otherwise the reason to show the user. */

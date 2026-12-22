@@ -29,8 +29,10 @@ def test_bootstrap_lists_smara_the_manager_first_then_the_built_in_employees(set
 def test_presets_carry_only_the_fields_that_do_something(setup):
     value = management.manage({"operation": "bootstrap"})
     for agent in value["agents"]["roster"]:
-        # Stored fields, plus the read-only skills view (the employee's learned workflows).
-        assert set(agent) == {"id", "name", "role", "icon", "instructions", "preset", "skills", "skills_brief"}, agent
+        # Stored fields, plus the read-only skills view (the employee's learned workflows) and the engine settings that
+        # enforce what they may use (empty for built-ins: they keep every tool until the owner changes it).
+        assert set(agent) == {"id", "name", "role", "icon", "instructions", "preset", "skills", "skills_brief", "engine_config"}, agent
+        assert agent["engine_config"] == {}
 
 
 def test_save_custom_agent_keeps_unrelated_settings(setup):
@@ -54,8 +56,8 @@ def test_permission_and_secret_fields_are_refused_not_stored(setup, field, value
 
 
 def test_instructions_are_length_limited(setup):
-    with pytest.raises(ValueError, match="at most 1500"):
-        management.manage({"operation": "agents", "action": "save", "agent": {"name": "Ravi", "instructions": "x" * 1501}})
+    with pytest.raises(ValueError, match="at most 2000"):
+        management.manage({"operation": "agents", "action": "save", "agent": {"name": "Ravi", "instructions": "x" * 2001}})
 
 
 def test_editing_a_preset_keeps_it_a_preset_and_delete_restores_the_default(setup):

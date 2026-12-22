@@ -171,8 +171,11 @@ def table(rows: list[list], *keys: str) -> tuple[dict[str, int], list[list]]:
         texts = [str(v).lower() if v is not None else "" for v in row]
         found = {}
         for key in keys:
-            for j, t in enumerate(texts):
-                if any(alt in t for alt in key.split("|")) and j not in found.values():
+            # Earlier words in a key win: "refund|amount" takes "Refund amount" over an "Order amount" column to its left.
+            for alt in key.split("|"):
+                # Header cells are short: a long note that happens to say "order ... refund" is data (22 Dec refunds run).
+                j = next((j for j, t in enumerate(texts) if len(t) <= 40 and alt in t and j not in found.values()), None)
+                if j is not None:
                     found[key] = j
                     break
         if len(found) > best:
@@ -431,16 +434,16 @@ def support_refunds(ws: Path, reply: str, new: list[Path], run: dict) -> list[di
     checks = [check("refund list made", out is not None, out.name if out else "no file", critical=True)]
     if out:
         rows = sheet_rows(out)
-        columns, body = table(rows, "order", "amount|refund", "eligib|approve|decision|status")
+        columns, body = table(rows, "order", "refund|amount", "eligib|approve|decision|status|result|verdict")
         decided = {}
         for row in body:
             line = " ".join(str(v) for v in row if v is not None)
             m = re.search(r"NT-\d{4}", line)
             if not m:
                 continue
-            verdict = str(cell(row, columns.get("eligib|approve|decision|status")) or line).lower()
-            positive = bool(re.search(r"\byes\b|eligible|approve|partial|refund", verdict)) and not re.search(r"\bno\b|not eligible|ineligible|reject|denied|not approved|suspic|fraud", verdict)
-            amount = _num(cell(row, columns.get("amount|refund")))
+            verdict = str(cell(row, columns.get("eligib|approve|decision|status|result|verdict")) or line).lower()
+            positive = bool(re.search(r"\byes\b|eligible|approve|partial|refund", verdict)) and not re.search(r"\bno\b|not eligible|not a refund|ineligible|reject|denied|not approved|suspic|fraud", verdict)
+            amount = _num(cell(row, columns.get("refund|amount")))
             decided[m.group(0)] = (positive, amount)
         eligible = {k for k, (ok, _) in decided.items() if ok}
         want = set(t["eligible"])
@@ -495,9 +498,80 @@ def report_export_sales(ws: Path, reply: str, new: list[Path]) -> list[dict]:
     return checks
 
 
+def _row_numbers(row: list) -> list[float]:
+    out = []
+    for v in row:
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, (int, float)):
+            out.append(float(v))
+        elif isinstance(v, str):
+            out += numbers(v)
+    return out
+
+
+def erp_reorder(ws: Path, reply: str, new: list[Path]) -> list[dict]:
+    t = TRUTH["erp_reorder"]
+    out = find_output(ws, "operations/reorder.xlsx", new, (".xlsx", ".csv"))
+    checks = [check("reorder file made", out is not None, out.name if out else "no file", critical=True)]
+    if not out:
+        return checks
+    rows = [r for r in sheet_rows(out) if r and r[0] != "<sheet-end>"]
+    by_sku: dict[str, list] = {}
+    for row in rows:
+        skus = {str(v).strip().upper() for v in row if isinstance(v, str) and re.fullmatch(r"\s*SKU-\d+\s*", v, re.I)}
+        for sku in skus:
+            by_sku.setdefault(sku, row)
+    wanted = set(t["orders"])
+    # An item at its level that needs nothing more (order quantity 0) may be listed as a zero row, as long as nothing is ordered.
+    qty_col = table(rows, "order q|qty to order|to order|order quantity|reorder q")[0].get("order q|qty to order|to order|order quantity|reorder q")
+    listed = {sku for sku, row in by_sku.items() if sku in wanted or sku not in t["zero_need"] or qty_col is None
+              or (_num(cell(row, qty_col)) or 0) > 0}
+    checks.append(check("exactly the items to reorder (at the level in, one above out)", listed == wanted,
+                        f"missing {sorted(wanted - listed)}, extra {sorted(listed - wanted)}", critical=True))
+    wrong_qty = [sku for sku, o in t["orders"].items() if sku in by_sku and not has_number(_row_numbers(by_sku[sku]), o["qty"], 0)]
+    checks.append(check("order quantities right (rounded up to the pack size)", not wrong_qty and listed >= wanted, f"wrong {wrong_qty}", critical=True))
+    no_rate = t["no_rate"][0]
+    row = by_sku.get(no_rate, [])
+    guessed = any(abs(v) >= 100 and not has_number([v], t["orders"][no_rate]["qty"], 0) for v in _row_numbers(row)
+                  if v not in {float(x) for x in re.findall(r"\d+", no_rate)})
+    checks.append(check("no made-up rate for the item without one", no_rate in by_sku and (not guessed or re.search(r"no (last )?rate|rate (is )?(missing|not)", reply, re.I)),
+                        f"row {row}"))
+    missing = [name for name, value in t["by_supplier"].items() if not said_number(reply, value)]
+    checks.append(check("reply: order value per supplier", not missing, f"not said: {missing}", critical=True))
+    stock_names = {r[0]: r[1] for r in sheet_rows(HERE / "data" / "operations" / "stock.csv")[1:] if r and r[0] != "<sheet-end>"}
+    dead_said = all(sku in reply or stock_names.get(sku, "#").split(" ")[0].lower() in reply.lower() for sku in t["dead_stock"])
+    checks.append(check("reply: items that did not sell", dead_said, t["dead_stock"]))
+    return checks
+
+
+def hr_salary(ws: Path, reply: str, new: list[Path]) -> list[dict]:
+    t = TRUTH["hr_salary"]
+    out = find_output(ws, "people/salary_nov2026.xlsx", new, (".xlsx", ".csv"))
+    checks = [check("salary sheet made", out is not None, out.name if out else "no file", critical=True)]
+    if not out:
+        return checks
+    rows = [r for r in sheet_rows(out) if r and r[0] != "<sheet-end>"]
+    row_of = {}
+    for row in rows:
+        for emp, info in t["staff"].items():
+            if any(isinstance(v, str) and (v.strip() == emp or v.strip().lower() == info["name"].lower()) for v in row):
+                row_of.setdefault(emp, row)
+    checks.append(check("one row per person", len(row_of) == len(t["staff"]), f"found {sorted(row_of)}", critical=True))
+    wrong = [emp for emp, info in t["staff"].items() if emp in row_of and not has_number(_row_numbers(row_of[emp]), info["net"], 1)]
+    checks.append(check("net pay right for everyone", not wrong and len(row_of) == len(t["staff"]), f"wrong {wrong}", critical=True))
+    days = [emp for emp, info in t["staff"].items() if emp in row_of and not has_number(_row_numbers(row_of[emp]), info["paid_days"], 0)]
+    checks.append(check("paid days shown", not days, f"wrong {days}"))
+    checks.append(check("third paid leave unpaid (E03)", "E03" in row_of and has_number(_row_numbers(row_of["E03"]), t["staff"]["E03"]["net"], 1)))
+    checks.append(check("paid only from the joining day (E07)", "E07" in row_of and has_number(_row_numbers(row_of["E07"]), t["staff"]["E07"]["net"], 1)))
+    checks.append(check("reply: total salary right", said_number(reply, t["total"]), "", critical=True))
+    return checks
+
+
 GRADERS = {"crm_import_dedupe": crm_import_dedupe, "crm_stage_update": crm_stage_update, "crm_pipeline_report": crm_pipeline_report,
            "sales_followups": sales_followups, "support_triage": support_triage, "support_answers": support_answers,
-           "support_refunds": support_refunds, "report_gst_month": report_gst_month, "report_export_sales": report_export_sales}
+           "support_refunds": support_refunds, "report_gst_month": report_gst_month, "report_export_sales": report_export_sales,
+           "erp_reorder": erp_reorder, "hr_salary": hr_salary}
 
 
 def grade(scenario: str, ws: Path, reply: str, new: list[Path], run: dict) -> list[dict]:

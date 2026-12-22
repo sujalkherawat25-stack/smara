@@ -47,6 +47,7 @@ def test_group_totals_are_exact(ws):
     by_stage = nd.call("table_calc", {"path": "pipeline.xlsx", "group_by": ["Stage"], "totals": [{"column": "Value (Rs)", "op": "sum"}]}, ws)
     assert dict(map(tuple, by_stage["rows"]))["Won"] == 225000.5 and by_stage["column_totals"]["sum of Value (Rs)"] == 708500.6
     assert "Stage" not in by_stage["column_totals"]
+    assert "never add group figures yourself" in by_stage["note"] and "never add group" not in out["note"]
 
 
 def test_filter_dates_sort_and_top(ws):
@@ -77,3 +78,45 @@ def test_mistakes_explain_themselves(ws):
         nd.call("table_calc", {"path": "leads.csv", "combine": [{"path": "leads.csv"}]}, ws)
     with pytest.raises(nd.DocsError, match="Unexpected arguments"):
         nd.call("table_calc", {"path": "pipeline.xlsx", "python": "print(1)"}, ws)
+
+
+def test_join_by_key_with_totals_and_round_up_to_pack(tmp_path):
+    (tmp_path / "stock.csv").write_text("SKU,Item,Stock,Level\nS1,Rice,4,10\nS2,Oil,12,10\nS3,Dal,10,10\n", encoding="utf-8")
+    (tmp_path / "sales.csv").write_text("Date,SKU,Qty\n2026-12-01,S1,3\n2026-12-02,S1,4\n2026-12-03,S2,9\n", encoding="utf-8")
+    (tmp_path / "suppliers.csv").write_text("Code,Supplier,Pack,Rate\nS1,Balaji,5,240\nS2,Jain,1,1150\nS3,Jain,10,\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "stock.csv",
+                                 "join": [{"path": "sales.csv", "on": "SKU", "take": [{"column": "Qty", "op": "sum", "as": "Sold"}]},
+                                          {"path": "suppliers.csv", "on": {"SKU": "Code"}, "take": ["Supplier", "Pack", "Rate"]}],
+                                 "add_columns": [{"name": "Order", "formula": "CEILING([Sold] + [Level] - [Stock], [Pack])"},
+                                                 {"name": "Amount", "formula": "[Order] * [Rate]"}],
+                                 "columns": ["SKU", "Sold", "Order", "Amount"]}, tmp_path)
+    assert out["rows"] == [["S1", 7, 15, 3600], ["S2", 9, 7, 8050], ["S3", 0, 0, None]]
+    per_supplier = nd.call("table_calc", {"path": "stock.csv",
+                                          "join": [{"path": "suppliers.csv", "on": {"SKU": "Code"}, "take": ["Supplier", "Rate"]}],
+                                          "add_columns": [{"name": "Need", "formula": "MAX([Level] - [Stock], 0)"},
+                                                          {"name": "Amount", "formula": "[Need] * [Rate]"}],
+                                          "group_by": ["Supplier"], "totals": [{"column": "Amount", "op": "sum"}]}, tmp_path)
+    assert dict(map(tuple, per_supplier["rows"])) == {"Balaji": 1440, "Jain": 0}
+    missing = nd.call("table_calc", {"path": "sales.csv", "join": [{"path": "suppliers.csv", "on": {"SKU": "Code"}, "take": ["Rate"]}]}, tmp_path)
+    assert "join_rows_without_a_match" not in missing
+    nobody = nd.call("table_calc", {"path": "stock.csv", "join": [{"path": "sales.csv", "on": "SKU", "take": ["Date"]}]}, tmp_path)
+    assert nobody["join_rows_without_a_match"] == {"sales.csv": 1}
+
+
+def test_count_values_across_a_row_for_attendance(tmp_path):
+    (tmp_path / "att.csv").write_text("Emp,Name,1,2,3,4,5,6\nE1,Ram,P,P,WO,PL,PL,PL\nE2,Sita,-,-,P,HD,A,P\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "att.csv", "add_columns": [
+        {"name": "P", "count": {"value": ["P", "WO"]}}, {"name": "PL", "count": "PL"}, {"name": "HD", "count": {"value": "HD"}},
+        {"name": "Paid", "formula": "P + MIN(PL, 2) + 0.5 * HD"}], "columns": ["Emp", "P", "PL", "HD", "Paid"]}, tmp_path)
+    assert out["rows"] == [["E1", 3, 3, 0, 5], ["E2", 2, 0, 1, 2.5]]
+
+
+def test_compare_two_columns_and_if(tmp_path):
+    (tmp_path / "stock.csv").write_text("SKU,Stock on hand,Reorder level\nS1,4,10\nS2,10,10\nS3,11,10\n", encoding="utf-8")
+    for value in ("[Reorder level]", "Reorder level", "reorder level"):
+        out = nd.call("table_calc", {"path": "stock.csv", "where": [{"column": "Stock on hand", "op": "<=", "value": value}], "columns": ["SKU"]}, tmp_path)
+        assert out["rows"] == [["S1"], ["S2"]], value
+    flagged = nd.call("table_calc", {"path": "stock.csv", "add_columns": [
+        {"name": "Low", "formula": "IF([Stock on hand] <= [Reorder level], 1, 0)"},
+        {"name": "Short", "formula": "IF([Stock on hand] < [Reorder level], [Reorder level] - [Stock on hand], 0)"}], "columns": ["SKU", "Low", "Short"]}, tmp_path)
+    assert flagged["rows"] == [["S1", 1, 6], ["S2", 1, 0], ["S3", 0, 0]]

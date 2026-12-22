@@ -1,0 +1,37 @@
+Supplier,SKU,Item,Pack size,Last rate (Rs)
+Shree Balaji Traders,SKU-101,Basmati rice 25 kg,1,240
+Jain Agro Foods,SKU-102,Sona masoori rice 25 kg,5,350
+Mahaveer Distributors,SKU-103,Refined soyabean oil 15 L,1,420
+Rajdhani FMCG Agency,SKU-104,Mustard oil 15 L,5,560
+Shree Balaji Traders,SKU-105,Groundnut oil 15 L,1,2100
+Jain Agro Foods,SKU-106,Toor dal 30 kg,1,1750
+Mahaveer Distributors,SKU-107,Moong dal 30 kg,1,890
+Rajdhani FMCG Agency,SKU-108,Chana dal 30 kg,1,
+Shree Balaji Traders,SKU-109,Sugar 50 kg,1,350
+Jain Agro Foods,SKU-110,Atta 10 kg,5,2650
+Mahaveer Distributors,SKU-111,Maida 25 kg,10,1750
+Rajdhani FMCG Agency,SKU-112,Besan 25 kg,10,240
+Shree Balaji Traders,SKU-113,Tea 1 kg,10,350
+Jain Agro Foods,SKU-114,Coffee 500 g,10,240
+Mahaveer Distributors,SKU-115,Detergent powder 1 kg,5,180
+Rajdhani FMCG Agency,SKU-116,Dish wash bar,1,180
+Shree Balaji Traders,SKU-117,Bath soap,10,1480
+Jain Agro Foods,SKU-118,Biscuits family pack,5,2650
+Mahaveer Distributors,SKU-119,Salt 1 kg,10,240
+Rajdhani FMCG Agency,SKU-120,Jaggery 1 kg,10,420
+Shree Balaji Traders,SKU-121,Poha 25 kg,1,1480
+Jain Agro Foods,SKU-122,Suji 25 kg,10,2650
+Mahaveer Distributors,SKU-123,Red chilli powder 1 kg,1,2650
+Rajdhani FMCG Agency,SKU-124,Turmeric powder 1 kg,1,1480
+Shree Balaji Traders,SKU-125,Cumin 1 kg,1,560
+Jain Agro Foods,SKU-126,Matchboxes,5,1480
+Mahaveer Distributors,SKU-127,Agarbatti,10,1150
+Rajdhani FMCG Agency,SKU-128,Candles,1,240
+Shree Balaji Traders,SKU-129,Toothpaste 150 g,5,1750
+Jain Agro Foods,SKU-130,Shampoo sachets,1,1150
+Mahaveer Distributors,SKU-131,Noodles 70 g,1,2650
+Rajdhani FMCG Agency,SKU-132,Ketchup 1 kg,5,350
+Shree Balaji Traders,SKU-133,Pickle 1 kg,5,240
+Jain Agro Foods,SKU-134,Ghee 1 L,10,890
+Mahaveer Distributors,SKU-135,Vermicelli 1 kg,1,890
+Rajdhani FMCG Agency,SKU-136,Rock salt 1 kg,5,560

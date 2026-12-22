@@ -432,6 +432,128 @@ def uci(uci_xlsx: Path | None, truth: dict):
         "top5_countries": list(by_country.index[:5]), "top5_country_revenue": [round(float(v), 2) for v in by_country.values[:5]]}
 
 
+# ---------------------------------------------------------------- ERP: stock and purchase ---------------------------------------
+# Its own random source, so adding this never changes the data of the scenarios above.
+OPS = random.Random(2026_12_22)
+OPS_ITEMS = [("Basmati rice 25 kg", "bag"), ("Sona masoori rice 25 kg", "bag"), ("Refined soyabean oil 15 L", "tin"), ("Mustard oil 15 L", "tin"),
+         ("Groundnut oil 15 L", "tin"), ("Toor dal 30 kg", "bag"), ("Moong dal 30 kg", "bag"), ("Chana dal 30 kg", "bag"), ("Sugar 50 kg", "bag"),
+         ("Atta 10 kg", "pack"), ("Maida 25 kg", "bag"), ("Besan 25 kg", "bag"), ("Tea 1 kg", "pack"), ("Coffee 500 g", "jar"),
+         ("Detergent powder 1 kg", "carton"), ("Dish wash bar", "carton"), ("Bath soap", "carton"), ("Biscuits family pack", "carton"),
+         ("Salt 1 kg", "bag"), ("Jaggery 1 kg", "pack"), ("Poha 25 kg", "bag"), ("Suji 25 kg", "bag"), ("Red chilli powder 1 kg", "pack"),
+         ("Turmeric powder 1 kg", "pack"), ("Cumin 1 kg", "pack"), ("Matchboxes", "bundle"), ("Agarbatti", "carton"), ("Candles", "carton"),
+         ("Toothpaste 150 g", "carton"), ("Shampoo sachets", "carton"), ("Noodles 70 g", "carton"), ("Ketchup 1 kg", "carton"),
+         ("Pickle 1 kg", "jar"), ("Ghee 1 L", "tin"), ("Vermicelli 1 kg", "pack"), ("Rock salt 1 kg", "pack")]
+SUPPLIERS = ["Shree Balaji Traders", "Jain Agro Foods", "Mahaveer Distributors", "Rajdhani FMCG Agency"]
+
+
+def operations(truth: dict):
+    stock, supply, sold = [], [], {}
+    start = TODAY - dt.timedelta(days=30)
+    sales_rows = []
+    for n, (item, unit) in enumerate(OPS_ITEMS):
+        sku = f"SKU-{101 + n}"
+        level = OPS.choice([5, 8, 10, 12, 15, 20])
+        pack = OPS.choice([1, 1, 5, 10])
+        rate = OPS.choice([180, 240, 350, 420, 560, 890, 1150, 1480, 1750, 2100, 2650])
+        supplier = SUPPLIERS[n % len(SUPPLIERS)]
+        daily = OPS.choice([0, 0.2, 0.4, 0.6, 1.0, 1.5])
+        qty_sold = 0
+        if daily:
+            for d in range(30):
+                if OPS.random() < daily / 2:
+                    q = OPS.choice([1, 1, 2, 3])
+                    qty_sold += q
+                    sales_rows.append([(start + dt.timedelta(days=d)).isoformat(), sku, item, q])
+        on_hand = max(0, level + OPS.choice([-6, -4, -2, 0, 0, 1, 3, 6, 10, 15]))
+        stock.append({"SKU": sku, "Item": item, "Unit": unit, "Stock on hand": on_hand, "Reorder level": level})
+        supply.append({"Supplier": supplier, "SKU": sku, "Item": item, "Pack size": pack, "Last rate (Rs)": rate})
+        sold[sku] = qty_sold
+    # Edge cases the employee must get right: exactly at the level (reorder), one above (no), no rate on file (leave blank).
+    stock[2]["Stock on hand"] = stock[2]["Reorder level"]
+    stock[3]["Stock on hand"] = stock[3]["Reorder level"] + 1
+    supply[7]["Last rate (Rs)"] = ""
+    stock[7]["Stock on hand"] = max(0, stock[7]["Reorder level"] - 3)
+    sales_rows.sort()
+    write_csv(DATA / "operations" / "stock.csv", list(stock[0]), [list(r.values()) for r in stock])
+    write_csv(DATA / "operations" / "suppliers.csv", list(supply[0]), [list(r.values()) for r in supply])
+    write_csv(DATA / "operations" / "sales_last_30_days.csv", ["Date", "SKU", "Item", "Qty"], sales_rows)
+    orders, dead, zero_need = {}, [], []
+    for s_row, p_row in zip(stock, supply):
+        sku = s_row["SKU"]
+        if sold[sku] == 0 and s_row["Stock on hand"] > 0:
+            dead.append(sku)
+        if s_row["Stock on hand"] > s_row["Reorder level"]:
+            continue
+        need = sold[sku] + s_row["Reorder level"] - s_row["Stock on hand"]
+        pack = p_row["Pack size"]
+        qty = -(-need // pack) * pack if need > 0 else 0
+        if qty <= 0:
+            zero_need.append(sku)
+            continue
+        rate = p_row["Last rate (Rs)"]
+        orders[sku] = {"item": s_row["Item"], "qty": qty, "supplier": p_row["Supplier"], "rate": rate, "amount": qty * rate if rate != "" else None}
+    by_supplier = {}
+    for o in orders.values():
+        if o["amount"] is not None:
+            by_supplier[o["supplier"]] = by_supplier.get(o["supplier"], 0) + o["amount"]
+    truth["erp_reorder"] = {"orders": orders, "by_supplier": by_supplier, "dead_stock": dead, "zero_need": zero_need, "no_rate": [stock[7]["SKU"]],
+                            "at_level": stock[2]["SKU"], "one_above": stock[3]["SKU"]}
+
+
+# ---------------------------------------------------------------- HR: attendance and salary --------------------------------------
+STAFF = [("E01", "Ramesh Saini", 18000), ("E02", "Sunita Meena", 15000), ("E03", "Anil Yadav", 21000), ("E04", "Pooja Joshi", 16500),
+         ("E05", "Imran Qureshi", 14000), ("E06", "Kavita Soni", 19500), ("E07", "Deepak Verma", 12000), ("E08", "Geeta Kumawat", 13500),
+         ("E09", "Harpreet Singh", 24000), ("E10", "Mohan Mathur", 11000)]
+SALARY_RULES = """# Salary rules (Navrang Traders)
+
+- A month's salary is for 30 days. One day's pay = monthly salary / 30, and net pay = one day's pay x paid days.
+- Sundays (WO) and paid leave (PL) are paid days.
+- Absent (A) is not paid. A half day (HD) is paid as half a day.
+- Each person may take at most 2 paid leave days in a month. Paid leave beyond 2 days is treated as absent.
+- Someone who joined during the month is paid only from the day they joined: days before joining are marked "-" and are
+  not paid days.
+- Round each person's net pay to the nearest rupee.
+"""
+
+
+def people(truth: dict):
+    hr = random.Random(2026_11_30)
+    days = 30
+    first = dt.date(2026, 11, 1)
+    rows, result = [], {}
+    for n, (emp, name, salary) in enumerate(STAFF):
+        marks = []
+        for d in range(days):
+            day = first + dt.timedelta(days=d)
+            marks.append("WO" if day.weekday() == 6 else hr.choices(["P", "A", "PL", "HD"], [88, 4, 5, 3])[0])
+        if n == 2:                                   # three paid leaves: the third is unpaid
+            work = [i for i, m in enumerate(marks) if m != "WO"]
+            for i in work:
+                if marks[i] == "PL":
+                    marks[i] = "P"
+            for i in work[3:6]:
+                marks[i] = "PL"
+        if n == 6:                                   # joined on the 10th
+            for i in range(9):
+                marks[i] = "-"
+        if n == 4:                                   # two half days, no other leave
+            work = [i for i, m in enumerate(marks) if m != "WO"]
+            for i in work:
+                marks[i] = "P"
+            marks[work[4]] = marks[work[11]] = "HD"
+        rows.append([emp, name, *marks])
+        pl = marks.count("PL")
+        paid = marks.count("P") + marks.count("WO") + min(pl, 2) + 0.5 * marks.count("HD")
+        unpaid = marks.count("A") + max(pl - 2, 0) + 0.5 * marks.count("HD") + marks.count("-")
+        net = round(salary / 30 * paid + 1e-9)
+        result[emp] = {"name": name, "paid_days": paid, "unpaid_days": unpaid, "net": net, "deduction": salary - net}
+    header = ["Emp ID", "Name"] + [str(d) for d in range(1, days + 1)]
+    write_csv(DATA / "people" / "attendance_nov2026.csv", header, rows)
+    write_csv(DATA / "people" / "staff.csv", ["Emp ID", "Name", "Monthly salary (Rs)"], [[e, n, s] for e, n, s in STAFF])
+    (DATA / "people" / "salary_rules.md").write_text(SALARY_RULES, encoding="utf-8")
+    truth["hr_salary"] = {"staff": result, "total": sum(r["net"] for r in result.values()), "three_pl": "E03", "joined_late": "E07", "half_days": "E05"}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bitext", type=Path, help="folder of datasets-server row JSON files (bitext_<offset>.json)")
@@ -443,6 +565,8 @@ def main():
     support(args.bitext, truth)
     invoices(truth)
     uci(args.uci, truth)
+    operations(truth)
+    people(truth)
     (HERE / "truth.json").write_text(json.dumps(truth, indent=1, ensure_ascii=False), encoding="utf-8")
     print("built", ", ".join(truth))
 

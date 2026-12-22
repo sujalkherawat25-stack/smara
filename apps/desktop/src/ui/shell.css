@@ -785,3 +785,28 @@
 .connector-offer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}
 .connector-offer p{margin:0}
 .connector-offer button{flex:none}
+
+/* ===================== Hire page ===================== */
+.hire-panel { overflow: auto; }
+.hire-departments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.hire-departments button { border: 1px solid var(--smara-line); background: var(--smara-surface); color: var(--smara-ink); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; }
+.hire-departments button[aria-selected="true"] { background: var(--smara-accent); border-color: var(--smara-accent); color: var(--smara-on-accent); }
+.hire-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.hire-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--smara-line); border-radius: var(--smara-radius); background: var(--smara-surface); }
+.hire-card[data-on-team="true"] { opacity: .8; }
+.hire-card p, .hire-detail > p { margin: 0; color: var(--smara-ink); }
+.hire-card-head { display: flex; align-items: center; gap: 10px; }
+.hire-card-head div { display: flex; flex-direction: column; }
+.hire-card-head small { color: var(--smara-muted); }
+.hire-icon { font-size: 22px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--smara-hover); }
+.hire-tested { color: var(--smara-muted); font-size: 12px; }
+.hire-card-actions { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hire-badge { font-size: 12px; color: var(--smara-muted); }
+.hire-custom { margin: 14px 0 0; color: var(--smara-muted); font-size: 13px; }
+.hire-detail { display: grid; gap: 8px; max-width: 620px; }
+.hire-detail h4 { margin: 8px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--smara-muted); }
+.hire-detail ul { margin: 0; padding-left: 18px; }
+.hire-detail fieldset { border: 1px solid var(--smara-line); border-radius: var(--smara-radius); padding: 8px 12px; display: grid; gap: 6px; }
+.hire-detail legend { font-size: 13px; color: var(--smara-muted); padding: 0 4px; }
+.hire-detail .check { display: flex; gap: 8px; align-items: flex-start; font-weight: normal; }
+.hire-locked { list-style: none; padding: 0 !important; display: grid; gap: 4px; font-size: 13px; }

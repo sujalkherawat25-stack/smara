@@ -190,6 +190,9 @@ def manage(request):
     if operation == "agents" and request.get("action") == "list":
         # Read-only: the sidebar refreshes the team after Smara hires or changes someone in chat.
         return {"agents": native_agents.view(read_object(settings_path()))}
+    if operation == "hire" and request.get("action") == "list":
+        from .native_hire import view as hire_view
+        return {"hire": hire_view(read_object(settings_path()))}
     if operation == "background":
         from .native_background import manage as background
         return background(request)
@@ -410,6 +413,14 @@ def manage(request):
                 saved["active_model"] = identity
         elif operation == "agents":
             native_agents.apply(saved, request)
+        elif operation == "hire":
+            from . import native_hire
+            if request.get("action") == "hire":
+                native_hire.hire(saved, request)
+            elif request.get("action") == "set_rules":
+                native_hire.set_rules(saved, request)
+            else:
+                raise ValueError("Unsupported hire action")
         else:
             raise ValueError("Unsupported native management operation; legacy execution is unavailable")
         if operation != "delete_credential" or name.upper() == "SYNTARUS_API_KEY":

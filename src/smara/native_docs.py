@@ -77,21 +77,26 @@ TOOLS = [
            "landscape": {"type": "boolean"}, "accent_color": {"type": "string", "description": "Optional #RRGGBB"},
            "png": {"type": "boolean", "description": "Also save a PNG (default true)"}}, ["path", "title"]),
     _tool("table_calc", "Work out figures from a CSV or Excel file in the project exactly, in code: never add up, count or rank rows "
-          "yourself. Filter rows, merge several files, remove duplicates (Indian mobiles matched as 10 digits however written), add "
-          "worked-out or looked-up columns, group and total, sort and take the top N, and save the result as a new .xlsx or .csv "
-          "(for a cleaned or updated list too, instead of typing the rows out). Steps run in this order: combine, add_columns, where, "
-          "dedupe, group_by/totals, sort, limit, columns.",
+          "yourself. Filter rows, merge several files, join another file's columns by a key, remove duplicates (Indian mobiles matched "
+          "as 10 digits however written), add worked-out, looked-up or counted columns, group and total, sort and take the top N, and "
+          "save the result as a new .xlsx or .csv (for a cleaned or updated list too, instead of typing the rows out). Steps run in "
+          "this order: combine, join, add_columns, where, dedupe, group_by/totals, sort, limit, columns.",
           {"path": {"type": "string", "description": "The .csv or .xlsx file, e.g. crm/pipeline.xlsx"},
            "sheet": {"type": "string", "description": "Excel sheet name (default: the first)"},
            "combine": {"type": "array", "items": {"type": "object"}, "description": "More files whose rows are added: "
                        "[{path, sheet?, rename?: {their column: our column}}]"},
            "source_column": {"type": "string", "description": "Name of a column to add that says which file each row came from"},
+           "join": {"type": "array", "items": {"type": "object"}, "description": "Columns from another file matched by a key, like an "
+                    "Excel lookup: [{path, on: 'SKU' (or {our column: their column}), take: [{column, as?, op?}]}]. With op (sum, count, "
+                    "avg, min, max) their rows are totalled per key first, e.g. 30 days of sales -> one figure per SKU."},
            "add_columns": {"type": "array", "items": {"type": "object"}, "description": "[{name, formula: '[Quantity] * [UnitPrice]'} or "
-                           "{name, lookup: {column: 'Stage', values: {'New': 0.1, 'Won': 1}, default?}} or {name, phone10: 'Mobile'}]. "
-                           "Put [brackets] around column names in formulas; + - * / ROUND ABS."},
+                           "{name, lookup: {column: 'Stage', values: {'New': 0.1, 'Won': 1}, default?}} or {name, phone10: 'Mobile'} or "
+                           "{name, count: {value: 'P' or ['P', 'WO']}} (how many cells in the row hold that value, e.g. days present in an "
+                           "attendance row; leave columns out to count the whole row, or list every column to count)]. Put [brackets] around column names in formulas; + - * / < <= > >= == != IF(test, yes, no) ROUND(x, places) "
+                           "ABS MIN(a, b) MAX(a, b) CEILING(x, multiple)."},
            "where": {"type": "array", "items": {"type": "object"}, "description": "[{column, op, value}], all must hold. op: = != > >= < <= "
                      "contains, not contains, starts with, not starts with, in, not in (value a list), empty, not empty. "
-                     "ISO dates compare as text (Last contact <= 2026-12-14)."},
+                     "ISO dates compare as text (Last contact <= 2026-12-14). value '[Reorder level]' compares with that column."},
            "dedupe": {"type": "object", "description": "{columns: ['Mobile'], phone: true, keep: 'first'|'last'}: one row per key; with "
                       "phone true the numbers are matched and written as 10 digits"},
            "group_by": {"type": "array", "items": {"type": "string"}},
@@ -297,7 +302,7 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         return _finish(root, path, extra, replacing)
     if name == "table_calc":
         from . import docs_table
-        spec = _spec(arguments, {"path", "sheet", "combine", "source_column", "add_columns", "where", "dedupe", "group_by", "totals", "sort",
+        spec = _spec(arguments, {"path", "sheet", "combine", "join", "source_column", "add_columns", "where", "dedupe", "group_by", "totals", "sort",
                                  "limit", "columns", "save_as"})
         try:
             answer, header, table = docs_table.calculate(root, spec, lambda value, must: _inside(root, value, must))
