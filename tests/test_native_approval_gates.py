@@ -15,13 +15,14 @@ from smara.native_runtime import launch_options
 # Runs without a card. Why each is acceptable:
 #   readers   look-only: clock, public web pages and search, the project's own notes, local PDF layout check
 #             (KNOWN GAP: fetch_url / web_search can carry text from the PC in the address; see test_native_security_engine.py)
-#   docs      make new files inside the project (never over a file the owner changed), read the project's own documents
+#   docs      make new files inside the project (never over a file the owner changed), read the project's own documents,
+#             work out figures from the project's own CSV/Excel files (table_calc; it only reads them, and saves results as new files)
 #   video     make voice-less stills and MP4 files inside the project (the Sarvam voice tool asks)
 #   team      read the team, hand a READ-ONLY background job to an employee; every change to the team or a skill asks
 #   computer  each call still needs the owner's live, time-limited grant; send/submit/pay/delete steps use the confirmed twin
 AUTO_APPROVED = {
     "smara_readers": {"current_time", "web_search", "academic_search", "fetch_url", "source_page", "memory_read", "pdf_inspect"},
-    "smara_docs": {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read"},
+    "smara_docs": {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc"},
     "smara_video": {"video_new", "video_voices", "video_stills", "video_render"},
     "smara_team": {"team_list", "team_delegate", "team_result", "team_routines", "team_routine_pause", "skill_list", "skill_read", "team_tasks"},
     "smara_computer": {"computer_windows", "computer_launch", "computer_open_url", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read"},

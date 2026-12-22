@@ -76,12 +76,38 @@ TOOLS = [
            "theme": _THEME, "size": {"type": "string", "enum": sorted(build.POSTER_SIZES), "description": "A4 (default), A3, A5, square (WhatsApp post), story (status)"},
            "landscape": {"type": "boolean"}, "accent_color": {"type": "string", "description": "Optional #RRGGBB"},
            "png": {"type": "boolean", "description": "Also save a PNG (default true)"}}, ["path", "title"]),
+    _tool("table_calc", "Work out figures from a CSV or Excel file in the project exactly, in code: never add up, count or rank rows "
+          "yourself. Filter rows, merge several files, remove duplicates (Indian mobiles matched as 10 digits however written), add "
+          "worked-out or looked-up columns, group and total, sort and take the top N, and save the result as a new .xlsx or .csv "
+          "(for a cleaned or updated list too, instead of typing the rows out). Steps run in this order: combine, add_columns, where, "
+          "dedupe, group_by/totals, sort, limit, columns.",
+          {"path": {"type": "string", "description": "The .csv or .xlsx file, e.g. crm/pipeline.xlsx"},
+           "sheet": {"type": "string", "description": "Excel sheet name (default: the first)"},
+           "combine": {"type": "array", "items": {"type": "object"}, "description": "More files whose rows are added: "
+                       "[{path, sheet?, rename?: {their column: our column}}]"},
+           "source_column": {"type": "string", "description": "Name of a column to add that says which file each row came from"},
+           "add_columns": {"type": "array", "items": {"type": "object"}, "description": "[{name, formula: '[Quantity] * [UnitPrice]'} or "
+                           "{name, lookup: {column: 'Stage', values: {'New': 0.1, 'Won': 1}, default?}} or {name, phone10: 'Mobile'}]. "
+                           "Put [brackets] around column names in formulas; + - * / ROUND ABS."},
+           "where": {"type": "array", "items": {"type": "object"}, "description": "[{column, op, value}], all must hold. op: = != > >= < <= "
+                     "contains, not contains, starts with, not starts with, in, not in (value a list), empty, not empty. "
+                     "ISO dates compare as text (Last contact <= 2026-12-14)."},
+           "dedupe": {"type": "object", "description": "{columns: ['Mobile'], phone: true, keep: 'first'|'last'}: one row per key; with "
+                      "phone true the numbers are matched and written as 10 digits"},
+           "group_by": {"type": "array", "items": {"type": "string"}},
+           "totals": {"type": "array", "items": {"type": "object"}, "description": "[{column, op: sum|count|avg|min|max|count_distinct, as?}]; "
+                      "without group_by gives one line of grand totals"},
+           "sort": {"type": "array", "items": {"type": "object"}, "description": "[{column, desc: true}]"},
+           "limit": {"type": "integer", "minimum": 1},
+           "columns": {"type": "array", "items": {"type": "string"}, "description": "Which columns to keep, in order"},
+           "save_as": {"type": "string", "description": "Optional new .xlsx or .csv file for the whole result, e.g. crm/leads_clean.xlsx"}},
+          ["path"], readonly=True),
     _tool("doc_read", "Read the text of a Word, Excel, PowerPoint or PDF file in the project (headings, tables, cells with their formulas and "
           "values, slide text and notes). Use it to check a file you made, or to see how the owner's last report was laid out before making "
           "this month's. Long files continue at next_offset.",
           {"path": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}}, ["path"], readonly=True),
 ]
-READONLY = {"doc_read"}
+READONLY = {"doc_read", "table_calc"}
 
 
 def approval_mode(name: str) -> str:
@@ -269,6 +295,31 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             png = build.render_png(path, path.with_suffix(".png"), 1080)
             extra["picture"] = png.relative_to(root).as_posix()
         return _finish(root, path, extra, replacing)
+    if name == "table_calc":
+        from . import docs_table
+        spec = _spec(arguments, {"path", "sheet", "combine", "source_column", "add_columns", "where", "dedupe", "group_by", "totals", "sort",
+                                 "limit", "columns", "save_as"})
+        try:
+            answer, header, table = docs_table.calculate(root, spec, lambda value, must: _inside(root, value, must))
+        except docs_table.TableError as exc:
+            raise DocsError(str(exc)) from None
+        if spec.get("save_as"):
+            wanted = str(spec["save_as"])
+            suffix = ".csv" if wanted.lower().endswith(".csv") else ".xlsx"
+            table = [["" if cell is None else cell for cell in row] for row in table]
+            if suffix == ".xlsx" and (len(table) > build.MAX_ROWS or len(header) > build.MAX_COLS):
+                raise DocsError(f"An Excel result holds up to {build.MAX_ROWS:,} rows and {build.MAX_COLS} columns; save it as .csv instead")
+            path = _new_path(root, wanted, suffix)
+            if suffix == ".csv":
+                import csv
+                with path.open("w", newline="", encoding="utf-8-sig") as handle:
+                    csv.writer(handle).writerows([header] + table)
+                info = {}
+            else:
+                info = build.build_xlsx(path, {"sheets": [{"name": Path(wanted).stem[:31] or "Result", "header": header, "rows": table,
+                                                           "freeze_header": True, "filter": True}]})
+            answer["saved"] = _finish(root, path, {k: v for k, v in info.items() if k in {"sheets"}})["path"]
+        return answer
     if name == "doc_read":
         spec = _spec(arguments, {"path", "offset"})
         return read_file(_inside(root, spec["path"], True), int(spec.get("offset") or 0))
