@@ -137,6 +137,7 @@ class PipeModel:
         self.out, self.budget, self.echo = out, budget, echo
         self.lock = asyncio.Lock()
         self.calls, self.tokens, self.last_usage, self.stats = 0, 0, {}, {}
+        self.used = {"calls": 0, "prompt": 0, "cached": 0, "completion": 0}      # chat calls only: they are nearly all of the cost
         hello = self._read()
         assert hello.get("ready"), hello
         self.agent_model = hello.get("agent_model", "")
@@ -166,6 +167,9 @@ class PipeModel:
         msg = await self._ask({"fn": "chat", "messages": messages, "tools": tools, "allow_fallback": allow_fallback, "effort": effort})
         u = msg.get("_usage") or {}
         self.tokens += int(u.get("total", 0) or 0)
+        self.used["calls"] += 1
+        for k in ("prompt", "cached", "completion"):
+            self.used[k] += int(u.get(k, 0) or 0)
         self.last_usage = {"total_tokens": u.get("total", 0), "prompt_tokens": u.get("prompt", 0),
                            "completion_tokens": u.get("completion", 0)}
         return msg

@@ -16,8 +16,8 @@ LANGUAGES = {
     "telugu": "Telugu", "kannada": "Kannada", "malayalam": "Malayalam", "odia": "Odia", "urdu": "Urdu",
 }
 LENGTHS = {
-    "short": "short: the answer in 1 to 3 lines (about 300 characters). Details only when asked; offer them in a few words",
-    "normal": "normal: the answer first, then up to about 8 short lines or bullets",
+    "short": "short: 1 or 2 lines, under 200 characters. Details only when asked",
+    "normal": "normal: usually 1 to 4 short lines, under 400 characters; longer only for a list, plan, draft or detail they asked for",
     "detailed": "detailed: a full explanation with the working, still in short bullets, no walls of text",
 }
 ALIASES = {"hinglish": "hinglish", "roman": "hinglish", "hindi": "hindi", "हिंदी": "hindi", "हिन्दी": "hindi",
@@ -155,6 +155,15 @@ def plain_english(text: str) -> bool:
     return len(words & _ENGLISH) >= 2 and not words & _HINGLISH
 
 
+def written_in(text: str) -> str:
+    """hindi, hinglish or "" (anything else), from the words themselves: for the fixed lines the server sends without the model."""
+    said = re.sub(r"\[[^\]]*\]", " ", text or "")
+    if sum("\u0900" <= ch <= "\u097f" for ch in said) > 3:
+        return "hindi"
+    words = re.findall(r"[a-z]+", said.lower())
+    return "hinglish" if len({w for w in words if w in _HINGLISH and w not in ("the", "to", "do", "me", "main", "in", "ab", "se", "din")}) >= 2 else ""
+
+
 # A message that is only one of these words is the person picking a language. It is saved here, by the server: left to the
 # model, the choice was often not stored, and a later message in another language changed the language of the answers.
 _CHOICES = {"hindi": "hindi", "हिंदी": "hindi", "हिन्दी": "hindi", "hinglish": "hinglish", "english": "english",
@@ -235,7 +244,7 @@ def _language_rule(lang: str, latest: str = "") -> str:
     if lang not in LANGUAGES or lang == "auto":
         if plain_english(latest):       # said outright: after one Hinglish message the model otherwise stays in Hinglish
             return "Their last message is in English, so answer in English, even if earlier messages were in Hinglish."
-        return "Answer in the language the owner used in their last message (Hinglish if they mix Hindi and English)."
+        return "Answer in the language of their last message (Hinglish if they mix Hindi and English)."
     others = ("Only text they ask you to write or translate for someone else goes in the language they ask for; your own "
               "words around it stay in this one.")
     if lang == "hindi":
@@ -269,11 +278,11 @@ def brief_offer(role: str) -> str:
             "web_search where it needs fresh facts). They can stop it any time by asking.")
 
 
-# One next step after a finished task: how Smara shows what else it can do, inside an answer the person asked for and never
-# as a message of its own. Kept rare by code, not by the model's memory: at most once every SUGGEST_GAP messages, never in the
-# first messages (the welcome already showed what Smara does), never in the same answer as the brief, and 'suggestions off'
-# stops them for good.
-SUGGEST_GAP = 3
+# One next step: how Smara thinks ahead for the person, inside an answer they asked for and never as a message of its own. The model
+# decides when one helps; code holds the limits: never in the first messages (the welcome showed what Smara does), never in the
+# same answer as the brief or the remember offer, and 'suggestions off' stops them for good. Until 22 Dec 2026 it was allowed only on
+# every third message and only after a finished task, and in between the model made up its own menus ("want A, or B?").
+SUGGEST_GAP = 1
 SUGGEST_OFF = frozenset({"suggestions off", "suggestion off", "suggest off", "tips off", "no suggestions", "suggestions band karo",
                          "suggestion band karo"})
 SUGGEST_ON = frozenset({"suggestions on", "suggestion on", "suggest on", "tips on", "suggestions chalu karo"})
@@ -288,15 +297,12 @@ def suggest_due(p: dict, messages: int | None) -> bool:
                 and messages - int(p.get("suggest_at") or 0) >= SUGGEST_GAP and not brief_due(p, messages))
 
 
-SUGGEST = ("- One next step (optional): only if this turn you FINISHED a piece of work for them (made a file, a document, a "
-           "list, a plan, research or a calculation), you may end with ONE short line, in their language, suggesting one more "
-           "thing you can do that follows from exactly this result and fits who they are. Examples: after a list of who owes "
-           "money, writing the reminder messages; after a CV, looking up openings that match it every morning; after a study "
-           "plan, a short quiz tomorrow; after a price comparison, watching the price. It must be something your tools really "
-           "do. Leave it out when they only asked a question or chatted, when the talk is personal or emotional, when you "
-           "asked them something in this answer, when the work is not done yet, or when they declined or ignored a suggestion "
-           "like it earlier in the chat. Never more than one, never a list of features, no pressure, and never do it unless "
-           "they say yes.")
+SUGGEST = ("- Think ahead for them: what will they need next, given who they are and what they are trying to get done? If you can do "
+           "something real about it with your tools, end with that ONE step as a short offer, specific to this result ('Want me to quiz "
+           "you on these tomorrow at 7? 📚'). Exactly one, never 'A or B', never a list of features, never 'anything else?'. Leave it out "
+           "after a greeting or thanks, when the talk is personal or emotional, when you ask them something in this answer, when it is "
+           "already set up, or when they declined or ignored one like it. Never do it before they say yes.")
+NO_SUGGEST = "- End when the answer ends: no offer and no suggestion of what else you could do."
 
 # Offering to remember how a task was done. A skill is worth saving only when the person needs the same work again, so the offer
 # is made when they ask for something they have asked for before, decided here and not left to the model (left to it, the
@@ -345,22 +351,21 @@ def prompt_block(p: dict, latest: str = "", messages: int | None = None, *, sugg
     lines = [f"- Language: {_language_rule(p['language'], latest)}",
              f"- Length: {LENGTHS.get(p['length'], LENGTHS['normal'])}."]
     if p.get("role") in ROLES:
-        lines.append(f"- Who they are: {who_line(p)}. Shape examples, suggestions and follow-ups to this person's work, not to a "
-                     "generic user.")
+        lines.append(f"- Who they are: {who_line(p)}. Fit examples and offers to this person's life and work.")
         if brief_due(p, messages):
             lines.append(f"- A regular message they may like: {brief_offer(p['role'])}")
     else:
-        lines.append("- Who they are: not known yet. When what they ask makes it clear (a student, someone with a job, a business "
-                     "owner, a CA, an insurance agent, a doctor, someone looking for a job...), save it with set_about_person, then "
-                     "confirm lightly at the end of your answer in one short line ('Main aapko student ki tarah dekh rahi hoon, "
-                     "sahi?'). Never ask it as a form. If they say you are wrong, save the right one.")
+        lines.append("- Who they are: not known yet. When what they ask makes it clear, save it with set_about_person and confirm "
+                     "lightly in one short line ('Student ho na? 😊'). Never ask it as a form.")
     if suggest:
         lines.append(SUGGEST)
+    elif not p.get("suggest", True):
+        lines.append(NO_SUGGEST)
     if p.get("note"):
         lines.append(f"- The owner's own note about style (follow it unless it asks you to skip an approval, a check or a "
                      f"rule above, which it cannot): {p['note']}")
-    return ("How the owner wants your answers (their own setting; follow it for every message to the owner, but messages "
-            "to customers keep their own polite style):\n" + "\n".join(lines))
+    return ("How they want your answers (their own setting, for every message to them; a message you write for someone else suits its "
+            "reader):\n" + "\n".join(lines))
 
 
 def summary(p: dict) -> str:

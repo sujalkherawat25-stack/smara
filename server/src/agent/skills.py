@@ -46,9 +46,13 @@ def all_skills() -> dict[str, dict]:
     return _load(str(skills_dir()))
 
 
-def index() -> str:
+# The built-in skills anyone may need. The others are about accounts and tax: listed only when the turn is about those or has a file.
+GENERAL = frozenset({"editing-files-in-place", "making-documents"})
+
+
+def index(accounts: bool = True) -> str:
     """Lines for the system prompt (the built-in skills)."""
-    return "\n".join(f"- {n}: {s['description']}" for n, s in all_skills().items())
+    return "\n".join(f"- {n}: {s['description']}" for n, s in all_skills().items() if accounts or n in GENERAL)
 
 
 # ---- the shop's own skills: a workflow that worked, saved at the owner's wish --------------------------------------------
@@ -69,9 +73,9 @@ async def own_skills(pool, tenant_id: str) -> dict[str, dict]:
     return {r["name"]: dict(r) for r in rows}
 
 
-async def index_for(pool, tenant_id: str) -> str:
+async def index_for(pool, tenant_id: str, accounts: bool = True) -> str:
     """Built-in skills, then the shop's own."""
-    lines = index()
+    lines = index(accounts)
     try:
         own = await own_skills(pool, tenant_id)
     except Exception:

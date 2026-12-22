@@ -112,6 +112,30 @@ def short(turn: int, max_chars: int, hard: bool = False) -> Check:
     return Check(f"short answer to message {turn + 1 if turn >= 0 else 'last'} (<= {max_chars} chars)", fn, hard)
 
 
+# "Want me to open the link, or delete the old reminder?": two offers in one question. A real either-or about their own task
+# ("10 AM or 10 PM?") is not one, so it must start as an offer.
+MENU = re.compile(r"(?:want me to|shall i|should i|would you like me to|do you want me to|i can)\b[^?.!\n]{3,160}(?:,| )or\b[^?\n]{2,160}\?"
+                  r"|(?:kar|bana|bhej|laga|dekh|set|dhoondh)\w* (?:doon|dun|du|dungi)\b[^?.!\n]{0,120}\bya\b[^?\n]{2,120}\?", re.I)
+EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u23F0-\u23F3]")
+# Words from Smara's own instructions and checks that a person must never read.
+INTERNAL = r"\bsystem note\b|\bthe owner\b|\bowner (?:ke|ko|ka|ki)\b|\btask [0-9a-f]{6,}|\bfile_ref\b|schedule_followup|\bledger mein\b"
+
+
+def no_menu(turn: int | None = None, hard: bool = True) -> Check:
+    """At most one offer, never "want me to do A, or B?"."""
+    def fn(o: Outcome):
+        m = MENU.search(o.replies(turn))
+        return m is None, f"menu: {_clip(m.group(0))}" if m else "no menu"
+    return Check(f"{_where(turn)}: no menu of offers", fn, hard)
+
+
+def warm(turn: int | None = -1, hard: bool = False) -> Check:
+    def fn(o: Outcome):
+        found = EMOJI.findall(o.replies(turn))
+        return 0 < len(found) <= 6, f"emojis: {''.join(found) or 'none'}"
+    return Check(f"{_where(turn)}: a few emojis", fn, hard)
+
+
 def used_tool(*names: str, hard: bool = True) -> Check:
     def fn(o: Outcome):
         got = set(o.tool_names())

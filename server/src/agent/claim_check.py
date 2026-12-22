@@ -205,7 +205,7 @@ def evidence(messages: list[dict], reply: str) -> dict:
 
 SYSTEM = """You check a reply from Smara, an AI assistant, before it is sent to the person. You get what the person asked, the receipts (what Smara's tools really did and returned in this turn), the actions that worked earlier in this chat, figures from the reply found nowhere in the chat, pages or law text read in the chat, and the reply. The reply can be in any language.
 
-earlier_chat_log is the chat before this conversation (Owner = the person, You = Smara); a "[sent file: name]" line there is a file Smara sent then. Files the person sends are kept by Smara by itself, so saying a file they sent is kept or saved needs no receipt.
+earlier_chat_log is the chat before this conversation (Owner = the person, You = Smara); a "[sent file: name]" line there is a file Smara sent then. Files the person sends are kept by Smara by itself, so saying a file they sent is kept or saved needs no receipt. Neither does a line that only mentions something already there from before (a reminder that is already set, a booking they have, what their PC or a page reported), when they did not ask for it in this message.
 
 Receipts are shortened (long texts and lists cut, every field kept); figures_not_found_in_chat was worked out from the full chat, so a figure missing from it IS in the chat. A figure cut from a shortened receipt is not a contradiction: flag one only where a receipt or source shows a different value for the same thing.
 
@@ -247,7 +247,7 @@ async def check(llm, messages: list[dict], reply: str) -> dict:
 # Every note that sends a draft back ends with this. The person never saw the draft: in the trial of 5 Dec 2026 a rewrite opened with
 # "Correction to one figure in my last message" about a draft that was never sent.
 REWRITE = ("Then write your COMPLETE answer again, in the same language. The person has not seen this draft, so do not present the "
-           "new answer as a correction of it.")
+           "new answer as a correction of it, and never mention this note or the check.")
 
 
 def _items(found: list[dict]) -> str:
@@ -292,13 +292,23 @@ _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
 _PAST = re.compile(r"\b(?:thi|tha|already|earlier|this morning|yesterday|last night|subah|pehle hi|had (?:been )?sent|was sent|"
                    r"were sent|went out|(?:from|on|since) \d{1,2} " + _MONTH + r")\b", re.I)
 _SENT_LINE = re.compile(r"\] You: ")
+# "Your reminder for it is set: 23 Dec, 5:30 PM", said while answering something else: a reminder from before, not a claim of this turn.
+_STANDS = re.compile(r"\breminders?\b[^.!?\n]{0,60}\b(?:is|are|set|laga|lagi|there|hai)\b", re.I)
+_SET_BEFORE = re.compile(r"\] You: .*(?:remind|⏰|yaad dila)", re.I)
+_ASKS_REMINDER = re.compile(r"remind|yaad|alarm|याद|रिमाइंड", re.I)
 
 
 def said_done_earlier(text: str, messages: list[dict]) -> bool:
     """True when a flagged 'not done' line speaks of an earlier action and the earlier chat shows Smara did send things: the
     checking model sometimes misses a scheduled send (13 Dec: "Aaj ki news subah 8:30 par bhej di thi" got a "not done yet"
     warning under it, though the news had gone out at 8:32). Worse to warn wrongly in the person's own message than to stay quiet."""
-    return bool(_PAST.search(text or "")) and any(_SENT_LINE.search(line) for line in earlier_chat(messages))
+    log_lines = earlier_chat(messages)
+    if _PAST.search(text or "") and any(_SENT_LINE.search(line) for line in log_lines):
+        return True
+    last = _owner_index(messages)
+    asked = str(messages[last].get("content") or "") if last >= 0 else ""
+    return (bool(_STANDS.search(text or "")) and not _ASKS_REMINDER.search(asked)
+            and any(_SET_BEFORE.search(line) for line in log_lines))
 
 
 def footer(messages: list[dict], reply: str, flagged: list[dict], undone: list[dict]) -> str:
