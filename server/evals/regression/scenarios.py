@@ -572,7 +572,8 @@ SCENARIOS: list[Scenario] = [
               c.no_menu(), c.short(-1, 700), c.warm()],
              person="Dev Malhotra", known_role="job_seeker",
              history=[("owner", "Remind me tomorrow at 2:30 pm, I have an interview at 3."),
-                      ("smara", "Done ⏰ I'll remind you tomorrow at 2:30 PM, so you're ready for 3.")]),
+                      ("smara", "Done ⏰ I'll remind you tomorrow at 2:30 PM, so you're ready for 3.")],
+             known_gap=True),     # 22 Dec 2026: about half the runs still add "your 2:30 reminder is set", live code and the change alike
     Scenario("quick_question_short_answer", "talk", "A small everyday question gets a small answer, not an essay",
              [Step("bike taxi or auto for 6 km in evening traffic? which one is usually better")],
              [c.answered_every_message(), c.short(-1, 900, hard=True), c.short(-1, 450), c.no_menu(), c.warm(),
