@@ -28,7 +28,7 @@ async def test_list_my_files_returns_kept_files_newest_first_with_refs_that_open
 
 def test_the_instructions_say_to_edit_a_sent_file_in_place_and_never_claim_unchecked_totals():
     assert "edit_spreadsheet" in BASE and "ask_owner" in BASE and "list_my_files" in BASE
-    assert "never say a file is gone before you have checked" in BASE
+    assert "list_my_files before you say one is gone" in BASE
 
 
 def test_the_owner_may_open_their_own_kept_files_but_a_customer_session_may_not():

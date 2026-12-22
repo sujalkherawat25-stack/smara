@@ -11,7 +11,7 @@ def person(**kw):
     return {**prefs.DEFAULT, **kw}
 
 
-def test_a_suggestion_waits_for_a_few_messages_and_then_comes_at_most_every_few():
+def test_a_suggestion_waits_for_a_few_messages_and_then_may_come_when_it_helps():
     assert not prefs.suggest_due(person(), None)                          # a scheduled run: never
     assert not prefs.suggest_due(person(), prefs.BRIEF_AFTER - 1)          # the first messages: the welcome said enough
     assert prefs.suggest_due(person(), prefs.BRIEF_AFTER)
@@ -30,8 +30,14 @@ def test_suggestions_off_stops_them_and_the_brief_is_never_in_the_same_answer():
 def test_the_suggestion_line_is_in_the_instructions_only_when_allowed():
     assert prefs.SUGGEST in prefs.prompt_block(person(), "make my cv", 5, suggest=True)
     assert prefs.SUGGEST not in prefs.prompt_block(person(), "make my cv", 5)
-    for rule in ("FINISHED", "ONE short line", "personal or emotional", "declined or ignored", "never do it unless they say yes"):
+    for rule in ("Exactly one", "never 'A or B'", "personal or emotional", "declined or ignored", "already set up (a reminder, a plan)", "before they say yes"):
         assert rule in prefs.SUGGEST
+
+
+def test_someone_who_turned_suggestions_off_gets_no_offer_at_all():
+    off = prefs.prompt_block(person(suggest=False), "make my cv", 9)
+    assert prefs.NO_SUGGEST in off and prefs.SUGGEST not in off
+    assert prefs.NO_SUGGEST not in prefs.prompt_block(person(), "make my cv", 9)
 
 
 def test_the_offer_to_remember_comes_rarely_and_stops_after_a_few_never_taken():
@@ -52,7 +58,9 @@ def test_the_offer_names_the_earlier_ask_and_offers_a_schedule_or_remembering_ne
 def test_the_model_is_no_longer_left_to_offer_skills_by_itself():
     src = pathlib.Path(prompt_path()).read_text(encoding="utf-8")
     assert "Is tareeke ko skill bana doon" not in src and "end your answer with ONE short line offering it" not in src
-    assert "remember how you did this" in src                              # asking for it still works
+    from src.agent.tools import TOOLS
+    save = next(t["function"]["description"] for t in TOOLS if t["function"]["name"] == "save_skill")
+    assert "remember how you did this" in save                             # asking for it still works
 
 
 def prompt_path():

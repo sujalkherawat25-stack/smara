@@ -42,6 +42,36 @@ def first_failure(r: dict) -> str:
     return ""
 
 
+# Rs per million tokens for the live model (Dec 2026): new input, input the provider had cached, output.
+RUPEES = {"new": 126, "cached": 20, "completion": 390}
+
+
+def style(report: dict) -> dict:
+    """How the first run of every scenario talked and what it cost: per reply and per message. {} for a report without token counts."""
+    from evals.regression.checks import EMOJI, MENU
+    runs = [r["runs"][0] for r in report["scenarios"].values() if r["runs"]]
+    turns = [t for r in runs for t in r["turns"] if t["replies"]]
+    used = {k: sum((r.get("used") or {}).get(k, 0) for r in runs) for k in ("calls", "prompt", "cached", "completion")}
+    if not turns or not used["calls"]:
+        return {}
+    said = ["\n".join(t["replies"]) for t in turns]
+    rupees = ((used["prompt"] - used["cached"]) * RUPEES["new"] + used["cached"] * RUPEES["cached"]
+              + used["completion"] * RUPEES["completion"]) / 1e6
+    n = len(turns)
+    return {"messages answered": n, "characters per answer": round(sum(map(len, said)) / n),
+            "median characters": sorted(map(len, said))[n // 2], "answers with an emoji %": round(100 * sum(bool(EMOJI.search(s)) for s in said) / n),
+            "answers ending in a menu": sum(bool(MENU.search(s)) for s in said), "model calls per message": round(used["calls"] / n, 2),
+            "input tokens per call": round(used["prompt"] / used["calls"]), "from the cache %": round(100 * used["cached"] / max(used["prompt"], 1)),
+            "output tokens per call": round(used["completion"] / used["calls"]), "Rs per message": round(rupees / n, 2)}
+
+
+def style_text(before: dict, after: dict) -> str:
+    """Both reports side by side, on the scenarios both ran."""
+    both = set(before["scenarios"]) & set(after["scenarios"])
+    b, a = (style({"scenarios": {k: v for k, v in r["scenarios"].items() if k in both}}) for r in (before, after))
+    return "\n".join(f"  {k:26} {b[k]:>10} -> {a[k]}" for k in b) if a and b else ""
+
+
 def text(d: dict) -> str:
     lines = []
     for key, title in (("regressions", "REGRESSIONS (passed before, fail now: do not release)"),
@@ -60,6 +90,8 @@ def main() -> int:
         after = json.load(f)
     d = compare(before, after)
     print(text(d))
+    if how := style_text(before, after):
+        print("How it talked and what it cost (first run of each scenario, before -> after):\n" + how)
     return 1 if d["regressions"] else 0
 
 

@@ -76,11 +76,12 @@ def test_a_task_making_progress_gets_more_steps_a_looping_one_does_not():
 def test_the_progress_note_says_what_is_done_and_what_is_happening_now():
     act = {"now": "gst_reconcile", "done": ["read_attachment", "read_attachment", "get_current_time"]}
     text = al.progress_text(act, "english", 1)
-    assert text == ("Still working on it. Done so far: read your file. Now matching your books with GSTR-2B. "
-                    "I'll send the answer as soon as it's ready.")
-    assert "Ab books aur GSTR-2B mila rahi hoon" in al.progress_text(act, "hinglish", 1)
+    assert text == "Still on it 👀 I read your file, now matching your books with GSTR-2B"
+    assert "File padh li, ab books aur GSTR-2B mila rahi hoon" in al.progress_text(act, "hinglish", 1)
     assert "अब आपकी बुक्स और GSTR-2B मिला रही हूँ" in al.progress_text(act, "hindi", 1)
-    assert "working out the next step" in al.progress_text({"now": None, "done": ["run_python"]}, "english", 2)
+    # the same kind of work again: said once, not "looked it up, now looking it up"
+    assert al.progress_text({"now": "browse", "done": ["browse"]}, "english", 1) == "Still on it 👀 Looking it up on the web"
+    assert "now putting it together" in al.progress_text({"now": None, "done": ["run_python"]}, "english", 2)
     assert al.progress_text(None, "gujarati", 0) == al.PROGRESS_NOTES[0]       # nothing done yet: the plain note
 
 
@@ -105,9 +106,9 @@ async def test_progress_notes_follow_the_work_and_never_repeat(monkeypatch):
     monkeypatch.setattr(al, "_ACTIVITY", SimpleNamespace(get=advance))
     await al._progress(None, {"channel": "whatsapp", "id": "s1"}, SimpleNamespace(owner_phone="919000000001"))
     assert len(sent) == len(set(sent)) == 3          # an unchanged state sends nothing new, however long it lasts
-    assert "Now reading your file" in sent[0]
-    assert "Done so far: read your file. Now matching the bank statement with your books" in sent[1]
-    assert "Done so far: read your file, matched the bank statement with your books. Now working out the next step" in sent[2]
+    assert "Reading your file" in sent[0]
+    assert "I read your file, now matching the bank statement with your books" in sent[1]
+    assert "I matched the bank statement with your books, now putting it together" in sent[2]
 
 
 def test_a_message_sent_while_working_belongs_to_the_same_turn():

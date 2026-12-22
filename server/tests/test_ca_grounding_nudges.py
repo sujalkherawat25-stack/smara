@@ -40,7 +40,7 @@ def test_for_my_report_gets_a_file_not_an_offer():
 def test_prompt_has_the_accuracy_rules():
     from src.agent.prompt import LAW
     flat = " ".join(BASE.split())
-    for phrase in ("make the file in that turn", "never switch an English writer to it"):
+    for phrase in ("Do exactly what they asked: the file type", "Finish the whole task in this turn"):
         assert phrase in flat, phrase
     law = " ".join(LAW.split())             # the law rules join when the message turns on law (src/agent/triage.py)
     for phrase in ("Income-tax Act, 2025 replaced the 1961 Act", "Cash or a bank balance is always an asset"):
@@ -82,8 +82,8 @@ def test_plain_corrections_are_left_alone():
 
 
 def test_prompt_says_earlier_chat_is_not_evidence():
-    assert "what was said earlier is not evidence" in BASE
-    assert "is withdrawn: say so, and do not offer it again from memory" in BASE
+    assert "what was said before is not evidence" in BASE
+    assert "which you could not confirm, and withdraw those" in BASE
 
 
 def test_prompt_says_an_audit_checklist_covers_the_whole_company():

@@ -57,8 +57,8 @@ def test_the_look_reads_the_latest_message_and_the_lines_before_it_not_system_no
 async def test_one_look_per_message_however_often_the_run_resumes():
     quick = Quick({"law": True, "parts": False})
     msgs = [SYSTEM, owner("loan to a director: 185 or 186?")]
-    assert await triage.look(quick, "s1", msgs) == {"law": True, "parts": False, "books": True}
-    assert await triage.look(quick, "s1", msgs + [called("law_lookup", "c1")]) == {"law": True, "parts": False, "books": True}
+    assert await triage.look(quick, "s1", msgs) == {"law": True, "parts": False, "books": True, "smara": True}
+    assert await triage.look(quick, "s1", msgs + [called("law_lookup", "c1")]) == {"law": True, "parts": False, "books": True, "smara": True}
     assert len(quick.calls) == 1
     assert await triage.look(quick, "s1", msgs + [smara("..."), owner("thanks")]) is not None and len(quick.calls) == 2
 
@@ -98,7 +98,7 @@ def test_law_and_browser_rules_are_packs_not_in_every_turn():
     assert "Income-tax Act, 2025" in prompt.LAW and "Income-tax Act, 2025" not in prompt.BASE
     assert "Cash or a bank balance is always an asset" in prompt.LAW and "Cash or a bank balance" not in prompt.BASE
     assert "Act ONLY by a ref" in prompt.BROWSING and "Act ONLY by a ref" not in prompt.BASE
-    assert "185 and 186" not in prompt.BASE and "law_lookup" in prompt.BASE
+    assert "185" not in prompt.BASE and "law_lookup" in prompt.BASE
 
 
 def test_the_browser_guide_comes_once_a_turn_with_the_first_page():
