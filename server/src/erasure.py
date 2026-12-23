@@ -8,7 +8,10 @@ What is erased, in this order:
   1. Continuum (the long-term memory): every user_id of the shop. If Continuum cannot be reached nothing at all is
      deleted and the owner is told to try again, so a half-deleted account never exists.
   2. The shop's file space on disk (deleted-but-restorable files included).
-  3. The database: every row of the shop, then the shop itself, in one transaction.
+  3. Its open browsers (nothing is saved from them), its old browser profile folder, and every job of the code sandbox
+     made for it: the files it was given, its code and its results.
+  4. The database: every row of the shop, then the shop itself, in one transaction.
+If 2 or 3 fails the owner is told to send the words again: the account is still there to be deleted.
 Only a hash of the shop id, the time and three counts stay behind (erasure_log), so it can be shown that it was done.
 """
 import asyncio
@@ -114,6 +117,14 @@ async def _erase_rows(pool, tenant, continuum_users: int = 0, files: int = 0) ->
     return n
 
 
+async def _erase_working_copies(app, tenant_id: str) -> None:
+    browsers, sandbox = getattr(app.state, "browsers", None), getattr(app.state, "sandbox", None)
+    if browsers is not None and hasattr(browsers, "erase"):
+        await browsers.erase(tenant_id)
+    if sandbox is not None and hasattr(sandbox, "erase"):
+        await asyncio.to_thread(sandbox.erase, tenant_id)
+
+
 async def erase_account(app, tenant_id: str) -> str | None:
     """Erase the whole account. Returns None when done, or the plain-words reason nothing was deleted."""
     pool = app.state.pool
@@ -127,14 +138,24 @@ async def erase_account(app, tenant_id: str) -> str | None:
         log.exception("account erasure stopped: Continuum could not delete")
         return ("Smara ki yaaddasht (memory) abhi hat nahi paayi, isliye kuch bhi delete nahi hua. Kuch minute baad "
                 f"{ACCOUNT_PHRASE} dobara bhejiye.\n(Memory service did not respond, so nothing was deleted. Try again in a few minutes.)")
-    files = await asyncio.to_thread(owner_files.erase_folder, app.state.settings.owner_files_dir, tenant_id)
-    from src.phone.channel import erase_files
-    await asyncio.to_thread(erase_files, app.state.settings.owner_files_dir, tenant_id)
+    try:
+        files = await asyncio.to_thread(owner_files.erase_folder, app.state.settings.owner_files_dir, tenant_id)
+        from src.phone.channel import erase_files
+        await asyncio.to_thread(erase_files, app.state.settings.owner_files_dir, tenant_id)
+        await _erase_working_copies(app, tenant_id)
+    except OSError:
+        log.exception("account erasure stopped: some files could not be deleted")
+        return ("Kuch files abhi hat nahi paayi, isliye account abhi bana hua hai. Kuch minute baad "
+                f"{ACCOUNT_PHRASE} dobara bhejiye.\n(Some files could not be deleted, so the account is still here. Try again in a few minutes.)")
     rows = await _erase_rows(pool, tenant, len(users), files)
+    try:
+        await _erase_working_copies(app, tenant_id)      # again: a chat that was still running may have made one meanwhile
+    except OSError:
+        log.exception("a working copy made during an erasure could not be deleted")
     try:
         from src.ops_alert import ops_alert
         await ops_alert(app, f"erased-{hashlib.sha256(str(tenant_id).encode()).hexdigest()[:8]}",
-                        f"Smara: {tenant.name} ne apna account delete kar diya ({rows} rows, {files} files, {len(users)} memory scopes).")
+                        f"Smara: ek account ne apna data delete kar diya ({rows} rows, {files} files, {len(users)} memory scopes).")
     except Exception:
         log.exception("could not tell the admins about an erasure")
     return None

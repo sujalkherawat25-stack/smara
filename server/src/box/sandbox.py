@@ -22,6 +22,12 @@ def safe_name(name: str) -> str:
     return n or "file"
 
 
+def _current_owner() -> str | None:
+    from src.loop.llm import METER_FOR
+    who = METER_FOR.get()
+    return str(who[0]) if who and who[0] else None
+
+
 class Sandbox:
     def __init__(self, jobs_dir: str, mode: str = "local"):
         self.jobs, self.mode = Path(jobs_dir), mode
@@ -31,7 +37,9 @@ class Sandbox:
     def enabled(self) -> bool:
         return self.mode in ("local", "container")
 
-    async def run(self, code: str, inputs: dict[str, bytes], timeout_s: int = 60) -> dict:
+    async def run(self, code: str, inputs: dict[str, bytes], timeout_s: int = 60, owner: str | None = None) -> dict:
+        """`owner` is the account this job is for (by default the one the running chat belongs to), so that deleting the
+        account also deletes its jobs' files."""
         if not self.enabled:
             return {"error": "the Python sandbox is not enabled on this server"}
         if sum(len(b) for b in inputs.values()) > MAX_INPUT_BYTES:
@@ -43,7 +51,7 @@ class Sandbox:
         for name, data in inputs.items():
             (d / "in" / safe_name(name)).write_bytes(data)
         (d / "code.py").write_text(code, encoding="utf-8")
-        (d / "job.json").write_text(json.dumps({"timeout_s": timeout_s}), encoding="utf-8")
+        (d / "job.json").write_text(json.dumps({"timeout_s": timeout_s, "owner": owner or _current_owner()}), encoding="utf-8")
         (d / "ready").touch()
         if self.mode == "local":
             from sandbox.runner import execute
@@ -75,6 +83,21 @@ class Sandbox:
         if not _JOB.match(job_id) or safe_name(name) != name:
             raise ValueError("invalid sandbox file reference")
         return (self.jobs / job_id / "out" / name).read_bytes()
+
+    def erase(self, owner: str) -> int:
+        """Delete every job made for this account (its input files, code and results); returns how many went."""
+        gone = 0
+        for d in self.jobs.iterdir():
+            if not _JOB.match(d.name) or d.is_symlink() or not d.is_dir():
+                continue
+            try:
+                mine = json.loads((d / "job.json").read_text(encoding="utf-8")).get("owner") == str(owner)
+            except (OSError, ValueError, AttributeError):
+                continue
+            if mine:
+                shutil.rmtree(d)
+                gone += 1
+        return gone
 
     def cleanup(self, older_than_s: int = 86_400) -> None:
         cutoff = time.time() - older_than_s

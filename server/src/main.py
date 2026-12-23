@@ -71,6 +71,7 @@ async def lifespan(app: FastAPI):
     app.state.bg = set()
     # Saved sign-ins are kept encrypted in the vault; without a vault key the browser keeps nothing of the person's.
     app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(store=SavedSites(app.state.pool) if _vault_ready() else None))   # Smara's own cloud browser; the owner's PC is reached only through run_on_pc
+    keep_private(s.owner_files_dir, os.environ.get("BROWSER_PROFILE_ROOT", ""))
     app.state.sandbox = Sandbox(s.sandbox_jobs_dir, s.sandbox_mode)
     app.state.tg = TelegramClient(s.telegram_bot_token) if s.telegram_bot_token else None
     health_watch.install()                 # counts logged exceptions for the hourly ops report

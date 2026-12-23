@@ -21,6 +21,52 @@ log = logging.getLogger(__name__)
 PERSON_ACTIONS = ("person_view", "person_shot", "person_tap", "person_type", "person_key", "person_scroll")
 
 
+# What the browser worker is told of this server's settings: how to start, and nothing else. The app's own environment holds the
+# database password and the model, WhatsApp and Telegram keys; a page that breaks out of Chromium must not find them there.
+WORKER_ENV = ("PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "DISPLAY", "PYTHONPATH", "PYTHONUNBUFFERED", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE",
+              "VIRTUAL_ENV", "PLAYWRIGHT_BROWSERS_PATH", "BROWSER_PROFILE_ROOT", "BROWSER_CDP_URL",
+              # Windows (development and tests)
+              "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "PROGRAMFILES",
+              "PROGRAMDATA")
+WORKER_USER = "smarabrowser"          # made in the Dockerfile; owns nothing but its own home
+
+
+def worker_user() -> tuple[int, int, str] | None:
+    """(user, group, home) the browser runs as when the app itself is root, as in its container; None on a developer's PC.
+    Another user cannot read the app's environment (/proc), the vault key file or people's kept files."""
+    if os.name != "posix" or os.getuid() != 0:
+        return None
+    import pwd
+    try:
+        who = pwd.getpwnam(WORKER_USER)
+    except KeyError:
+        log.warning("no %s user in this image: the browser runs as the app's own user", WORKER_USER)
+        return None
+    return who.pw_uid, who.pw_gid, who.pw_dir
+
+
+def keep_private(*folders: str) -> None:
+    """Close people's folders to every user but the app's own, so the browser's user cannot look inside them."""
+    if os.name != "posix" or os.getuid() != 0:
+        return
+    for folder in filter(None, folders):
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+
+
+def worker_settings() -> dict:
+    """The Popen settings that keep the browser apart from the app: a bare environment and, on the server, its own user."""
+    env = {k: v for k, v in os.environ.items() if k.upper() in WORKER_ENV}
+    who = worker_user()
+    if who is None:
+        if os.environ.get("HOME"):
+            env["HOME"] = os.environ["HOME"]
+        return {"env": env}
+    uid, gid, home = who
+    env.pop("BROWSER_PROFILE_ROOT", None)     # the plain profile folders of before the vault are the app's; saved sign-ins come by pipe
+    return {"env": {**env, "HOME": home, "USER": WORKER_USER, "LOGNAME": WORKER_USER}, "user": uid, "group": gid, "extra_groups": []}
+
+
 def _host(url) -> str:
     """The site of an address ('www.' and 'm.' dropped), or '' when there is none."""
     import re
@@ -77,7 +123,7 @@ class BrowserSessions:
         # Killing only the worker left those running under the app, one virtual screen per closed browser.
         proc = subprocess.Popen([sys.executable, "-m", "src.box.session_worker", *extra], cwd=ROOT, text=True, bufsize=1,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                start_new_session=os.name == "posix")
+                                start_new_session=os.name == "posix", **worker_settings())
         if state is not None:                      # the first line: the person's saved sign-ins (decrypted only in memory)
             proc.stdin.write(json.dumps({"cookies": state.get("cookies", []), "origins": state.get("origins", [])}) + "\n")
             proc.stdin.flush()
@@ -257,9 +303,31 @@ class BrowserSessions:
                         await self.close(sid, save=False)       # could not clear it: close that browser instead
                         break
 
+    async def erase(self, tenant_id: str) -> None:
+        """This account is being deleted: close its browsers without saving anything, and remove its old plain profile folder."""
+        for sid, (person, _) in list(self._meta.items()):
+            if person == str(tenant_id):
+                await self.close(sid, save=False)
+                self._last.pop(sid, None)
+        await asyncio.to_thread(erase_profile, str(tenant_id))
+
     async def close_all(self) -> None:
         for sid in list(self._procs):
             await self.close(sid)
+
+
+def erase_profile(tenant_id: str) -> bool:
+    """Delete the browser profile folder this account had before saved sign-ins moved to the vault. True when there was one."""
+    import re
+    import shutil
+    base = os.environ.get("BROWSER_PROFILE_ROOT", "").strip()
+    if not base or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tenant_id):
+        return False
+    folder = Path(base) / tenant_id
+    if folder.is_symlink() or not folder.is_dir():
+        return False
+    shutil.rmtree(folder)
+    return True
 
 
 def stop_worker(proc: subprocess.Popen, grace_s: float = 3.0) -> None:
