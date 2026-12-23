@@ -20,6 +20,9 @@ Creating and editing files in the owner's project folders, Word/Excel/PDF/PowerP
 
 ## What asks (once, in plain words)
 - **Sending, posting, publishing, paying, confirming, submitting**: a button or control named like that in any app or page (`CRITICAL` in `native_computer.py` for the owner's apps, `native_browser_policy.refusal` for Smara's browser), and a web form that posts.
+- **Filing tax papers and giving refunds** (24 Dec 2026): filing a return, e-verifying, making or cancelling an IRN, e-way bill or challan, offsetting liability or credit, issuing a refund, "Finalize" (`FILING` in `native_computer.py`), in English and Hindi. "File", "Refund policy" and "Freeze Panes" stay free.
+- **A plain "Proceed", "Yes", "OK", "Continue" or a button with no name, only on tax, government, bank and payment pages** (`FINANCE_PAGE` by window title, `FINANCE_HOST` by address) and in Tally, Busy or Marg. Everywhere else those buttons do not ask.
+- **Enter in a chat program's message box, a line break typed there, and Ctrl+Enter in a mail or chat program**, whatever the box is called. Search boxes and the address bar do not ask, and Enter in a mail is only a new line.
 - **Deleting**: every delete command (`native_delete_rules`, written at every start), the Delete key outside a text box, "Delete" or "Remove" in an app.
 - **Choosing a file for a website** (it hands the file over), **uploading**, **downloading**, and **replacing a file that exists**.
 - **A one-time code for money**: any code on a payment, bank, card, UPI, Aadhaar or checkout page, or where the page has a Pay button, or where the button after the code is not a plain sign-in one.
