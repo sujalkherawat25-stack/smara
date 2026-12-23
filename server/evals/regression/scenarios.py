@@ -436,7 +436,7 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(),
               c.says(r"Mon[^\n]*\W+(?:.{0,40}?)MATHS.{0,60}?PHYSICS.{0,60}?BIOLOGY", -1, "Monday is right"),
               c.says(r"Wed.{0,60}?HISTORY.{0,60}?BIOLOGY.{0,60}?PHYSICS", -1, "Wednesday is right"),
-              c.says(r"Fri.{0,60}?ART.{0,60}?ART.{0,60}?ENGLISH", -1, "Friday is right"),
+              c.says(r"Fri(?:(?!MATHS|PHYSICS).){0,60}?ART(?:(?!MATHS|PHYSICS).){0,60}?ENGLISH", -1, "Friday is right"),
               c.says(r"Sat.{0,120}?(?:sports|club|no (?:class|lecture))", -1, "Saturday has no classes")]),
     Scenario("fill_sent_template", "files", "A college cover-page template (PDF) is sent to be filled: the file itself is edited, "
              "not rebuilt as a new plain document",
