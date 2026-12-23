@@ -84,7 +84,7 @@ export default function HirePanel({ roster, locked, onHired, onRoster, onCustom,
         <fieldset><legend>What {choice.name.trim() || open.name} can use</legend>
           <label className="check"><input type="checkbox" checked disabled />Files and documents in your project folder</label>
           {catalog.capabilities.map(cap => <label className="check" key={cap.id}><input type="checkbox" checked={choice.canUse.includes(cap.id)} onChange={() => setChoice({ ...choice, canUse: toggle(choice.canUse, cap.id) })} />{cap.label}{open.can_use.includes(cap.id) ? "" : " (not needed for this job)"}</label>)}
-          <small>{canUseLine(choice.canUse)}. Tools left out here are not given to them at all.</small>
+          <small>{canUseLine(choice.canUse)}. They do not get the tools left out here, and cannot pass such work to someone else. Everyone can still search the web, and run commands on this PC under your project's rules.</small>
         </fieldset>
         {ownRules(choice.own).length > 0 && <small>{ownRules(choice.own).length} rule(s) of your own will be added.</small>}
         {problem && <small role="alert">{problem}</small>}

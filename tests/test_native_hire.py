@@ -68,11 +68,12 @@ def test_tools_left_out_are_switched_off_in_chats_and_jobs_and_old_employees_kee
     management.manage({"operation": "hire", "action": "hire", "template": "priya"})
     priya = member("priya")
     assert priya["engine_config"] == {"mcp_servers.smara_browser.enabled": False, "mcp_servers.smara_computer.enabled": False,
-                                      "mcp_servers.smara_video.enabled": False}
+                                      "mcp_servers.smara_video.enabled": False,
+                                      "mcp_servers.smara_team.disabled_tools": list(native_hire.HANDS_ON)}
     kiran = next(a for a in roster() if a["id"] == "kiran")
     assert kiran["engine_config"] == {} and native_hire.engine_config({"id": "smara", "can_use": []}) == {}
     options = native_goal_runtime.employee_tool_options({"agent_id": priya["id"]})
-    assert "mcp_servers.smara_computer.enabled=false" in options and options.count("-c") == 3
+    assert "mcp_servers.smara_computer.enabled=false" in options and options.count("-c") == 4
     earlier = ["-c", "mcp_servers.smara_browser.enabled=true", "-c", "model=x", "--flag"]
     assert native_goal_runtime.without_settings(earlier, options) == ["-c", "model=x", "--flag", *options]
     assert native_goal_runtime.employee_tool_options({"agent_id": "kiran"}) == []
@@ -117,3 +118,54 @@ def test_every_job_fits_with_all_its_rules():
         from smara.native_team import join_rules
         text = join_rules(entry["job"], native_hire.rules_for(entry, None, ["x" * 199] * 3))
         assert len(text) <= 2000, entry["id"]
+
+
+def test_editing_a_name_or_job_keeps_the_tool_limits(setup):
+    management.manage({"operation": "hire", "action": "hire", "template": "priya"})
+    priya = member("priya")
+    edit = {k: priya[k] for k in ("id", "name", "role", "icon", "instructions", "preset")}          # what the edit window sends
+    management.manage({"operation": "agents", "action": "save", "agent": {**edit, "name": "Priya S"}})
+    after = member("priya")
+    assert after["name"] == "Priya S" and after["can_use"] == [] and after["engine_config"] == priya["engine_config"] != {}
+
+
+def test_a_limited_employee_cannot_pass_work_to_someone_stronger_but_an_unlimited_one_can(setup):
+    management.manage({"operation": "hire", "action": "hire", "template": "ravi", "can_use": ["browser"]})
+    off = member("ravi")["engine_config"]["mcp_servers.smara_team.disabled_tools"]
+    names = {t["name"] for t in native_team.TOOLS}
+    assert {"team_delegate", "job_plan", "team_routine", "team_hire"} <= set(off) <= names and "team_list" not in off
+    everything = native_hire.engine_config({"id": "x", "can_use": list(native_hire.CAPABILITIES)})
+    assert everything == {}
+
+
+def test_connected_apps_are_given_only_when_chosen(setup, monkeypatch):
+    from smara import native_connectors
+    monkeypatch.setattr(native_connectors, "_load", lambda: [
+        {"id": "books", "kind": "http", "url": "https://books.example/mcp"}, {"id": "local", "kind": "stdio", "command": "tool.exe"},
+        {"id": "off", "kind": "http", "url": "https://off.example/mcp", "enabled": False}])
+    config = native_hire.engine_config({"id": "x", "can_use": ["browser"]})
+    assert config["mcp_servers.conn_books.enabled"] is False and config["mcp_servers.conn_books.url"] == "https://books.example/mcp"
+    assert config["mcp_servers.conn_local.enabled"] is False and config["mcp_servers.conn_local.command"] == "tool.exe"
+    assert not any("conn_off" in key for key in config)
+    assert not any("conn_" in key for key in native_hire.engine_config({"id": "x", "can_use": ["accounts"]}))
+
+
+def test_a_job_of_someone_let_go_or_an_unreadable_team_gets_no_extra_tools(setup, monkeypatch):
+    options = native_goal_runtime.employee_tool_options({"agent_id": "gone-123"})
+    assert {"mcp_servers.smara_browser.enabled=false", "mcp_servers.smara_computer.enabled=false"} <= set(options)
+
+    def broken(_path):
+        raise ValueError("damaged file")
+    monkeypatch.setattr(native_profiles, "read_object", broken)
+    monkeypatch.setattr("smara.native_connectors._load", lambda: [])
+    assert native_goal_runtime.employee_tool_options({"agent_id": "kiran"}) == options
+
+
+def test_many_remembered_rules_never_push_out_a_locked_one(setup, monkeypatch):
+    management.manage({"operation": "hire", "action": "hire", "template": "ravi"})
+    monkeypatch.setattr(native_team, "MAX_RULES", 9)
+    monkeypatch.setattr(native_team, "_employee_view", lambda agent: agent)
+    for i in range(12):
+        native_team.call("team_remember", {"employee": "Ravi", "rule": f"R{i}"}, str(setup))
+    text = member("ravi")["instructions"]
+    assert all(rule in text for rule in native_hire.LOCKED) and "R11" in text and "- R0\n" not in text + "\n"

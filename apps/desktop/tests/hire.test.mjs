@@ -41,6 +41,7 @@ test("what an employee can use reads plainly, and old employees keep everything"
   assert.equal(hire.canUseLine([]), "Files and documents only");
   assert.equal(hire.canUseLine(["screen", "browser"]), "Files and documents, Smara's browser, your own browser and apps");
   assert.match(hire.canUseLine(undefined), /everything/);
+  assert.equal(hire.canUseLine(["accounts"]), "Files and documents, your connected apps");
 });
 
 test("a chat of a limited employee starts without their missing tools; others get no extra settings", () => {

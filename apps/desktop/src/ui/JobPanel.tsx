@@ -66,7 +66,7 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster }: { agent: 
         </fieldset>
         {saveError && <small role="alert">{saveError}</small>}
         <div className="settings-actions"><button className="primary">Save</button><button type="button" onClick={() => setEditing(false)}>Cancel</button></div>
-        <small>New chats and jobs of {agent.name} get only these tools.</small>
+        <small>New chats and jobs of {agent.name} get only these tools. A chat that is already open keeps its old tools until you restart Smara.</small>
       </form>}
     </>}
     <h4>Skills</h4>

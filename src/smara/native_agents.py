@@ -70,7 +70,7 @@ MAX_THREAD_ASSIGNMENTS = 5000
 AGENT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 THREAD_ID = re.compile(r"[A-Za-z0-9_.:-]{1,160}")
 FIELDS = {"id", "name", "role", "icon", "instructions", "preset", "template", "can_use"}
-CAPABILITIES = ("browser", "screen", "video")
+CAPABILITIES = ("browser", "screen", "video", "accounts")     # accounts: the owner's connected apps (connectors)
 
 
 def _text(value, limit: int, field: str) -> str:
@@ -154,6 +154,11 @@ def apply(saved: dict, request: dict) -> None:
             identity = f"{base}-{uuid.uuid4().hex[:6]}"
             agent = {**agent, "id": identity}
         clean = clean_agent(agent)
+        # An edit that does not mention the tool limits (the edit window sends only name, role and job) must not remove them.
+        before = next((item for item in saved.get("agents", []) if isinstance(item, dict) and item.get("id") == clean["id"]), {})
+        for kept in ("can_use", "template"):
+            if kept in before and agent.get(kept) is None:
+                clean[kept] = before[kept]
         if clean["preset"] and clean["id"] not in {p["id"] for p in PRESETS}:
             raise ValueError("Only the built-in agents can be presets")
         saved["agents"] = [item for item in saved.get("agents", []) if isinstance(item, dict) and item.get("id") != clean["id"]] + [clean]

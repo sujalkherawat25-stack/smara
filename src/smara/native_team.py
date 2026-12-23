@@ -539,7 +539,10 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
             agent = dict(_find(saved, args.get("employee")))
             job, rules = split_rules(agent.get("instructions", ""))
             if rule.lower() not in (r.lower() for r in rules):
-                rules = (rules + [rule])[-MAX_RULES:]
+                from .native_hire import LOCKED
+                rules = rules + [rule]
+                while len(rules) > MAX_RULES:          # the oldest rule makes room, never one of the locked safety rules
+                    rules.remove(next(r for r in rules if r not in LOCKED))
             agent["instructions"] = join_rules(job, rules)
             if len(agent["instructions"]) > 1500:
                 raise ValueError("This employee's job and rules are full. Rewrite the job with team_update to make room.")

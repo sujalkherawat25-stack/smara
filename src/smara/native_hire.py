@@ -19,7 +19,7 @@ import re
 
 from . import native_agents
 
-CAPABILITIES = native_agents.CAPABILITIES       # ("browser", "screen", "video")
+CAPABILITIES = native_agents.CAPABILITIES       # ("browser", "screen", "video", "accounts")
 LOCKED = (
     "Never send, post, pay, refund, order or delete anything without the owner's OK in an approval card.",
     "Never type passwords, OTPs, PINs or card details; hand any sign-in or check to the owner.",
@@ -172,7 +172,8 @@ def view(saved: dict) -> dict:
     return {"departments": [{"id": d, "label": label} for d, label in DEPARTMENTS], "employees": items,
             "capabilities": [{"id": "browser", "label": "Smara's own browser (websites)"},
                              {"id": "screen", "label": "Your own browser and Windows apps (Tally, Excel)"},
-                             {"id": "video", "label": "Video tools"}]}
+                             {"id": "video", "label": "Video tools"},
+                             {"id": "accounts", "label": "Your connected apps (Connectors)"}]}
 
 
 def _clean_rules(values, field: str) -> list[str]:
@@ -246,6 +247,9 @@ def set_rules(saved: dict, request: dict) -> dict:
     return next(a for a in native_agents.roster(saved) if a["id"] == identity)
 
 
+HANDS_ON = ("team_delegate", "team_hire", "team_update", "team_remove", "team_routine", "job_plan")
+
+
 def engine_config(agent: dict | None) -> dict[str, object]:
     """Engine settings that take away the tools an employee may not use. Empty for the manager and for anyone without
     a `can_use` list (everyone hired before this existed keeps what they had)."""
@@ -259,4 +263,10 @@ def engine_config(agent: dict | None) -> dict[str, object]:
         config["mcp_servers.smara_computer.enabled"] = False
     if "video" not in allowed:
         config["mcp_servers.smara_video.enabled"] = False
+    if "accounts" not in allowed:
+        from .native_connectors import switched_off
+        config.update(switched_off())
+    if set(CAPABILITIES) - allowed:
+        # Otherwise a limit is no limit: they could hand the step to someone who has the tool, hire such a person, or change a colleague's job.
+        config["mcp_servers.smara_team.disabled_tools"] = list(HANDS_ON)
     return config

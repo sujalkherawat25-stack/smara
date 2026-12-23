@@ -213,14 +213,16 @@ def employee_tool_options(spec) -> list[str]:
     agent_id = str(spec.get("agent_id") or "")
     if not agent_id:
         return []
+    from .native_agents import roster
+    from .native_hire import engine_config
     try:
-        from .native_agents import roster
-        from .native_hire import engine_config
         from .native_management import settings_path
         from .native_profiles import read_object
         agent = next((a for a in roster(read_object(settings_path())) if a["id"] == agent_id), None)
     except (ImportError, OSError, RuntimeError, ValueError, KeyError):
-        return []
+        agent = None
+    if agent is None:       # let go since, or the team list cannot be read: what they may use is unknown, so none of the extra tools
+        agent = {"id": agent_id, "can_use": []}
     options = []
     for key, value in engine_config(agent).items():
         options += ["-c", f"{key}={json.dumps(value)}"]

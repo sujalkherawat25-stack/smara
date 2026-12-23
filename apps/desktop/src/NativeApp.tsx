@@ -388,7 +388,12 @@ export default function NativeApp() {
   /** Developer instructions for a new chat: the Smara rules, then the selected agent's own instructions. */
   const newChatInstructions = () => developerInstructionsFor(NATIVE_DEVELOPER_INSTRUCTIONS, agentById(roster, selectedAgent || roster.default));
   /** The tools this chat's employee may not use are left out of the engine for it (Hire page: what they can use). */
-  const newChatConfig = () => chatConfigFor(agentById(roster, selectedAgent || roster.default));
+  const newChatConfig = () => freshChatConfig(selectedAgent || rosterRef.current.default);
+  /** Read again each time: the limits name the owner's connectors, and one may have been added since the team was last loaded. */
+  const freshChatConfig = async (agentId: string) => {
+    const now = await nativeSettings("agents", { action: "list" }).then(value => value.agents, () => undefined);
+    return chatConfigFor(agentById(now ?? rosterRef.current, agentId));
+  };
   const saveAgent = async (draft: AgentDraft) => {
     const value = await nativeSettings("agents", { action: "save", agent: {
       ...(draft.id ? { id: draft.id } : {}), name: draft.name, role: draft.role, icon: draft.icon, instructions: draft.instructions, preset: draft.preset,
@@ -606,7 +611,7 @@ export default function NativeApp() {
         const client = clientRef.current;
         if (!client) throw new Error("The native chat session is not ready.");
         const result = await client.request<{ thread: Thread }>("thread/start", {
-          cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(), config: newChatConfig(),
+          cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(), config: await newChatConfig(),
         });
         threadRef.current = result.thread.id; assignChat(result.thread.id);
         setThreadId(result.thread.id);
@@ -1038,7 +1043,7 @@ export default function NativeApp() {
     try {
       const saved = await client.request<{ thread: { cwd: string } }>("thread/read", { threadId: id });
       if (!sameWorkspace(saved.thread.cwd, workspace)) throw new Error("This conversation belongs to another project. Open that project to resume it.");
-      const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", config: chatConfigFor(agentById(rosterRef.current, agentOfChatId(id))) }));
+      const response = await whileClosing(async () => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", config: await freshChatConfig(agentOfChatId(id)) }));
       if (client !== clientRef.current || client.generation !== generation) return false;
       const left = threadRef.current;
       // Opening a different chat swaps the unsent text; reconnecting to the same chat (a model change) keeps it.
@@ -1130,7 +1135,7 @@ export default function NativeApp() {
     try {
       let id = threadRef.current;
       if (!id) {
-        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(), config: newChatConfig() });
+        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(), config: await newChatConfig() });
         id = result.thread.id; threadRef.current = id; setThreadId(id); assignChat(id);
         setThreads(current => [result.thread, ...current]);
       }

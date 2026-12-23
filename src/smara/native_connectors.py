@@ -200,6 +200,20 @@ def sign_in(identity: str) -> dict:
     return result
 
 
+def switched_off() -> dict:
+    """Engine settings that take every enabled connector away from one chat or job. Each keeps its own address or command, so
+    the setting is valid whether or not the running engine has met that connector yet."""
+    settings: dict = {}
+    for item in _load():
+        if not item.get("enabled", True) or not item.get("id"):
+            continue
+        name = "mcp_servers." + server_name(str(item["id"]))
+        where = {f"{name}.url": item["url"]} if item.get("url") else {f"{name}.command": item["command"]} if item.get("command") else None
+        if where:
+            settings.update({f"{name}.enabled": False, **where})
+    return settings
+
+
 def runtime_settings() -> tuple[dict, dict]:
     """Dotted runtime settings and the environment values for every enabled connector. A broken record is skipped."""
     settings: dict = {}
