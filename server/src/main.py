@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import hmac
+import os
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
@@ -30,7 +31,7 @@ from src.bridge.pc_tasks import router as pc_tasks_router
 from src.phone.api import router as phone_router
 from src.desktop_updates import router as desktop_updates_router
 from src.android_releases import router as android_releases_router
-from src.box.browser_session import BrowserSessions
+from src.box.browser_session import BrowserSessions, keep_private
 from src.box.saved_sites import SavedSites
 from src.box.sandbox import Sandbox
 from src.loop.llm import LLM
