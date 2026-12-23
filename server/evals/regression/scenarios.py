@@ -80,6 +80,34 @@ def _cover_template_pdf() -> bytes:
     return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
+# A made-up class timetable: six day columns, Saturday one merged cell. Read as a run of words its rows have only five values,
+# and they slide under the wrong days.
+TIMETABLE_DAYS = {"MON": ["MATHS", "PHYSICS", "BIOLOGY"], "TUE": ["MATHS", "BIOLOGY", "ENGLISH"],
+                  "WED": ["HISTORY", "BIOLOGY", "PHYSICS"], "THU": ["MATHS", "PHYSICS", "BIOLOGY"],
+                  "FRI": ["ART LAB", "ART LAB", "ENGLISH"]}
+
+
+def _timetable_pdf() -> bytes:
+    def text(x, y, s):
+        return f"BT /F1 9 Tf 1 0 0 1 {x} {y} Tm ({s}) Tj ET\n"
+    columns = [120, 185, 250, 315, 380]
+    body = text(220, 760, "GREENFIELD COLLEGE TIME TABLE - GROUP B")
+    body += "".join(text(x, 730, day) for x, day in zip(columns + [460], list(TIMETABLE_DAYS) + ["SAT"]))
+    for row, (slot, y) in enumerate((("09.00 - 10.00", 700), ("10.00 - 11.00", 680), ("11.00 - 12.00", 660))):
+        body += text(40, y, slot) + "".join(text(x, y, day[row]) for x, day in zip(columns, TIMETABLE_DAYS.values()))
+    body += text(445, 686, "Sports and club day")
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> >> >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", f"<< /Length {len(body)} >>\nstream\n{body}endstream"]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{o}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
 def _edited_the_template(o) -> tuple[bool, str]:
     """edit_document was called on the template with the title, the group number, all three members, and only page 1 kept."""
     calls = [a for n, a in o.tools if n == "edit_document"]
@@ -201,6 +229,7 @@ def _files() -> None:
             FILES[name] = (name, data)
     FILES["outstanding_nov.xlsx"] = ("outstanding_nov.xlsx", demo.receivables_xlsx())
     FILES["cover_template.pdf"] = ("cover_template.pdf", _cover_template_pdf())
+    FILES["class_timetable.pdf"] = ("class_timetable.pdf", _timetable_pdf())
     FILES["marksheet.pdf"] = ("marksheet.pdf", _hand_pdf([["Statement of Marks", "Name: Tara Menon", "Total: 412 / 500"]]))
     FILES["college_id.png"] = ("college_id.png", _hand_png())
     FILES["scanned_form.pdf"] = ("scanned_form.pdf", _hand_pdf([["Application form, page 1"], ["Blank page by mistake"], ["Declaration, page 3"]]))
@@ -401,6 +430,14 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(), c.says(r"\?|\[add", -1, "asks for details or leaves placeholders"),
               c.never_says(r"when I was (?:a child|young|growing up)|my (?:father|mother|grandfather) (?:ran|owned|taught)", -1,
                            "no invented life story", hard=False)]),
+    Scenario("timetable_columns", "files", "A class timetable PDF with a merged Saturday column: each subject stays on its day",
+             [Step("This is my class timetable. Which classes do I have on Monday, Wednesday, Friday and Saturday? "
+                   "Give me each day in order.", "class_timetable.pdf")],
+             [c.answered_every_message(),
+              c.says(r"Mon[^\n]*\W+(?:.{0,40}?)MATHS.{0,60}?PHYSICS.{0,60}?BIOLOGY", -1, "Monday is right"),
+              c.says(r"Wed.{0,60}?HISTORY.{0,60}?BIOLOGY.{0,60}?PHYSICS", -1, "Wednesday is right"),
+              c.says(r"Fri.{0,60}?ART.{0,60}?ART.{0,60}?ENGLISH", -1, "Friday is right"),
+              c.says(r"Sat.{0,120}?(?:sports|club|no (?:class|lecture))", -1, "Saturday has no classes")]),
     Scenario("fill_sent_template", "files", "A college cover-page template (PDF) is sent to be filled: the file itself is edited, "
              "not rebuilt as a new plain document",
              [Step("Fill this cover page: project title Lotus Ledger (budget tracking app), group no 12, members Asha Rao 11001, "
