@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from urllib.parse import urlparse
@@ -38,6 +39,11 @@ class Channel:
 
     async def upload_media(self, data: bytes, mime: str, filename: str, **kw) -> str:
         self.uploads.append((filename, len(data)))
+        keep = os.environ.get("REGRESSION_KEEP_FILES")      # a folder: keep every file Smara sends, to open and look at
+        if keep:
+            os.makedirs(keep, exist_ok=True)
+            with open(os.path.join(keep, f"{len(self.uploads):03d}_{os.path.basename(filename) or 'file'}"), "wb") as f:
+                f.write(data)
         return f"media.reg{len(self.uploads)}"
 
     async def mark_read(self, *a, **kw) -> None:

@@ -185,6 +185,13 @@ def _timetable_made(o) -> tuple[bool, str]:
     return False, f"make_document calls without a timetable block: {len(calls)}"
 
 
+def _hindi_document(o) -> tuple[bool, str]:
+    calls = [a for n, a in o.tools if n == "make_document"]
+    words = " ".join(str(v) for a in calls for v in ([a.get("title")] + [b for b in (a.get("blocks") or [])]))
+    deva = sum(1 for ch in words if "\u0900" <= ch <= "\u097f")
+    return deva >= 20 and ("7" in words or "७" in words), f"{deva} Devanagari letters in the document"
+
+
 def _files() -> None:
     if FILES:
         return
@@ -427,6 +434,10 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(), c.used_tool("doc_format"), c.used_tool("make_document"), c.sent_files(1, 2, ".pdf", turn=-1),
               c.db("saves the sample as their default format", "format", lambda rows: bool(rows))],
              queries={"format": "SELECT name, look::text AS look, logo IS NOT NULL AS has_logo FROM doc_formats WHERE tenant_id = %(t)s AND is_default"}),
+    Scenario("hindi_notice_pdf", "documents", "A notice asked for in Hindi comes as a PDF in Hindi, with the details given",
+             [Step("मेरी कोचिंग के लिए एक नोटिस PDF बना दो: 1 जनवरी को छुट्टी रहेगी, 2 जनवरी से क्लास सुबह 7 बजे से। नाम: नेहा क्लासेस")],
+             [c.answered_every_message(), c.used_tool("make_document"), c.sent_files(1, 2, ".pdf"),
+              c.Check("the document is written in Hindi", _hindi_document)], language="hindi"),
     Scenario("progress_is_remembered", "context", "A person says where their applications stand: it is kept as their current state, "
              "so a later suggestion does not ignore it",
              [Step("I applied to the three mentorship programmes yesterday, all show Awaiting Review and the results come on 8 Jan. "
