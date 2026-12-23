@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -235,6 +236,18 @@ def test_smaras_own_bar_never_takes_its_clicks_and_the_owner_can_still_press_sto
     with pytest.raises(ValueError, match="paused"):
         act(browser, page, "Search")
     assert browser.observe()["title"] == "pressed 4"
+
+
+def test_a_timer_left_from_an_earlier_press_does_not_bring_stop_back_under_the_next_one(browser, site):
+    act(browser, open_page(browser, site, "/top"), "Search")                    # the bar is drawn with the first step
+    engine = browser.engine
+    shown = lambda: browser.engine.evaluate(browser.session, "document.querySelector('#smara-agent-banner button').style.pointerEvents")
+    page = engine.page(engine.sessions[browser.session])
+    aside = lambda: engine._call(smara_bridge.banner_aside(page))
+    aside(); time.sleep(1); aside(); time.sleep(.8)                 # 1.8 s after the first, 0.8 s after the second
+    assert shown() == "none"                                        # 24 Dec: it was back, Smara pressed it and paused itself
+    time.sleep(1)
+    assert shown() == "auto"                                        # and the owner can press it again
 
 
 # ---- a failed step
