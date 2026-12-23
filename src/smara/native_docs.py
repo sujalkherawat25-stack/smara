@@ -39,20 +39,45 @@ _BLOCKS = {"type": "array", "items": {"type": "object"}, "description": (
     "Content in order. Each block is an object with a type: "
     "{type:'heading',text,level:1-3}, {type:'paragraph',text,bold?,align?:left|center|right}, {type:'bullets',items:[...]}, "
     "{type:'numbered',items:[...]}, {type:'table',header:[...],rows:[[...]],total_row?:true (only when the last of your rows is the total, labelled Total; nothing is added up for you),formats?:[null|'inr'|'rupees'|'percent'|'number' per column]}, "
-    "{type:'image',path,width_cm?}, {type:'page_break'}, {type:'spacer'}. Give numbers as numbers (not text) so they align and format; "
+    "{type:'image',path,width_cm?}, {type:'timetable',corner?,columns:[days],rows:[[time,cell,...]],legend?:[[code,meaning]]} "
+    "(a cell may be 'Maths\\nMr Rao'; each subject keeps one colour, a row the same in every column is one band), "
+    "{type:'signature',text}, {type:'page_break'}, {type:'spacer'}. Give numbers as numbers (not text) so they align and format; "
     "'inr' groups digits the Indian way (1,84,000) and 'rupees' adds the rupee sign.")}
 _TABLE = {"type": "object", "description": "header:[...], rows:[[...]], formats?:[...] like a table block"}
+_LOOK = {"style": {"type": "string", "enum": list(build.STYLES), "description": "Layout: report (default), letter, invoice, certificate "
+                   "(landscape, framed, centred), flyer, timetable (landscape grid), minimal"},
+         "accent_color": {"type": "string", "description": "Their main colour, #RRGGBB"},
+         "logo": {"type": "string", "description": "A picture in the project for the letterhead"},
+         "letterhead": {"type": "string"}, "letterhead_line": {"type": "string", "description": "Address or contact under the letterhead"},
+         "my_format": {"type": "string", "description": "A saved format by name (doc_format); their default one applies by itself; 'none' for plain"}}
+_DOC_KEYS = {"path", "title", "subtitle", "blocks", "theme", "page", "landscape", "header_text", "footer_text", "replace", *_LOOK}
 TOOLS = [
     _tool("doc_make_docx", "Make a Word document (.docx) with a title, headings, paragraphs, bullet lists, tables (with an optional total row), "
           "images and page numbers. Works for letters, reports, notices, proposals. Hindi and other Indian scripts work.",
           {"path": _PATH, "title": {"type": "string"}, "subtitle": {"type": "string"}, "blocks": _BLOCKS, "theme": _THEME, "replace": _REPLACE,
            "page": {"type": "string", "enum": ["A4", "Letter"]}, "landscape": {"type": "boolean"},
-           "header_text": {"type": "string"}, "footer_text": {"type": "string"}}, ["path", "blocks"]),
+           "header_text": {"type": "string"}, "footer_text": {"type": "string"}, **_LOOK}, ["path", "blocks"]),
     _tool("doc_make_pdf", "Make a PDF report or letter with the same content blocks as doc_make_docx. Use it when the owner wants a PDF "
-          "to send or print. Returns layout warnings; fix any and make it again.",
+          "to send or print: reports, letters, invoices, certificates, flyers, timetables. Returns layout warnings; fix any and make it again.",
           {"path": _PATH, "title": {"type": "string"}, "subtitle": {"type": "string"}, "blocks": _BLOCKS, "theme": _THEME, "replace": _REPLACE,
            "page": {"type": "string", "enum": ["A4", "Letter"]}, "landscape": {"type": "boolean"},
-           "header_text": {"type": "string"}, "footer_text": {"type": "string"}}, ["path", "blocks"]),
+           "header_text": {"type": "string"}, "footer_text": {"type": "string"}, **_LOOK}, ["path", "blocks"]),
+    _tool("doc_pdf_pages", "Work on PDFs or photos in the project; makes a new PDF, the originals stay as they are. op=merge (paths in "
+          "order; photos become pages; options.at=n puts the later files after page n of the first), split (options.ranges ['1-3','4-']; "
+          "none = one file per page), pages (options: order [3,1,2], delete, rotate 90|180|270 + rotate_pages, blank_after), stamp (one PDF, "
+          "picture = a logo/signature image; options: text, watermark, page_numbers true or 'Page {n} of {total}', position top-left|top|"
+          "top-right|center|bottom-left|bottom|bottom-right, on_pages, width_mm, x_mm+y_mm from the top-left, size, color, opacity), "
+          "info (pages, sizes, form fields). Stamped words in English letters only.",
+          {"op": {"type": "string", "enum": ["merge", "split", "pages", "stamp", "info"]},
+           "paths": {"type": "array", "items": {"type": "string"}, "description": "PDFs or pictures in the project"},
+           "picture": {"type": "string"}, "options": {"type": "object"}, "save_as": _PATH}, ["op", "paths"]),
+    _tool("doc_format", "The owner's own document format, used by doc_make_pdf and doc_make_docx from then on: save when they like a look, "
+          "give a logo, or show a sample of how theirs should look (sample = a PDF or picture in the project: its colour, letterhead and logo "
+          "are read). list, or delete by name. Only at their wish.",
+          {"action": {"type": "string", "enum": ["save", "list", "delete"]}, "name": {"type": "string"},
+           "style": _LOOK["style"], "accent_color": {"type": "string"}, "letterhead": {"type": "string"}, "letterhead_line": {"type": "string"},
+           "footer_text": {"type": "string"}, "landscape": {"type": "boolean"}, "logo": {"type": "string"}, "sample": {"type": "string"},
+           "default": {"type": "boolean"}}, ["action"]),
     _tool("doc_make_xlsx", "Make an Excel workbook (.xlsx). Each sheet has a header row, rows of values, optional totals that use real formulas "
           "(SUM, AVERAGE, MIN, MAX, COUNT) and optional per-column number formats. A cell whose text starts with '=' is a formula. "
           "The tool calculates simple formulas itself and returns the results, so quote those numbers rather than working them out yourself.",
@@ -108,6 +133,7 @@ TOOLS = [
           {"path": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}}, ["path"], readonly=True),
 ]
 READONLY = {"doc_read", "table_calc"}
+FORMAT_KEYS = ("style", "accent_color", "letterhead", "letterhead_line", "footer_text", "landscape")
 
 
 def approval_mode(name: str) -> str:
@@ -186,6 +212,8 @@ def _new_path(root: Path, value: str, suffix: str, also: tuple[str, ...] = (), r
 
 def _image(root: Path):
     def resolve(value: str) -> Path:
+        if value == FORMAT_LOGO:                 # the logo kept with their saved format, outside the project
+            return _formats_dir() / _formats().get("_logo_of", {}).get(_FORMAT_IN_USE.get("name", ""), "")
         path = _inside(root, value, True)
         if path.suffix.lower() not in IMAGES or path.stat().st_size > 10 * 1024 * 1024:
             raise DocsError("Pictures must be PNG, JPG, GIF, BMP or WebP files under 10 MB, inside the project folder")
@@ -266,15 +294,19 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         raise DocsError("Invalid arguments")
     root = _root(workspace)
     if name == "doc_make_docx":
-        spec = _spec(arguments, {"path", "title", "subtitle", "blocks", "theme", "page", "landscape", "header_text", "footer_text", "replace"})
+        spec, used = _with_format(_spec(arguments, _DOC_KEYS))
         path, replacing = _target(root, spec, ".docx")
         info = _make(path, replacing, lambda out: build.build_docx(out, spec, _image(root)))
-        return _finish(root, path, {**info, **_table_note(spec), "next": "Check it with doc_read, then tell the owner the path."}, replacing)
+        return _finish(root, path, {**info, **used, **_table_note(spec), "next": "Check it with doc_read, then tell the owner the path."}, replacing)
     if name == "doc_make_pdf":
-        spec = _spec(arguments, {"path", "title", "subtitle", "blocks", "theme", "page", "landscape", "header_text", "footer_text", "replace"})
+        spec, used = _with_format(_spec(arguments, _DOC_KEYS))
         path, replacing = _target(root, spec, ".pdf")
         info = _make(path, replacing, lambda out: _print(lambda: docs_html.report_pdf(out, spec, _image(root)), lambda: build.build_pdf_report(out, spec, _image(root)), spec))
-        return _finish(root, path, {**info, **_layout(path), **_table_note(spec)}, replacing)
+        return _finish(root, path, {**info, **used, **_layout(path), **_table_note(spec)}, replacing)
+    if name == "doc_pdf_pages":
+        return _pdf_pages(root, _spec(arguments, {"op", "paths", "picture", "options", "save_as"}))
+    if name == "doc_format":
+        return _doc_format(root, _spec(arguments, {"action", "name", "logo", "sample", "default", *FORMAT_KEYS}))
     if name == "doc_make_xlsx":
         spec = _spec(arguments, {"path", "sheets", "theme", "replace"})
         path, replacing = _target(root, spec, ".xlsx")
@@ -324,6 +356,169 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         spec = _spec(arguments, {"path", "offset"})
         return read_file(_inside(root, spec["path"], True), int(spec.get("offset") or 0))
     raise DocsError("Unknown document tool")
+
+
+# ------------------------------------------------------------------------------------------------ their own format
+FORMAT_LOGO = "\x00format-logo"
+_FORMAT_IN_USE: dict = {}
+_FORMAT_NAME = re.compile(r"[a-z0-9-]{1,40}")
+
+
+def _formats_dir() -> Path:
+    override = os.environ.get("SMARA_DOC_FORMATS_DIR")
+    if override:
+        return Path(override)
+    from .native_management import settings_path
+    return settings_path().parent / "doc-formats"
+
+
+def _formats() -> dict:
+    try:
+        value = json.loads((_formats_dir() / "formats.json").read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_formats(data: dict) -> None:
+    folder = _formats_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    staged = folder / "formats.json.new"
+    staged.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(staged, folder / "formats.json")
+
+
+def _format_name(value) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")[:40]
+
+
+def _with_format(spec: dict) -> tuple[dict, dict]:
+    """The spec with their saved format underneath (named, else the default): what the call says wins."""
+    spec = dict(spec)
+    wanted = spec.pop("my_format", None)
+    _FORMAT_IN_USE.clear()
+    if wanted is not None and _format_name(wanted) in ("", "none", "no", "plain"):
+        return spec, {}
+    data = _formats()
+    saved = data.get("formats", {})
+    name = _format_name(wanted) if wanted else data.get("default")
+    fmt = saved.get(name or "")
+    if not fmt:
+        return spec, ({"format_note": f"No saved format named {wanted!r}; made in the plain style"} if wanted else {})
+    for key in FORMAT_KEYS:
+        if key in fmt and spec.get(key) in (None, ""):
+            spec[key] = fmt[key]
+    if not spec.get("logo") and data.get("_logo_of", {}).get(name):
+        spec["logo"] = FORMAT_LOGO
+        _FORMAT_IN_USE["name"] = name
+    return spec, {"used_format": name}
+
+
+def _doc_format(root: Path, spec: dict) -> dict:
+    action = spec.get("action")
+    data = _formats()
+    saved = data.setdefault("formats", {})
+    if action == "list":
+        return {"formats": [{"name": n, **f, "default": n == data.get("default"), "logo": n in data.get("_logo_of", {})} for n, f in sorted(saved.items())]}
+    name = _format_name(spec.get("name"))
+    if not _FORMAT_NAME.fullmatch(name or ""):
+        raise DocsError("Give the format a short name, like my-letterhead or shop-bills")
+    if action == "delete":
+        gone = saved.pop(name, None) is not None
+        logo = data.get("_logo_of", {}).pop(name, None)
+        if logo:
+            (_formats_dir() / logo).unlink(missing_ok=True)
+        if data.get("default") == name:
+            data["default"] = next(iter(sorted(saved)), None)
+        _save_formats(data)
+        return {"deleted": gone, "name": name}
+    if action != "save":
+        raise DocsError("action must be save, list or delete")
+    look = {k: spec[k] for k in FORMAT_KEYS if spec.get(k) not in (None, "")}
+    if "accent_color" in look and not build.hex_color(look["accent_color"], ""):
+        raise DocsError("accent_color must be #RRGGBB")
+    if "style" in look and look["style"] not in build.STYLES:
+        raise DocsError("style must be one of " + ", ".join(build.STYLES))
+    logo_bytes, learned = None, {}
+    if spec.get("sample"):
+        from . import pdf_engine
+        sample = _inside(root, spec["sample"], True)
+        try:
+            got = pdf_engine.run("look", [(sample.name, sample.read_bytes())], {})
+        except pdf_engine.PdfError as error:
+            raise DocsError(str(error)) from None
+        found = got.get("look") or {}
+        learned = {k: v for k, v in {"accent_color": found.get("accent"), "letterhead": found.get("letterhead"),
+                                     "letterhead_line": found.get("line"), "landscape": found.get("landscape")}.items() if v not in (None, "")}
+        look = {**learned, **look}
+        logo_bytes = got.get("logo")
+    if spec.get("logo"):
+        logo_bytes = _image(root)(spec["logo"]).read_bytes()
+        if len(logo_bytes) > 2 * 1024 * 1024:
+            raise DocsError("The logo is larger than 2 MB; use a smaller picture")
+    if name not in saved and len(saved) >= 20:
+        raise DocsError("20 formats are saved already; delete one first")
+    saved[name] = {**saved.get(name, {}), **look}
+    if not saved[name] and not logo_bytes:
+        raise DocsError("Nothing to save: give style, accent_color, letterhead, letterhead_line, footer_text, logo or a sample")
+    if logo_bytes:
+        from PIL import Image
+        import io
+        try:
+            picture = Image.open(io.BytesIO(logo_bytes))
+            picture.load()
+        except Exception:
+            raise DocsError("The logo is not a picture this can read (PNG or JPG)") from None
+        _formats_dir().mkdir(parents=True, exist_ok=True)
+        picture.save(_formats_dir() / f"{name}-logo.png")
+        data.setdefault("_logo_of", {})[name] = f"{name}-logo.png"
+    if spec.get("default") or not data.get("default"):
+        data["default"] = name
+    _save_formats(data)
+    out = {"saved": True, "name": name, "look": saved[name], "logo": name in data.get("_logo_of", {}), "default": data["default"] == name,
+           "next": "Tell the owner in one line what the format is; doc_make_pdf and doc_make_docx now use it"
+                   + (" by default." if data["default"] == name else f" when asked for '{name}'.")}
+    if learned:
+        out["read_from_sample"] = learned
+    return out
+
+
+def _pdf_pages(root: Path, spec: dict) -> dict:
+    from . import pdf_engine
+    paths = spec.get("paths")
+    paths = [paths] if isinstance(paths, str) else paths
+    if not isinstance(paths, list) or not paths:
+        raise DocsError("paths: the PDFs or pictures in the project, in the order wanted")
+    files = []
+    for value in paths[:pdf_engine.MAX_FILES]:
+        path = _inside(root, value, True)
+        if path.stat().st_size > MAX_FILE:
+            raise DocsError(f"{path.name} is larger than 25 MB")
+        files.append((path.name, path.read_bytes()))
+    op = spec.get("op")
+    if op == "stamp":
+        files = files[:1]
+        if spec.get("picture"):
+            picture = _image(root)(spec["picture"])
+            files.append((picture.name, picture.read_bytes()))
+    options = spec.get("options") if isinstance(spec.get("options"), dict) else {}
+    first = _inside(root, paths[0], True)
+    wanted = spec.get("save_as") or (first.parent.relative_to(root) / (first.stem + {"merge": "_merged", "pages": "_edited", "stamp": "_stamped"}.get(op, ""))).as_posix()
+    try:
+        result = pdf_engine.run(op, files, {**options, "_out": Path(str(wanted)).name})
+    except pdf_engine.PdfError as error:
+        raise DocsError(str(error)) from None
+    if op == "info":
+        return {"info": result["info"]}
+    saved = []
+    folder = Path(str(wanted)).parent.as_posix()
+    for file_name, data in result.pop("files"):
+        target = _new_path(root, (file_name if folder in ("", ".") else f"{folder}/{file_name}"), ".pdf")
+        target.write_bytes(data)
+        _remember(root, target)
+        saved.append(target.relative_to(root).as_posix())
+    return {"saved": saved, **{k: v for k, v in result.items() if k in ("made", "changed", "joined", "parts", "on_pages", "verified")},
+            "next": "Tell the owner the new file name(s) and what changed; their original files are unchanged."}
 
 
 # ------------------------------------------------------------------------------------------------ reading

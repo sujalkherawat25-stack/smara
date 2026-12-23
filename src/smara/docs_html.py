@@ -66,17 +66,24 @@ def print_pdf(page_html: str, out: Path, *, width_mm: float, height_mm: float, m
 # ------------------------------------------------------------------------------------------------ report
 def report_pdf(path: Path, spec: dict, resolve_image) -> dict:
     blocks = build.clean_blocks(spec.get("blocks"))
-    primary, dark, _accent, _soft = build.theme_colors(spec.get("theme"))
+    primary, dark, _accent, _soft = build.colors_for(spec)
     ink = build.text_on(primary)
+    style = spec.get("style") if spec.get("style") in build.STYLES else "report"
     width_mm, height_mm = (215.9, 279.4) if str(spec.get("page") or "A4").upper() == "LETTER" else (210, 297)
-    if spec.get("landscape"):
+    if build.landscape_for(spec):
         width_mm, height_mm = height_mm, width_mm
     parts = []
+    logo = f'<img class="logo" src="{_data_uri(resolve_image(spec["logo"]))}">' if spec.get("logo") else ""
+    letterhead = build.clean_text(spec.get("letterhead"), 80)
+    if logo or letterhead:
+        line = build.clean_text(spec.get("letterhead_line"), 160)
+        parts.append(f'<div class="lh">{logo}<div><div class="lhn">{_e(letterhead)}</div><div class="lhl">{_e(line)}</div></div></div>')
     title = build.clean_text(spec.get("title"), 200)
     if title:
         parts.append(f'<h1 class="title">{_e(title)}</h1>')
     if spec.get("subtitle"):
         parts.append(f'<p class="sub">{_e(build.clean_text(spec["subtitle"], 300))}</p>')
+    signs = []
     for block in blocks:
         kind = block["type"]
         if kind == "heading":
@@ -110,6 +117,29 @@ def report_pdf(path: Path, spec: dict, resolve_image) -> dict:
             parts.append('<div style="break-after:page"></div>')
         elif kind == "spacer":
             parts.append('<div style="height:14pt"></div>')
+        elif kind == "signature":
+            signs.append(f'<div class="sign">{_e(block["text"])}</div>')
+            if style != "certificate":
+                parts.append("<div class='signs'>" + signs.pop() + "</div>")
+        elif kind == "timetable":
+            parts.append(_timetable(block))
+    if signs:
+        parts.append("<div class='signs'>" + "".join(signs) + "</div>")
+    extra = {
+        "certificate": f"body{{text-align:center;font-family:Georgia,'Nirmala UI',serif}} .lh{{justify-content:center;flex-direction:column}} "
+                       f"h1.title{{font-size:32pt;color:{primary};margin-top:10pt}} h2{{font-size:24pt;color:#16181B}} p{{font-size:13pt}} "
+                       f".frame{{box-sizing:border-box;border:3px double {primary};padding:10mm;min-height:160mm}} .signs{{justify-content:space-around}}",
+        "flyer": f"body{{text-align:center}} h1.title{{background:{primary};color:{ink};padding:14pt;border-radius:4pt;font-size:30pt}} "
+                 f"p,li{{font-size:13pt}} ul,ol{{list-style-position:inside;padding:0}}",
+        "invoice": f"h1.title{{text-align:right;color:{primary};letter-spacing:.06em;text-transform:uppercase;font-size:24pt}} .sub{{text-align:right}} "
+                   f"tr.total td{{background:{primary};color:{ink}}}",
+        "letter": "h1.title{font-size:11pt;color:#16181B;margin:10pt 0}",
+        "timetable": "h1.title{font-size:16pt} body{font-size:9.5pt}",
+        "minimal": "th{background:#fff;color:#111;border-bottom:1.5pt solid #111}",
+    }.get(style, "")
+    body = "".join(parts)
+    if style == "certificate":
+        body = f'<div class="frame">{body}</div>'
     document = f"""<!doctype html><html><head><meta charset="utf-8"><style>
 body{{font-family:{FONT_STACK};font-size:10.5pt;line-height:1.5;color:#16181B;margin:0}}
 h1.title{{color:{dark};font-size:22pt;margin:0 0 3pt;line-height:1.2}} .sub{{color:#555B63;font-size:11.5pt;margin:0 0 12pt}}
@@ -119,13 +149,60 @@ table{{border-collapse:collapse;width:100%;margin:8pt 0 12pt;font-size:10pt}} th
 th{{background:{primary};color:{ink};text-align:left;padding:5pt 7pt;border:1px solid #C9CED3}}
 td{{padding:5pt 7pt;border:1px solid #C9CED3;vertical-align:top}} td.num{{text-align:right;font-variant-numeric:tabular-nums}}
 tr.total td{{font-weight:700;background:#E7ECEF}} img{{max-width:100%}}
-</style></head><body>{''.join(parts)}</body></html>"""
-    style = "font-size:8pt;color:#555B63;width:100%;text-align:center;font-family:Arial,sans-serif;"
+.lh{{display:flex;align-items:center;gap:10pt;border-bottom:1.5pt solid {primary};padding-bottom:6pt;margin-bottom:12pt}} img.logo{{max-height:18mm;max-width:45mm}}
+.lhn{{font-size:17pt;font-weight:700;color:{primary}}} .lhl{{font-size:8.5pt;color:#555B63}}
+.signs{{display:flex;gap:30pt;margin-top:28pt}} .sign{{border-top:1px solid #9AA5B1;padding-top:3pt;width:55mm;font-size:9pt;color:#555B63;text-align:center}}
+table.tt{{table-layout:fixed;font-size:8.8pt}} table.tt th{{text-align:center}} table.tt td{{text-align:center;vertical-align:middle;height:24pt}}
+table.tt td.slot{{background:#F4F6F8;font-weight:600;white-space:nowrap}} table.tt td.band{{background:#ECEFF1;letter-spacing:.1em;text-transform:uppercase;color:#52606D}}
+table.tt td span{{display:block;font-size:7.6pt;color:#3E4C59}} .legend{{font-size:8.5pt;color:#3E4C59}}
+{extra}
+</style></head><body>{body}</body></html>"""
+    small = "font-size:8pt;color:#555B63;width:100%;text-align:center;font-family:Arial,sans-serif;"
     footer_text = _e(build.clean_text(spec.get("footer_text"), 200))
-    footer = f'<div style="{style}">{footer_text + " &nbsp; " if footer_text else ""}Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>'
-    header = f'<div style="{style}text-align:left;padding-left:18mm;">{_e(build.clean_text(spec["header_text"], 120))}</div>' if spec.get("header_text") else ""
+    footer = f'<div style="{small}">{footer_text + " &nbsp; " if footer_text else ""}Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>'
+    header = f'<div style="{small}text-align:left;padding-left:18mm;">{_e(build.clean_text(spec["header_text"], 120))}</div>' if spec.get("header_text") else ""
+    if style in ("certificate", "flyer"):            # one page to hand out: no page count
+        footer = f'<div style="{small}">{footer_text}</div>' if footer_text else ""
     print_pdf(document, path, width_mm=width_mm, height_mm=height_mm, margin_mm=(18, 18, 18, 18), header=header, footer=footer)
     return {"blocks": len(blocks), "engine": "browser"}
+
+
+def _timetable(block: dict) -> str:
+    """The same grid as the hosted renderer: one colour per subject, a row that is the same everywhere is one band, and the same
+    subject in back-to-back rows of a column is one tall cell."""
+    cols, rows = block["columns"], block["rows"]
+    colour = build.subject_colours(rows)
+    span = [[1] * len(cols) for _ in rows]
+    for j in range(len(cols)):
+        i = 0
+        while i < len(rows):
+            k = i + 1
+            while (k < len(rows) and rows[i][1][j].strip() and rows[k][1][j] == rows[i][1][j]
+                   and not build.is_band(rows[k][1]) and not build.is_band(rows[i][1])):
+                k += 1
+            span[i][j] = k - i
+            for m in range(i + 1, k):
+                span[m][j] = 0
+            i = k
+
+    def cell(text):
+        lines = [x for x in str(text).splitlines() if x.strip()]
+        return (f"<b>{_e(lines[0])}</b>" + "".join(f"<span>{_e(x)}</span>" for x in lines[1:])) if lines else ""
+    head = f"<th>{_e(block['corner'])}</th>" + "".join(f"<th>{_e(c)}</th>" for c in cols)
+    body = []
+    for i, (label, cells) in enumerate(rows):
+        tds = [f"<td class='slot'>{_e(label)}</td>"]
+        if build.is_band(cells):
+            tds.append(f"<td class='band' colspan='{len(cols)}'>{cell(cells[0])}</td>")
+        else:
+            for j, text in enumerate(cells):
+                if span[i][j]:
+                    fill = colour.get(build.subject_key(text))
+                    tds.append(f"<td{f' rowspan={span[i][j]}' if span[i][j] > 1 else ''}{f' style=background:{fill}' if fill else ''}>{cell(text)}</td>")
+        body.append("<tr>" + "".join(tds) + "</tr>")
+    title = f"<h3>{_e(block['title'])}</h3>" if block["title"] else ""
+    legend = ("<p class='legend'>" + " · ".join(f"<b>{_e(a)}</b> {_e(b)}" for a, b in block["legend"]) + "</p>") if block["legend"] else ""
+    return f"{title}<table class='tt'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>{legend}"
 
 
 # ------------------------------------------------------------------------------------------------ poster

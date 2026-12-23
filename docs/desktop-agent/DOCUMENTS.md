@@ -1,6 +1,6 @@
 # Document tools
 
-Every Desktop chat and background task has six built-in document tools (MCP server `smara_docs`, `src/smara/native_docs.py`).
+Every Desktop chat and background task has these built-in document tools (MCP server `smara_docs`, `src/smara/native_docs.py`).
 They need neither Microsoft Office nor Python on the PC; the libraries ship inside the app.
 
 | Tool | Makes |
@@ -8,7 +8,9 @@ They need neither Microsoft Office nor Python on the PC; the libraries ship insi
 | `doc_make_docx` | Word: title, headings, paragraphs, bullets, tables with a total row, pictures, page numbers |
 | `doc_make_xlsx` | Excel: header styling, number formats, totals as real formulas, and the computed values returned |
 | `doc_make_pptx` | PowerPoint 16:9: cover, bullets, table, picture, speaker notes |
-| `doc_make_pdf` | PDF report or letter (same blocks as Word) |
+| `doc_make_pdf` | PDF in a layout (`style`: report, letter, invoice, certificate, flyer, timetable, minimal), same blocks as Word plus `timetable` and `signature`, with a logo, letterhead and their own colour |
+| `doc_pdf_pages` | New PDFs from the project's PDFs and photos: merge (photos become pages, insert after page n), split, reorder/delete/rotate/blank pages, stamp words, a logo or signature, a watermark or page numbers, and info (pages, sizes, form fields). Shared engine with hosted Smara: `src/smara/pdf_engine.py` = `server/src/agent/pdf_engine.py` |
+| `doc_format` | The owner's own format (layout, colour, letterhead, footer, logo), saved by name or learned from a sample PDF or picture; the default applies to every Word and PDF file until they say otherwise. Kept beside Smara's settings in `doc-formats/` |
 | `doc_make_poster` | One-page poster as PDF plus a PNG for WhatsApp; sizes A4, A3, A5, square, story |
 | `doc_read` | Text of a Word, Excel, PowerPoint or PDF file, with formulas and their values, and a layout line for Word |
 

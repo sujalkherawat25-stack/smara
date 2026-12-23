@@ -168,16 +168,32 @@ TOOLS = [
         "alive (thanks, good news, a file received, a greeting, a done job). It is not a reply: still write your answer. Use it "
         "now and then, at most once per turn, never on every message and never on bad news, anger or a serious question.",
         {"emoji": {"type": "string", "enum": list(REACTIONS)}}, ["emoji"]),
-    _fn("make_document", "Make a professional PDF (or Word, format=docx) document for the owner: kind=statement (a customer's "
-        "account statement, needs party_id), reminder_letter (needs party_id and body = the letter's paragraph(s) only), "
-        "payables_schedule (supplier bills with 43B(h) deadlines), owner_report (receivables, ageing, collections; days = period), "
-        "or custom (title + blocks you provide). Numbers for the first four come from the database, not from you. Returns a "
-        "file_ref and the headline figures; then call send_file_to_owner. Read the making-documents skill for custom blocks. "
-        "NOT for a PDF or Word file the owner sent to be edited, filled or reused: that is edit_document (a new document would lose its "
-        "logos and layout).",
+    _fn("make_document", "Make a PDF (or Word, format=docx) for the person. kind=statement (party_id), reminder_letter (party_id + body = the "
+        "paragraphs only), payables_schedule, owner_report (days): numbers come from the database. kind=custom: title + blocks you write "
+        "(headings, text, tables, bullets, photos by file_ref, a timetable grid, signatures; load the making-documents skill first). "
+        "style: report|letter|invoice|certificate|flyer|timetable|minimal. look: {accent, font, landscape, letterhead, line, footer, logo "
+        "(a picture's file_ref)}. Their saved format (doc_format) applies by itself; my_format names another, or 'none'. Then "
+        "send_file_to_owner. NOT for a file they sent: edit_document changes its words, pdf_tool its pages.",
         {"kind": {"type": "string", "enum": ["statement", "reminder_letter", "payables_schedule", "owner_report", "custom"]},
          "format": {"type": "string", "enum": ["pdf", "docx"]}, "party_id": _S, "body": _S, "days": {"type": "integer"},
-         "title": _S, "subtitle": _S, "blocks": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
+         "title": _S, "subtitle": _S, "blocks": {"type": "array", "items": {"type": "object"}},
+         "style": {"type": "string", "enum": ["report", "letter", "invoice", "certificate", "flyer", "timetable", "minimal"]},
+         "look": {"type": "object"}, "my_format": _S}, ["kind"]),
+    _fn("pdf_tool", "Page work on PDFs or photos they SENT; makes a new file, theirs stays as it was. op=merge (file_refs in order; photos "
+        "become pages; options.at=n puts the later files after page n of the first), split (options.ranges ['1-3','4-']; none = one file "
+        "per page), pages (options: order [3,1,2], delete, rotate 90|180|270 + rotate_pages, blank_after), stamp (one PDF, picture_ref = a "
+        "logo/signature/stamp photo; options: text, watermark, page_numbers true or 'Page {n} of {total}', position top-left|top|top-right|"
+        "center|bottom-left|bottom|bottom-right, on_pages, width_mm, x_mm+y_mm from the top-left, size, color, opacity), info (pages, sizes, "
+        "form fields: fill them with edit_document). Stamped words in English letters only.",
+        {"op": {"type": "string", "enum": ["merge", "split", "pages", "stamp", "info"]}, "file_refs": {"type": "array", "items": _S},
+         "picture_ref": _S, "options": {"type": "object"}, "output_name": _S}, ["op", "file_refs"]),
+    _fn("doc_format", "The person's own document format: the look they want every document in. save when they like a document's look, "
+        "send a sample of how theirs should look, or give a logo: name, style, look {accent, font, landscape, page, letterhead, line, "
+        "footer, border}, logo_ref (a picture), sample_ref (a PDF or photo they like: its colour, font, letterhead and logo are read), "
+        "default (true: every document uses it). list, or delete by name. Only at their wish.",
+        {"action": {"type": "string", "enum": ["save", "list", "delete"]}, "name": _S,
+         "style": {"type": "string", "enum": ["report", "letter", "invoice", "certificate", "flyer", "timetable", "minimal"]},
+         "look": {"type": "object"}, "logo_ref": _S, "sample_ref": _S, "default": {"type": "boolean"}}, ["action"]),
     _fn("load_skill", "Load detailed step-by-step instructions for a kind of task (the list of skills is in your instructions). "
         "Load the matching skill BEFORE starting that task, then follow it.", {"name": _S}, ["name"]),
     _fn("sign_in_link", "LAST resort for a site sign-in that needs a password or a CAPTCHA (for a phone/email + code sign-in use "
@@ -401,7 +417,9 @@ TOOL_NAMES = frozenset(t["function"]["name"] for t in TOOLS)
 ACCOUNTS_TOOLS = frozenset({"tds_check", "gst_reconcile", "bank_reconcile", "audit_gst_register", "ageing_report", "check_gstin",
                             "query_ledger_sql", "set_customer_phone", "propose_ledger_adjustment", "record_sale", "record_payment",
                             "find_customer", "build_payment_request"})
-CORE_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ACCOUNTS_TOOLS]
+# Tools that only work on a file in the chat: offered once one is there (agent_loop.tools_for).
+FILE_TOOLS = frozenset({"pdf_tool"})
+CORE_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ACCOUNTS_TOOLS | FILE_TOOLS]
 # What run_python's helpers do for books: 2,500 characters only the turns that get the accounts tools read.
 PYTHON_BOOKS = (
     " FOR BOOKS (what customers owe, receipts against invoices, TDS, GST bills) do NOT hand-write the matching: "
