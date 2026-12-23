@@ -16,8 +16,10 @@ from src.box.sandbox import safe_name
 KINDS = ("statement", "payables_schedule", "owner_report", "reminder_letter", "custom")
 FORMATS = ("pdf", "docx")
 MAX_BLOCKS, MAX_ROWS, MAX_COLS, MAX_TEXT = 60, 500, 12, 3000
-BLOCK_TYPES = frozenset({"heading", "paragraph", "table", "stats", "keyvalues", "bar_chart", "note"})
-WORDS_BLOCKS = frozenset({"heading", "paragraph", "note"})     # blocks that are only words: with none, the page shows nothing
+BLOCK_TYPES = frozenset({"heading", "paragraph", "table", "stats", "keyvalues", "bar_chart", "note", "letter", "signature", "bullets",
+                         "numbered", "image", "timetable", "page_break", "spacer"})
+MAX_PICTURES, MAX_PICTURE_BYTES = 12, 8 * 1024 * 1024
+WORDS_BLOCKS = frozenset({"heading", "paragraph", "note", "letter"})     # blocks that are only words: with none, the page shows nothing
 AGING = (("Not yet due", None, 0), ("1–30 days", 1, 30), ("31–60 days", 31, 60), ("61–90 days", 61, 90), ("Over 90 days", 91, 10 ** 6))
 
 RENDER = '''import json, smara_docs
@@ -281,14 +283,98 @@ def clean_custom(args: dict) -> list[dict]:
             c["items"] = (b.get("items") or [])[:60]
             if b["type"] == "bar_chart":
                 c["money"] = bool(b.get("money", True))
+        elif b["type"] in ("bullets", "numbered"):
+            items = b.get("items") if isinstance(b.get("items"), list) else [x for x in str(b.get("text") or "").splitlines() if x.strip()]
+            if not items:
+                raise ValueError(f"block {position} ({b['type']}) needs items: a list of lines")
+            c["items"] = [str(x)[:600] for x in items[:80]]
+        elif b["type"] == "image":
+            ref = b.get("file_ref") or b.get("src") or b.get("ref")
+            if not isinstance(ref, str) or not ref.strip():
+                raise ValueError(f"block {position} (image) needs file_ref: the file_ref of the photo or picture from the chat")
+            c["file_ref"] = ref.strip()
+            try:
+                c["width"] = max(8, min(int(float(str(b.get("width") or 60).rstrip("%"))), 100))
+            except ValueError:
+                c["width"] = 60
+            if b.get("align") in ("left", "center", "right"):
+                c["align"] = b["align"]
+        elif b["type"] == "timetable":
+            cols = b.get("columns") or b.get("days") or []
+            rows = b.get("rows") or []
+            entries = b.get("entries") or []
+            if not (isinstance(rows, list) and rows) and not (isinstance(entries, list) and entries):
+                raise ValueError(f"block {position} (timetable) needs columns and rows: [[time, cell, cell, ...]] or entries [{{row, column, text}}]")
+            c["columns"] = [str(x)[:40] for x in cols][:16]
+            c["rows"] = [(list(r)[:17] if isinstance(r, (list, tuple)) else r) for r in rows[:60] if isinstance(r, (list, tuple, dict))]
+            c["entries"] = [e for e in entries[:600] if isinstance(e, dict)] if isinstance(entries, list) else []
+            c["legend"] = [list(x)[:2] for x in (b.get("legend") or [])[:20] if isinstance(x, (list, tuple))]
+            c["corner"] = str(b.get("corner") or "")[:30]
         out.append(c)
     return out
 
 
 async def custom(app, tenant, args: dict, today: date) -> tuple[dict, dict]:
     spec = _frame(tenant, str(args.get("title") or "Report")[:120], str(args.get("subtitle") or "")[:160], [["Date", dmy(today)]], today)
+    if args.get("style") in ("certificate", "flyer", "timetable"):
+        spec["meta"] = []                     # a dated label means nothing on these
     spec["blocks"] = clean_custom(args)
     return spec, {"blocks": len(spec["blocks"])}
+
+
+async def _pictures(app, ctx, spec: dict, look: dict, fmt: dict | None) -> tuple[dict, list[str]]:
+    """The pictures the document shows, fetched into the job's files: each image block's photo and the logo (from the look, or the
+    saved format). A file that is not a picture is left out and said."""
+    from src.agent import actions, doc_formats
+    files, notes, n = {}, [], 0
+
+    async def fetch(ref: str, stem: str) -> str | None:
+        try:
+            data, _, filename = await actions._fetch(app, ref, ctx)
+        except Exception:
+            notes.append(f"{ref} could not be fetched")
+            return None
+        kind = doc_formats.picture_kind(data)
+        if not kind or len(data) > MAX_PICTURE_BYTES:
+            notes.append(f"{filename or ref} is not a picture under 8 MB (PNG, JPG, GIF, WebP), so it was left out")
+            return None
+        files[f"{stem}.{kind}"] = data
+        return f"in/{stem}.{kind}"
+    for b in spec["blocks"]:
+        if b.get("type") == "image":
+            n += 1
+            src = await fetch(b.pop("file_ref"), f"picture{n}") if n <= MAX_PICTURES else None
+            if src:
+                b["src"] = src
+    spec["blocks"] = [b for b in spec["blocks"] if b.get("type") != "image" or b.get("src")]
+    logo_ref = look.pop("logo", None)
+    if logo_ref:
+        if src := await fetch(str(logo_ref), "logo"):
+            look["logo"] = src
+    elif fmt and fmt.get("logo"):
+        kind = doc_formats.picture_kind(bytes(fmt["logo"])) or "png"
+        files[f"logo.{kind}"] = bytes(fmt["logo"])
+        look["logo"] = f"in/logo.{kind}"
+    return files, notes
+
+
+async def _look(app, ctx, args: dict) -> tuple[str, dict, dict | None, list[str]]:
+    """Style and look for this document: the saved format (named, else their default) with what this call says on top."""
+    from src.agent import doc_formats
+    try:
+        fmt = await doc_formats.get(app.state.pool, ctx.tenant_id, args.get("my_format") if args.get("my_format") else None)
+    except Exception:
+        fmt = None
+    notes = []
+    if args.get("my_format") and fmt is None and doc_formats.name_of(args["my_format"]) not in ("none", "no", "plain"):
+        notes.append(f"no saved format named {args['my_format']!r}; made in the plain style")
+    saved = dict(fmt["look"]) if fmt else {}
+    given, dropped = doc_formats.clean_look(args.get("look"))
+    notes += [f"look: {d} was ignored" for d in dropped]
+    style = args.get("style") if args.get("style") in doc_formats.STYLES else given.pop("style", None) or saved.pop("style", None) or "report"
+    given.pop("style", None)
+    saved.pop("style", None)
+    return style, {**saved, **given}, fmt, notes
 
 
 BUILDERS = {"statement": statement, "reminder_letter": reminder_letter, "payables_schedule": payables_schedule,
@@ -305,16 +391,38 @@ async def make_document(app, ctx: SessionCtx, args: dict) -> dict:
         spec, summary = await BUILDERS[kind](app, tenant, args, today)
     except ValueError as e:
         return {"error": str(e)}
+    style, look, saved, notes = await _look(app, ctx, args)
+    if kind != "custom":
+        style = "report"                     # the ledger documents keep their layout; their colour, logo and letterhead follow the look
+    files, pic_notes = await _pictures(app, ctx, spec, look, saved)
+    notes += pic_notes
+    if look.get("letterhead"):
+        spec["shop"]["name"] = look["letterhead"]
+    if look.get("line"):
+        spec["shop"]["line"] = look["line"]
+    if "footer" in look:
+        spec["footer"] = look["footer"]
+    spec["style"], spec["look"] = style, {k: v for k, v in look.items() if k in ("accent", "font", "landscape", "page", "logo", "border")}
     who = re.sub(r"\W+", "_", spec["meta"][1][1] if kind in ("statement", "reminder_letter") else "")[:30].strip("_")
     label = kind.replace('_', ' ').title().replace(' ', '_')
     if kind == "custom":              # a finished report is named after what it is ('GSTR-2B_reconciliation_2026-11-21.pdf'), not 'Custom_...'
         label = re.sub(r"[^A-Za-z0-9\-]+", "_", str(args.get("title") or "")).strip("_")[:50] or label
+        if not re.search(r"[A-Za-z]{3}", label):   # a title in Hindi or another script leaves only digits ('1_2026-12-23.pdf')
+            label = "Document" if style == "report" else style.title()
     name = safe_name(f"{label}{'_' + who if who else ''}_{today.isoformat()}.{fmt}")
     spec["_format"], spec["_filename"] = fmt, name
-    res = await app.state.sandbox.run(RENDER, {"spec.json": json.dumps(spec, ensure_ascii=False).encode("utf-8")}, timeout_s=60)
+    res = await app.state.sandbox.run(RENDER, {**files, "spec.json": json.dumps(spec, ensure_ascii=False).encode("utf-8")}, timeout_s=60)
     if res.get("exit_code") != 0 or name not in (res.get("outputs") or []):
         return {"error": "the document could not be made", "detail": (res.get("stderr") or res.get("error") or "")[-400:]}
     ref = f"sandbox:{res['job_id']}:{name}"
     pages = (res.get("result") or {}).get("pages")
-    return {"file_ref": ref, "filename": name, "pages": pages, "figures": summary, "output_file_refs": [ref], "_new_files": [ref],
-            "next": "Check the figures above against what the owner asked, then call send_file_to_owner with this file_ref."}
+    out = {"file_ref": ref, "filename": name, "pages": pages, "figures": summary, "output_file_refs": [ref], "_new_files": [ref],
+           "style": style, "next": "Check the figures above against what the owner asked, then call send_file_to_owner with this file_ref."}
+    if saved:
+        out["used_format"] = saved["name"]
+    if notes:
+        out["notes"] = notes
+    if not saved and kind == "custom" and (args.get("look") or args.get("style") not in (None, "report")):
+        out["next"] += (" If they like this look, offer once to save it as their format (doc_format save) so every document "
+                        "comes out this way.")
+    return out
