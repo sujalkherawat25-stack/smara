@@ -110,3 +110,26 @@ async def test_delete_all_files_needs_its_exact_phrase_and_can_be_restored(pool,
     await tgmod.handle_update(app, msg("DELETE ALL FILES"))
     assert owner_files.used_bytes(str(tmp_path), t.id) == 0 and "hata di gayi" in app.state.tg.sent[-1]["text"]
     assert owner_files.restore(str(tmp_path), t.id, 1, datetime.now(timezone.utc))["name"] == "bills.xlsx"
+
+
+async def test_the_erasure_reaches_browsers_and_sandbox_jobs_and_stops_when_a_file_will_not_go(pool, tmp_path):
+    app, t = await shop(pool, tmp_path)
+    asked = []
+
+    class Browsers:
+        async def erase(self, tenant_id):
+            asked.append(("browsers", tenant_id))
+
+    class Box:
+        stuck = True
+
+        def erase(self, tenant_id):
+            asked.append(("jobs", tenant_id))
+            if self.stuck:
+                raise PermissionError("in use")
+    app.state.browsers, app.state.sandbox = Browsers(), Box()
+    assert "Try again" in await erasure.erase_account(app, t.id)
+    assert await tenants.by_id(pool, t.id) is not None                 # still there, so the same words can be sent again
+    app.state.sandbox.stuck = False
+    assert await erasure.erase_account(app, t.id) is None
+    assert await tenants.by_id(pool, t.id) is None and {("browsers", t.id), ("jobs", t.id)} <= set(asked)
