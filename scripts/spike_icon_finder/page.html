@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Spike Shop Test</title>
+<style>
+body{font:15px "Segoe UI",Arial;margin:0;background:#fff;color:#222}
+header{background:#1d4f91;color:#fff;padding:10px 18px;display:flex;gap:14px;align-items:center}
+main{display:flex;gap:24px;padding:14px 18px}
+.row{display:flex;justify-content:space-between;align-items:center;width:470px;padding:7px 0;border-bottom:1px solid #ddd}
+.add{border:1px solid #1a8f4a;color:#1a8f4a;border-radius:5px;padding:3px 18px;font-weight:600;cursor:pointer}
+.ic{display:inline-flex;width:38px;height:34px;align-items:center;justify-content:center;border:1px solid #bbb;border-radius:6px;cursor:pointer;background:#f7f7f7}
+.ic svg{width:20px;height:20px;fill:none;stroke:#333;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.hi{display:inline-block;background:#1d4f91;color:#fff;border-radius:5px;padding:8px 18px;margin:0 8px 10px 0;font:16px "Nirmala UI";cursor:pointer}
+button,input{font:15px "Segoe UI"}
+#pop{display:none;position:fixed;left:150px;top:140px;width:620px;height:330px;background:#fff7d6;border:3px solid #c90;padding:20px}
+</style>
+<header><b>Spike Shop Test</b><input id="search" aria-label="Search items" placeholder="Search items"><button id="go">Find</button><a id="orders" href="#o" style="color:#fff">My orders</a>
+<span id="hit" aria-hidden="true" style="margin-left:auto">none</span></header>
+<main><section id="list" aria-hidden="true"></section>
+<section><h3>Described controls</h3><p><button id="save">Save draft</button> <button id="report">Open report</button> <label><input type="checkbox" id="gst"> Include GST</label></p>
+<h3>Tools</h3><p id="tools" aria-hidden="true"></p><h3>हिन्दी</h3><p id="hindi" aria-hidden="true" style="width:430px"></p></section></main>
+<div id="pop" role="dialog"><h2>Offer of the day</h2><p>This box covers the page.</p><button id="close">Close offer</button></div>
+<script>
+const items=["Basmati Rice 5kg","Toor Dal 1kg","Sunflower Oil 1L","Atta 10kg","Sugar 2kg","Tea Powder 500g","Turmeric 200g","Salt 1kg","Ghee 500ml","Poha 1kg"];
+list.innerHTML="<h3>Items</h3>"+items.map((n,i)=>`<div class="row"><span>${n}</span><span>Rs ${95+i*37}</span><span class="add t" id="add${i}">ADD</span></div>`).join("");
+const P={bin:'<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/>',printer:'<path d="M6 9V3h12v6M6 18H4v-8h16v8h-2M7 14h10v7H7z"/>',download:'<path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>',bell:'<path d="M18 9a6 6 0 0 0-12 0c0 6-3 7-3 7h18s-3-1-3-7M10 20a2 2 0 0 0 4 0"/>',lens:'<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/>',pencil:'<path d="M4 20l1-5L16 4l4 4L9 19z"/>',cart:'<circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/><path d="M2 3h3l3 12h11l2-8H6"/>',calendar:'<path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/>'};
+tools.innerHTML=Object.entries(P).map(([k,v])=>`<span class="ic t" id="ic_${k}"><svg viewBox="0 0 24 24">${v}</svg></span> `).join("");
+hindi.innerHTML=["जोड़ें","बिल देखें","आगे बढ़ें","खोजें","वापस जाएं"].map((n,i)=>`<span class="hi t" id="hi${i}">${n}</span>`).join("");
+document.addEventListener("click",e=>{const t=e.target.closest("[id]");window.hits=(window.hits||[]);window.hits.push(t?t.id:"page");document.getElementById("hit").textContent=t?t.id:"page"});
+document.getElementById("close").onclick=()=>pop.style.display="none";
+</script></html>

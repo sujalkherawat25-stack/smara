@@ -345,6 +345,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
             "mcp_servers.smara_computer.required": granted, "mcp_servers.smara_computer.tool_timeout_sec": 60,
             "mcp_servers.smara_computer.default_tools_approval_mode": "prompt"})
         for entry in computer_tools: settings[f'mcp_servers.smara_computer.tools.{entry["name"]}.approval_mode'] = approval_mode(entry["name"])
+        from .native_icon_finder import enabled as icon_finder       # an experiment, off unless the owner sets SMARA_ICON_FINDER=1
+        if icon_finder(): settings["mcp_servers.smara_computer.env.SMARA_ICON_FINDER"] = "1"
         settings["mcp_servers.smara_computer.env.SMARA_AGENT_LABEL"] = (agent_label or "Smara chat")[:80]
         if task_id:
             settings["mcp_servers.smara_computer.env.SMARA_TASK_ID"] = task_id[:80]

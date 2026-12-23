@@ -29,7 +29,7 @@ from .native_profiles import read_object, write_object, state_path
 from .native_goals import workspace_key
 from .mcp_tool import tool, MAX_BYTES
 from . import computer_control as control
-from . import native_ocr, native_views
+from . import native_icon_finder, native_ocr, native_views
 
 ACTION_LIMIT = 400
 EDITOR_EXES = {"notepad.exe", "wordpad.exe", "winword.exe", "notepad++.exe", "code.exe"}   # whose main text area is a plain Edit box
@@ -94,6 +94,11 @@ TOOLS = [
           "from_date": {"type": "string", "description": "YYYYMMDD"}, "to_date": {"type": "string", "description": "YYYYMMDD"}, "voucher_type": {"type": "string"},
           "limit": {"type": "integer", "minimum": 1, "maximum": 500}, "port": {"type": "integer"}}, ["report"]),
 ]
+if native_icon_finder.enabled():       # an experiment the owner switches on; without it this list is exactly as before
+    TOOLS.append(tool("computer_find_icon", "Find a button that has NO words (a bin, a printer, a pencil) on the picture of the latest observation, when neither the "
+        "accessibility tree nor a PictureText line shows it. Say what it looks like. It returns an element_index; clicking it always asks the owner, so use "
+        "computer_act_confirmed. It is a guess: check `beside` before you click, and do not use it for anything that has words or a name.",
+        {"observation_id": _ACT_PROPS["observation_id"], "what": {"type": "string", "description": "What it looks like, e.g. the printer icon"}}, ["observation_id", "what"]))
 PROMPTED = {"computer_act_confirmed", "excel_save", "computer_request_access"}
 READONLY = {"computer_windows", "tally_read"}
 for entry in TOOLS:
@@ -178,7 +183,7 @@ def same_element(shown, elements):
     """The one control with the type and name of `shown` in a newer look, or None when it is gone or there are several."""
     if not shown or not (shown.get("name") or shown.get("automation_id")): return None
     alike = [e for e in elements if all((e.get(k) or "") == (shown.get(k) or "") for k in ("type", "name", "automation_id"))]
-    if shown.get("type") == "PictureText":       # a page has many "ADD": only the one at the same place is the same
+    if shown.get("type") in PICTURE:             # a page has many "ADD": only the one at the same place is the same
         alike = [e for e in alike if all(abs(a - b) <= 6 for a, b in zip(e["rel"], shown["rel"]))]
     return alike[0] if len(alike) == 1 else None
 
@@ -212,6 +217,21 @@ def chooses_file(elements, args, focused):
     return action == "type_text" and "\n" in args.get("text", "")
 
 
+PICTURE = {"PictureText", "PictureIcon"}      # found on the picture, not described by Windows: clicked by place
+ICONS_USED = "IconFinderUsed"                 # in a look's elements once the icon finder was used on that window (experiment, off by default)
+
+
+def picture_icon_reason(elements, args):
+    """Every step at an icon the finder guessed asks the owner. So does, on a window where it was used, a step at a bare point that has no
+    words: else the guess could be clicked by its place instead of its number. None, always, while the experiment is off."""
+    if not any(e["type"] in {"PictureIcon", ICONS_USED} for e in elements) or args["action"] == "scroll": return None
+    target = target_element(elements, args)
+    if target and target["type"] == "PictureIcon": return "is at a button with no words, which Smara only guessed from the picture: look at your screen first"
+    if "x" in args and (args["action"] == "drag" or not target or target["type"] in native_ocr.CONTAINERS or not (target.get("name") or "").strip()):
+        return "is at a place with no words, in a window where Smara is guessing icons from the picture: look at your screen first"
+    return None
+
+
 def _sends_on_enter(item):
     return bool(item) and item.get("type") in {"Edit", "ComboBox", "Document"} and bool(ENTER_SENDS.search((item.get("name") or "").strip()))
 
@@ -219,6 +239,7 @@ def _sends_on_enter(item):
 def critical_reason(app, title, blob, elements, args, focused, dialog=None):
     """Why an action must be human-approved, else None. Heuristic, deliberately conservative."""
     action = args["action"]
+    if guessed := picture_icon_reason(elements, args): return guessed
     label_hit = lambda item: commits(item, "element_index" in args)
     if action == "press_key" and "element_index" in args: focused = target_element(elements, args)
     if dialog == "open" and chooses_file(elements, args, focused):
@@ -336,6 +357,7 @@ class Computer:
         self.workspace = Path(workspace).resolve(strict=True)
         self._backend = backend  # Created on first use, so the server starts (and explains the grant) even where UIA is unavailable.
         self.latest = None; self.actions = 0; self.windows = {}
+        self.icon_windows = set()      # windows where the icon finder was used (experiment, off by default)
         self.own_tab = None     # {"window", "title"}: the browser tab this job opened, reused for the next page instead of a new tab
         self.view = None   # the last look at a window: what its element numbers mean, so the next look can list only the changes
         # Who this agent is, for the one-at-a-time mouse/keyboard lock, the Smara bar and the activity log.
@@ -554,6 +576,7 @@ class Computer:
             shot = {"screenshot": str(path), "capture": raw.get("capture"), "image": image}
         elements = raw["elements"]
         if image and text: self._add_picture_words(window["id"], raw, image, delta, was)
+        if window["id"] in self.icon_windows: elements.append(self._icons_used(elements))
         blob = " ".join(e["name"] for e in elements)
         kept, gone = self._renumber(window["id"], elements)
         dialog = file_window(window, elements)
@@ -600,9 +623,49 @@ class Computer:
             elements.append({"index": number + offset, "type": "PictureText", "name": item["text"][:200], "automation_id": "", "enabled": True,
                              "password": False, "sensitive": False, "rect": [left + x1, top + y1, left + x2, top + y2], "rel": [x1, y1, x2, y2], "depth": 0})
 
+    @staticmethod
+    def _icons_used(elements):
+        return {"index": max([e["index"] for e in elements], default=-1) + 1, "type": ICONS_USED, "name": "", "automation_id": "", "enabled": False,
+                "password": False, "sensitive": False, "rect": [-1, -1, -1, -1], "rel": [-1, -1, -1, -1], "depth": 0}
+
+    def find_icon(self, args):
+        """A button with no words, looked for on the latest picture by the owner's own local model. It only adds a numbered guess to the
+        look: clicking it goes through act() with every check, and critical_reason makes it ask the owner."""
+        grant, look, what = self.grant(), self.latest, args["what"]
+        if not look or look["grant_id"] != grant["id"] or args["observation_id"] != look["observation_id"]: raise ValueError("Stale observation; call computer_observe again")
+        if not isinstance(what, str) or not 3 <= len(what.strip()) <= 120 or not what.isprintable(): raise ValueError("Say what the icon looks like, in up to 120 characters")
+        if not look.get("image"): raise ValueError("There is no picture in this look; call computer_observe with its screenshot")
+        found = native_icon_finder.find(look["image"], what.strip())
+        nothing = {"observation_id": look["observation_id"], "found": False, "next": "It is not clearly on this picture. Do not guess a place: scroll, look again, or tell the owner."}
+        if not found: return nothing
+        elements, x, y = look["elements"], found["x"], found["y"]
+        under = target_element([e for e in elements if e["type"] not in native_ocr.CONTAINERS and e["type"] != "PictureIcon"], {"x": x, "y": y})
+        if under and under.get("sensitive"): return nothing
+        if under and (under.get("name") or "").strip():       # Windows or the text reader knows it after all: the usual rules judge it by its name
+            return {"observation_id": look["observation_id"], "found": True, "element_index": under["index"], "name": redact(under["name"])[:120]}
+        page = next((e["rel"] for e in elements if e["type"] == "Document"), None)
+        if page and not (page[0] <= x <= page[2] and page[1] <= y <= page[3]): return nothing      # never the browser's own bars
+        row = sorted((e for e in elements if e["rel"][1] <= y <= e["rel"][3] and e["type"] not in native_ocr.CONTAINERS and not e.get("sensitive")
+                      and (e.get("name") or "").strip()), key=lambda e: e["rel"][0])
+        beside = redact(" ".join(" ".join(e["name"].split()) for e in row))[:50]
+        half, (left, top) = 14, look["rect"][:2]
+        item = {"index": self.view["next"], "raw": -1, "type": "PictureIcon", "automation_id": "", "enabled": True, "password": False, "sensitive": False, "depth": 0,
+                "name": f"looks like {found['looks_like']}" + (f", beside {beside}" if beside else ""),
+                "rect": [left + x - half, top + y - half, left + x + half, top + y + half], "rel": [x - half, y - half, x + half, y + half]}
+        self.view["next"] += 1
+        self.icon_windows.add(look["window"]["id"])
+        elements.append(item)
+        # The card and the automatic answers read the look from its file: it must hold the guess before any step can use it.
+        view = approval_view(look["window"]["app"], look["title"], elements, look["focused"], look["file_window"])
+        native_views.save(look["observation_id"], view)
+        if native_views.load(look["observation_id"]).get("elements") != view["elements"]:
+            elements.remove(item); raise ValueError("The guess could not be recorded for the owner's card, so it is not used")
+        return {"observation_id": look["observation_id"], "found": True, "element_index": item["index"], "looks_like": found["looks_like"], "beside": beside, "guess": True,
+                "next": "Only a guess. If `beside` is not the row or place you mean, do not click. Otherwise use computer_act_confirmed: the owner decides."}
+
     def _click_on(self, window, oid, prior, element, button="left", count=1):
         """Click a control by its handle, or words read off the picture at their place, if that place still looks the same."""
-        if element["type"] != "PictureText":
+        if element["type"] not in PICTURE:
             return self.backend.click_element(window, oid, element.get("raw", element["index"]), element["rect"], button=button, count=count)
         x1, y1, x2, y2 = element["rel"]
         now = self.backend.observe(window, uuid.uuid4().hex, screenshot=True, text=False).get("image")
@@ -686,10 +749,10 @@ class Computer:
         """The screen may have changed since the model looked (a slow answer, the owner's own hand, a page still moving). Look again
         and aim the same step at the same control, found by its type and name. Anything unclear goes back to the model."""
         target = next((e for e in prior["elements"] if e["index"] == args.get("element_index")), None)
-        self.observe(prior["window"]["id"], screenshot=bool(target and target["type"] == "PictureText"))
+        self.observe(prior["window"]["id"], screenshot=bool(target and target["type"] in PICTURE))
         now = self.latest
         if {"x", "y"} & set(args) and args["action"] != "scroll":      # a bare point is good only on a window that looks exactly the same
-            layout = lambda look: (look["title"], look["rect"], [(e["type"], e["name"], e["rel"]) for e in look["elements"] if e["type"] != "PictureText"])
+            layout = lambda look: (look["title"], look["rect"], [(e["type"], e["name"], e["rel"]) for e in look["elements"] if e["type"] not in PICTURE])
             if layout(now) != layout(prior) or time.monotonic() - prior["created"] > OBSERVATION_TTL:
                 raise ValueError("The screen changed since you looked, so a point on it is not safe to use; call computer_observe again")
         plain = lambda title: re.sub(r"^\(\d+\)\s*", "", title or "")
@@ -788,8 +851,8 @@ class Computer:
             element = next(e for e in prior["elements"] if e["index"] == args["element_index"])
             if element.get("sensitive") and action in {"set_value", "type_text"}: raise ValueError("Secret fields are never written by the agent")
             if not element["enabled"]: raise ValueError("Element is disabled")
-            if action == "set_value" and element["type"] == "PictureText": raise ValueError("These are words on the picture, not a box Windows knows: click it, then use type_text")
-        if action == "press_key" and "element_index" in args and focused and focused["type"] == "PictureText":
+            if action == "set_value" and element["type"] in PICTURE: raise ValueError("These are words on the picture, not a box Windows knows: click it, then use type_text")
+        if action == "press_key" and "element_index" in args and focused and focused["type"] in PICTURE:
             raise ValueError("These are words on the picture: click it first, then press_key without element_index")
         self.bump(grant)
         self.latest = None; self.actions += 1  # The observation is spent whatever happens next.
@@ -880,6 +943,7 @@ class Computer:
             if not window_id: raise ValueError("computer_observe needs window_id: call computer_windows and pick one")
             return self.observe(window_id, args.get("screenshot", True), args.get("text", True))
         if name == "computer_steps" and set(args) == {"observation_id", "steps"}: return self.steps(args)
+        if name == "computer_find_icon" and native_icon_finder.enabled() and set(args) == {"observation_id", "what"}: return self.find_icon(args)
         if name in {"computer_act", "computer_act_confirmed"}: return self.act(args, name == "computer_act_confirmed")
         if name in {"excel_live", "excel_save", "tally_read"}:
             grant = self.grant()
