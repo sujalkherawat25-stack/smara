@@ -328,6 +328,9 @@ async def test_make_document_brings_photos_and_logo_into_the_job_and_applies_the
     assert [b["type"] for b in spec["blocks"]] == ["image", "paragraph"] and spec["blocks"][0]["src"] == "in/picture1.jpg"
     assert out["style"] == "flyer" and any("notes.pdf" in n for n in out["notes"]) and any("font" in n for n in out["notes"])
     assert "offer once to save it" in out["next"]
+    hindi = await documents.make_document(app, ctx, {"kind": "custom", "title": "सूचना: 1 जनवरी को छुट्टी", "style": "letter",
+                                                      "blocks": [{"type": "paragraph", "text": "छुट्टी रहेगी"}]})
+    assert hindi["filename"].startswith("Letter_"), hindi["filename"]      # not '1_2026-12-23.pdf'
 
 
 # ------------------------------------------------------------------------------------------ their own saved format

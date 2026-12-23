@@ -407,6 +407,8 @@ async def make_document(app, ctx: SessionCtx, args: dict) -> dict:
     label = kind.replace('_', ' ').title().replace(' ', '_')
     if kind == "custom":              # a finished report is named after what it is ('GSTR-2B_reconciliation_2026-11-21.pdf'), not 'Custom_...'
         label = re.sub(r"[^A-Za-z0-9\-]+", "_", str(args.get("title") or "")).strip("_")[:50] or label
+        if not re.search(r"[A-Za-z]{3}", label):   # a title in Hindi or another script leaves only digits ('1_2026-12-23.pdf')
+            label = "Document" if style == "report" else style.title()
     name = safe_name(f"{label}{'_' + who if who else ''}_{today.isoformat()}.{fmt}")
     spec["_format"], spec["_filename"] = fmt, name
     res = await app.state.sandbox.run(RENDER, {**files, "spec.json": json.dumps(spec, ensure_ascii=False).encode("utf-8")}, timeout_s=60)
