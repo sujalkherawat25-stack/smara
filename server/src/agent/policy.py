@@ -196,11 +196,12 @@ def refs_in(name: str, args: dict) -> list:
 
 
 def can_open(ref, ctx) -> bool:
-    """A file the agent may open: one attached to this conversation, or, in a conversation with the owner, one of the
-    owner's own kept files (local:<token>:<name>; the store itself only ever opens a shop's own, not-deleted files)."""
+    """A file the agent may open: one attached to this conversation, or, in a conversation with the owner or in a reminder
+    they asked for, one of the owner's own kept files (local:<token>:<name>; the store itself only ever opens a shop's own,
+    not-deleted files). A reminder that says 'read my timetable' has to be able to: refused, it guessed the lectures."""
     if ref in ctx.files:
         return True
-    return ctx.trust == "TRUSTED" and isinstance(ref, str) and ref.startswith("local:") and ref.count(":") >= 2
+    return (ctx.trust == "TRUSTED" or ctx.asked_by_owner) and isinstance(ref, str) and ref.startswith("local:") and ref.count(":") >= 2
 
 
 def deletes(name: str, args: dict) -> bool:

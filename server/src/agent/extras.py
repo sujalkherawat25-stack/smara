@@ -129,7 +129,7 @@ def _owner_words(messages: list, due: dict | None, same_task: bool = False) -> s
     and anything else the run plans on its own has no words of the owner's to keep."""
     if due is not None:
         return due["owner_said"][:500] if same_task else ""
-    users = [m["content"] for m in messages if m["role"] == "user" and not m["content"].startswith("[Earlier conversation omitted")
+    users = [m["content"] for m in messages if m["role"] == "user" and not m["content"].startswith(("[Earlier conversation omitted", "[system note]"))
              and not due_run.is_due_prompt(m["content"])]
     return users[-1][:500] if users else ""
 

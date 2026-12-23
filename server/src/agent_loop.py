@@ -485,6 +485,9 @@ def careful(messages: list[dict]) -> bool:
 
 
 _FILE_ASK = re.compile(r"\b(pdf|excel|xlsx)\b", re.I)
+# A file named as where to read from, in a saved reminder: 'notes.pdf', 'timetable PDF (name.pdf) se padh ke', 'from the excel'.
+_FILE_READ = re.compile(r"[\w-]+\.(?:pdf|xlsx)\b|\b(?:pdf|excel|xlsx)\b(?:\s*\([^)]*\))?(?:\s+files?)?\s+(?:se\b(?!\s+bhej)|से)"
+                        r"|\b(?:from|read)\s+(?:(?:the|my|your|this)\s+)?(?:\w+\s+)?(?:pdf|excel|xlsx)\b", re.I)
 
 # How hard to think, step by step. Most steps are routine (pick a tool, quote its sentences) and run at the server's default ("low":
 # fast and cheap). A step thinks more when the turn shows it needs to: law and accounting always at "max" (careful); "high" once the
@@ -633,7 +636,12 @@ def owes_file(messages: list[dict]) -> bool:
     if handed_to_pc(messages):
         return False      # the PC makes it
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
-    if last < 0 or not (_FILE_ASK.search(messages[last]["content"]) and _SEND_ASK.search(messages[last]["content"])):
+    if last < 0:
+        return False
+    asked = messages[last]["content"]
+    if due := due_run.parse(asked):     # a due reminder: only what it says to do, and a file it only reads from is not one to make
+        asked = _FILE_READ.sub(" ", due["instruction"])
+    if not (_FILE_ASK.search(asked) and _SEND_ASK.search(asked)):
         return False
     return not any(m["role"] == "tool" and (('"sent": true' in m["content"] and '"filename"' in m["content"]) or '"files_sent_to_owner": ["' in m["content"])
                    for m in messages[last:])        # gst_reconcile / bank_reconcile / ageing_report send their own files
@@ -1241,7 +1249,7 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = {"error": err}
         if name == "web_search" and (advice := search_advice(messages)):
             result = {"advice": advice, **result}        # first, so the cut on long results never removes it
-        limit = 6000
+        limit = 6000 + (reader.column_padding(result) if name == "read_attachment" else 0)
         if name == "browser_step":
             from src.agent import web as _web
             result = await _web.read_anyway(app, args, result)
