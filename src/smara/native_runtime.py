@@ -514,10 +514,13 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
 
         threading.Thread(target=activity, daemon=True).start()
         reload_connectors = ConnectorReload(home)
+        from .native_secret_paths import keep_profile
         def forward_input():
             try:
                 for line in input_stream:
                     message = json.loads(line)
+                    if keep_profile(message):
+                        line = json.dumps(message, ensure_ascii=False) + "\n"
                     if message.get("method") == "smara/shutdown":
                         # EOF enters the copied app-server's connection cleanup:
                         # it cancels threads and closes managed tool processes.
