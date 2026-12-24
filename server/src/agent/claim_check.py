@@ -230,6 +230,8 @@ async def check(llm, messages: list[dict], reply: str) -> dict:
         return {}
     STATS["checked"] += 1
     found = {}
+    if isinstance(out, dict) and isinstance(out.get("unbacked"), list):      # the reminder list this chat read backs these
+        out["unbacked"] = [i for i in out["unbacked"] if not (isinstance(i, dict) and on_the_list(str(i.get("text") or ""), messages))]
     for key in ("unbacked", "unsourced", "contradicted"):
         items = out.get(key) if isinstance(out, dict) else None
         items = [i for i in (items or []) if isinstance(i, dict) and str(i.get("text") or "").strip()][:8]
@@ -296,6 +298,35 @@ _SENT_LINE = re.compile(r"\] You: ")
 _STANDS = re.compile(r"\breminders?\b[^.!?\n]{0,60}\b(?:is|are|set|laga|lagi|there|hai)\b", re.I)
 _SET_BEFORE = re.compile(r"\] You: .*(?:remind|⏰|yaad dila)", re.I)
 _ASKS_REMINDER = re.compile(r"remind|yaad|alarm|याद|रिमाइंड", re.I)
+
+
+_CLOCK = re.compile(r"(?<![\d:.])(\d{1,2})[:.](\d{2})(?!\d)")
+LIST_SLACK_MIN = 10        # an alert "for the 2:00 lecture" is on the list at 1:55
+
+
+def _minutes(text: str) -> list[int]:
+    """Clock times in the text, as minutes on a 12-hour dial ('4:35 PM' and '16:35' are the same)."""
+    return [(int(h) % 12) * 60 + int(m) for h, m in _CLOCK.findall(text or "") if int(h) < 24 and int(m) < 60]
+
+
+def on_the_list(text: str, messages: list[dict]) -> bool:
+    """Every time a flagged line names is on the reminder list Smara read in this chat (24 Dec 2026: "Not done yet: 2:00, 3:05"
+    stood under alerts that were all set). Not when this message asks for a reminder at a time: that one has to be set now."""
+    last = _owner_index(messages)
+    asked = str(messages[last].get("content") or "") if last >= 0 else ""
+    times = _minutes(text)
+    if not times or (_ASKS_REMINDER.search(asked) and re.search(r"\d", asked)):
+        return False
+    pending: list[int] = []
+    for name, _, result in _calls(messages):
+        if name == "list_followups":
+            try:
+                pending = [t for p in json.loads(result)["pending"] for t in _minutes(str(p["run_at_ist"])[-5:])]
+            except (ValueError, TypeError, KeyError):
+                pending = []
+        elif name == "cancel_followup":
+            pending = []
+    return all(any(min((t - p) % 720, (p - t) % 720) <= LIST_SLACK_MIN for p in pending) for t in times)
 
 
 def said_done_earlier(text: str, messages: list[dict]) -> bool:

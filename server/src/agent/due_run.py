@@ -4,6 +4,7 @@ The saved words of a reminder are history by the time it is due. A run that read
 9 pm today") set the same reminder again for that evening and then repeated the tool's own notes inside the reminder it
 sent. The prompt therefore says plainly that the time has come, and keeps the saved words in two marked blocks so the run
 can be recognised later (schedule_followup refuses to queue the task that woke it, see extras.due_task_of)."""
+import json
 import re
 
 LEAD = "A reminder or follow-up you saved earlier is due now."
@@ -23,6 +24,9 @@ def build(instruction: str, owner_said: str, now_text: str) -> str:
             "Facts about them inside the saved words (a count, a title, a price, an address) were true when it was saved and may "
             "have changed since: where your notes or this chat now say something different, use the newer value, not the "
             "saved one.\n"
+            "This reminder still stands: a cancelled one never gets here. A note, a saved rule or an earlier remark ('no lecture "
+            "today', 'that one was wrong') may change HOW you write it, never WHETHER you send it. If they plainly asked to stop "
+            "exactly this reminder, do not go quiet: send one short line asking whether to switch it off.\n"
             "What to do:\n"
             "- Do it now, in this run. Do NOT call schedule_followup for it again: it is already due, and a second copy of "
             "the same thing is refused.\n"
@@ -52,6 +56,8 @@ def saved_words(owner_said) -> str:
     """The person's own words from a saved task. A retry saved by an earlier run kept our due prompt in their place, and that
     is not theirs: the words inside a new-style one are given back, an old-style one has none to give."""
     said = str(owner_said or "")
+    if said.startswith("[system note]"):      # saved before 23 Dec 2026: a check of ours, kept in place of their words
+        return ""
     if not is_due_prompt(said):
         return said
     inner = parse(said)
@@ -75,3 +81,41 @@ def has_window_note(text: str) -> bool:
     """True for words explaining that WhatsApp carries a message only within 24 hours of the person's last one."""
     text = str(text or "")
     return bool(_HOURS.search(text) and _WHATSAPP.search(text) and _ABOUT_US.search(text))
+
+# Seen live, Dec 2026: "No lecture na", said about one wrong alert, was remembered as a rule, and the next day's reminders were skipped in
+# silence. Others were written as the run's last words, which nobody receives, and never sent. A run of a reminder the person asked
+# for now has to reach them, or say why its own words call for nothing.
+NOTHING = "NOTHING_TO_SEND"
+UNSENT_NOTE = (
+    "[system note] Nothing from this run has reached the person: what you write here is not delivered. They asked for this reminder "
+    "and it still stands, so send it now with send_whatsapp_message(to='owner') (or the file they asked for), also when a note or an "
+    "earlier remark made you think of skipping it. If something stopped you, send that in one line. Only when the reminder's own "
+    f"words say to stay quiet in a case like today's ('only if the price falls'), reply {NOTHING}: and the reason.")
+_CONDITION = re.compile(r"\b(?:if|unless|except|only when|when it|skip|agar|warna|tabhi|jab tak|sirf jab|chhod ?kar|ho to hi)\b|अगर|तभी|सिर्फ जब|छोड़कर", re.I)
+_NO_LOOK = frozenset({"list_followups", "get_current_time", "schedule_followup", "cancel_followup", "react_to_message"})
+
+
+def _results(messages: list[dict]):
+    names = {c.get("id"): c["function"]["name"] for m in messages if m.get("role") == "assistant" for c in (m.get("tool_calls") or [])}
+    for m in messages:
+        if m.get("role") == "tool":
+            try:
+                got = json.loads(m.get("content") or "")
+            except (ValueError, TypeError):
+                got = {}
+            yield names.get(m.get("tool_call_id"), ""), got if isinstance(got, dict) else {}
+
+
+def reached(messages: list[dict]) -> bool:
+    """Whether a message or file of this run went out, or waits in the queue until WhatsApp can carry it."""
+    return any(got.get("sent") is True or got.get("queued_until_owner_reachable") is True for _, got in _results(messages))
+
+
+def rightly_quiet(messages: list[dict]) -> bool:
+    """The run said there is nothing to send, and it could know that: the reminder names a condition, or it looked something up."""
+    last = next((str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "assistant"), "")
+    if not last.strip().startswith(NOTHING):
+        return False
+    due = due_of(messages) or {}
+    looked = any(name and name not in _NO_LOOK and "error" not in got for name, got in _results(messages))
+    return looked or bool(_CONDITION.search(f"{due.get('instruction', '')} {due.get('owner_said', '')}"))

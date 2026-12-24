@@ -117,9 +117,13 @@ async def _run_one(app, t: dict) -> None:
         sid = await start_session(app, tenant=tenant, trust="SYSTEM", trigger="owner_reminder" if asked else "scheduled_followup",
                                   content=content, background=False)
         async with app.state.pool.connection() as conn:
-            status = (await (await conn.execute("SELECT status FROM agent_sessions WHERE id = %s", (sid,))).fetchone())["status"]
+            run = await (await conn.execute("SELECT status, messages FROM agent_sessions WHERE id = %s", (sid,))).fetchone()
+        status, messages = run["status"], run["messages"] or []
         if status == "FAILED":                       # the model or a tool crashed: let the task retry
             raise RuntimeError("follow-up session failed")
+        if asked and status == "DONE" and not due_run.reached(messages) and not due_run.rightly_quiet(messages):
+            log.warning("reminder %s ended without a message; sending the saved words", t["id"])
+            await _tell(app, tenant, f"⏰ Your reminder:\n“{reminder_text.for_reader(payload['instruction'])[:500]}”", requested=True)
         return
     who = payload.get("label") or "the customer"
     if not await claim_send(app.state.pool, t["id"]):
