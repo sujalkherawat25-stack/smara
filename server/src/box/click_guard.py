@@ -23,9 +23,10 @@ ACTS = ("click", "press", "fill", "select", "hover")
 class ClickGuard:
     def __init__(self, effect, signed_in=()):
         self.effect = effect                     # smara_bridge.request_effect
-        self.signed_in = set(signed_in)          # sites the person signed in to (sign-in link)
+        self.knows = set(signed_in)              # sites that know the person: signed in, or given something of theirs in this browser
         self.typed: list[str] = []               # what the agent typed that is not a search
-        self.habits: set[tuple] = set()          # what the page sends by itself, seen while no step was held back
+        self.habits: set[tuple] = set()          # what pages send by themselves, seen while one was opened by its address
+        self.opening = False
         self.leave = "all"
         self.new_page = False                    # the step moved on to another page: what that page loads is not the click's doing
         self.site = ""
@@ -33,11 +34,11 @@ class ClickGuard:
 
     def begin(self, cmd: dict, page_url: str) -> None:
         action, self.stopped = str(cmd.get("action", "")), None
-        self.site = site_of(page_url)
+        self.site, self.opening = site_of(page_url), action == "navigate"
         if action.startswith("person_"):         # the person's own hands: whatever they do here, the site now knows them
             self.leave = "all"
             if action in ("person_type", "person_key") and self.site:
-                self.signed_in.add(self.site)
+                self.knows.add(self.site)
         elif action == "navigate":
             self.leave = "all"
             if site_of(str(cmd.get("url", ""))) != self.site:
@@ -47,6 +48,8 @@ class ClickGuard:
             text = " ".join(str(cmd.get("value") or "").split())
             if action == "fill" and not cmd.get("search") and len(text) >= 2:
                 self.typed = [*self.typed, text][-30:]
+                if self.site:
+                    self.knows.add(self.site)
 
     def allows(self, request) -> bool:
         """Called for every request of the browser. Never raises: a request that cannot be read is held back."""
@@ -57,10 +60,10 @@ class ClickGuard:
         where = urlparse(request.url)
         habit = (request.method, where.hostname, where.path)
         if self.leave == "all":
-            if len(self.habits) < 2000:
+            if self.opening and len(self.habits) < 2000:      # not after an approved click: what that sent asks again next time
                 self.habits.add(habit)
             return True
-        if not (self.typed or self.site in self.signed_in):
+        if not (self.typed or self.site in self.knows):
             return True
         try:
             effect = self.effect(method=request.method, url=request.url, kind=request.resource_type, headers=request.headers,

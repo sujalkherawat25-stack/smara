@@ -99,6 +99,7 @@ def test_a_commit_is_held_back_whatever_the_button_says_and_goes_through_once_ap
         assert out["stopped_before_sending"]["site"] == "shop.example" and site.sent == []
         out = await site.step("click", word, leave="all")
         assert "stopped_before_sending" not in out and site.sent == ["/api/v2/x9"]
+        assert (await site.step("click", word))["stopped_before_sending"] and len(site.sent) == 1       # one Yes is for one click
     on_site(steps, word)
 
 
@@ -129,7 +130,14 @@ def test_on_a_signed_in_site_a_change_waits(name):
 def test_what_the_person_types_themselves_makes_the_site_know_them():
     guard = ClickGuard(mb.request_effect)
     guard.begin({"action": "person_type", "text": "x"}, "https://www.shop.example/login")
-    assert guard.signed_in == {"shop.example"} and guard.typed == []
+    assert guard.knows == {"shop.example"} and guard.typed == []
+
+
+def test_a_site_that_was_given_details_still_knows_the_person_after_another_site():
+    guard = ClickGuard(mb.request_effect)
+    guard.begin({"action": "fill", "value": "B-204 Green Park"}, "https://shop.example/address")
+    guard.begin({"action": "navigate", "url": "https://other.example/"}, "https://shop.example/address")
+    assert guard.typed == [] and guard.knows == {"shop.example"}
 
 
 def test_which_steps_only_look():
