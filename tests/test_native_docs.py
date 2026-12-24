@@ -182,7 +182,7 @@ def test_the_server_speaks_mcp_and_reports_errors_plainly(ws, monkeypatch, capsy
     monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines) + "\n"))
     assert nd.main(["--workspace", ws]) == 0
     replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert {t["name"] for t in replies[1]["result"]["tools"]} == {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc", "doc_pdf_pages", "doc_format", "file_versions"}
+    assert {t["name"] for t in replies[1]["result"]["tools"]} == {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc", "doc_pdf_pages", "doc_format", "file_versions", "file_replace"}
     assert replies[2]["result"]["isError"] and "inside the project" in replies[2]["result"]["content"][0]["text"]
     assert not replies[3]["result"]["isError"] and (Path(ws) / "ok.docx").is_file()
 
@@ -190,7 +190,7 @@ def test_the_server_speaks_mcp_and_reports_errors_plainly(ws, monkeypatch, capsy
 def test_every_chat_offers_the_document_tools_without_asking_each_time():
     source = Path(nd.__file__).with_name("native_runtime.py").read_text(encoding="utf-8")
     assert '"mcp_servers.smara_docs.enabled": True' in source and 'docs_approval(entry["name"])' in source
-    assert all(nd.approval_mode(t["name"]) == "approve" for t in nd.TOOLS)
+    assert [t["name"] for t in nd.TOOLS if nd.approval_mode(t["name"]) != "approve"] == ["file_replace"]        # only over the owner's own file
     from smara.native_prompt import BASE_PROMPT
     assert "doc_make_docx" in BASE_PROMPT and "doc_read" in BASE_PROMPT
 

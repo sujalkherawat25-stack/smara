@@ -32,6 +32,7 @@ AUTO_APPROVED = {
     "smara_computer": {"computer_windows", "computer_launch", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read"},
 }
 ASKS = {
+    "smara_docs": {"file_replace"},
     "smara_readers": {"document_ocr", "image_analyze", "fetch_url"},
     "smara_team": {"team_hire", "team_update", "team_remove", "team_remember", "team_routine", "skill_save", "skill_forget"},
     "smara_computer": {"computer_open_url", "computer_request_access", "computer_act_confirmed", "excel_save"},

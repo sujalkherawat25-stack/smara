@@ -139,6 +139,11 @@ TOOLS = [
           "file under a new name (nothing is overwritten). Without path it lists the files that have copies.",
           {"path": {"type": "string", "description": "The file as it was named, e.g. sales/nov.xlsx"},
            "version": {"type": "integer", "minimum": 1, "description": "Which copy to put back (1 is the newest)"}}, []),
+    _tool("file_replace", "Put a new version in place of a file that was already in the project. Commands and edits can read such a file but not "
+          "change it (Windows then says it is used by another process). Save the new version under a new name first. The owner is asked, "
+          "and a copy of the present file is kept.",
+          {"path": {"type": "string", "description": "The file to replace"},
+           "new_version": {"type": "string", "description": "The file with the new contents, same type"}}, ["path", "new_version"]),
     _tool("doc_read", "Read the text of a Word, Excel, PowerPoint or PDF file in the project (headings, tables, cells with their formulas and "
           "values, slide text and notes). Use it to check a file you made, or to see how the owner's last report was laid out before making "
           "this month's. Long files continue at next_offset.",
@@ -149,7 +154,7 @@ FORMAT_KEYS = ("style", "accent_color", "letterhead", "letterhead_line", "footer
 
 
 def approval_mode(name: str) -> str:
-    return "approve"
+    return "prompt" if name == "file_replace" else "approve"
 
 
 class DocsError(ValueError):
@@ -198,6 +203,8 @@ def _remember(root: Path, *paths: Path) -> None:
         (root / ".smara" / "docs-made.json").write_text(json.dumps(made, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
+    from .native_originals import remember
+    remember(*paths)
 
 
 def _ours_and_untouched(root: Path, path: Path) -> bool:
@@ -401,6 +408,16 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         except (ValueError, OSError) as exc:
             raise DocsError(str(exc)) from None
         return {"saved": saved.relative_to(root).as_posix(), "next": "The file itself was not touched; tell the owner the new file's name."}
+    if name == "file_replace":
+        from .native_originals import replace
+        spec = _spec(arguments, {"path", "new_version"})
+        original, new = _inside(root, spec["path"], True), _inside(root, spec["new_version"], True)
+        try:
+            moved = replace(root, original, new)
+        except (ValueError, OSError) as exc:
+            raise DocsError(str(exc)) from None
+        return {"replaced": original.relative_to(root).as_posix(), "earlier_copy": "kept; file_versions gets it back",
+                **({"removed": new.relative_to(root).as_posix()} if moved else {})}
     if name == "doc_read":
         spec = _spec(arguments, {"path", "offset"})
         return read_file(_inside(root, spec["path"], True), int(spec.get("offset") or 0))

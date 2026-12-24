@@ -49,17 +49,38 @@ pub(super) fn run() -> Result<i32> {
     // The transport itself proves this is an explicit child environment; it
     // may intentionally contain no variables once launcher state is removed.
     let command_cwd = std::env::current_dir()?;
+    let env = env
+        .into_iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>();
     let volumes = volume_roots(&command.sandbox_policy_cwd, &command_cwd)?;
     let request = crate::policy::build_request(
         &command,
         &command_cwd,
-        env.into_iter()
-            .map(|(key, value)| format!("{key}={value}"))
-            .collect(),
+        env.clone(),
         &volumes,
         &platform_read_roots()?,
     )?;
-    crate::native::launch(&request)
+    let Some(record) = command.originals_record else {
+        return crate::native::launch(&request);
+    };
+    // With the whole disk writable nothing was asked to be kept inside a project.
+    let folders = if command
+        .permissions
+        .file_system_sandbox_policy()
+        .has_full_disk_write_access()
+    {
+        Vec::new()
+    } else {
+        crate::originals::project_folders(&request.policy.readwrite_paths, &env)
+    };
+    let originals = crate::originals::Originals::keep(record, folders);
+    let exit_code = crate::native::launch(&request)?;
+    originals.note_what_was_made();
+    if exit_code != 0 && originals.any() {
+        eprintln!("{}", crate::originals::NOTE);
+    }
+    Ok(exit_code)
 }
 
 pub(super) fn volume_roots(

@@ -25,6 +25,10 @@ Creating and editing files in the owner's project folders, Word/Excel/PDF/PowerP
 - **Enter in a chat program's message box, a line break typed there, and Ctrl+Enter in a mail or chat program**, whatever the box is called. Search boxes and the address bar do not ask, and Enter in a mail is only a new line.
 - **Deleting**: every delete command (`native_delete_rules`, written at every start), the Delete key outside a text box, "Delete" or "Remove" in an app.
 - **Choosing a file for a website** (it hands the file over), **uploading**, **downloading**, and **replacing a file that exists**.
+- **Changing a document that was already in the project** (24 Dec 2026): while a command or an edit runs, the engine holds the owner's
+  documents, pictures and recordings so they can only be read (`mxc-sandbox/src/originals.rs`). Smara saves a new version and asks once
+  with `file_replace`; the present file is kept as a copy. What Smara made itself stays open to it until the owner changes it. In a code
+  project only office files, PDFs and CSVs are held. A file added while another command is still running is not held until that one ends.
 - **A one-time code for money**: any code on a payment, bank, card, UPI, Aadhaar or checkout page, or where the page has a Pay button, or where the button after the code is not a plain sign-in one.
 - **Sign-ins and codes**: password, one-time code, PIN, card, UPI, Aadhaar, PAN, bank fields are refused outright (never typed by Smara); a saved login or a hand-over is used instead.
 - **Another app or a change to Smara's own team and skills** (`computer_request_access` for an app not allowed lately, team changes, `skill_save`), a picture or a voice line sent to an outside service, a connector tool.

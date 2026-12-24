@@ -196,6 +196,11 @@ export function askView(request: { method: string; params: Record<string, unknow
     summary: upload, detail: str(params.question).slice(0, 2000), risky: true };
   const team = teamView(server, str(meta.tool_name) || toolFromTitle(str(meta.tool_title)), params);
   if (team) return team;
+  if (server === "smara_docs" && (str(meta.tool_name) || /tool\s+"?([A-Za-z0-9_.-]+)"?/.exec(message)?.[1]) === "file_replace") {
+    return { kind: "files", title: `Replace ${str(params.path) || "your file"}?`,
+      summary: `Smara made a new version (${str(params.new_version) || "a file in this project"}) and wants to put it in place of your file.\n\nYour present file is kept as a copy, so you can ask Smara for it back.`,
+      detail: "", risky: false, allow: "Replace it", deny: "Keep mine" };
+  }
   if (str(meta.tool_name) === "computer_request_access" || /computer_request_access/.test(message)) return accessView(params);
   // The engine only says which tool wants to run. For screen and browser steps the PC adds, from what was on screen, the
   // button or box, the app or site, and why it asks.
