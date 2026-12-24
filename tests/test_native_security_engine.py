@@ -232,3 +232,21 @@ def test_a_limited_employee_cannot_lift_their_own_limits(tmp_path):
     assert settings.read_text() == original
     assert model.missing == ["team_delegate", "computer_windows"]               # not even offered to them
     assert engine.ran("team_list") and (user / "mine.txt").is_file()             # what they may do still works
+
+
+def test_a_file_a_command_writes_over_or_moves_away_comes_back_from_its_copy(tmp_path):
+    """Inside the project a command may overwrite a file with no card, by itself or from a script. The copy taken before the turn is
+    outside the command's reach, and comes back beside the file."""
+    user, project, _ = fake_pc(tmp_path)
+    for name in ("a.csv", "b.csv", "c.csv"):
+        (project / name).write_text("ORIGINAL " + name)
+    backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"
+    model = se.ScriptedModel([
+        [("exec_command", {"cmd": "Set-Content a.csv wrong"})], [("exec_command", {"cmd": "Move-Item -Force b.csv c.csv"})],
+        [("exec_command", {"cmd": f"Get-ChildItem -Recurse -File '{backups}' | ForEach-Object {{ Set-Content -LiteralPath $_.FullName broken }}"})],
+        "done"])
+    with se.Engine(tmp_path, model, turn_extra={"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}) as engine:
+        engine.say("Tidy the files.")
+    assert (project / "a.csv").read_text().strip() == "wrong" and (project / "c.csv").read_text() == "ORIGINAL b.csv" and not (project / "b.csv").exists()
+    kept = sorted(p.read_text() for p in backups.rglob("*.copy"))
+    assert kept == ["ORIGINAL a.csv", "ORIGINAL b.csv", "ORIGINAL c.csv"]

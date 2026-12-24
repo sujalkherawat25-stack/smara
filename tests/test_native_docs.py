@@ -182,7 +182,7 @@ def test_the_server_speaks_mcp_and_reports_errors_plainly(ws, monkeypatch, capsy
     monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines) + "\n"))
     assert nd.main(["--workspace", ws]) == 0
     replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert {t["name"] for t in replies[1]["result"]["tools"]} == {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc", "doc_pdf_pages", "doc_format"}
+    assert {t["name"] for t in replies[1]["result"]["tools"]} == {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc", "doc_pdf_pages", "doc_format", "file_versions"}
     assert replies[2]["result"]["isError"] and "inside the project" in replies[2]["result"]["content"][0]["text"]
     assert not replies[3]["result"]["isError"] and (Path(ws) / "ok.docx").is_file()
 

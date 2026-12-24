@@ -18,14 +18,15 @@ from smara.native_runtime import launch_options
 #   docs      make new files inside the project (never over a file the owner changed), read the project's own documents,
 #             work out figures from the project's own CSV/Excel files (table_calc; it only reads them, and saves results as new files),
 #             new PDFs from the project's PDFs and pictures (doc_pdf_pages; originals untouched), and the owner's document format
-#             (doc_format: only Smara's own format file, never a project file; at worst a document looks different)
+#             (doc_format: only Smara's own format file, never a project file; at worst a document looks different);
+#             an earlier copy of a file saved beside it under a new name (file_versions: nothing is overwritten)
 #   video     make voice-less stills and MP4 files inside the project (the Sarvam voice tool asks)
 #   team      read the team, hand a READ-ONLY background job to an employee; every change to the team or a skill asks
 #   computer  each call still needs the owner's live, time-limited grant; send/submit/pay/delete steps use the confirmed twin
 AUTO_APPROVED = {
     "smara_readers": {"current_time", "web_search", "academic_search", "fetch_url", "source_page", "memory_read", "pdf_inspect"},
     "smara_docs": {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc",
-                   "doc_pdf_pages", "doc_format"},
+                   "doc_pdf_pages", "doc_format", "file_versions"},
     "smara_video": {"video_new", "video_voices", "video_stills", "video_render"},
     "smara_team": {"team_list", "team_delegate", "team_result", "team_routines", "team_routine_pause", "skill_list", "skill_read", "team_tasks"},
     "smara_computer": {"computer_windows", "computer_launch", "computer_open_url", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read"},
