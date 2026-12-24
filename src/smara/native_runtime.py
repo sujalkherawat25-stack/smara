@@ -515,6 +515,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         threading.Thread(target=activity, daemon=True).start()
         reload_connectors = ConnectorReload(home)
         from .native_secret_paths import keep_profile
+        from .native_backups import before_turn as back_up_files
         def forward_input():
             try:
                 for line in input_stream:
@@ -537,6 +538,8 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                                 write_output(json.dumps({"id": message["id"], "error": {"code": -32000, "message": str(exc)}}) + "\n")
                                 continue
                             project_activity.request(message)
+                    if message.get("method") == "turn/start":
+                        back_up_files(workspace)       # a command may write over a file without a card, so there is always a copy
                     auditor.from_owner(message)
                     codes.answer(message)
                     with input_lock:

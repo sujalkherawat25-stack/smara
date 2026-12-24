@@ -121,7 +121,7 @@ TOOLS = [
                            "ABS MIN(a, b) MAX(a, b) CEILING(x, multiple)."},
            "where": {"type": "array", "items": {"type": "object"}, "description": "[{column, op, value}], all must hold. op: = != > >= < <= "
                      "contains, not contains, starts with, not starts with, in, not in (value a list), empty, not empty. "
-                     "ISO dates compare as text (Last contact <= 2026-12-14). value '[Reorder level]' compares with that column."},
+                     "Dates compare as dates however the file writes them (Last contact <= 2026-12-14; 14/12/2026 is day first). value '[Reorder level]' compares with that column."},
            "dedupe": {"type": "object", "description": "{columns: ['Mobile'], phone: true, keep: 'first'|'last'}: one row per key; with "
                       "phone true the numbers are matched and written as 10 digits"},
            "group_by": {"type": "array", "items": {"type": "string"}},
@@ -130,8 +130,15 @@ TOOLS = [
            "sort": {"type": "array", "items": {"type": "object"}, "description": "[{column, desc: true}]"},
            "limit": {"type": "integer", "minimum": 1},
            "columns": {"type": "array", "items": {"type": "string"}, "description": "Which columns to keep, in order"},
+           "skip_unread": {"type": "boolean", "description": "A total is refused when cells such as '2 kg' cannot be read as numbers. true leaves "
+                           "them out: only after checking they should not count, and the answer must say so"},
            "save_as": {"type": "string", "description": "Optional new .xlsx or .csv file for the whole result, e.g. crm/leads_clean.xlsx"}},
           ["path"], readonly=True),
+    _tool("file_versions", "Get back an earlier copy of a file in the project. Smara copies the documents before every turn, so a file that was "
+          "changed, overwritten or removed by mistake is not lost. Give path to list its copies; add version to save that copy beside the "
+          "file under a new name (nothing is overwritten). Without path it lists the files that have copies.",
+          {"path": {"type": "string", "description": "The file as it was named, e.g. sales/nov.xlsx"},
+           "version": {"type": "integer", "minimum": 1, "description": "Which copy to put back (1 is the newest)"}}, []),
     _tool("doc_read", "Read the text of a Word, Excel, PowerPoint or PDF file in the project (headings, tables, cells with their formulas and "
           "values, slide text and notes). Use it to check a file you made, or to see how the owner's last report was laid out before making "
           "this month's. Long files continue at next_offset.",
@@ -352,7 +359,7 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
     if name == "table_calc":
         from . import docs_table
         spec = _spec(arguments, {"path", "sheet", "combine", "join", "source_column", "add_columns", "where", "dedupe", "group_by", "totals", "sort",
-                                 "limit", "columns", "save_as"})
+                                 "limit", "columns", "save_as", "skip_unread"})
         try:
             answer, header, table = docs_table.calculate(root, spec, lambda value, must: _inside(root, value, must))
         except docs_table.TableError as exc:
@@ -377,6 +384,23 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
                                                            "freeze_header": True, "filter": True}]})
             answer["saved"] = _finish(root, path, {k: v for k, v in info.items() if k in {"sheets"}})["path"]
         return answer
+    if name == "file_versions":
+        from . import native_backups
+        spec = _spec(arguments, {"path", "version"})
+        if not spec.get("path"):
+            return {"files_with_copies": native_backups.recent(root)}
+        _inside(root, spec["path"], False)
+        copies = native_backups.versions(root, spec["path"])
+        if not copies:
+            raise DocsError("There is no earlier copy of that file. Call without path to see which files have copies")
+        if spec.get("version") is None:
+            return {"path": copies[0]["_name"], "copies": [{k: v for k, v in c.items() if not k.startswith("_")} for c in copies],
+                    "next": "Call again with version to save one beside the file under a new name."}
+        try:
+            saved = native_backups.put_back(root, spec["path"], int(spec["version"]))
+        except (ValueError, OSError) as exc:
+            raise DocsError(str(exc)) from None
+        return {"saved": saved.relative_to(root).as_posix(), "next": "The file itself was not touched; tell the owner the new file's name."}
     if name == "doc_read":
         spec = _spec(arguments, {"path", "offset"})
         return read_file(_inside(root, spec["path"], True), int(spec.get("offset") or 0))
@@ -647,6 +671,65 @@ def _read_pptx(path: Path) -> list[str]:
     return lines
 
 
+def _in_columns(textpage) -> str:
+    """A page with a table, laid out so each value stays under its heading; "" for ordinary writing. Read as a plain run of words, an
+    empty Debit or Credit cell vanishes and the amount after it cannot be told from a credit."""
+    count = min(textpage.count_chars(), 20_000)
+    words, last = [], None                  # [left, right, middle height, height, text]
+    for i in range(count):
+        ch = textpage.get_text_range(i, 1)
+        if not ch.strip():
+            last = None
+            continue
+        left, bottom, right, top = textpage.get_charbox(i, loose=True)
+        height, middle = top - bottom, (top + bottom) / 2
+        if height <= 0:
+            continue
+        if last and abs(middle - last[2]) < height * .5 and -height * .5 < left - last[1] < height * .25:
+            last[1], last[4] = max(last[1], right), last[4] + ch
+        else:
+            last = [left, right, middle, height, ch]
+            words.append(last)
+    if not words:
+        return ""
+    rows: list[list] = []
+    for word in sorted(words, key=lambda w: (-w[2], w[0])):
+        if rows and abs(rows[-1][0][2] - word[2]) < min(rows[-1][0][3], word[3]) * .5:
+            rows[-1].append(word)
+        else:
+            rows.append([word])
+    phrases = []                            # each row as cells: words a space apart belong to one cell
+    for row in rows:
+        cells = []
+        for left, right, _, height, text in sorted(row):
+            if cells and left - cells[-1][1] < height * .7:
+                cells[-1][1], cells[-1][2] = right, cells[-1][2] + " " + text
+            else:
+                cells.append([left, right, text])
+        phrases.append(cells)
+    if sum(len(cells) >= 4 for cells in phrases) < 3:
+        return ""
+    # Bands of the page that no table row leaves empty between them are the columns.
+    spans = sorted((c[0], c[1]) for cells in phrases if len(cells) >= 3 for c in cells)
+    columns = []
+    for left, right in spans:
+        if columns and left < columns[-1][1]:
+            columns[-1][1] = max(columns[-1][1], right)
+        else:
+            columns.append([left, right])
+    lines = []
+    for cells in phrases:
+        if len(cells) < 3:
+            lines.append("  ".join(c[2] for c in cells))
+            continue
+        out = [""] * len(columns)
+        for left, right, text in cells:
+            at = min(range(len(columns)), key=lambda k: max(columns[k][0] - right, left - columns[k][1], 0) * 1000 + abs(sum(columns[k]) - left - right))
+            out[at] = (out[at] + " " + text).strip()
+        lines.append(" | ".join(out))
+    return "(table rows: cells between | marks, an empty cell stays empty)\n" + "\n".join(lines)
+
+
 def _read_pdf(path: Path) -> list[str]:
     import pypdfium2 as pdfium
     from .native_pdf import _PDF_LOCK
@@ -659,7 +742,7 @@ def _read_pdf(path: Path) -> list[str]:
                 textpage = page.get_textpage()
                 try:
                     lines.append(f"== Page {index + 1}")
-                    lines.append(textpage.get_text_range())
+                    lines.append(_in_columns(textpage) or textpage.get_text_range())
                 finally:
                     textpage.close()
                     page.close()

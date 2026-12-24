@@ -13,12 +13,18 @@ import csv
 import datetime as dt
 import io
 import re
+import zipfile
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
 
 MAX_ROWS = 200_000
 SHOW_ROWS = 100
-_NUMBER = re.compile(r"^\s*(?:₹|rs\.?|inr|£|\$|€)?\s*(-?\(?[\d,]*\.?\d+\)?)\s*(%)?\s*$", re.I)
+# 1,23,456.50 | ₹ 4,200 | -₹500 | Rs. 500/- | (500) | 12% | 2.5 lakh | 1.2 crore | 1,200 Dr | 800 Cr
+_NUMBER = re.compile(r"^(-)?\s*(\()?\s*(?:₹|rs\.?|inr|£|\$|€)?\s*(-)?\s*(\()?([\d,]*\.?\d+)(\))?(?:\s*/[-=])?"
+                     r"\s*(%|lakhs?|lacs?|crores?|dr\.?|cr\.?|\(dr\)|\(cr\))?\s*(\))?(?:\s+only\.?)?$", re.I)
+# What people write in a cell that holds nothing.
+_BLANKS = {"", "-", "--", "—", "–", "nil", "n/a", "na", "n.a.", "none", "null", "#n/a"}
+_TOTAL_ROW = re.compile(r"(?:(?:grand|sub|net|overall)[\s\-]*)?totals?\s*:?", re.I)
 OPS = {"=": "=", "==": "=", "eq": "=", "equals": "=", "is": "=", "!=": "!=", "<>": "!=", "ne": "!=", "not equals": "!=", "is not": "!=",
        ">": ">", "gt": ">", "after": ">", ">=": ">=", "gte": ">=", "<": "<", "lt": "<", "before": "<", "<=": "<=", "lte": "<=",
        "contains": "contains", "not contains": "not contains", "not_contains": "not contains", "does not contain": "not contains",
@@ -32,26 +38,86 @@ class TableError(ValueError):
 
 
 # ------------------------------------------------------------------------------------------------ values
+class Cell(str):
+    """A cell's own words together with what they count as, when the words alone do not settle it: "800 Cr" is a credit in a
+    column that also has Dr, and crore in one that has lakh. ``amount`` is None when it could not be read."""
+    amount: Decimal | None = None
+    why = ""
+
+    @classmethod
+    def of(cls, text, amount=None, why=""):
+        cell = cls(text)
+        cell.amount, cell.why = amount, why
+        return cell
+
+
+def _parts(value) -> tuple[Decimal, str] | None:
+    """(the figure with its sign, what follows it: '', '%', 'lakh', 'crore', 'dr' or 'cr'), or None when it is not a figure."""
+    match = _NUMBER.match(str(value).replace("\u2212", "-").replace("\xa0", " ").strip())
+    if not match:
+        return None
+    minus, open1, minus2, open2, digits, close1, unit, close2 = match.groups()
+    if bool(open1) + bool(open2) != bool(close1) + bool(close2) or (minus and minus2):
+        return None
+    try:
+        figure = Decimal(digits.replace(",", ""))
+    except InvalidOperation:
+        return None
+    unit = (unit or "").lower().strip("().")
+    unit = "lakh" if unit.startswith("la") else "crore" if unit.startswith("crore") else unit
+    return (-figure if minus or minus2 or open1 or open2 else figure), unit
+
+
 def number(value) -> Decimal | None:
-    """A number from a cell: 1,23,456.50, ₹ 4,200, Rs. 80, 12%, (500) for minus 500. None when the cell is not a number."""
+    """A number from a cell: 1,23,456.50, ₹ 4,200, Rs. 500/-, 12%, 2.5 lakh, (500) or -₹500 for minus 500, 1,200 Dr. None when the
+    cell is not a number. A bare "Cr" is credit or crore, so only the column can say (see _settle_cr)."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
         return Decimal(str(value))
     if isinstance(value, Decimal):
         return value
-    match = _NUMBER.match(str(value))
-    if not match:
+    if isinstance(value, Cell):
+        return value.amount
+    parts = _parts(value)
+    if not parts or parts[1] == "cr":
         return None
-    raw = match.group(1).replace(",", "")
-    negative = raw.startswith("(") and raw.endswith(")")
+    return parts[0] * {"%": Decimal("0.01"), "lakh": Decimal(100_000), "crore": Decimal(10_000_000)}.get(parts[1], Decimal(1))
+
+
+def _blank(value) -> bool:
+    return value is None or (isinstance(value, str) and value.strip().lower() in _BLANKS)
+
+
+def _unread(value) -> bool:
+    """Something is written there, and it is not a number."""
+    return not _blank(value) and number(value) is None
+
+
+_MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+_DAY_FIRST = re.compile(r"(\d{1,2})[\s./-]+(\d{1,2}|[a-z]{3,9})[\s.,/-]+(\d{4}|\d{2})(?:[ T]+(\d{1,2}):(\d{2}).*)?", re.I)
+_YEAR_FIRST = re.compile(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T]+(\d{1,2}):(\d{2}).*)?")
+
+
+def _date(value) -> dt.datetime | None:
+    """A date however it is written here: 14-12-2026, 14/12/26, 14 Dec 2026 (the day comes first), 2026-12-14, or an Excel date."""
+    if isinstance(value, dt.datetime):
+        return value.replace(tzinfo=None)
+    if isinstance(value, dt.date):
+        return dt.datetime(value.year, value.month, value.day)
+    text = str(value or "").strip()
+    if match := _YEAR_FIRST.fullmatch(text):
+        year, month, day, hour, minute = match.groups()
+    elif match := _DAY_FIRST.fullmatch(text):
+        day, month, year, hour, minute = match.groups()
+        month = month if month.isdigit() else _MONTHS.get(month[:3].lower(), 0)
+        year = "20" + year if len(year) == 2 else year
+    else:
+        return None
     try:
-        result = Decimal(raw.strip("()"))
-    except InvalidOperation:
+        return dt.datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0))
+    except ValueError:
         return None
-    if negative:
-        result = -result
-    return result / 100 if match.group(2) else result
 
 
 def plain(value):
@@ -79,12 +145,97 @@ def _text(value) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ reading
-def read_rows(path: Path, sheet: str | None = None) -> tuple[list[str], list[dict]]:
-    """Header and rows of a CSV file or one Excel sheet. The header is the first row that is mostly text."""
+def _settle_cr(name: str, cells: list, notes: list) -> dict:
+    """What "Cr" means in this column, as {the cell's text: its amount}. Beside Dr it is credit, and beside lakh it is crore. On its
+    own, figures in the thousands are credits (nobody writes 45,000 crore in a shop's sheet); small ones could be either, so they stay unread."""
+    found = {}
+    for cell in cells:
+        if isinstance(cell, str) and not isinstance(cell, Cell) and (parts := _parts(cell)):
+            found[cell] = parts
+    units = {unit for _, unit in found.values()}
+    if not units & {"dr", "cr"}:
+        return {}
+    credits = {text: figure for text, (figure, unit) in found.items() if unit == "cr"}
+    if "dr" in units:
+        if credits:
+            notes.append(f"{name}: Dr is counted as plus and Cr as minus, so a minus total is a net credit")
+        return {text: -figure for text, figure in credits.items()}
+    if units & {"lakh", "crore"}:
+        return {text: figure * 10_000_000 for text, figure in credits.items()}
+    if any(abs(figure) >= 1000 for figure in credits.values()):
+        if re.search(r"credit|\bcr\b|payable", name, re.I):
+            return credits
+        notes.append(f"{name}: every marked figure is Cr (credit), counted as minus; a minus total is a net credit")
+        return {text: -figure for text, figure in credits.items()}
+    return {}
+
+
+def _fill_merged(archive: zipfile.ZipFile, member: str, grid: list[list]) -> None:
+    """A name merged over several rows belongs to each of them. A merged figure stays in its first row only: repeated, it would be added again."""
+    from openpyxl.utils.cell import range_boundaries
+    for ref in re.findall(rb'<mergeCell ref="([A-Z]+\d+:[A-Z]+\d+)"', archive.read(member)):
+        left, top, right, bottom = range_boundaries(ref.decode())
+        if left != right or bottom <= top or top > len(grid) or left > len(grid[top - 1]):
+            continue
+        value = grid[top - 1][left - 1]
+        if isinstance(value, str) and number(value) is None:
+            for row in grid[top:bottom]:
+                if left <= len(row) and row[left - 1] in (None, ""):
+                    row[left - 1] = value
+
+
+def _read_sheet(path: Path, sheet: str | None, notes: list) -> list[list]:
+    from openpyxl import load_workbook
+    book = load_workbook(path, data_only=True, read_only=True)
+    try:
+        if sheet:
+            names = {name.lower(): name for name in book.sheetnames}
+            if sheet.lower() not in names:
+                raise TableError(f"No sheet called {sheet!r}. Sheets: {', '.join(book.sheetnames)}")
+            ws = book[names[sheet.lower()]]
+        else:
+            ws = book.worksheets[0]
+            if len(book.sheetnames) > 1:
+                notes.append(f"{path.name}: only the sheet {ws.title!r} was read; it also has {', '.join(book.sheetnames[:20])}".replace(f"has {ws.title}, ", "has "))
+        title, grid = ws.title, [list(row) for row in ws.iter_rows(values_only=True)]
+        member = getattr(ws, "_worksheet_path", "")
+    finally:
+        book.close()
+    with zipfile.ZipFile(path) as archive:
+        if member not in archive.namelist():
+            return grid
+        xml = archive.read(member)
+        if b"<mergeCell " in xml:
+            _fill_merged(archive, member, grid)
+        if b"<f" not in xml:
+            return grid
+    # Formulas a program wrote and Excel never worked out have no result in the file: they read as empty, and a total of them as 0.
+    book = load_workbook(path, data_only=False, read_only=True)
+    try:
+        unsaved, any_result = [], False
+        for r, row in enumerate(book[title].iter_rows(values_only=True)):
+            for c, cell in enumerate(row):
+                if isinstance(cell, str) and cell.startswith("=") and r < len(grid) and c < len(grid[r]):
+                    if grid[r][c] is None:
+                        unsaved.append((r, c, cell))
+                    else:
+                        any_result = True
+    finally:
+        book.close()
+    if not any_result:      # beside worked-out formulas, an empty one is a formula that gives an empty cell
+        for r, c, text in unsaved:
+            grid[r][c] = Cell.of(text, None, "a formula with no saved result: open the file in Excel, save it, and try again")
+    return grid
+
+
+def read_rows(path: Path, sheet: str | None = None, notes: list | None = None) -> tuple[list[str], list[dict]]:
+    """Header and rows of a CSV file or one Excel sheet. The header is the first row that is mostly text and about as wide as the
+    table, so a company name and a period above it are not taken for it. ``notes`` collects what the owner should know about the reading."""
+    notes = [] if notes is None else notes
     if path.suffix.lower() == ".csv":
         raw = path.read_bytes()
         try:
-            text = raw.decode("utf-8-sig")
+            text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
         except UnicodeDecodeError:
             text = raw.decode("cp1252", errors="replace")
         try:
@@ -93,25 +244,18 @@ def read_rows(path: Path, sheet: str | None = None) -> tuple[list[str], list[dic
             dialect = csv.excel
         grid = [row for row in csv.reader(io.StringIO(text), dialect)]
     elif path.suffix.lower() in {".xlsx", ".xlsm"}:
-        from openpyxl import load_workbook
-        book = load_workbook(path, data_only=True, read_only=True)
-        if sheet:
-            names = {name.lower(): name for name in book.sheetnames}
-            if sheet.lower() not in names:
-                raise TableError(f"No sheet called {sheet!r}. Sheets: {', '.join(book.sheetnames)}")
-            ws = book[names[sheet.lower()]]
-        else:
-            ws = book.worksheets[0]
-        grid = [list(row) for row in ws.iter_rows(values_only=True)]
-        book.close()
+        grid = _read_sheet(path, sheet, notes)
     else:
-        raise TableError("table_calc reads .csv and .xlsx files")
+        raise TableError("table_calc reads .csv and .xlsx files" + ("; open this .xls in Excel and save it as .xlsx" if path.suffix.lower() == ".xls" else ""))
     grid = [row for row in grid if any(cell not in (None, "") for cell in row)]
     if len(grid) > MAX_ROWS:
         raise TableError(f"The file has more than {MAX_ROWS:,} rows")
     start = 0
+    width = max((sum(cell not in (None, "") for cell in row) for row in grid[:40]), default=0)
     for index, row in enumerate(grid[:20]):
         filled = [cell for cell in row if cell not in (None, "")]
+        if width > 1 and (len(filled) < 2 or len(filled) * 2 <= width and width > 2):
+            continue                       # a title line above the table
         # Day or month numbers in a header (Emp ID, Name, 1, 2, ... 30 in an attendance register) count as names, not data.
         counted = [number(cell) for cell in filled if number(cell) is not None]
         run = len(counted) >= 3 and all(b - a == 1 for a, b in zip(counted, counted[1:]))
@@ -125,8 +269,42 @@ def read_rows(path: Path, sheet: str | None = None) -> tuple[list[str], list[dic
         name = str(cell).strip() if cell not in (None, "") else f"Column {position + 1}"
         seen[name] = seen.get(name, 0) + 1
         header.append(name if seen[name] == 1 else f"{name} ({seen[name]})")
-    rows = [{header[i]: (row[i] if i < len(row) else None) for i in range(len(header))} for row in grid[start + 1:]]
+    rows, totals = [], 0
+    for row in grid[start + 1:]:
+        first = next((cell for cell in row if cell not in (None, "")), None)
+        if isinstance(first, str) and _TOTAL_ROW.fullmatch(first.strip()):
+            totals += 1                    # the file's own total line: added to the rows it totals, every figure would double
+            continue
+        rows.append({header[i]: (row[i] if i < len(row) else None) for i in range(len(header))})
+    if totals:
+        notes.append(f"{path.name}: {totals} total line{'s' if totals > 1 else ''} already in the file left out, so nothing is counted twice")
+    for name in header:
+        settled = _settle_cr(name, [row[name] for row in rows], notes)
+        for row in rows if settled else ():
+            if type(row[name]) is str and row[name] in settled:
+                row[name] = Cell.of(row[name], settled[row[name]])
     return header, rows
+
+
+class _Unread:
+    """Cells a figure needed and could not read. A total that quietly leaves them out looks right and is not, so the answer is
+    refused with the cells named, unless the caller has checked them and asks to leave them out."""
+
+    def __init__(self):
+        self.cells: dict[str, list] = {}
+
+    def add(self, column: str, value) -> None:
+        self.cells.setdefault(column, []).append(value)
+
+    def words(self) -> str:
+        parts = []
+        for column, values in self.cells.items():
+            shown = list(dict.fromkeys(str(v)[:40] for v in values))
+            why = next((v.why for v in values if isinstance(v, Cell) and v.why), "")
+            if not why and any((p := _parts(v)) and p[1] == "cr" for v in values):
+                why = "Cr could mean credit or crore here: ask the owner"
+            parts.append(f"{column}: {len(values)} cell{'s' if len(values) > 1 else ''} ({', '.join(repr(v) for v in shown[:6])}{', ...' if len(shown) > 6 else ''})" + (f", {why}" if why else ""))
+        return "; ".join(parts)
 
 
 def _column(columns: list[str], wanted) -> str:
@@ -164,7 +342,10 @@ class _Formula:
         self.names = names
 
     def value(self, row: dict):
-        return self._eval(self.tree, row)
+        result = self._eval(self.tree, row)
+        if result is None and (bad := next((row.get(n) for n in self.names if _unread(row.get(n))), None)) is not None:
+            return bad if isinstance(bad, Cell) else Cell.of(str(plain(bad)), None)      # carries the cell that stopped it, so a total of this column says so
+        return result
 
     def _eval(self, node, row):
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
@@ -222,7 +403,7 @@ class _Formula:
 
 
 # ------------------------------------------------------------------------------------------------ the calculation
-def _matches(row: dict, column: str, op: str, wanted) -> bool:
+def _matches(row: dict, column: str, op: str, wanted, unread: _Unread | None = None) -> bool:
     cell = row.get(column)
     if op in {"empty", "not empty"}:
         empty = cell is None or str(cell).strip() == ""
@@ -234,6 +415,15 @@ def _matches(row: dict, column: str, op: str, wanted) -> bool:
     left, right = number(cell), number(wanted)
     if op in {"=", "!=", ">", ">=", "<", "<="} and left is not None and right is not None:
         return {"=": left == right, "!=": left != right, ">": left > right, ">=": left >= right, "<": left < right, "<=": left <= right}[op]
+    if op in {"=", "!=", ">", ">=", "<", "<="} and right is None and (day := _date(wanted)) is not None:
+        if (seen := _date(cell)) is not None:
+            if not (day.hour or day.minute):
+                seen = seen.replace(hour=0, minute=0, second=0, microsecond=0)
+            return {"=": seen == day, "!=": seen != day, ">": seen > day, ">=": seen >= day, "<": seen < day, "<=": seen <= day}[op]
+    if op in {">", ">=", "<", "<="} and (right is not None or _date(wanted) is not None):
+        if unread is not None and not _blank(cell):
+            unread.add(column, cell)       # "is 2 kg more than 500": nobody can say
+        return False
     a, b = _text(cell), _text(wanted)
     if op == "=":
         return a == b
@@ -252,13 +442,13 @@ def _matches(row: dict, column: str, op: str, wanted) -> bool:
     raise TableError(f"Unknown condition {op!r}")
 
 
-def _join(rows: list[dict], columns: list[str], extra, inside) -> dict:
+def _join(rows: list[dict], columns: list[str], extra, inside, notes: list, unread: _Unread) -> dict:
     """Bring columns in from another file by a shared key, the way a lookup in Excel does: stock + supplier rate by SKU. With an
     op on a taken column the other file's rows are first totalled per key (30 days of sales -> one figure per SKU)."""
     if not isinstance(extra, dict) or not extra.get("path"):
         raise TableError("join takes objects like {path, on: 'SKU', take: [{column: 'Qty', op: 'sum', as: '30-day sales'}]}")
     other_path = inside(extra["path"], True)
-    other_columns, other_rows = read_rows(other_path, extra.get("sheet"))
+    other_columns, other_rows = read_rows(other_path, extra.get("sheet"), notes)
     on = extra.get("on")
     ours, theirs = (next(iter(on.items())) if isinstance(on, dict) and on else (on, on))
     ours, theirs = _column(columns, ours), _column(other_columns, theirs)
@@ -291,6 +481,9 @@ def _join(rows: list[dict], columns: list[str], extra, inside) -> dict:
             elif op in {"count_distinct", "distinct"}:
                 row[label] = Decimal(len({_text(m.get(column)) for m in members if m.get(column) not in (None, "")}))
             else:
+                for m in members:
+                    if _unread(m.get(column)):
+                        unread.add(column, m.get(column))
                 values = [v for v in (number(m.get(column)) for m in members) if v is not None]
                 if op == "sum":
                     row[label] = sum(values, Decimal(0))
@@ -309,7 +502,8 @@ def _join(rows: list[dict], columns: list[str], extra, inside) -> dict:
 def calculate(root: Path, spec: dict, inside) -> dict:
     """Run one table_calc request. `inside(path, must_exist)` resolves a path inside the project folder (native_docs._inside)."""
     path = inside(spec.get("path"), True)
-    columns, rows = read_rows(path, spec.get("sheet"))
+    notes, unread = [], _Unread()
+    columns, rows = read_rows(path, spec.get("sheet"), notes)
     if not columns:
         raise TableError("That file has no rows")
     source_column = str(spec.get("source_column") or "").strip()
@@ -323,7 +517,7 @@ def calculate(root: Path, spec: dict, inside) -> dict:
         other_path = inside(extra.get("path"), True)
         if other_path.name in sources:   # the same file twice doubles every row and every duplicate count
             raise TableError(f"{other_path.name} is already in this table; list each file once (path plus combine)")
-        other_columns, other_rows = read_rows(other_path, extra.get("sheet"))
+        other_columns, other_rows = read_rows(other_path, extra.get("sheet"), notes)
         rename = {_column(other_columns, k): str(v) for k, v in (extra.get("rename") or {}).items()}
         for row in other_rows:
             moved = {rename.get(k, k): v for k, v in row.items()}
@@ -339,7 +533,7 @@ def calculate(root: Path, spec: dict, inside) -> dict:
     total_in = len(rows)
     unmatched = {}
     for extra in spec.get("join") or []:
-        unmatched.update(_join(rows, columns, extra, inside))
+        unmatched.update(_join(rows, columns, extra, inside, notes, unread))
     from_files, left_out = list(columns), []
 
     for extra in spec.get("add_columns") or []:
@@ -390,9 +584,9 @@ def calculate(root: Path, spec: dict, inside) -> dict:
             other = next((c for c in columns if c.lower() == wanted.strip().lower() and c != column), None)
         if other is not None:
             other = _column(columns, other)
-            rows = [row for row in rows if _matches(row, column, op, row.get(other))]
+            rows = [row for row in rows if _matches(row, column, op, row.get(other), unread)]
         else:
-            rows = [row for row in rows if _matches(row, column, op, wanted)]
+            rows = [row for row in rows if _matches(row, column, op, wanted, unread)]
     after_filter = len(rows)
 
     removed, no_key = 0, 0
@@ -424,7 +618,6 @@ def calculate(root: Path, spec: dict, inside) -> dict:
     out_columns = columns
     totals = spec.get("totals") or []
     group_by = [_column(columns, c) for c in spec.get("group_by") or []]
-    skipped = 0
     if group_by or totals:
         if not totals:
             totals = [{"op": "count"}]
@@ -454,7 +647,9 @@ def calculate(root: Path, spec: dict, inside) -> dict:
                     line[label] = len({_text(m.get(column)) for m in members if m.get(column) not in (None, "")})
                     continue
                 values = [number(m.get(column)) for m in members]
-                skipped += sum(1 for v, m in zip(values, members) if v is None and m.get(column) not in (None, ""))
+                for m in members:
+                    if _unread(m.get(column)):
+                        unread.add(column, m.get(column))
                 values = [v for v in values if v is not None]
                 if op == "sum":
                     line[label] = sum(values, Decimal(0))
@@ -467,6 +662,11 @@ def calculate(root: Path, spec: dict, inside) -> dict:
             result.append(line)
         rows = result
         out_columns = group_by + [label for _, _, label in plan]
+
+    if unread.cells and not spec.get("skip_unread"):
+        raise TableError(f"No total given: some cells are not numbers I can read, and leaving them out would make the figure wrong. {unread.words()}. "
+                         "Tell the owner which cells these are, or fix the column (where, add_columns). Only if they really should not count, "
+                         "call again with skip_unread: true and say in the answer what was left out.")
 
     for order in reversed(spec.get("sort") or []):
         column = _column(out_columns, order.get("column"))
@@ -494,8 +694,10 @@ def calculate(root: Path, spec: dict, inside) -> dict:
         answer["duplicates_removed"] = removed
         if no_key:
             answer["rows_without_key_kept"] = no_key
-    if skipped:
-        answer["cells_not_numbers"] = skipped
+    if unread.cells:
+        answer["cells_left_out"] = unread.words() + ". Say this beside the figure."
+    if notes:
+        answer["about_the_file"] = notes
     if unmatched:
         answer["join_rows_without_a_match"] = unmatched
     if len(table) > SHOW_ROWS:
