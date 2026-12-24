@@ -1024,6 +1024,7 @@ async def _run(app, sid: str, fallback=None) -> None:
     messages, steps, suspended, empties = row["messages"], row["steps"], False, 0
     budget, seen, nudged, card_nudged, amount_nudged, busy = 0, {}, False, False, False, 0
     language_nudged = specifics_nudged = report_nudged = recheck_nudged = citation_nudged = False
+    unsent_nudged = False
     claims_checked, claims_found, claims_flagged = False, {}, []   # the model's look at what a reply claims (claim_check)
     ticker, limit = None, MAX_STEPS
     turn, started, why = {"tokens": 0}, time.monotonic(), "steps"
@@ -1084,6 +1085,10 @@ async def _run(app, sid: str, fallback=None) -> None:
                 messages.append({"role": "user", "content": "[system note] The owner asked for a file and you have not sent one in this "
                                  "turn. Create it with run_python (the file type they asked for) and send it with send_file_to_owner, "
                                  "then confirm. Do this even if you sent a similar file earlier."})
+                continue
+            if not calls and not unsent_nudged and row["trigger"] == "owner_reminder" and not due_run.reached(messages):
+                unsent_nudged = True       # self-check: a reminder they asked for is due and nothing went out (tasks.py sends it if this fails)
+                messages.append({"role": "user", "content": due_run.UNSENT_NOTE})
                 continue
             if not calls and not amount_nudged and row["trust"] == "TRUSTED" and (note := unanswered_amount(messages[:-1], msg.get("content") or "")):
                 amount_nudged = True   # self-check: the owner asked for an amount and the reply has none

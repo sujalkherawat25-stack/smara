@@ -276,7 +276,7 @@ async def list_followups(app, ctx: SessionCtx, args: dict) -> dict:
     return {"pending": [{"task_id": str(r["id"]), "run_at_ist": r["run_at"].astimezone(clock.IST).strftime("%Y-%m-%d %H:%M"),
                          "kind": r["kind"], "what": reminder_text.for_reader(r["payload"].get("instruction") or r["payload"].get("text"))[:200],
                          **({"repeats": r["payload"]["recur"]["every"]} if r["payload"].get("recur") else {}),
-                         "owner_said": r["payload"].get("owner_said", "")}
+                         "owner_said": due_run.saved_words(r["payload"].get("owner_said"))}
                         for r in rows]}
 
 
