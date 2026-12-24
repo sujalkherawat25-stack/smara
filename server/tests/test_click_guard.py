@@ -14,6 +14,7 @@ playwright = pytest.importorskip("playwright.async_api")
 from src.agent.policy import SessionCtx, step_leave  # noqa: E402
 from src.box import session_worker as sw  # noqa: E402
 from src.box.click_guard import ClickGuard  # noqa: E402
+from src.box.tools import hold_back  # noqa: E402
 
 SHOP = """<!doctype html><html><head><title>Shop</title></head><body>
 <label>Search <input type="search" aria-label="Search"></label>
@@ -29,6 +30,7 @@ setTimeout(() => post('/api/v3/heartbeat'), 30); const beat = () => post('/api/v
 <button onclick="post('/graphql', {query: 'mutation Place { place { id } }'})">Next</button>
 <button onclick="post('/graphql', {query: 'query Items { items { id } }'}, 'PUT')">Tick</button>
 <a href="/other">Other page</a>
+<form method="post" action="/r/81"><button>Proceed</button></form>
 </body></html>"""
 OTHER = "<!doctype html><title>Other</title><h1>Other</h1><script>fetch('/api/v2/boot',{method:'POST'}).catch(()=>{})</script>"
 
@@ -68,7 +70,7 @@ def on_site(steps, word="Confirm", signed_in=()):
             async def answer(route):
                 r = route.request
                 if not guard.allows(r):
-                    return await route.abort()
+                    return await hold_back(route)
                 if r.method != "GET":
                     sent.append(r.url.split("shop.example")[1])
                     return await route.fulfill(status=200, body="{}")
@@ -124,6 +126,14 @@ def test_a_signed_in_site_still_lets_smara_look_around():
 def test_on_a_signed_in_site_a_change_waits(name):
     async def steps(site):
         assert (await site.step("click", name))["stopped_before_sending"] and site.sent == []
+    on_site(steps, signed_in=["shop.example"])
+
+
+def test_a_held_back_form_leaves_the_page_ready_for_the_approved_click():
+    async def steps(site):
+        assert (await site.step("click", "Proceed"))["stopped_before_sending"]["what"] == "form" and site.sent == []
+        await site.step("click", "Proceed", leave="all")
+        assert site.sent == ["/r/81"]
     on_site(steps, signed_in=["shop.example"])
 
 

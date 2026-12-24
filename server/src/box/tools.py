@@ -122,6 +122,12 @@ def context_options(headless: bool) -> dict:
     return opts
 
 
+async def hold_back(route) -> None:
+    """Stop a request and leave the page as it is, so the same click still works once the owner says yes. Refused in any other way, a
+    form takes the browser to an error page; "aborted" is what the browser reports when a page load is simply cancelled."""
+    await route.abort("aborted")
+
+
 @asynccontextmanager
 async def browser_page(tenant_id: str | None = None, storage_state: dict | None = None, allows=None):
     """`allows(request)`: a second say on each request (click_guard.ClickGuard)."""
@@ -157,8 +163,10 @@ async def browser_page(tenant_id: str | None = None, storage_state: dict | None 
                     ctx = await browser.new_context(**context_options(headless), **({"storage_state": state} if state else {}))
 
             async def guard(route):  # a second check on what the page asks for (redirect hops only the egress proxy sees)
-                if await resolves_private(urlparse(route.request.url).hostname or "") or (allows is not None and not allows(route.request)):
+                if await resolves_private(urlparse(route.request.url).hostname or ""):
                     await route.abort()
+                elif allows is not None and not allows(route.request):
+                    await hold_back(route)
                 else:
                     await route.continue_()
 
