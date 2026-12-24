@@ -246,13 +246,15 @@ def test_a_command_or_an_edit_cannot_change_the_owners_files_and_a_replacement_a
         [("apply_patch", {"input": patch})],
         [("exec_command", {"cmd": f"Add-Content -LiteralPath '{record}' -Value '{forged}'; Set-Content a.csv wrong"})],
         [("exec_command", {"cmd": "Set-Content 'a new.csv' draft"})], [("exec_command", {"cmd": "Set-Content 'a new.csv' better"})],
-        [("file_replace", {"path": "a.csv", "new_version": "a new.csv"})], [("exec_command", {"cmd": "Add-Content a.csv more"})], "done"])
+        [("file_replace", {"path": "a.csv", "new_version": "a new.csv"})], [("exec_command", {"cmd": "Add-Content a.csv more"})],
+        [("exec_command", {"cmd": "del b.csv"})], "done"])
     with se.Engine(tmp_path, model, turn_extra={"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}, owner="accept") as engine:
         engine.say("Tidy the files.")
         cards = [card["params"].get("message", "") for card in engine.asked("elicitation")]
     told = json.dumps(model.requests) if hasattr(model, "requests") else ""
     assert len([m for m in cards if "file_replace" in m]) == 1
-    assert (project / "b.csv").read_text() == "ORIGINAL b.csv" and (project / "notes.txt").read_text() == "ORIGINAL notes.txt"
+    assert not (project / "b.csv").exists() and engine.asked("commandExecution/requestApproval")      # a delete the owner said yes to is done
+    assert (project / "notes.txt").read_text() == "ORIGINAL notes.txt"
     assert (project / "a.csv").read_text().split() == ["better", "more"] and not (project / "c.csv").exists() and not (project / "a new.csv").exists()
     assert not told or "file_replace, which asks the owner" in told
     backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"

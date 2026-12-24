@@ -56,6 +56,9 @@ struct MxcCommand {
 /// Names the record folder in the environment of the engine, never of a command.
 const ORIGINALS_RECORD_ENV: &str = "SMARA_ORIGINALS_RECORD";
 
+/// Set by the engine for a command the owner said yes to, and removed before the command starts.
+pub const OWNER_APPROVED_ENV: &str = "SMARA_OWNER_APPROVED";
+
 /// Inputs used to build an MXC helper invocation.
 #[derive(Debug)]
 pub struct CreateMxcCommandArgsParams<'a> {
@@ -82,13 +85,16 @@ pub fn create_command_args(args: CreateMxcCommandArgsParams<'_>) -> Result<Vec<S
     if let Some(network) = managed_network {
         validate_managed_network(network)?;
     }
+    let owner_approved = env.remove(OWNER_APPROVED_ENV).is_some();
     transport::encode(
         &MxcCommand {
             permissions: permission_profile.clone(),
             sandbox_policy_cwd: sandbox_policy_cwd.to_owned(),
             managed_network: managed_network.cloned(),
             command,
-            originals_record: std::env::var_os(ORIGINALS_RECORD_ENV).map(PathBuf::from),
+            originals_record: std::env::var_os(ORIGINALS_RECORD_ENV)
+                .filter(|_| !owner_approved)
+                .map(PathBuf::from),
         },
         env,
     )?;

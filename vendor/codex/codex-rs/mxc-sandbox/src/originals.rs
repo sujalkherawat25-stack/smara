@@ -11,7 +11,6 @@
 //! file the owner has changed since is theirs again.
 
 use std::collections::HashMap;
-use std::collections::VecDeque;
 use std::fs::File;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -23,7 +22,6 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde::Serialize;
 use windows_sys::Win32::Storage::FileSystem::DELETE;
-use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_NO_RECALL;
 use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
@@ -52,6 +50,8 @@ const SKIP_FOLDERS: &[&str] = &[
     "program files",
     "windows",
 ];
+/// Skipped in a code project only: "Target" is also where a shop keeps its sales targets.
+const BUILT_FOLDERS: &[&str] = &["target", "dist", "build", "vendor"];
 const CODE_FILES: &[&str] = &[
     "package.json",
     "cargo.toml",
@@ -64,7 +64,7 @@ const MAX_LOOKED_AT: usize = 200_000;
 const THREADS: usize = 8;
 const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
 
-pub(super) const NOTE: &str = "Smara: files that were already in this folder can be read but not changed by a command. Save the new version under a new name, then put it in place with file_replace, which asks the owner.";
+pub(super) const NOTE: &str = "Smara: files that were already in this folder can be read but not changed by a command. Save the new version under a new name, then put it in place with file_replace, which asks the owner. Deleting one with a delete command asks too.";
 
 #[derive(Serialize, Deserialize)]
 struct Made {
@@ -97,60 +97,93 @@ fn ticks_since_epoch(ticks: u64) -> u64 {
     ticks.saturating_sub(UNIX_EPOCH_TICKS)
 }
 
-/// Every document below `roots`, nearest first.
+/// One folder's documents and the folders in it, and how many entries it has.
+fn look_in(folder: &Path, inside_code: bool) -> (Vec<Found>, Vec<(PathBuf, bool)>, usize) {
+    let (mut found, mut below) = (Vec::new(), Vec::new());
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return (found, below, 0);
+    };
+    let entries = entries
+        .flatten()
+        .map(|entry| (entry.file_name().to_string_lossy().to_lowercase(), entry))
+        .collect::<Vec<_>>();
+    let code = inside_code
+        || entries
+            .iter()
+            .any(|(name, _)| CODE_FILES.contains(&name.as_str()));
+    let looked = entries.len();
+    for (name, entry) in entries {
+        // On Windows this is part of the listing: no file is opened for it. A link or junction is neither a file
+        // nor a folder here; a OneDrive folder is a folder.
+        let Ok(info) = entry.metadata() else {
+            continue;
+        };
+        if info.is_dir() {
+            let skipped = SKIP_FOLDERS.contains(&name.as_str())
+                || code && BUILT_FOLDERS.contains(&name.as_str())
+                || name.starts_with(['.', '$']);
+            if !skipped {
+                below.push((entry.path(), code));
+            }
+            continue;
+        }
+        let Some((stem, extension)) = name.rsplit_once('.') else {
+            continue;
+        };
+        if stem.starts_with("~$")
+            || !info.is_file()
+            || !(OFFICE.contains(&extension) || !code && OTHER.contains(&extension))
+        {
+            continue;
+        }
+        found.push(Found {
+            path: entry.path(),
+            size: info.file_size(),
+            changed: ticks_since_epoch(info.last_write_time()),
+            created: ticks_since_epoch(info.creation_time()),
+        });
+    }
+    (found, below, looked)
+}
+
+/// Every document below `roots`, nearest first: one level of folders after the other, several folders at once.
 fn documents(roots: &[PathBuf]) -> Vec<Found> {
     let mut found = Vec::new();
     let mut looked = 0;
-    let mut waiting: VecDeque<(PathBuf, bool)> =
-        roots.iter().map(|root| (root.clone(), false)).collect();
-    while let Some((folder, inside_code)) = waiting.pop_front() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        let entries = entries
-            .flatten()
-            .map(|entry| (entry.file_name().to_string_lossy().to_lowercase(), entry))
-            .collect::<Vec<_>>();
-        let code = inside_code
-            || entries
-                .iter()
-                .any(|(name, _)| CODE_FILES.contains(&name.as_str()));
-        for (name, entry) in entries {
-            looked += 1;
-            if looked > MAX_LOOKED_AT {
-                return found;
-            }
-            // On Windows this is part of the listing: no file is opened for it.
-            let Ok(info) = entry.metadata() else {
-                continue;
-            };
-            if info.is_dir() {
-                if info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-                    && !SKIP_FOLDERS.contains(&name.as_str())
-                    && !name.starts_with(['.', '$'])
-                {
-                    waiting.push_back((entry.path(), code));
-                }
-                continue;
-            }
-            let Some((stem, extension)) = name.rsplit_once('.') else {
-                continue;
-            };
-            if stem.starts_with("~$")
-                || info.is_symlink()
-                || !(OFFICE.contains(&extension) || !code && OTHER.contains(&extension))
-            {
-                continue;
-            }
-            found.push(Found {
-                path: entry.path(),
-                size: info.file_size(),
-                changed: ticks_since_epoch(info.last_write_time()),
-                created: ticks_since_epoch(info.creation_time()),
-            });
+    let mut level: Vec<(PathBuf, bool)> = roots.iter().map(|root| (root.clone(), false)).collect();
+    while !level.is_empty() && looked < MAX_LOOKED_AT {
+        let mut next = Vec::new();
+        for (documents, below, entries) in
+            at_once(&level, |(folder, code)| look_in(folder, *code))
+        {
+            looked += entries;
+            found.extend(documents);
+            next.extend(below);
         }
+        level = next;
     }
     found
+}
+
+/// Do the same to every item, on a few threads, and keep the order.
+fn at_once<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if items.len() < THREADS {
+        return items.iter().map(work).collect();
+    }
+    let work = &work;
+    std::thread::scope(|scope| {
+        let workers = items
+            .chunks(items.len().div_ceil(THREADS))
+            .map(|part| scope.spawn(move || part.iter().map(work).collect::<Vec<_>>()))
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .flat_map(|worker| match worker.join() {
+                Ok(done) => done,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    })
 }
 
 /// Others may read it, and nothing else. A file open in another program for writing cannot be held that way: then
@@ -170,23 +203,9 @@ fn hold(path: &Path) -> Option<File> {
 
 fn hold_all(paths: Vec<PathBuf>) -> HashMap<String, Option<File>> {
     // The first time a file is opened the antivirus reads it; several at once keep that short.
-    let share = paths.len().div_ceil(THREADS).max(1);
-    std::thread::scope(|scope| {
-        let workers = paths
-            .chunks(share)
-            .map(|part| {
-                scope.spawn(move || {
-                    part.iter()
-                        .map(|path| (key(path), hold(path)))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect::<Vec<_>>();
-        workers
-            .into_iter()
-            .flat_map(|worker| worker.join().unwrap_or_default())
-            .collect()
-    })
+    at_once(&paths, |path| (key(path), hold(path)))
+        .into_iter()
+        .collect()
 }
 
 fn made_by_smara(record: &Path) -> HashMap<String, Made> {

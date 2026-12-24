@@ -403,6 +403,8 @@ pub(crate) struct SandboxAttempt<'a> {
     pub sandbox: SandboxType,
     /// Whether policy requested sandboxing, independent of this host's concrete wrapper.
     pub sandbox_requested: bool,
+    /// Smara: the owner said yes to exactly this command, so it may also change their files.
+    pub owner_approved: bool,
     pub permissions: &'a codex_protocol::models::PermissionProfile,
     /// Canonical permissions before this host materializes workspace roots.
     pub exec_server_permissions: &'a codex_protocol::models::PermissionProfile,
@@ -489,12 +491,19 @@ impl<'a> SandboxAttempt<'a> {
 
     pub async fn env_for(
         &self,
-        command: SandboxCommand,
+        mut command: SandboxCommand,
         options: ExecOptions,
         network: Option<&NetworkProxy>,
         environment_id: Option<&str>,
     ) -> Result<crate::sandboxing::ExecRequest, CodexErr> {
         let network = self.network_proxy(network);
+        if self.owner_approved && self.sandbox == SandboxType::WindowsMxc {
+            // Read and removed by the launcher's preparation; the command never sees it.
+            command.env.insert(
+                codex_sandboxing::OWNER_APPROVED_ENV.to_string(),
+                "1".to_string(),
+            );
+        }
         let mut request = self
             .manager
             .transform(SandboxTransformRequest {

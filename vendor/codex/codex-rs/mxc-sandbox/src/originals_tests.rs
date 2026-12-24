@@ -82,3 +82,28 @@ fn temporary_folders_are_left_alone() {
     assert_eq!(project_folders(&writable, &env), vec![work]);
     drop(base);
 }
+
+#[test]
+fn a_deep_folder_of_many_is_looked_at_and_a_junction_is_not_followed() {
+    let (base, work, record) = places();
+    for number in 0..40 {
+        let folder = work.join(format!("customer {number}")).join("2026");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("bill.pdf"), "a").unwrap();
+    }
+    let elsewhere = base.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("other.pdf"), "a").unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([work.join("link"), elsewhere.clone()])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let _kept = Originals::keep(record, vec![work.clone()]);
+    for number in 0..40 {
+        let bill = work.join(format!("customer {number}")).join("2026").join("bill.pdf");
+        assert!(fs::write(bill, "b").is_err());
+    }
+    fs::write(elsewhere.join("other.pdf"), "b").unwrap();
+}

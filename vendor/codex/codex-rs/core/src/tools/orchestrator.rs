@@ -87,6 +87,7 @@ impl ToolOrchestrator {
             sandbox_override: attempt.sandbox_override,
             sandbox: attempt.sandbox,
             sandbox_requested: attempt.sandbox_requested,
+            owner_approved: attempt.owner_approved,
             permissions: attempt.permissions,
             exec_server_permissions: attempt.exec_server_permissions,
             enforce_managed_network: attempt.enforce_managed_network,
@@ -224,6 +225,11 @@ impl ToolOrchestrator {
                 already_approved = true;
             }
         }
+
+        let owner_approved = matches!(
+            requirement,
+            ExecApprovalRequirement::NeedsApproval { .. }
+        );
 
         // 2) First attempt under the selected sandbox.
         let unsandboxed_allowed = unsandboxed_execution_allowed(&file_system_sandbox_policy);
@@ -365,6 +371,7 @@ impl ToolOrchestrator {
             sandbox_override,
             sandbox: initial_sandbox,
             sandbox_requested,
+            owner_approved,
             permissions: initial_permissions,
             exec_server_permissions: escalated_profile.as_ref().unwrap_or(permission_profile),
             enforce_managed_network: managed_network_active,
@@ -540,6 +547,7 @@ impl ToolOrchestrator {
                     sandbox_override,
                     sandbox: retry_sandbox,
                     sandbox_requested: retry_sandbox_requested,
+                    owner_approved,
                     permissions: initial_permissions,
                     exec_server_permissions: escalated_profile
                         .as_ref()
