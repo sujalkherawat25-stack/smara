@@ -3,6 +3,8 @@
 
 #[cfg(windows)]
 mod native;
+#[cfg(windows)]
+mod originals;
 #[cfg(any(windows, test))]
 mod policy;
 mod transport;
@@ -46,7 +48,13 @@ struct MxcCommand {
     sandbox_policy_cwd: PathBuf,
     managed_network: Option<ManagedNetworkSandboxContext>,
     command: Vec<String>,
+    /// Smara: where the files it made are listed. Set, the owner's files stay as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    originals_record: Option<PathBuf>,
 }
+
+/// Names the record folder in the environment of the engine, never of a command.
+const ORIGINALS_RECORD_ENV: &str = "SMARA_ORIGINALS_RECORD";
 
 /// Inputs used to build an MXC helper invocation.
 #[derive(Debug)]
@@ -80,6 +88,7 @@ pub fn create_command_args(args: CreateMxcCommandArgsParams<'_>) -> Result<Vec<S
             sandbox_policy_cwd: sandbox_policy_cwd.to_owned(),
             managed_network: managed_network.cloned(),
             command,
+            originals_record: std::env::var_os(ORIGINALS_RECORD_ENV).map(PathBuf::from),
         },
         env,
     )?;

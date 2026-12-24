@@ -749,7 +749,7 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                         "provider_concurrent_streams": 2, "provider_requests_per_minute": 60}}, ensure_ascii=False)
                 phase = "start_model_turn"
                 from .native_backups import before_turn
-                before_turn(goal["spec"]["workspace"])         # a command may write over a file without a card, so there is always a copy
+                before_turn(goal["spec"]["workspace"])         # whatever happens to a file, there is a copy
                 turn = session.rpc("turn/start", {"threadId": thread["id"],
                     "input": [{"type": "text", "text": prompt, "text_elements": []}]})["turn"]
                 store.attach(goal, thread["id"], turn["id"])

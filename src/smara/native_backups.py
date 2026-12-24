@@ -1,6 +1,7 @@
 """Copies of the owner's files, taken before Smara works on them.
 
-A command Smara runs may write over a file inside the project folder without a card (its sandbox keeps it in that folder). So at the
+Commands cannot write over the owner's documents (native_originals), but one that ran after an approval outside the sandbox, or a file
+replaced on their word, can still turn out to be a mistake. So at the
 start of every turn the documents there are copied to Smara's own folder, where commands cannot write (native_secret_paths). Only a
 file that is new or changed since its last copy is copied. `file_versions` lists a file's copies and puts one back beside the file,
 under a new name: getting a file back never writes over anything either.
@@ -140,10 +141,24 @@ def back_up(workspace) -> int:
             return _copy_all(root, home) if mine else 0
 
 
-def _copy_all(root: Path, home: Path) -> int:
+def keep_copy(root: Path, path: Path) -> bool:
+    """Make sure there is a copy of this one file as it is now, whatever its type or size."""
+    root = Path(root).resolve()
+    with _LOCK:
+        home = _home(root)
+        home.mkdir(parents=True, exist_ok=True)
+        with _alone(home) as mine:
+            info = path.stat()
+            if mine:
+                _copy_all(root, home, [(path, info)])
+            copies = _index(home).get(path.relative_to(root).as_posix()) or [{}]
+            return copies[-1].get("changed") == info.st_mtime_ns and copies[-1].get("size") == info.st_size
+
+
+def _copy_all(root: Path, home: Path, only=None) -> int:
     index, copied, here = _index(home), 0, set()
     room = MAX_TOTAL
-    for path, info in _documents(root):
+    for path, info in _documents(root) if only is None else only:
         name = path.relative_to(root).as_posix()
         here.add(name)
         room -= info.st_size
@@ -171,7 +186,7 @@ def _copy_all(root: Path, home: Path) -> int:
             _save_index(home, index)               # a chat closed half-way keeps what was copied
     for name, copies in index.items():
         for copy in copies:
-            copy["here"] = name in here
+            copy["here"] = name in here or only is not None and copy.get("here", False)
     _prune(home, index, time.time())
     _save_index(home, index)
     return copied

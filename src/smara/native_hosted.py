@@ -130,6 +130,9 @@ def describe_tool(params: dict) -> str:
     if params.get("serverName") == "smara_readers" and tool == "document_ocr":
         return (f"UPLOAD A FILE from your PC to Sarvam, an outside AI service, to read its text: {path}\nThe whole document "
                 "is sent, including any private details in it. Sarvam may charge for this.")
+    if params.get("serverName") == "smara_docs" and tool == "file_replace":
+        return (f"REPLACE your file {path} with the new version Smara made ({str(given.get('new_version') or 'unnamed')[:300]}).\n"
+                "Your present file is kept as a copy, so you can ask Smara for it back.")
     from . import native_views
     plain = str(meta.get("smara_summary") or "") or native_views.describe(str(params.get("serverName") or ""), native_views.tool_of(params), given)
     if plain:                                          # the button or box and where it is, from what was on screen

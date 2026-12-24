@@ -435,8 +435,20 @@ async fn run_command(
     let response = serde_json::from_slice(&response).map_err(json_error)?;
     match response {
         FsHelperResponse::Ok(payload) => Ok(payload),
-        FsHelperResponse::Error(error) => Err(error),
+        FsHelperResponse::Error(error) => Err(explain_kept_original(error)),
     }
+}
+
+/// Smara holds the owner's files while an edit runs (mxc-sandbox `originals`); Windows only says "used by another process".
+fn explain_kept_original(mut error: JSONRPCErrorError) -> JSONRPCErrorError {
+    if error.message.contains("(os error 32)")
+        && std::env::var_os("SMARA_ORIGINALS_RECORD").is_some()
+    {
+        error.message.push_str(
+            ". This file was already in the project and is kept as it is. Save the new version under a new name, then put it in place with file_replace, which asks the owner.",
+        );
+    }
+    error
 }
 
 #[cfg(any(windows, test))]

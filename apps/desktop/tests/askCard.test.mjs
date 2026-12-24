@@ -20,6 +20,14 @@ test("a browser step reads as a plain question, and outward steps are marked", (
   assert.equal(quiet.risky, false);
 });
 
+test("replacing the owner's file names both files and promises the copy", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_docs",
+    message: 'Allow the smara_docs MCP server to run tool "file_replace"?', _meta: { tool_params: { path: "sales.xlsx", new_version: "sales new.xlsx" } } } });
+  assert.equal(view.title, "Replace sales.xlsx?");
+  assert.match(view.summary, /sales new\.xlsx[\s\S]*kept as a copy/);
+  assert.deepEqual([view.allow, view.deny], ["Replace it", "Keep mine"]);
+});
+
 test("a screen step names the button and window, and sending a file is marked", () => {
   const ask = (serverName, smara_summary) => askView({ method: "mcpServer/elicitation/request", params: { serverName,
     message: `Allow the ${serverName} MCP server to run tool "computer_act_confirmed"?`, _meta: { smara_summary } } });

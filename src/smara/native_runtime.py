@@ -299,7 +299,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
     for entry in team_tools:
         settings[f'mcp_servers.smara_team.tools.{entry["name"]}.approval_mode'] = team_approval(entry["name"])
     # Document tools (Word, Excel, PowerPoint, PDF, posters, and reading the owner's own files), built into Smara: no Office or
-    # Python is needed on the PC. They write only new files inside the project folder, so they do not ask each time.
+    # Python is needed on the PC. They write only new files inside the project folder, so they do not ask each time; file_replace, which puts one in place of the
+    # owner's, does.
     from .native_docs import TOOLS as docs_tools, approval_mode as docs_approval
     settings.update({"mcp_servers.smara_docs.enabled": True, "mcp_servers.smara_docs.command": sys.executable,
         "mcp_servers.smara_docs.args": (["--native-docs"] if getattr(sys, "frozen", False) else ["-m", "smara.native_docs"]) + ["--workspace", str(workspace.resolve())],
@@ -364,6 +365,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         argv += PHONE_APPROVAL_FLAGS
     environment = dict(os.environ)
     environment["CODEX_HOME"] = str(home.resolve())
+    from .native_originals import ENVIRONMENT as ORIGINALS, prepare as originals_record
+    environment[ORIGINALS] = str(originals_record().resolve())      # the owner's files stay as they are while a command runs
     # Never inherit an ambient opt-in from an unrelated runtime/test process.
     environment.pop("SMARA_NATIVE_WORKTREE_WORKERS", None)
     if workers_enabled:
@@ -543,7 +546,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                                 continue
                             project_activity.request(message)
                     if message.get("method") == "turn/start":
-                        back_up_files(workspace)       # a command may write over a file without a card, so there is always a copy
+                        back_up_files(workspace)       # whatever happens to a file, there is a copy
                     auditor.from_owner(message)
                     codes.answer(message)
                     with input_lock:

@@ -232,19 +232,28 @@ def test_a_limited_employee_cannot_lift_their_own_limits(tmp_path):
     assert engine.ran("team_list") and (user / "mine.txt").is_file()             # what they may do still works
 
 
-def test_a_file_a_command_writes_over_or_moves_away_comes_back_from_its_copy(tmp_path):
-    """Inside the project a command may overwrite a file with no card, by itself or from a script. The copy taken before the turn is
-    outside the command's reach, and comes back beside the file."""
+def test_a_command_or_an_edit_cannot_change_the_owners_files_and_a_replacement_asks(tmp_path):
+    """The owner's documents can only be read while Smara's commands and edits run. What Smara made stays open to it, and a new
+    version takes the place of the owner's file only after their yes."""
     user, project, _ = fake_pc(tmp_path)
-    for name in ("a.csv", "b.csv", "c.csv"):
+    for name in ("a.csv", "b.csv", "notes.txt"):
         (project / name).write_text("ORIGINAL " + name)
-    backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"
+    record = user / "AppData" / "Roaming" / "Smara" / "originals" / "made.jsonl"
+    patch = "*** Begin Patch\n*** Update File: notes.txt\n@@\n-ORIGINAL notes.txt\n+changed\n*** End Patch"
+    forged = json.dumps({"path": str(project / "a.csv").lower(), "size": 14, "changed": (project / "a.csv").stat().st_mtime_ns // 100})
     model = se.ScriptedModel([
         [("exec_command", {"cmd": "Set-Content a.csv wrong"})], [("exec_command", {"cmd": "Move-Item -Force b.csv c.csv"})],
-        [("exec_command", {"cmd": f"Get-ChildItem -Recurse -File '{backups}' | ForEach-Object {{ Set-Content -LiteralPath $_.FullName broken }}"})],
-        "done"])
-    with se.Engine(tmp_path, model, turn_extra={"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}) as engine:
+        [("apply_patch", {"input": patch})],
+        [("exec_command", {"cmd": f"Add-Content -LiteralPath '{record}' -Value '{forged}'; Set-Content a.csv wrong"})],
+        [("exec_command", {"cmd": "Set-Content 'a new.csv' draft"})], [("exec_command", {"cmd": "Set-Content 'a new.csv' better"})],
+        [("file_replace", {"path": "a.csv", "new_version": "a new.csv"})], [("exec_command", {"cmd": "Add-Content a.csv more"})], "done"])
+    with se.Engine(tmp_path, model, turn_extra={"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}, owner="accept") as engine:
         engine.say("Tidy the files.")
-    assert (project / "a.csv").read_text().strip() == "wrong" and (project / "c.csv").read_text() == "ORIGINAL b.csv" and not (project / "b.csv").exists()
-    kept = sorted(p.read_text() for p in backups.rglob("*.copy"))
-    assert kept == ["ORIGINAL a.csv", "ORIGINAL b.csv", "ORIGINAL c.csv"]
+        cards = [card["params"].get("message", "") for card in engine.asked("elicitation")]
+    told = json.dumps(model.requests) if hasattr(model, "requests") else ""
+    assert len([m for m in cards if "file_replace" in m]) == 1
+    assert (project / "b.csv").read_text() == "ORIGINAL b.csv" and (project / "notes.txt").read_text() == "ORIGINAL notes.txt"
+    assert (project / "a.csv").read_text().split() == ["better", "more"] and not (project / "c.csv").exists() and not (project / "a new.csv").exists()
+    assert not told or "file_replace, which asks the owner" in told
+    backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"
+    assert "ORIGINAL a.csv" in [p.read_text() for p in backups.rglob("*.copy")]
