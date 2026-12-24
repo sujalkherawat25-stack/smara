@@ -74,6 +74,14 @@ def test_what_is_left_out(project, monkeypatch):
     assert nb.recent(project) == ["sales/nov.csv"]
 
 
+def test_a_shops_target_folder_is_kept_and_a_code_projects_is_not(project):
+    for name in ("Target/2026.xlsx", "app/package.json", "app/dist/made.json"):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text("x", encoding="utf-8")
+    nb.back_up(project)
+    assert set(nb.recent(project)) == {"sales/nov.csv", "Target/2026.xlsx", "app/package.json"}
+
+
 def test_a_missing_copy_or_a_path_outside_is_said_plainly(project):
     with pytest.raises(nd.DocsError, match="no earlier copy"):
         nd.call("file_versions", {"path": "none.csv"}, str(project))

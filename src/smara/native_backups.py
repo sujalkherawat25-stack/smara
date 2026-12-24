@@ -20,7 +20,9 @@ import time
 from pathlib import Path
 
 KINDS = {".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".ods", ".docx", ".doc", ".odt", ".rtf", ".pdf", ".pptx", ".ppt", ".txt", ".md", ".json", ".xml"}
-SKIP_DIRS = {"node_modules", "appdata", "__pycache__", "venv", "site-packages", "target", "dist", "build", "program files", "windows"}
+SKIP_DIRS = {"node_modules", "appdata", "__pycache__", "venv", "site-packages", "program files", "windows"}
+BUILT = {"target", "dist", "build"}                       # skipped beside a code project only: "Target" is also where a shop keeps its sales targets
+CODE_FILES = {"package.json", "cargo.toml", "pyproject.toml", "setup.py", "makefile"}
 MAX_FILE, MAX_FILES, MAX_TOTAL = 25 * 1024 * 1024, 4000, 1024 ** 3
 KEEP_COPIES, KEEP_SECONDS = 5, 30 * 86400
 MAX_LOOKED_AT, WAIT_SECONDS = 60_000, 1.5
@@ -85,6 +87,7 @@ def _documents(root: Path):
             entries = list(os.scandir(current))
         except OSError:
             continue
+        skip = SKIP_DIRS | BUILT if any(e.name.lower() in CODE_FILES for e in entries) else SKIP_DIRS
         for entry in entries:
             looked += 1
             name = entry.name.lower()
@@ -92,7 +95,7 @@ def _documents(root: Path):
                 if entry.is_symlink() or getattr(entry, "is_junction", bool)():
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    if name not in SKIP_DIRS and not name.startswith((".", "$")):
+                    if name not in skip and not name.startswith((".", "$")):
                         waiting.append(Path(entry.path))
                 elif os.path.splitext(name)[1] in KINDS and not name.startswith("~$") and not any(s in name for s in SECRET_NAMES):
                     info = entry.stat(follow_symlinks=False)
