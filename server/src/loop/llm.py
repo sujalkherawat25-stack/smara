@@ -15,11 +15,23 @@ from contextvars import ContextVar
 
 import httpx
 
+from ..db import clean_text
+
 log = logging.getLogger(__name__)
 RETRY_STATUS = {429, 500, 502, 503, 504}
 # Whose allowance a model call counts against: (tenant id, agent session id or None). Set where work for an account starts
 # (an owner or customer message, an agent run); calls made with nothing set are logged, not counted.
 METER_FOR: ContextVar[tuple[str, str | None] | None] = ContextVar("smara_meter_for", default=None)
+
+
+def sendable(body: dict) -> dict:
+    """The same request with any half emoji replaced. Page text cut in the middle of one cannot be encoded, and the whole call failed."""
+    text = json.dumps(body, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.loads(clean_text(text))
+    return body
 
 
 def usage_of(body: dict, model: str, effort: str = "") -> dict:
@@ -241,6 +253,7 @@ class LLM:
     async def _post(self, body: dict, max_wait: float | None = None, paced: bool = False) -> dict:
         deadline = time.monotonic() + (max_wait if max_wait is not None else self.max_wait_s)
         self.stats["calls"] += 1
+        body = sendable(body)
         for attempt in range(self.max_retries + 1):
             key = self._pick(paced)
             if paced and key.bucket:
