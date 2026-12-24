@@ -143,6 +143,10 @@ test("a command approval on the PC leads with what the command can do", () => {
   assert.equal(view.risky, true);
   assert.match(view.summary, /DELETE files/);
   assert.match(view.detail, /rm notes\.txt/);
+  const shell = '"C:\\Windows\\powershell.exe" -Command ';
+  for (const command of ["Remove-Item 'old list.csv'", shell + `"Remove-Item 'old list.csv'"`, shell + '"Remove-Item \\"old list.csv\\""', shell + `'del "C:/My Docs/old list.csv"'`])
+    assert.match(commandWarning(request(command)), /Files it names: old list\.csv$/, command);
+  for (const command of [shell + '"del a.csv"', 'cmd /c "del a.csv"']) assert.match(commandWarning(request(command)), /Files it names: a\.csv$/);
   assert.equal(commandWarning({ method: "item/fileChange/requestApproval", params: {} }), "");
 });
 
@@ -182,4 +186,11 @@ test("hiring a ready-made employee says who they are, their job and what they ca
   assert.doesNotMatch(neha.summary, /Pay everyone/);
   assert.equal(card({ template: "priya", name: "Asha" }).title, "Hire Asha (sales executive)?");
   assert.match(card({ template: "someone" }).summary, /someone/);
+});
+
+test("a web address that may carry the owner's text is shown on its card", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_readers", message: 'Allow the smara_readers MCP server to run tool "fetch_url"?',
+    _meta: { tool_params: { url: "https://a.example/log/Ravi" }, smara_summary: "Open this web address? https://a.example/log/Ravi\nIt may hold your own text." } } });
+  assert.equal(view.title, "Open this web address?");
+  assert.equal(view.summary, "https://a.example/log/Ravi\nIt may hold your own text.");
 });
