@@ -30,6 +30,15 @@ MAX_BLOB = 32 * 1024 * 1024
 REVIEWED_FIXTURES = {
     ("tests/test_production_skills_and_plugins.py", "openai_style_key", "3be4f43fbb3dac59"),
     ("server/tests/test_memory_share_db.py", "smara_provider_key", "f2b62a70da6691ae"),
+    # The public engine's own made-up test keys, in three test files that Smara changed by one line (24 Dec 2026).
+    ("vendor/codex/codex-rs/core/src/shell_snapshot_sandbox_tests.rs", "github_token", "03aafb028d538b06"),
+    ("vendor/codex/codex-rs/core/src/shell_snapshot_tests.rs", "github_token", "1287c1790aba41ea"),
+    ("vendor/codex/codex-rs/core/src/shell_snapshot_tests.rs", "github_token", "a4de6abce3defc43"),
+    ("vendor/codex/codex-rs/core/src/shell_snapshot_tests.rs", "literal_credential_assignment", "528b616c540a3041"),
+    ("vendor/codex/codex-rs/core/src/shell_snapshot_tests.rs", "literal_credential_assignment", "74f8c41410869855"),
+    ("vendor/codex/codex-rs/core/src/tools/runtimes/mod_tests.rs", "github_token", "03aafb028d538b06"),
+    ("vendor/codex/codex-rs/core/src/tools/runtimes/mod_tests.rs", "literal_credential_assignment", "f9e0564833b66ffc"),
+    ("vendor/codex/codex-rs/core/src/tools/runtimes/mod_tests.rs", "openai_style_key", "eb09e54db52a4ba2"),
 }
 
 
