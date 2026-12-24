@@ -169,3 +169,15 @@ def test_many_remembered_rules_never_push_out_a_locked_one(setup, monkeypatch):
         native_team.call("team_remember", {"employee": "Ravi", "rule": f"R{i}"}, str(setup))
     text = member("ravi")["instructions"]
     assert all(rule in text for rule in native_hire.LOCKED) and "R11" in text and "- R0\n" not in text + "\n"
+
+
+def test_the_approval_card_describes_the_same_ready_made_employees():
+    """askCard.ts names who is being hired; it must match the catalogue, and nobody in it may get extra tools without the card saying so."""
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "apps/desktop/src/askCard.ts").read_text(encoding="utf-8")
+    block = source.split("READY_MADE", 1)[1].split("};", 1)[0]
+    hireable = [e for e in native_hire.CATALOG if not e.get("built_in")]
+    for e in hireable:
+        assert f'{e["id"]}: {{ name: "{e["name"]}", role: "{e["role"]}", does: "{e["pitch"]}" }}' in block, e["id"]
+        assert e["can_use"] == [], "say on the card what else they can use"
+    assert block.count("name:") == len(hireable) + 1      # + the type

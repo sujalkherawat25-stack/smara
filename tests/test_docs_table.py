@@ -120,3 +120,28 @@ def test_compare_two_columns_and_if(tmp_path):
         {"name": "Low", "formula": "IF([Stock on hand] <= [Reorder level], 1, 0)"},
         {"name": "Short", "formula": "IF([Stock on hand] < [Reorder level], [Reorder level] - [Stock on hand], 0)"}], "columns": ["SKU", "Low", "Short"]}, tmp_path)
     assert flagged["rows"] == [["S1", 1, 6], ["S2", 1, 0], ["S3", 0, 0]]
+
+
+def test_days_left_out_of_a_count_are_reported_and_nothing_is_saved(tmp_path):
+    (tmp_path / "att.csv").write_text("Emp,Name,1,2,3,4,5\nE1,Ram,WO,P,P,A,P\nE2,Pooja,WO,P,P,P,HD\n", encoding="utf-8")
+    ask = lambda **count: {"path": "att.csv", "save_as": "pay.xlsx", "add_columns": [{"name": "Days", "count": {"value": ["P", "WO"], **count}}], "columns": ["Emp", "Days"]}
+    short = nd.call("table_calc", ask(columns=["3", "4", "5"]), tmp_path)
+    assert "Days did not count 1, 2." in short["left_out"] and short["saved"].startswith("Not saved") and not (tmp_path / "pay.xlsx").exists()
+    whole = nd.call("table_calc", ask(), tmp_path)
+    assert whole["rows"] == [["E1", 4], ["E2", 4]] and "left_out" not in whole and (tmp_path / "pay.xlsx").is_file()
+    meant = nd.call("table_calc", {**ask(columns=["1", "2"], partial=True), "save_as": "half.csv"}, tmp_path)
+    assert "left_out" not in meant and meant["rows"] == [["E1", 2], ["E2", 2]] and (tmp_path / "half.csv").is_file()
+    marks = nd.call("table_calc", {"path": "att.csv", "add_columns": [{"name": "HD", "count": {"value": "HD", "columns": ["3", "4", "5"]}}]}, tmp_path)
+    assert "left_out" not in marks                       # the columns left out hold none of the marks asked for
+
+
+def test_a_workbook_of_typed_figures_asks_for_a_check_until_something_was_worked_out(tmp_path):
+    rows = [["Ram", 28, 16800], ["Sita", 27, 13500], ["Anil", 27.5, 19250]]
+    typed = nd.call("doc_make_xlsx", {"path": "a.xlsx", "sheets": [{"header": ["Name", "Days", "Pay"], "rows": rows}]}, tmp_path)
+    assert "table_calc" in typed["check_first"] and (tmp_path / "a.xlsx").is_file()
+    names = nd.call("doc_make_xlsx", {"path": "b.xlsx", "sheets": [{"header": ["Name", "City"], "rows": [["Ram", "Jaipur"]] * 5}]}, tmp_path)
+    assert "check_first" not in names
+    (tmp_path / "s.csv").write_text("Item,Qty\nA,1\nB,2\n", encoding="utf-8")
+    nd.call("table_calc", {"path": "s.csv"}, tmp_path)
+    after = nd.call("doc_make_xlsx", {"path": "c.xlsx", "sheets": [{"header": ["Name", "Days", "Pay"], "rows": rows}]}, tmp_path)
+    assert "check_first" not in after

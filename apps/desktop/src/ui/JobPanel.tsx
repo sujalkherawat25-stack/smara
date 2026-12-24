@@ -57,7 +57,7 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster }: { agent: 
     {!manager && <>
       <h4>Can use</h4>
       <p>{canUseLine(agent.can_use)}</p>
-      {!editing && <button className="text-button" onClick={startEditing}>Change rules and tools</button>}
+      {!editing && <button className="text-button" disabled={!caps.length} onClick={startEditing}>Change rules and tools</button>}
       {editing && <form className="settings-form" onSubmit={event => { event.preventDefault(); void saveRules(); }}>
         <label>Rules <small>(one per line; the 🔒 rules always stay)</small><textarea rows={4} value={ruleText} onChange={event => setRuleText(event.target.value)} /></label>
         <fieldset><legend>{agent.name} can use</legend>

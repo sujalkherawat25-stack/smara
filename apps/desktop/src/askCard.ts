@@ -36,10 +36,25 @@ function parseToolMessage(message: string): { tool: string; target: string } | n
 const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget", "Plan a job": "job_plan" };
 function toolFromTitle(title: string): string { return TEAM_TITLES[title] ?? ""; }
 
+/** Ready-made employees Smara can hire by `template` (native_hire.CATALOG; tests/test_native_hire.py keeps the two the same). */
+export const READY_MADE: Record<string, { name: string; role: string; does: string }> = {
+  priya: { name: "Priya", role: "Sales executive", does: "Cleans your lead lists, keeps the sales pipeline up to date and drafts follow-ups." },
+  ravi: { name: "Ravi", role: "Customer support", does: "Sorts customer messages, drafts replies from your own policies and checks refund claims." },
+  isha: { name: "Isha", role: "Stock and purchase", does: "Watches stock against reorder levels and drafts purchase orders for each supplier." },
+  neha: { name: "Neha", role: "Attendance and salary", does: "Turns the attendance register into a salary sheet with every deduction shown." },
+};
+
 /** Team changes (hire, change, remember) in the owner's words: who, what, and the job text to check. */
 function teamView(server: string, tool: string, params: Record<string, unknown>): AskView | null {
   if (server !== "smara_team" && tool !== "job_plan" && !tool.startsWith("team_") && !tool.startsWith("skill_")) return null;
   const who = str(params.name) || str(params.employee);
+  if (tool === "team_hire" && str(params.template)) {
+    // The tool uses the ready-made job, whatever role or job the call also carries, so the card shows that one.
+    const ready = READY_MADE[str(params.template).toLowerCase()];
+    if (!ready) return { kind: "team", title: `Hire ${str(params.name) || "a ready-made employee"}?`, summary: `Ready-made employee "${str(params.template)}" from the Hire page.`, detail: "", risky: false };
+    return { kind: "team", title: `Hire ${str(params.name) || ready.name} (${ready.role.toLowerCase()})?`,
+      summary: `${ready.does} Can use files and documents only, and always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
+  }
   if (tool === "team_hire") return { kind: "team", title: `Hire ${who || "a new employee"}${str(params.role) ? ` as ${str(params.role)}` : ""}?`,
     summary: str(params.job), detail: "", risky: false };
   if (tool === "team_remember") return { kind: "team", title: `Should ${who || "this employee"} remember this from now on?`, summary: str(params.rule), detail: "", risky: false };

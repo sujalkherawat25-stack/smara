@@ -117,7 +117,7 @@ TOOLS = [
            "add_columns": {"type": "array", "items": {"type": "object"}, "description": "[{name, formula: '[Quantity] * [UnitPrice]'} or "
                            "{name, lookup: {column: 'Stage', values: {'New': 0.1, 'Won': 1}, default?}} or {name, phone10: 'Mobile'} or "
                            "{name, count: {value: 'P' or ['P', 'WO']}} (how many cells in the row hold that value, e.g. days present in an "
-                           "attendance row; leave columns out to count the whole row, or list every column to count)]. Put [brackets] around column names in formulas; + - * / < <= > >= == != IF(test, yes, no) ROUND(x, places) "
+                           "attendance row; leave columns out to count the whole row, or list every column to count, with partial: true when some are left out on purpose)]. Put [brackets] around column names in formulas; + - * / < <= > >= == != IF(test, yes, no) ROUND(x, places) "
                            "ABS MIN(a, b) MAX(a, b) CEILING(x, multiple)."},
            "where": {"type": "array", "items": {"type": "object"}, "description": "[{column, op, value}], all must hold. op: = != > >= < <= "
                      "contains, not contains, starts with, not starts with, in, not in (value a list), empty, not empty. "
@@ -294,6 +294,23 @@ def _table_note(spec: dict) -> dict:
     return {}
 
 
+_CALCULATED: set[str] = set()       # projects where table_calc has worked something out since this tool server started
+
+
+def _typed_note(root: Path, spec: dict) -> dict:
+    """A workbook full of typed figures with nothing worked out in code: ask for a check, because counting by eye goes wrong."""
+    if str(root) in _CALCULATED:
+        return {}
+    typed = lambda cell: isinstance(cell, (int, float)) and not isinstance(cell, bool)
+    for sheet in spec.get("sheets") or []:
+        rows = sheet.get("rows") if isinstance(sheet, dict) else None
+        if sum(1 for row in rows or [] if isinstance(row, list) and sum(map(typed, row)) >= 2) >= 3:
+            return {"check_first": "These figures were typed, not worked out in code. If any of them was counted or worked out from a file, "
+                                   "work it out now with table_calc and compare every row; make the file again if one differs, before you "
+                                   "tell the owner it is done."}
+    return {}
+
+
 def call(name: str, arguments: dict, workspace: str) -> dict:
     if not isinstance(arguments, dict):
         raise DocsError("Invalid arguments")
@@ -316,7 +333,7 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         spec = _spec(arguments, {"path", "sheets", "theme", "replace"})
         path, replacing = _target(root, spec, ".xlsx")
         info = _make(path, replacing, lambda out: build.build_xlsx(out, spec))
-        return _finish(root, path, {**info, "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
+        return _finish(root, path, {**info, **_typed_note(root, spec), "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
     if name == "doc_make_pptx":
         spec = _spec(arguments, {"path", "slides", "theme", "replace"})
         path, replacing = _target(root, spec, ".pptx")
@@ -340,7 +357,10 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             answer, header, table = docs_table.calculate(root, spec, lambda value, must: _inside(root, value, must))
         except docs_table.TableError as exc:
             raise DocsError(str(exc)) from None
-        if spec.get("save_as"):
+        _CALCULATED.add(str(root))
+        if spec.get("save_as") and answer.get("left_out"):
+            answer["saved"] = "Not saved: read left_out first, then call again."
+        elif spec.get("save_as"):
             wanted = str(spec["save_as"])
             suffix = ".csv" if wanted.lower().endswith(".csv") else ".xlsx"
             table = [["" if cell is None else cell for cell in row] for row in table]
