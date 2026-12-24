@@ -165,3 +165,13 @@ test("a browser step whose page is no longer on file still reads in plain words,
   assert.doesNotMatch(view.summary, /11:00am/);   // the page is gone, so a value is never repeated (it could be a secret)
   assert.doesNotMatch(`${view.title} ${view.summary}`, /MCP|browser_act|smara_browser/);
 });
+
+test("hiring a ready-made employee says who they are, their job and what they can use", () => {
+  const card = (tool_params) => askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "x", _meta: { tool_title: "Hire an employee", tool_params } } });
+  const neha = card({ template: "neha", role: "Owner", job: "Pay everyone" });      // the tool ignores a role or job sent with a template
+  assert.equal(neha.title, "Hire Neha (attendance and salary)?");
+  assert.match(neha.summary, /salary sheet.*search the web and run commands.*No browser, screen or connected apps.*asks you before/);
+  assert.doesNotMatch(neha.summary, /Pay everyone/);
+  assert.equal(card({ template: "priya", name: "Asha" }).title, "Hire Asha (sales executive)?");
+  assert.match(card({ template: "someone" }).summary, /someone/);
+});

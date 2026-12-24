@@ -59,7 +59,7 @@ export default function HirePanel({ roster, locked, onHired, onRoster, onCustom,
           {entry.tested.length > 0 && <small className="hire-tested">Checked on {entry.tested.length} {entry.tested.length === 1 ? "job" : "jobs"} in Smara's business test</small>}
           <div className="hire-card-actions">
             {entry.on_team ? <><span className="hire-badge">On your team</span><button className="text-button" onClick={() => onOpen(entry.member_id)}>Open chat</button></>
-              : <button className="primary" disabled={locked} onClick={() => pick(entry)}>See job</button>}
+              : <button className="primary" onClick={() => pick(entry)}>See job</button>}
           </div>
         </li>)}
       </ul>
@@ -88,6 +88,7 @@ export default function HirePanel({ roster, locked, onHired, onRoster, onCustom,
         </fieldset>
         {ownRules(choice.own).length > 0 && <small>{ownRules(choice.own).length} rule(s) of your own will be added.</small>}
         {problem && <small role="alert">{problem}</small>}
+        {locked && !busy && <small role="status">Smara is working in the open chat. You can hire once it finishes or you answer its question.</small>}
         <div className="settings-actions"><button className="primary" disabled={busy || locked || !!problem}>Hire {choice.name.trim() || open.name}</button></div>
       </form>
     </div>}

@@ -810,3 +810,10 @@
 .hire-detail legend { font-size: 13px; color: var(--smara-muted); padding: 0 4px; }
 .hire-detail .check { display: flex; gap: 8px; align-items: flex-start; font-weight: normal; }
 .hire-locked { list-style: none; padding: 0 !important; display: grid; gap: 4px; font-size: 13px; }
+
+/* Forms on the Hire page, the job panel and Teach: readable labels, and tick boxes that follow the light or dark theme. */
+.native-app .hire-panel .settings-form label, .native-app .job-panel .settings-form label, .native-app .teach-panel .settings-form label { color: var(--smara-ink); }
+.native-app .job-panel fieldset { border: 1px solid var(--smara-line); border-radius: var(--smara-radius); padding: 8px 12px; margin: 0; display: grid; gap: 6px; }
+.native-app .job-panel legend { font-size: 13px; color: var(--smara-muted); padding: 0 4px; }
+.hire-panel input[type="checkbox"], .job-panel input[type="checkbox"] { color-scheme: light; }
+@media (prefers-color-scheme: dark) { .hire-panel input[type="checkbox"], .job-panel input[type="checkbox"] { color-scheme: dark; } }

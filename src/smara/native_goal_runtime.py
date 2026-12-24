@@ -178,9 +178,10 @@ def user_input_response(params, answers):
 
 
 PHONE_MARK = "(Sent by the owner from their phone."
-TEAM_WORDS = re.compile(r"\b(team|employees?|hire|delegate|assign|routines?|schedule[ds]?|every\s+(day|morning|evening|night|week|month|"
+# Salary words are here because a salary sheet goes to the employee for it (native_agents.MANAGER_INSTRUCTIONS).
+TEAM_WORDS = re.compile(r"\b(team|salary|salaries|payroll|payslips?|wages?|attendance|tankhwah?|tankha|vetan|employees?|hire|delegate|assign|routines?|schedule[ds]?|every\s+(day|morning|evening|night|week|month|"
                         r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly|monthly|roz|rozana|har\s+(din|roz|hafte|"
-                        r"mahine|subah|shaam))\b|टीम|रोज़|रोज|हर\s+(दिन|हफ्ते|महीने|सुबह|शाम)", re.I)
+                        r"mahine|subah|shaam))\b|वेतन|तनख्वाह|तनख़्वाह|सैलरी|हाजिरी|हाज़िरी|टीम|रोज़|रोज|हर\s+(दिन|हफ्ते|महीने|सुबह|शाम)", re.I)
 
 
 def unneeded_tool_options(spec) -> list[str]:
