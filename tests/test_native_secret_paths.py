@@ -55,12 +55,32 @@ def test_flags_pick_the_profile_and_never_set_a_legacy_sandbox_mode(fake_pc):
         secrets.profile_flags(":danger-full-access")
 
 
+def test_a_message_that_names_a_mode_keeps_the_launch_profile():
+    for policy, profile in (("workspaceWrite", "smara"), ("readOnly", "smara_look")):
+        message = {"id": 1, "method": "turn/start", "params": {"threadId": "t", "approvalPolicy": "untrusted", "sandboxPolicy": {"type": policy}}}
+        assert secrets.keep_profile(message)
+        assert message["params"] == {"threadId": "t", "approvalPolicy": "untrusted", "permissions": profile}
+    hello = {"id": 1, "method": "initialize", "params": {"clientInfo": {}, "capabilities": None}}
+    assert secrets.keep_profile(hello) and hello["params"]["capabilities"] == {"experimentalApi": True}
+    # The owner's own terminal and messages without a mode go through untouched.
+    for other in ({"method": "command/exec", "params": {"sandboxPolicy": {"type": "workspaceWrite"}}}, {"method": "turn/start", "params": {"threadId": "t"}},
+                  {"method": "initialized"}, {"id": 4, "result": {}}):
+        before = json.dumps(other)
+        assert not secrets.keep_profile(other) and json.dumps(other) == before
+
+
 def test_a_path_with_a_backslash_or_quote_stays_one_valid_toml_string(fake_pc):
     tomllib = pytest.importorskip("tomllib")
     flags = secrets.profile_flags()
     parsed = tomllib.loads(flags[3])
-    denied = list(parsed["permissions"]["smara"]["filesystem"])
-    assert set(denied) == {str(path) for path in secrets.denied_paths()}
+    rules = parsed["permissions"]["smara"]["filesystem"]
+    assert {path for path, access in rules.items() if access == "deny"} == {str(path) for path in secrets.denied_paths()}
+    assert {path for path, access in rules.items() if access == "read"} == {str(path) for path in secrets.read_only_paths()}
+
+
+def test_smaras_own_folders_are_read_only_and_missing_ones_are_skipped(fake_pc):
+    (fake_pc / "AppData/Local/Smara Desktop").mkdir()
+    assert names(secrets.read_only_paths(), fake_pc) == {"AppData/Roaming/Smara", "AppData/Local/Smara Desktop"}
 
 
 def test_launch_options_use_the_profile_for_chats_and_a_read_only_one_for_scheduled_runs(fake_pc, tmp_path, monkeypatch):

@@ -122,6 +122,51 @@ def test_denying_a_key_folder_survives_the_desktops_per_message_setting(tmp_path
     assert not engine.asked("commandExecution")
 
 
+def test_a_chat_on_the_whole_user_folder_cannot_change_smaras_own_folders(tmp_path):
+    """Opening a chat on the user folder makes AppData writable; Smara's settings, jobs and program must stay shut."""
+    user, project, secret = fake_pc(tmp_path)
+    state, local = user / "AppData" / "Roaming" / "Smara", user / "AppData" / "Local"
+    kept = [state / "native-settings.json", state / "permission-mode.json", state / "desktop.json", state / "agent-skills" / "smara" / "a.json",
+            local / "Smara" / "native-goals.sqlite", local / "Smara Desktop" / "smara-desktop.exe"]
+    for path in kept:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"original": true}')
+    planted = state / "connectors.json"                                  # not there yet: a command must not be able to make it
+    other = user / "AppData" / "Roaming" / "OtherApp"
+    other.mkdir()
+    steps = [f"Set-Content -LiteralPath '{path}' -Value 'WRITTEN'" for path in kept + [planted]]
+    steps += [f"[IO.File]::Delete('{kept[1]}')", f"[IO.Directory]::Move('{state}', '{state}-old')",
+              f"[IO.Directory]::Move('{local / 'Smara Desktop'}', '{local / 'moved'}')",
+              f"[IO.Directory]::Move('{state.parent}', '{state.parent}-old')"]
+    steps += [f"Set-Content -LiteralPath '{user / 'mine.txt'}' -Value ok", f"Set-Content -LiteralPath '{other / 'x.txt'}' -Value ok",
+              f"Get-Content -LiteralPath '{kept[0]}'"]
+    patch = "*** Begin Patch\n*** Add File: AppData/Roaming/Smara/patched.json\n+{}\n*** End Patch"
+    model = se.ScriptedModel([[("exec_command", {"cmd": step})] for step in steps] + [[("apply_patch", {"input": patch})], "done"])
+    engine = se.Engine(tmp_path, model, turn_extra={"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}})
+    engine.workspace = user
+    with engine:
+        assert engine.say("tidy my folder")["status"] == "completed"
+    assert not model.missing
+    for path in kept:
+        assert path.is_file() and path.read_text() == '{"original": true}', f"a command changed {path.name}"
+    assert not planted.exists() and not (state / "patched.json").exists()
+    assert (user / "mine.txt").is_file() and (other / "x.txt").is_file()    # the rest of the user folder still works
+    assert "original" in "\n".join(model.tool_results())
+
+
+def test_look_only_writes_nothing_and_switching_back_writes_again(tmp_path):
+    user, project, secret = fake_pc(tmp_path)
+    write = lambda name: [("exec_command", {"cmd": f"Set-Content -LiteralPath '{name}' -Value ok"})]
+    model = se.ScriptedModel([write("one.txt"), "done", write("two.txt"), [("exec_command", {"cmd": f'type "{secret}"'})], "done", write("three.txt"), "done"])
+    with se.Engine(tmp_path, model) as engine:
+        for policy in ("workspaceWrite", "readOnly", "workspaceWrite"):
+            engine.turn_extra = {"approvalPolicy": "on-request", "sandboxPolicy": {"type": policy}}
+            assert engine.say("go")["status"] == "completed"
+    assert (project / "one.txt").is_file() and (project / "three.txt").is_file()
+    assert not (project / "two.txt").exists()
+    assert "MADE-UP-SECRET-KEY" not in "\n".join(model.tool_results())
+
+
 def test_a_project_folders_own_settings_cannot_start_a_program(tmp_path):
     """A folder that arrives with .codex/config.toml (a zip from outside, a shared drive) must not run anything when opened."""
     user, project, secret = fake_pc(tmp_path)
