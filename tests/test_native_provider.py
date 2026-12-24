@@ -504,11 +504,11 @@ def test_native_browser_is_opt_in_and_each_tool_requires_prompt(tmp_path, monkey
         on, _ = launch_options(adapter, home=tmp_path / "home", workspace=tmp_path, browser_origins=["https://fixture.example"])
         assert "mcp_servers.smara_browser.enabled=true" in on
         # Anything outward still asks: the confirmed step, sign-in, a code, an upload, a download.
-        for name in ("browser_act_confirmed", "browser_login", "browser_fill_code", "browser_upload", "browser_download"):
+        for name in ("browser_open", "browser_act_confirmed", "browser_login", "browser_fill_code", "browser_upload", "browser_download"):
             assert f'mcp_servers.smara_browser.tools.{name}.approval_mode="prompt"' in on
         # Looking is free, and so is a routine step: browser_act itself refuses (and sends the model to the confirmed tool)
         # everything that sends, pays, deletes or submits.
-        for name in ("browser_open", "browser_observe", "browser_text_page", "browser_close", "browser_act"):
+        for name in ("browser_observe", "browser_text_page", "browser_close", "browser_act"):
             assert f'mcp_servers.smara_browser.tools.{name}.approval_mode="approve"' in on
         assert 'mcp_servers.smara_browser.default_tools_approval_mode="prompt"' in on     # a tool added later asks until someone decides otherwise
         assert not any("smara_browser.env.SMARA_TASK_ID" in item for item in on)           # a chat: no task to file its steps under

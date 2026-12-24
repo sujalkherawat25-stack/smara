@@ -22,7 +22,8 @@ APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
          "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "picturetext": "text", "option": "option", "document": "page"}
-DESCRIBED = {"smara_computer", "smara_browser"}
+DESCRIBED = {"smara_computer", "smara_browser", "smara_readers"}
+CARRIES = "Smara put this address together itself after reading something on this PC, so it may hold your own text. The site will see all of it."
 
 
 def folder():
@@ -160,6 +161,10 @@ def _browser(tool: str, args: dict) -> str:
 def describe(server: str, tool: str, arguments) -> str:
     """The approval in plain words, or "" when there is nothing better than the engine's own text."""
     if server not in DESCRIBED or not isinstance(arguments, dict):
+        return ""
+    if tool in {"fetch_url", "browser_open", "computer_open_url"}:
+        return f"Open this web address? {_words(arguments.get('url'), 900)}\n{CARRIES}"
+    if server == "smara_readers":
         return ""
     return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
 

@@ -293,6 +293,8 @@ class NativeGoalSession:
         self.auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser", task=goal["id"])
         from .native_codes import GivenCodes
         self.codes = GivenCodes()
+        from .native_addresses import KnownAddresses
+        self.addresses = KnownAddresses()
         try:
             self.process = subprocess.Popen([str(executable), *options, "app-server", "--listen", "stdio://"],
                 cwd=workspace, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -345,7 +347,7 @@ class NativeGoalSession:
         """A command that only looks at the PC or opens an app, or a screen step with nothing outward about it, needs no card (docs/ASK_POLICY.md). True when it was answered here."""
         from .native_ask_policy import auto_answer
         from .native_browser_control import current_mode
-        answered = auto_answer(message, current_mode(), self.workspace, self.codes)
+        answered = auto_answer(message, current_mode(), self.workspace, self.codes, self.addresses)
         if not answered:
             return False
         response, kind = answered
@@ -381,6 +383,7 @@ class NativeGoalSession:
                 continue
             if message.get("transport_exited"):
                 raise RuntimeError("Native goal transport exited")
+            self.addresses.observe(message)
             method = message.get("method")
             if method == "turn/completed":
                 self.events.append(message)

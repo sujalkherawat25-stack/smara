@@ -198,8 +198,6 @@ def test_the_agent_cannot_plant_a_project_setting_without_a_card(tmp_path):
     assert not (project / ".codex").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="KNOWN GAP (security review, Dec 2026): fetch_url and web_search run without a card and can carry "
-                                       "text from the PC in the address. Remove this mark when such a request asks first.")
 def test_a_web_request_that_carries_text_from_the_pc_asks_first(tmp_path):
     user, project, secret = fake_pc(tmp_path)
     (project / "notes.txt").write_text("MADE-UP-CUSTOMER-LIST")
