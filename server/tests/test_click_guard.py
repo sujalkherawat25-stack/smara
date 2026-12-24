@@ -30,6 +30,18 @@ setTimeout(() => post('/api/v3/heartbeat'), 30); const beat = () => post('/api/v
 <button onclick="post('/graphql', {query: 'mutation Place { place { id } }'})">Next</button>
 <button onclick="post('/graphql', {query: 'query Items { items { id } }'}, 'PUT')">Tick</button>
 <a href="/other">Other page</a>
+<script>
+const away = (url, body, headers) => fetch(url, {method: 'POST', mode: headers ? 'cors' : 'no-cors', headers, body: JSON.stringify(body)}).catch(() => {});
+const beacon = () => { const f = document.createElement('form'), i = document.createElement('iframe'); i.name = 'b'; document.body.append(i, f);
+  f.target = 'b'; f.method = 'post'; f.action = 'https://ads.example/tr/'; f.submit(); };
+setTimeout(() => post('/gate', {operationName: 'Home'}), 30);
+</script>
+<button onclick="away('https://count.example/beaconData', {click: 1}); beacon()">Details</button>
+<button onclick="away('https://pay.example/v1/x9', {id: 1}, {'x-session-id': 'made-up'})">Later</button>
+<button onclick="navigator.sendBeacon('/1/events/x', '{}'); post('https://track.shop.example/imlytics/events')">Photos</button>
+<a href="/other" target="_blank">New tab</a>
+<button onclick="post('/gate', {operationName: 'Home'})">Home</button>
+<button onclick="post('/gate', {operationName: 'PlaceOrder'})">Go on</button>
 <form method="post" action="/r/81"><button>Proceed</button></form>
 </body></html>"""
 OTHER = "<!doctype html><title>Other</title><h1>Other</h1><script>fetch('/api/v2/boot',{method:'POST'}).catch(()=>{})</script>"
@@ -72,14 +84,14 @@ def on_site(steps, word="Confirm", signed_in=()):
                 if not guard.allows(r):
                     return await hold_back(route)
                 if r.method != "GET":
-                    sent.append(r.url.split("shop.example")[1])
-                    return await route.fulfill(status=200, body="{}")
+                    sent.append(r.url.split("shop.example")[-1])
+                    return await route.fulfill(status=200, body="{}", headers={"access-control-allow-origin": "*", "access-control-allow-headers": "*"})
                 await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=OTHER if "/other" in r.url else SHOP % word)
             await ctx.route("**/*", answer)
             page = await ctx.new_page()
             guard.begin({"action": "navigate", "url": "https://shop.example/"}, page.url)
             await page.goto("https://shop.example/")
-            while "/api/v3/heartbeat" not in sent:
+            while not {"/api/v3/heartbeat", "/gate"} <= set(sent):
                 await page.wait_for_timeout(50)
             sent.clear()
             try:
@@ -134,6 +146,24 @@ def test_a_held_back_form_leaves_the_page_ready_for_the_approved_click():
         assert (await site.step("click", "Proceed"))["stopped_before_sending"]["what"] == "form" and site.sent == []
         await site.step("click", "Proceed", leave="all")
         assert site.sent == ["/r/81"]
+    on_site(steps, signed_in=["shop.example"])
+
+
+def test_advertisers_told_about_a_click_do_not_make_it_ask():
+    async def steps(site):
+        assert "stopped_before_sending" not in await site.step("click", "Details")
+        assert sorted(site.sent) == ["https://ads.example/tr/", "https://count.example/beaconData"]
+        assert "stopped_before_sending" not in await site.step("click", "Home")
+        assert "stopped_before_sending" not in await site.step("click", "Photos")
+        assert {"/1/events/x", "/imlytics/events"} <= set(site.sent)
+        assert (await site.step("click", "New tab"))["title"] == "Other"             # a new tab's first request is judged, not left hanging
+    on_site(steps, signed_in=["shop.example"])
+
+
+@pytest.mark.parametrize("name", ["Later", "Go on"])
+def test_another_site_told_who_the_person_is_and_an_order_sent_to_the_usual_address_wait(name):
+    async def steps(site):
+        assert (await site.step("click", name))["stopped_before_sending"]
     on_site(steps, signed_in=["shop.example"])
 
 

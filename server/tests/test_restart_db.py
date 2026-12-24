@@ -194,3 +194,10 @@ async def test_a_message_whose_run_had_started_is_not_answered_twice(pool, monke
     assert (await restart.recover(app))["messages"] == 0
     await asyncio.gather(*app.state.bg)
     assert sid in runs
+
+
+def test_a_restart_earlier_in_the_same_chat_does_not_count_against_a_new_message():
+    said = lambda text: {"role": "user", "content": text}
+    before = [said("first"), said(restart.NOTE), {"role": "assistant", "content": "answered"}, said("second")]
+    assert not restart._already_taken_up(before)
+    assert restart._already_taken_up([*before, said(restart.NOTE), {"role": "assistant", "content": ""}, said("[system note] go on")])

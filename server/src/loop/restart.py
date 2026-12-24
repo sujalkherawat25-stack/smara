@@ -115,12 +115,25 @@ async def _again(app, owner, msg: InboundMessage) -> None:
         dispatch.replaying(app).discard(msg.wamid)
 
 
+def _already_taken_up(messages: list) -> bool:
+    """True when this very request was cut off before. A restart earlier in the same chat, before the person's last message, is not that."""
+    for m in reversed(messages):
+        text = m.get("content")
+        if m.get("role") != "user" or not isinstance(text, str):
+            continue
+        if text == NOTE:
+            return True
+        if not text.startswith(("[system note]", "[Earlier conversation omitted")):
+            return False
+    return False
+
+
 async def _take_up_run(app, agent_loop, row) -> str:
     sid, messages = str(row["id"]), row["messages"] or []
     if not row["fresh"]:
         await agent_loop._save(app.state.pool, sid, messages, status="FAILED", pending=None)
         return "old"
-    tried = any(m.get("role") == "user" and m.get("content") == NOTE for m in messages[-60:])
+    tried = _already_taken_up(messages)
     if row["pending"] or tried:                  # an approved step was under way, or this run was cut off twice: say so, never repeat it
         await agent_loop._save(app.state.pool, sid, messages, status="FAILED", pending=None)
         await agent_loop._finish(app, row, SORRY_APPROVED if row["pending"] else SORRY)
