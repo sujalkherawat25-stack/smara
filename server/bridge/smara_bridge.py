@@ -119,8 +119,7 @@ def request_effect(*, method: str, url: str, kind: str, headers: dict, body: byt
         return "form"
     if method in {"PUT", "PATCH", "DELETE"}:
         return "changes"
-    # "ping" is the browser's one-way beacon: the page never learns what came of it, so nothing it must know about is sent that way.
-    if kind == "ping" or COUNTER_HOST.search(where.hostname or "") or TELEMETRY.search(where.path):
+    if COUNTER_HOST.search(where.hostname or "") or TELEMETRY.search(where.path):
         return "logging"
     if CHANGING_ADDRESS.search(unquote_plus(where.path + "?" + where.query)) or re.search(rb'"query"\s*:\s*"\s*mutation\b', body or b""):
         return "changes"

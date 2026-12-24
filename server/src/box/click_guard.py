@@ -90,6 +90,8 @@ class ClickGuard:
             return True
         if not (self.typed or self.site in self.knows):
             return True
+        if request.resource_type == "ping":      # the browser's one-way beacon: the page never learns what came of it, so no order goes this way
+            return True
         try:
             habit = shape(request)
             effect = self.effect(method=request.method, url=request.url, kind=request.resource_type, headers=request.headers,
