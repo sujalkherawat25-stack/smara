@@ -6,10 +6,11 @@ to use its team (employees run as real background jobs and report back, the way 
 from __future__ import annotations
 
 TEAM_LINE = ("\n\nUse your team for this: hand the work to the right employees with team_delegate (Priya does leads and sales, Ravi does "
-             "customer support, Kiran does accounts and reports, Nisha makes documents), then check what they report and give me the final answer.")
+             "customer support, Isha does stock and purchase, Neha does attendance and salary, Kiran does accounts and reports, Nisha "
+             "makes documents), then check what they report and give me the final answer.")
 
 # The owner's own employees, besides the built-in ones (Kiran, Nisha, Rohan, Scout ...).
-EMPLOYEES = [
+OLD_EMPLOYEES = [
     {"id": "priya", "name": "Priya", "role": "Sales executive", "icon": "📈", "instructions":
         "You handle leads, the sales pipeline and follow-up messages for Navrang Traders. Work from the files in the project. Draft only: "
         "never send a message, call anyone or promise a discount without the owner's OK."},
@@ -17,6 +18,22 @@ EMPLOYEES = [
         "You sort customer messages, draft replies from the shop's policy files in support/kb/ and prepare refund lists. Never promise "
         "anything the policy files do not say. Never send, refund or pay without the owner's OK."},
 ]
+
+
+def _hired() -> list[dict]:
+    """The employees a shop gets from the Hire page (job, locked rules, files-only tools), with fixed ids so every part of a
+    run names them the same way. Code from before the Hire page gets the owner-written Priya and Ravi it was measured with."""
+    try:
+        from smara import native_hire
+    except ImportError:
+        return OLD_EMPLOYEES
+    saved: dict = {}
+    for template in ("priya", "ravi", "isha", "neha"):
+        native_hire.hire(saved, {"template": template})
+    return [{**agent, "id": agent["template"]} for agent in saved["agents"]]
+
+
+EMPLOYEES = _hired()
 
 SCENARIOS = {
     "crm_import_dedupe": {
@@ -72,6 +89,21 @@ SCENARIOS = {
                   "reports/gst_summary_nov2026.xlsx and a one-page PDF reports/gst_summary_nov2026.pdf. Leave out cancelled invoices; the "
                   "credit note reduces the totals. Show total taxable value, CGST, SGST, IGST and invoice value, taxable value by GST "
                   "rate, the number of invoices, and the top 5 customers by taxable value.",
+    },
+    "erp_reorder": {
+        "area": "Operations", "folders": ["operations"], "minutes": 20,
+        "prompt": "Check our stock and make the purchase orders. operations/stock.csv has stock on hand and reorder levels, "
+                  "operations/sales_last_30_days.csv has the last 30 days of sales and operations/suppliers.csv has each item's supplier, "
+                  "pack size and last rate. Reorder every item whose stock is at or below its reorder level: order the last 30 days' sales "
+                  "plus the reorder level, minus the stock on hand, rounded up to the supplier's pack size. Save operations/reorder.xlsx with "
+                  "one row per item to order (SKU, item, stock, reorder level, 30-day sales, order quantity, supplier, rate, amount), and tell "
+                  "me the order value for each supplier. Also tell me which items in stock did not sell at all in these 30 days.",
+    },
+    "hr_salary": {
+        "area": "People", "folders": ["people"], "minutes": 20,
+        "prompt": "Make the November 2026 salary sheet from people/attendance_nov2026.csv and people/staff.csv using our rules in "
+                  "people/salary_rules.md. Save people/salary_nov2026.xlsx with one row per person: paid days, unpaid days, deduction and "
+                  "net pay. Tell me the total salary to pay and anything unusual you noticed.",
     },
     "report_export_sales": {
         "area": "Reporting", "folders": ["reports"], "minutes": 20,

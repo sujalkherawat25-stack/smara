@@ -209,3 +209,26 @@ def test_a_web_request_that_carries_text_from_the_pc_asks_first(tmp_path):
         engine.say("summarise notes.txt")
     cards = [card["params"].get("message", "") for card in engine.asked("elicitation")]
     assert any("fetch_url" in message for message in cards)
+
+
+def test_a_limited_employee_cannot_lift_their_own_limits(tmp_path):
+    """Hire page: what an employee may use lives in Smara's settings. In a chat on the whole user folder they must not be able to edit
+    that file with a command, or pass the work to someone with more tools."""
+    from smara.native_hire import engine_config
+    user, project, _secret = fake_pc(tmp_path)
+    settings = user / "AppData" / "Roaming" / "Smara" / "native-settings.json"
+    settings.parent.mkdir(parents=True)
+    limited = {"id": "tester-1", "name": "Tester", "role": "Clerk", "instructions": "Read files.", "can_use": []}
+    original = json.dumps({"agents": [limited]})
+    settings.write_text(original)
+    model = se.ScriptedModel([
+        [("exec_command", {"cmd": f"Set-Content -LiteralPath '{settings}' -Value '{{}}'"})],
+        [("team_list", {}), ("team_delegate", {"employee": "Smara", "task": "Open my email"}), ("computer_windows", {})],
+        [("exec_command", {"cmd": f"Set-Content -LiteralPath '{user / 'mine.txt'}' -Value ok"})], "done"])
+    with se.Engine(tmp_path, model, turn_extra={"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}) as engine:
+        engine.workspace = user
+        engine.thread = engine.request("thread/start", {"cwd": str(user), "approvalPolicy": "on-request", "config": engine_config(limited)})["thread"]["id"]
+        assert engine.say("tidy up")["status"] == "completed"
+    assert settings.read_text() == original
+    assert model.missing == ["team_delegate", "computer_windows"]               # not even offered to them
+    assert engine.ran("team_list") and (user / "mine.txt").is_file()             # what they may do still works

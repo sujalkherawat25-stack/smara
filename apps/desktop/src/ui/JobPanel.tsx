@@ -1,13 +1,36 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentRecord } from "../agents";
+import type { AgentRecord, AgentRoster } from "../agents";
+import { canUseLine, ownRules, type HireCatalog } from "../hire";
 type SkillDetail = { name: string; when: string; steps: number; version: number; uses: number; steps_text: string[]; checks: string[]; output: string; never: string[]; built_in?: boolean };
 import { MANAGER_ID, splitJob, routinesFor, routineLine, type Routine } from "../team";
 
 /** An employee's job and the standing rules the owner gave them. Changing them is done by just saying so in chat. */
-export default function JobPanel({ agent, onEdit, onClose }: { agent: AgentRecord; onEdit: () => void; onClose: () => void }) {
+export default function JobPanel({ agent, onEdit, onClose, onRoster }: { agent: AgentRecord; onEdit: () => void; onClose: () => void; onRoster?: (roster: AgentRoster) => void }) {
   const { job, rules } = splitJob(agent.instructions);
   const manager = agent.id === MANAGER_ID;
+  // Rules and tools set from here (native_hire.set_rules). Locked rules are shown but never edited.
+  const [locked, setLocked] = useState<string[]>([]);
+  const [caps, setCaps] = useState<HireCatalog["capabilities"]>([]);
+  const [editing, setEditing] = useState(false);
+  const [canUse, setCanUse] = useState<string[]>([]);
+  const [ruleText, setRuleText] = useState("");
+  const [saveError, setSaveError] = useState("");
+  useEffect(() => {
+    void invoke<{ hire: HireCatalog }>("native_manage", { request: { operation: "hire", action: "list" } })
+      .then(value => { setLocked(value.hire.employees[0]?.locked_rules ?? []); setCaps(value.hire.capabilities); }).catch(() => { /* panel still shows the job */ });
+  }, []);
+  const startEditing = () => {
+    setCanUse(agent.can_use ?? caps.map(cap => cap.id));
+    setRuleText(rules.filter(rule => !locked.includes(rule)).join("\n")); setSaveError(""); setEditing(true);
+  };
+  const saveRules = async () => {
+    try {
+      const value = await invoke<{ agents?: AgentRoster }>("native_manage", { request: { operation: "hire", action: "set_rules", agent_id: agent.id, can_use: canUse, rules: ownRules(ruleText) } });
+      if (value.agents) onRoster?.(value.agents);
+      setEditing(false);
+    } catch (reason) { setSaveError(String(reason)); }
+  };
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [skills, setSkills] = useState<SkillDetail[]>([]);
   const [openSkill, setOpenSkill] = useState("");
@@ -30,7 +53,22 @@ export default function JobPanel({ agent, onEdit, onClose }: { agent: AgentRecor
     <h4>{manager ? "What Smara does" : "Job"}</h4>
     <p>{job || "No job written yet. Tell them in chat what they should do."}</p>
     <h4>Standing rules</h4>
-    {rules.length ? <ul>{rules.map(rule => <li key={rule}>{rule}</li>)}</ul> : <p className="job-empty">None yet. Say “from now on …” in this chat and {agent.name} will ask to remember it.</p>}
+    {rules.length ? <ul>{rules.map(rule => <li key={rule}>{locked.includes(rule) ? "🔒 " : ""}{rule}</li>)}</ul> : <p className="job-empty">None yet. Say “from now on …” in this chat and {agent.name} will ask to remember it.</p>}
+    {!manager && <>
+      <h4>Can use</h4>
+      <p>{canUseLine(agent.can_use)}</p>
+      {!editing && <button className="text-button" onClick={startEditing}>Change rules and tools</button>}
+      {editing && <form className="settings-form" onSubmit={event => { event.preventDefault(); void saveRules(); }}>
+        <label>Rules <small>(one per line; the 🔒 rules always stay)</small><textarea rows={4} value={ruleText} onChange={event => setRuleText(event.target.value)} /></label>
+        <fieldset><legend>{agent.name} can use</legend>
+          <label className="check"><input type="checkbox" checked disabled />Files and documents in your project folder</label>
+          {caps.map(cap => <label className="check" key={cap.id}><input type="checkbox" checked={canUse.includes(cap.id)} onChange={() => setCanUse(current => current.includes(cap.id) ? current.filter(c => c !== cap.id) : [...current, cap.id])} />{cap.label}</label>)}
+        </fieldset>
+        {saveError && <small role="alert">{saveError}</small>}
+        <div className="settings-actions"><button className="primary">Save</button><button type="button" onClick={() => setEditing(false)}>Cancel</button></div>
+        <small>New chats and jobs of {agent.name} get only these tools. A chat that is already open keeps its old tools until you restart Smara.</small>
+      </form>}
+    </>}
     <h4>Skills</h4>
     {skills.length ? <ul className="job-skills">{skills.map(skill => <li key={skill.name}>
       <button className="skill-head" aria-expanded={openSkill === skill.name} onClick={() => setOpenSkill(current => current === skill.name ? "" : skill.name)}>

@@ -54,7 +54,8 @@ def goal_instructions(spec, base):
 REPORT_NOTE = ('In your final checkpoint, "summary" is your report and is all the others get: put the actual results in it '
                '(the figures with their names, the list, the answer), not just a description of what you did. The report is cut at '
                '6,000 characters, so save anything longer (drafts for several people, a list or table of more than about 20 lines) '
-               'as a file in the project with doc_make_xlsx or table_calc save_as, put its path in "outputs" and name it in the summary.')
+               'as a file in the project with doc_make_xlsx or table_calc save_as, put its path in "outputs" and name it in the summary. '
+               'To change a spreadsheet, save a corrected copy the same way; open Excel or other apps only when the owner asked.')
 
 _FAILURE_STAGE_LABELS = {
     "load_provider_profile": "loading the model profile",
@@ -207,6 +208,41 @@ def unneeded_tool_options(spec) -> list[str]:
     return ["-c", "mcp_servers.smara_team.disabled_tools=" + json.dumps(unused)]
 
 
+def employee_tool_options(spec) -> list[str]:
+    """Engine options that take away the tools the job's employee may not use (their `can_use` on the Hire page)."""
+    agent_id = str(spec.get("agent_id") or "")
+    if not agent_id:
+        return []
+    from .native_agents import roster
+    from .native_hire import engine_config
+    try:
+        from .native_management import settings_path
+        from .native_profiles import read_object
+        agent = next((a for a in roster(read_object(settings_path())) if a["id"] == agent_id), None)
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError):
+        agent = None
+    if agent is None:       # let go since, or the team list cannot be read: what they may use is unknown, so none of the extra tools
+        agent = {"id": agent_id, "can_use": []}
+    options = []
+    for key, value in engine_config(agent).items():
+        options += ["-c", f"{key}={json.dumps(value)}"]
+    return options
+
+
+def without_settings(options: list[str], overrides: list[str]) -> list[str]:
+    """`options` with every "-c key=..." that `overrides` sets again removed, then `overrides`: one value per key, so an
+    employee's limits never depend on which of two settings the engine reads last."""
+    keys = {overrides[i + 1].split("=", 1)[0] for i in range(0, len(overrides) - 1, 2) if overrides[i] == "-c"}
+    out, i = [], 0
+    while i < len(options):
+        if options[i] == "-c" and i + 1 < len(options) and options[i + 1].split("=", 1)[0] in keys:
+            i += 2
+            continue
+        out.append(options[i])
+        i += 1
+    return out + overrides
+
+
 class GoalBudget:
     """Reserve provider requests before sending; reservations survive a crash."""
     def __init__(self, client, store, goal):
@@ -250,7 +286,7 @@ class NativeGoalSession:
             workers_enabled=spec["workers_enabled"], browser_origins=spec["browser_origins"],
             computer=bool(spec.get("use_apps")), agent_label=task_label(spec), task_id=goal["id"],
             read_only=spec.get("sandbox") != "workspace-write", phone_task=self.phone_task)
-        options = options + unneeded_tool_options(spec)
+        options = without_settings(options + unneeded_tool_options(spec), employee_tool_options(spec))
         # Every tool call and approval of this task goes to the owner's activity log, under the task's id.
         from .agent_audit import RuntimeAuditor
         self.auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser", task=goal["id"])

@@ -593,5 +593,217 @@
    25874.01,
    8678.96
   ]
+ },
+ "erp_reorder": {
+  "orders": {
+   "SKU-101": {
+    "item": "Basmati rice 25 kg",
+    "qty": 22,
+    "supplier": "Shree Balaji Traders",
+    "rate": 240,
+    "amount": 5280
+   },
+   "SKU-102": {
+    "item": "Sona masoori rice 25 kg",
+    "qty": 45,
+    "supplier": "Jain Agro Foods",
+    "rate": 350,
+    "amount": 15750
+   },
+   "SKU-103": {
+    "item": "Refined soyabean oil 15 L",
+    "qty": 27,
+    "supplier": "Mahaveer Distributors",
+    "rate": 420,
+    "amount": 11340
+   },
+   "SKU-106": {
+    "item": "Toor dal 30 kg",
+    "qty": 19,
+    "supplier": "Jain Agro Foods",
+    "rate": 1750,
+    "amount": 33250
+   },
+   "SKU-107": {
+    "item": "Moong dal 30 kg",
+    "qty": 13,
+    "supplier": "Mahaveer Distributors",
+    "rate": 890,
+    "amount": 11570
+   },
+   "SKU-108": {
+    "item": "Chana dal 30 kg",
+    "qty": 10,
+    "supplier": "Rajdhani FMCG Agency",
+    "rate": "",
+    "amount": null
+   },
+   "SKU-111": {
+    "item": "Maida 25 kg",
+    "qty": 10,
+    "supplier": "Mahaveer Distributors",
+    "rate": 1750,
+    "amount": 17500
+   },
+   "SKU-112": {
+    "item": "Besan 25 kg",
+    "qty": 30,
+    "supplier": "Rajdhani FMCG Agency",
+    "rate": 240,
+    "amount": 7200
+   },
+   "SKU-113": {
+    "item": "Tea 1 kg",
+    "qty": 30,
+    "supplier": "Shree Balaji Traders",
+    "rate": 350,
+    "amount": 10500
+   },
+   "SKU-119": {
+    "item": "Salt 1 kg",
+    "qty": 10,
+    "supplier": "Mahaveer Distributors",
+    "rate": 240,
+    "amount": 2400
+   },
+   "SKU-120": {
+    "item": "Jaggery 1 kg",
+    "qty": 30,
+    "supplier": "Rajdhani FMCG Agency",
+    "rate": 420,
+    "amount": 12600
+   },
+   "SKU-124": {
+    "item": "Turmeric powder 1 kg",
+    "qty": 17,
+    "supplier": "Rajdhani FMCG Agency",
+    "rate": 1480,
+    "amount": 25160
+   },
+   "SKU-127": {
+    "item": "Agarbatti",
+    "qty": 10,
+    "supplier": "Mahaveer Distributors",
+    "rate": 1150,
+    "amount": 11500
+   },
+   "SKU-129": {
+    "item": "Toothpaste 150 g",
+    "qty": 25,
+    "supplier": "Shree Balaji Traders",
+    "rate": 1750,
+    "amount": 43750
+   },
+   "SKU-133": {
+    "item": "Pickle 1 kg",
+    "qty": 40,
+    "supplier": "Shree Balaji Traders",
+    "rate": 240,
+    "amount": 9600
+   },
+   "SKU-135": {
+    "item": "Vermicelli 1 kg",
+    "qty": 33,
+    "supplier": "Mahaveer Distributors",
+    "rate": 890,
+    "amount": 29370
+   }
+  },
+  "by_supplier": {
+   "Shree Balaji Traders": 69130,
+   "Jain Agro Foods": 49000,
+   "Mahaveer Distributors": 83680,
+   "Rajdhani FMCG Agency": 44960
+  },
+  "dead_stock": [
+   "SKU-127",
+   "SKU-132"
+  ],
+  "zero_need": [
+   "SKU-132"
+  ],
+  "no_rate": [
+   "SKU-108"
+  ],
+  "at_level": "SKU-103",
+  "one_above": "SKU-104"
+ },
+ "hr_salary": {
+  "staff": {
+   "E01": {
+    "name": "Ramesh Saini",
+    "paid_days": 28.0,
+    "unpaid_days": 2.0,
+    "net": 16800,
+    "deduction": 1200
+   },
+   "E02": {
+    "name": "Sunita Meena",
+    "paid_days": 27.0,
+    "unpaid_days": 3.0,
+    "net": 13500,
+    "deduction": 1500
+   },
+   "E03": {
+    "name": "Anil Yadav",
+    "paid_days": 27.5,
+    "unpaid_days": 2.5,
+    "net": 19250,
+    "deduction": 1750
+   },
+   "E04": {
+    "name": "Pooja Joshi",
+    "paid_days": 27.0,
+    "unpaid_days": 3.0,
+    "net": 14850,
+    "deduction": 1650
+   },
+   "E05": {
+    "name": "Imran Qureshi",
+    "paid_days": 29.0,
+    "unpaid_days": 1.0,
+    "net": 13533,
+    "deduction": 467
+   },
+   "E06": {
+    "name": "Kavita Soni",
+    "paid_days": 28.5,
+    "unpaid_days": 1.5,
+    "net": 18525,
+    "deduction": 975
+   },
+   "E07": {
+    "name": "Deepak Verma",
+    "paid_days": 20.5,
+    "unpaid_days": 9.5,
+    "net": 8200,
+    "deduction": 3800
+   },
+   "E08": {
+    "name": "Geeta Kumawat",
+    "paid_days": 29.0,
+    "unpaid_days": 1.0,
+    "net": 13050,
+    "deduction": 450
+   },
+   "E09": {
+    "name": "Harpreet Singh",
+    "paid_days": 29.5,
+    "unpaid_days": 0.5,
+    "net": 23600,
+    "deduction": 400
+   },
+   "E10": {
+    "name": "Mohan Mathur",
+    "paid_days": 28.0,
+    "unpaid_days": 2.0,
+    "net": 10267,
+    "deduction": 733
+   }
+  },
+  "total": 151575,
+  "three_pl": "E03",
+  "joined_late": "E07",
+  "half_days": "E05"
  }
 }

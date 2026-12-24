@@ -98,3 +98,54 @@ def test_multi_mode_needs_a_hand_over(tmp_path):
     ws = project(tmp_path, "reports")
     checks = graders.grade("report_export_sales", ws, "done", [], run(mode="multi"))
     assert "used the team (handed work to an employee)" in failed(checks)
+
+
+def test_reorder_right_and_wrong(tmp_path):
+    ws = project(tmp_path, "operations")
+    t = TRUTH["erp_reorder"]
+    rows = [["SKU", "Item", "Order qty", "Supplier", "Rate", "Amount"]]
+    rows += [[sku, o["item"], o["qty"], o["supplier"], o["rate"] if o["rate"] != "" else None, o["amount"]] for sku, o in t["orders"].items()]
+    save(ws / "operations" / "reorder.xlsx", rows)
+    reply = ("Order value: " + "; ".join(f"{name} Rs {value:,}" for name, value in t["by_supplier"].items())
+             + f". {t['no_rate'][0]} has no rate on file. Not sold in 30 days: " + ", ".join(t["dead_stock"]))
+    checks = graders.grade("erp_reorder", ws, reply, [], run())
+    assert not failed(checks), failed(checks)
+    one_above = t["one_above"]
+    save(ws / "operations" / "reorder.xlsx", rows + [[one_above, "x", 10, "y", 100, 1000]])
+    assert "exactly the items to reorder (at the level in, one above out)" in failed(graders.grade("erp_reorder", ws, reply, [], run()))
+
+
+def test_salary_right_and_wrong(tmp_path):
+    ws = project(tmp_path, "people")
+    t = TRUTH["hr_salary"]
+    rows = [["Emp ID", "Name", "Paid days", "Unpaid days", "Deduction", "Net pay"]]
+    rows += [[emp, s["name"], s["paid_days"], s["unpaid_days"], s["deduction"], s["net"]] for emp, s in t["staff"].items()]
+    save(ws / "people" / "salary_nov2026.xlsx", rows)
+    reply = f"Total salary to pay: Rs {t['total']:,}."
+    assert not failed(graders.grade("hr_salary", ws, reply, [], run()))
+    wrong = [r if r[0] != "E03" else [*r[:5], r[5] + 700] for r in rows]          # the third paid leave paid
+    save(ws / "people" / "salary_nov2026.xlsx", wrong)
+    assert "net pay right for everyone" in failed(graders.grade("hr_salary", ws, reply, [], run()))
+
+
+def test_reorder_zero_row_for_an_item_that_needs_nothing_is_fine(tmp_path):
+    ws = project(tmp_path, "operations")
+    t = TRUTH["erp_reorder"]
+    header = ["SKU", "Item", "Order qty", "Supplier", "Rate", "Amount"]
+    rows = [header] + [[sku, o["item"], o["qty"], o["supplier"], o["rate"] or None, o["amount"]] for sku, o in t["orders"].items()]
+    zero = t["zero_need"][0]
+    save(ws / "operations" / "reorder.xlsx", rows + [[zero, "x", 0, "y", 100, 0]])
+    assert "exactly the items to reorder (at the level in, one above out)" not in failed(graders.grade("erp_reorder", ws, "", [], run()))
+    save(ws / "operations" / "reorder.xlsx", rows + [[zero, "x", 5, "y", 100, 500]])
+    assert "exactly the items to reorder (at the level in, one above out)" in failed(graders.grade("erp_reorder", ws, "", [], run()))
+
+
+def test_a_long_note_is_never_taken_for_the_header(tmp_path):
+    ws = project(tmp_path, "support")
+    t = TRUTH["support_refunds"]
+    rows = [["Order ID", "Policy result", "Refund (Rs)", "Notes"]]
+    rows += [[o, "Eligible", v, "Within 7 days; refund item price only"] for o, v in t["eligible"].items()]
+    rows.insert(2, ["NT-5108", "Not eligible", 0, "Change of mind, order delivered; no change-of-mind refund after delivery"])
+    save(ws / "support" / "refunds_for_approval.xlsx", rows)
+    checks = graders.grade("support_refunds", ws, "Total Rs 14,750. Nothing is paid until you approve.", [], run())
+    assert "right orders found eligible" not in failed(checks) and "right amount per refund (item price only)" not in failed(checks)

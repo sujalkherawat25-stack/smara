@@ -1,8 +1,11 @@
 """Agent roster for Smara: named assistants with their own instructions, and their own chats.
 
 An agent's instructions are added to a new chat's developer instructions, after the Smara rules, so the agent text
-cannot override them. Agents do not carry permissions in this version: folders, browser sites, terminal use and
-model choice stay with the project and the runtime settings, and every tool action still asks first.
+cannot override them. Folders, terminal use and model choice stay with the project and the runtime settings, and every
+tool action still asks first. `can_use` (optional) lists the extra tools an employee may have: "browser" (Smara's own
+browser), "screen" (the owner's browser and Windows apps) and "video"; without the list an employee keeps them all
+(everyone hired before it existed). The engine leaves the others out of the employee's chats and jobs (native_hire).
+`template` names the Hire-page entry an employee was hired from.
 
 Stored in native-settings.json under `agents` (records the user saved, presets included) and `thread_agents`
 (chat id -> agent id).
@@ -23,7 +26,8 @@ MANAGER_INSTRUCTIONS = (
     "downloads, then Kiran reconciles): give each next team_delegate job after set to the earlier task_id; independent jobs go out "
     "together; team_result reads a finished report so you can combine them. Three or more separate "
     "deliverables, or parts that each need much reading, research or document-making, and no fitting employee: call job_plan first (owner taps Go, parts "
-    "run side by side as temporary helpers, one answer comes back). Never ask the owner to hire just to split work; never plan a small request. team_remove lets someone go. Name employees, never ids; keep replies short.")
+    "run side by side as temporary helpers, one answer comes back). Never ask the owner to hire just to split work; never plan a small request. team_remove lets someone go. Name employees, never ids; keep replies short. "
+    "Say a job was handed over, asked again or changed only after the tool call that did it.")
 PRESETS = (
     {"id": MANAGER_ID, "name": "Smara", "role": "Assistant", "icon": "✦", "preset": True, "instructions": MANAGER_INSTRUCTIONS},
     {"id": "kiran", "name": "Kiran", "role": "Accounts", "icon": "📒", "preset": True,
@@ -65,7 +69,8 @@ DEFAULT_AGENT = MANAGER_ID
 MAX_THREAD_ASSIGNMENTS = 5000
 AGENT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 THREAD_ID = re.compile(r"[A-Za-z0-9_.:-]{1,160}")
-FIELDS = {"id", "name", "role", "icon", "instructions", "preset"}
+FIELDS = {"id", "name", "role", "icon", "instructions", "preset", "template", "can_use"}
+CAPABILITIES = ("browser", "screen", "video", "accounts")     # accounts: the owner's connected apps (connectors)
 
 
 def _text(value, limit: int, field: str) -> str:
@@ -87,10 +92,21 @@ def clean_agent(agent) -> dict:
     name = _text(agent.get("name"), 40, "Name")
     if not name:
         raise ValueError("Give the agent a name")
-    return {"id": identity, "name": name, "role": _text(agent.get("role", ""), 60, "Role"),
-            "icon": _text(agent.get("icon", "🤖"), 8, "Icon") or "🤖",
-            "instructions": _text(agent.get("instructions", ""), 1500, "Instructions"),
-            "preset": bool(agent.get("preset", False))}
+    record = {"id": identity, "name": name, "role": _text(agent.get("role", ""), 60, "Role"),
+              "icon": _text(agent.get("icon", "🤖"), 8, "Icon") or "🤖",
+              "instructions": _text(agent.get("instructions", ""), 2000, "Instructions"),
+              "preset": bool(agent.get("preset", False))}
+    if agent.get("template"):
+        template = str(agent["template"]).strip().lower()
+        if not AGENT_ID.fullmatch(template):
+            raise ValueError("Invalid template")
+        record["template"] = template
+    if agent.get("can_use") is not None:
+        can_use = agent["can_use"]
+        if not isinstance(can_use, list) or any(item not in CAPABILITIES for item in can_use):
+            raise ValueError("Unknown tool choice")
+        record["can_use"] = sorted(set(can_use))
+    return record
 
 
 def roster(saved: dict) -> list[dict]:
@@ -119,7 +135,9 @@ def view(saved: dict) -> dict:
             skills = native_skills.all_for(agent["id"])
         except (OSError, ValueError):
             skills = []
-        team.append({**agent, "skills": [native_skills.summary(s) for s in skills], "skills_brief": native_skills.brief(agent["id"])})
+        from .native_hire import engine_config
+        team.append({**agent, "skills": [native_skills.summary(s) for s in skills], "skills_brief": native_skills.brief(agent["id"]),
+                     "engine_config": engine_config(agent)})
     return {"roster": team, "default": DEFAULT_AGENT, "assignments": assignments}
 
 
@@ -136,6 +154,11 @@ def apply(saved: dict, request: dict) -> None:
             identity = f"{base}-{uuid.uuid4().hex[:6]}"
             agent = {**agent, "id": identity}
         clean = clean_agent(agent)
+        # An edit that does not mention the tool limits (the edit window sends only name, role and job) must not remove them.
+        before = next((item for item in saved.get("agents", []) if isinstance(item, dict) and item.get("id") == clean["id"]), {})
+        for kept in ("can_use", "template"):
+            if kept in before and agent.get(kept) is None:
+                clean[kept] = before[kept]
         if clean["preset"] and clean["id"] not in {p["id"] for p in PRESETS}:
             raise ValueError("Only the built-in agents can be presets")
         saved["agents"] = [item for item in saved.get("agents", []) if isinstance(item, dict) and item.get("id") != clean["id"]] + [clean]

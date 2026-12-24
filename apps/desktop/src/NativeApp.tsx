@@ -19,12 +19,13 @@ import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff"
 import { nothingRunning, whileClosing } from "./chatRelease";
 import { applyRun, badgeFor, badgeText, opened, strongest, waitingChats, workingElsewhere, type Runs } from "./chatRuns";
 import TeachPanel from "./ui/TeachPanel";
+import HirePanel from "./ui/HirePanel";
 import { EmptyChat } from "./ui/EmptyChat";
 import { handedIn, jobNotices, reportBackText, reportsDue, type Handed, type JobNotice } from "./jobNotices";
 import NativeBrowser from "./NativeBrowser";
 import NativeTaskBoard from "./NativeTaskBoard";
 import NativeApprovals from "./NativeApprovals";
-import { EMPTY_ROSTER, agentById, agentNameProblem, chatsForAgent, chatsNewestFirst, developerInstructionsFor, threadTime, agentTone, type AgentRecord, type AgentRoster as RosterData } from "./agents";
+import { EMPTY_ROSTER, agentById, agentNameProblem, chatConfigFor, chatsForAgent, chatsNewestFirst, developerInstructionsFor, threadTime, agentTone, type AgentRecord, type AgentRoster as RosterData } from "./agents";
 import { groupTranscript } from "./toolCards";
 import { hostedStatus, type HelperSnapshot } from "./hostedStatus";
 import { invoke } from "@tauri-apps/api/core";
@@ -104,7 +105,7 @@ function readStored<T>(key: string, fallback: T): T {
 function writeStored(key: string, value: unknown) {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be blocked */ }
 }
-type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned";
+type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned" | "hire";
 const PANE_KEY = "smara.lastPane";
 /** Work that is not needed to show the first screen or send the first message (saving the mode, checking the sign-in, the first
  * task-list read) waits this long. Each of those starts a whole Python program on this PC, and starting them together with the
@@ -386,6 +387,13 @@ export default function NativeApp() {
   };
   /** Developer instructions for a new chat: the Smara rules, then the selected agent's own instructions. */
   const newChatInstructions = () => developerInstructionsFor(NATIVE_DEVELOPER_INSTRUCTIONS, agentById(roster, selectedAgent || roster.default));
+  /** The tools this chat's employee may not use are left out of the engine for it (Hire page: what they can use). */
+  const newChatConfig = () => freshChatConfig(selectedAgent || rosterRef.current.default);
+  /** Read again each time: the limits name the owner's connectors, and one may have been added since the team was last loaded. */
+  const freshChatConfig = async (agentId: string) => {
+    const now = await nativeSettings("agents", { action: "list" }).then(value => value.agents, () => undefined);
+    return chatConfigFor(agentById(now ?? rosterRef.current, agentId));
+  };
   const saveAgent = async (draft: AgentDraft) => {
     const value = await nativeSettings("agents", { action: "save", agent: {
       ...(draft.id ? { id: draft.id } : {}), name: draft.name, role: draft.role, icon: draft.icon, instructions: draft.instructions, preset: draft.preset,
@@ -603,7 +611,7 @@ export default function NativeApp() {
         const client = clientRef.current;
         if (!client) throw new Error("The native chat session is not ready.");
         const result = await client.request<{ thread: Thread }>("thread/start", {
-          cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(),
+          cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(), config: await newChatConfig(),
         });
         threadRef.current = result.thread.id; assignChat(result.thread.id);
         setThreadId(result.thread.id);
@@ -1035,7 +1043,7 @@ export default function NativeApp() {
     try {
       const saved = await client.request<{ thread: { cwd: string } }>("thread/read", { threadId: id });
       if (!sameWorkspace(saved.thread.cwd, workspace)) throw new Error("This conversation belongs to another project. Open that project to resume it.");
-      const response = await whileClosing(() => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request" }));
+      const response = await whileClosing(async () => client.request<{ thread: { id: string; turns: NativeTurn[] } }>("thread/resume", { threadId: id, model: profiles.find(model => model.id === profile)?.model, modelProvider: "smara_chat_adapter", approvalPolicy: "on-request", config: await freshChatConfig(agentOfChatId(id)) }));
       if (client !== clientRef.current || client.generation !== generation) return false;
       const left = threadRef.current;
       // Opening a different chat swaps the unsent text; reconnecting to the same chat (a model change) keeps it.
@@ -1127,7 +1135,7 @@ export default function NativeApp() {
     try {
       let id = threadRef.current;
       if (!id) {
-        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions() });
+        const result = await clientRef.current!.request<{ thread: Thread }>("thread/start", { cwd: workspace, approvalPolicy: "on-request", developerInstructions: newChatInstructions(), config: await newChatConfig() });
         id = result.thread.id; threadRef.current = id; setThreadId(id); assignChat(id);
         setThreads(current => [result.thread, ...current]);
       }
@@ -1592,7 +1600,7 @@ export default function NativeApp() {
               </span>
             </button>
             <button className="text-button member-edit" aria-label={`Edit ${agent.name}`} disabled={navigationLocked} onClick={() => editAgent(agent)}>Edit</button>
-            {manager && <div className="team-heading"><span>Team</span><button className="text-button" disabled={navigationLocked} title="Tell Smara who you need; it sets the new employee up in chat" onClick={hireInChat}>+ Hire</button></div>}
+            {manager && <div className="team-heading"><span>Team</span><button className="text-button" disabled={navigationLocked} title="Ready-made employees with their job, rules and tools" onClick={() => { setSettingsOpen(false); setJobOpen(false); setPanel("hire"); }}>+ Hire</button></div>}
           </div>;
         })}
         {!roster.roster.length && <p className="sidebar-empty">Your team appears here once Smara is ready.</p>}
@@ -1630,6 +1638,7 @@ export default function NativeApp() {
               {(["browser", "files"] as Pane[]).map(tab => <button key={tab} role="menuitem" disabled={reviewBusy || !workspace} onClick={() => { setMorePanesOpen(false); openPane(tab); }}>{({ browser: "Browser", files: "Files" } as Record<string, string>)[tab]}{panel === tab ? <small className="menu-current">open</small> : null}</button>)}
               <hr />
               {currentAgent && <button role="menuitem" aria-expanded={jobOpen} onClick={() => { setMorePanesOpen(false); setJobOpen(value => !value); }}>{currentAgent.id === MANAGER_ID ? "How Smara works" : "Job & rules"}</button>}
+              <button role="menuitem" disabled={navigationLocked} onClick={() => { setMorePanesOpen(false); openPane("hire"); }}>Hire an employee</button>
               <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach an employee</button>
               <button role="menuitem" aria-pressed={panel === "learned"} onClick={() => { setMorePanesOpen(false); openPane("learned"); }}>What Smara has learned</button>
               <button role="menuitem" onClick={() => { setMorePanesOpen(false); openPane("hosted"); }}>{hosted.label}</button>
@@ -1659,12 +1668,12 @@ export default function NativeApp() {
         </div>;
       })()}
       {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
-      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" ? "with-board" : ""}`}>
+      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" || panel === "hire" ? "with-board" : ""}`}>
       <div className="native-chat-area">
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
       {uncertain && <div className="native-warning"><button onClick={() => void checkStatus()}>Check response status</button><button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Recover chat</button> The request may have been accepted. Your message will not be resent automatically.</div>}
-      {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
+      {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} onRoster={setRoster} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
       {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit agent" : "New agent"}><AgentForm draft={agentDraft} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
         <div className="native-transcript" aria-live="off">
         {!!workers.length && <section className="native-workers"><strong>Workers · {workers.filter(worker => worker.status === "completed").length}/{workers.length} complete · changes are not auto-merged</strong>{liveWorkers && <button disabled={connecting || loadingThread} title="Stops this chat's native runtime and all its workers; saved history is kept" onClick={() => void stopWorkers()}>Stop workers</button>}{workers.map(worker => <div key={worker.id}><code>{worker.id}</code> · {worker.status}{worker.activity && <span> · {worker.activity}{worker.lastActivityAt && ` · ${Math.max(0, Math.floor((activityClock - worker.lastActivityAt) / 1000))}s ago`}</span>} <button disabled={!connected || connecting || loadingThread} onClick={() => void inspectWorker(worker.id)}>Check status & checkout</button>{worker.cwd && <pre>{worker.cwd}</pre>}</div>)}</section>}
@@ -1729,6 +1738,7 @@ export default function NativeApp() {
       {panel === "board" && <NativeTaskBoard projects={setup?.preferences.projects ?? []} workspace={workspace} profile={profile} roster={roster} locked={workLocked} onOpen={openTask} onClose={() => setPanel(null)} />}
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
       {panel === "learned" && <LearnedPanel onClose={() => setPanel(null)} />}
+      {panel === "hire" && <HirePanel roster={roster} locked={workLocked} onRoster={setRoster} onHired={(id, firstJob) => { setPanel(null); teachInChat(id, firstJob); }} onCustom={() => { setPanel(null); hireInChat(); }} onOpen={id => { setPanel(null); openAgent(id); }} onClose={() => setPanel(null)} />}
       {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
       {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}
       {panel === "terminal" && <NativeTerminal workspace={workspace} connected={connected} session={terminalSession} interactiveSupported={terminalPlatformSupported} onConnect={() => { void connect(); }} onStart={() => startTerminal()} onInput={value => { void writeTerminal(value); }} onInterrupt={interruptTerminal} onStop={() => { void stopTerminal(); }} onResize={resizeTerminal} onClear={() => setTerminalSession(current => current ? { ...current, output: "", truncated: false } : current)} onClose={() => setPanel(null)} />}

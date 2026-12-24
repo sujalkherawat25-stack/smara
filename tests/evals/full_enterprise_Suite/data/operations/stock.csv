@@ -1,0 +1,37 @@
+SKU,Item,Unit,Stock on hand,Reorder level
+SKU-101,Basmati rice 25 kg,bag,6,12
+SKU-102,Sona masoori rice 25 kg,bag,1,5
+SKU-103,Refined soyabean oil 15 L,tin,20,20
+SKU-104,Mustard oil 15 L,tin,11,10
+SKU-105,Groundnut oil 15 L,tin,18,15
+SKU-106,Toor dal 30 kg,bag,14,20
+SKU-107,Moong dal 30 kg,bag,10,10
+SKU-108,Chana dal 30 kg,bag,17,20
+SKU-109,Sugar 50 kg,bag,11,5
+SKU-110,Atta 10 kg,pack,22,12
+SKU-111,Maida 25 kg,bag,15,15
+SKU-112,Besan 25 kg,bag,6,8
+SKU-113,Tea 1 kg,pack,8,12
+SKU-114,Coffee 500 g,jar,25,15
+SKU-115,Detergent powder 1 kg,carton,23,8
+SKU-116,Dish wash bar,carton,18,15
+SKU-117,Bath soap,carton,22,12
+SKU-118,Biscuits family pack,carton,8,5
+SKU-119,Salt 1 kg,bag,5,5
+SKU-120,Jaggery 1 kg,pack,18,20
+SKU-121,Poha 25 kg,bag,22,12
+SKU-122,Suji 25 kg,bag,15,12
+SKU-123,Red chilli powder 1 kg,pack,26,20
+SKU-124,Turmeric powder 1 kg,pack,12,12
+SKU-125,Cumin 1 kg,pack,9,8
+SKU-126,Matchboxes,bundle,30,20
+SKU-127,Agarbatti,carton,18,20
+SKU-128,Candles,carton,13,10
+SKU-129,Toothpaste 150 g,carton,15,15
+SKU-130,Shampoo sachets,carton,27,12
+SKU-131,Noodles 70 g,carton,16,15
+SKU-132,Ketchup 1 kg,carton,20,20
+SKU-133,Pickle 1 kg,jar,8,12
+SKU-134,Ghee 1 L,tin,30,20
+SKU-135,Vermicelli 1 kg,pack,8,12
+SKU-136,Rock salt 1 kg,pack,21,15

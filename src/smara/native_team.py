@@ -49,14 +49,16 @@ _EMP = {"type": "string", "description": "The employee's id from team_list (or t
 TOOLS = [
     _tool("team_list", "List the owner's team: Smara (the manager) and every employee with id, name, role, job and standing rules, "
           "plus what each one is working on now. Read this before hiring, changing or handing out work.", title="Look at the team"),
-    _tool("team_hire", "Hire a new employee once the owner has said what the job is. Write the job with safe defaults (draft, never "
-          "send, pay, post or delete without the owner's OK). Ask first only if the job itself is unclear. The owner confirms "
-          "in an approval card.",
+    _tool("team_hire", "Hire a new employee once the owner has said what the job is. When a ready-made employee in team_list's "
+          "can_hire fits, give only template (and name if the owner chose one): their job, rules and tools come with them. "
+          "Otherwise write the job with safe defaults (draft, never send, pay, post or delete without the owner's OK). Ask first "
+          "only if the job itself is unclear. The owner confirms in an approval card.",
           {"name": {"type": "string", "description": "A person's short first name, e.g. Meera or Arjun (not the platform or job, unless the owner chose it)"},
            "role": {"type": "string", "description": "Job title in 1-4 words, e.g. Mail handler, Accountant, Instagram manager"},
            "job": {"type": "string", "description": "The job description in plain words, written to the employee as 'You ...': duties, "
                    "tools and sites to use, what to always ask the owner about, and what never to do"},
-           "icon": {"type": "string", "description": "One emoji"}}, ["name", "role", "job"], title="Hire an employee"),
+           "icon": {"type": "string", "description": "One emoji"},
+           "template": {"type": "string", "description": "id of a ready-made employee from team_list can_hire"}}, [], title="Hire an employee"),
     _tool("team_update", "Change an employee's name, role or whole job description (also renames Smara, the manager, when the owner asks). "
           "The owner confirms in an approval card.",
           {"employee": _EMP, "name": {"type": "string"}, "role": {"type": "string"}, "job": {"type": "string"}, "icon": {"type": "string"}},
@@ -467,7 +469,10 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
         for task in _tasks():
             if task["state"] in {"queued", "running", "awaiting_approval", "blocked", "paused"}:
                 working.setdefault(task["employee"], []).append(task["task"][:120])
-        return {"team": [{**_employee_view(a), "working_on": working.get(a["id"], [])} for a in native_agents.roster(saved)]}
+        from .native_hire import view as hire_view
+        ready = [{"template": e["id"], "role": e["role"], "does": e["pitch"]} for e in hire_view(saved)["employees"] if not e["on_team"]]
+        return {"team": [{**_employee_view(a), "working_on": working.get(a["id"], [])} for a in native_agents.roster(saved)],
+                "can_hire": ready}
     if name == "team_tasks":
         who = ""
         if args.get("employee"):
@@ -475,6 +480,14 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
         return {"tasks": _tasks(who)}
     if name == "team_result":
         return _result(args.get("task"))
+    if name == "team_hire" and args.get("template"):
+        from . import native_hire
+
+        def hire_ready(saved):
+            return _employee_view(native_hire.hire(saved, {"template": args["template"], "name": args.get("name") or ""}))
+        hired = _mutate(hire_ready)
+        return {"hired": hired, "tell_the_owner": f"{hired['name']} ({hired['role']}) is on the team with the ready-made job and rules. "
+                "The owner can see or change them in the Job & rules panel."}
     if name == "team_hire":
         record = {"name": _clean_text(args.get("name"), "name", 40), "role": _clean_text(args.get("role"), "role", 60),
                   "instructions": _clean_text(args.get("job"), "job description", 1400), "icon": str(args.get("icon") or "🧑‍💼")[:8]}
@@ -526,7 +539,10 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
             agent = dict(_find(saved, args.get("employee")))
             job, rules = split_rules(agent.get("instructions", ""))
             if rule.lower() not in (r.lower() for r in rules):
-                rules = (rules + [rule])[-MAX_RULES:]
+                from .native_hire import LOCKED
+                rules = rules + [rule]
+                while len(rules) > MAX_RULES:          # the oldest rule makes room, never one of the locked safety rules
+                    rules.remove(next(r for r in rules if r not in LOCKED))
             agent["instructions"] = join_rules(job, rules)
             if len(agent["instructions"]) > 1500:
                 raise ValueError("This employee's job and rules are full. Rewrite the job with team_update to make room.")
@@ -559,8 +575,10 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
         goal = operate({**({"parent": caller} if caller else {}), "action": "create", "workspace": target, "profile_id": prefs.get("active_model") or "",
                         "objective": task, "success_criteria": done, "agent_id": agent["id"], "sandbox": "read-only",
                         # The employee's instructions tell them to use the owner's own browser and apps when asked, so they must
-                        # have those tools. Nothing opens without the owner's Allow card, and each outward step still asks.
-                        "use_apps": True, "max_cycles": HANDED_CYCLES, "max_requests": HANDED_STEPS,
+                        # have those tools, unless the owner left the screen out of what this employee may use (Hire page).
+                        # Nothing opens without the owner's Allow card, and each outward step still asks.
+                        "use_apps": not isinstance(agent.get("can_use"), list) or "screen" in agent["can_use"],
+                        "max_cycles": HANDED_CYCLES, "max_requests": HANDED_STEPS,
                         "max_token_estimate": HANDED_STEPS * STEP_ESTIMATE, "after": list(after)})
         try:
             operate({"action": "start_service"})          # the background worker picks the job up

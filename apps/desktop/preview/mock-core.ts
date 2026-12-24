@@ -1,5 +1,6 @@
 // Preview only: sample data in place of the Tauri backend, so the real UI can be seen and screenshotted in a browser.
 import { emit } from "./mock-event";
+import hireCatalog from "./hire-catalog.json";
 
 const WORKSPACE = "C:/Users/owner/Shop";
 const nowSeconds = () => Date.now() / 1000;
@@ -192,6 +193,8 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       if (request.operation === "hosted_memory") return { connected: true, shop: "Sharma Traders", enabled: request.action === "set" ? request.enabled === true : false } as T;
       if (request.operation === "connectors") return connectorsPreview(request) as T;
       if (request.operation === "teach") return teachPreview(request) as T;
+      if (request.operation === "hire" && request.action === "list") return { hire: hireCatalog } as T;
+      if (request.operation === "hire") return { agents: setup.agents } as T;
       if (request.operation === "hosted_login") return loginPreview(String(request.action)) as T;
       if (request.operation === "hosted_approvals") return hostedPreview(request) as T;
       return setup as T;
