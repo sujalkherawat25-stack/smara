@@ -89,6 +89,7 @@ BUSY_FOR_MS = 4500          # a page showing a spinner is waited for up to this 
 # The button's words cannot be trusted for this ("Confirm", an icon, any language), so the request itself is judged.
 TELEMETRY = re.compile(r"(^|/)(log|logs|logging|gen_204|generate_204|collect|batchlog|jserror|csi|ping|beacon|analytics|stats|metrics|"
                        r"measure|rum|telemetry|pixel|track|tracking|events?/log)(/|$|\?)|/(log|jserror|csi)\b", re.I)
+COUNTER_HOST = re.compile(r"^(track|tracking|tracker|analytics|metrics|telemetry|logs?|stats|rum|beacon)\d*\.", re.I)
 CHANGING_ADDRESS = re.compile(r"(delete|remove|erase|destroy|send|submit|publish|post(?![a-z])|share|invite|pay(?![a-z])|payment|purchase|buy|checkout|"
                               r"order|transfer|withdraw|insert|create|update|save|patch|upload|forward|reply|subscribe|book(?![a-z])|confirm)", re.I)
 
@@ -118,7 +119,7 @@ def request_effect(*, method: str, url: str, kind: str, headers: dict, body: byt
         return "form"
     if method in {"PUT", "PATCH", "DELETE"}:
         return "changes"
-    if TELEMETRY.search(where.path):
+    if COUNTER_HOST.search(where.hostname or "") or TELEMETRY.search(where.path):
         return "logging"
     if CHANGING_ADDRESS.search(unquote_plus(where.path + "?" + where.query)) or re.search(rb'"query"\s*:\s*"\s*mutation\b', body or b""):
         return "changes"
