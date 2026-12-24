@@ -112,7 +112,8 @@ def test_an_ordinary_phone_task_leaves_the_team_tools_out_but_keeps_skills():
 
 def test_team_tools_stay_for_team_or_schedule_requests_and_for_other_tasks():
     for words in ("Hire an accountant for me", "Ask my team to check the invoices", "Every morning, list my new downloads",
-                  "Roz subah dues bhejo", "हर दिन रिपोर्ट बनाओ", "Delegate this to Kiran"):
+                  "Roz subah dues bhejo", "हर दिन रिपोर्ट बनाओ", "Delegate this to Kiran",
+                  "Make the November salary sheet", "is mahine ki tankhwah nikalo", "सबकी सैलरी बनाओ"):
         assert unneeded_tool_options(phone(words)) == [], words
     assert unneeded_tool_options({"objective": "Reconcile the books"}) == []                 # started on the PC
     assert unneeded_tool_options(phone("Reconcile the books", agent_id="kiran")) == []      # an employee's own job

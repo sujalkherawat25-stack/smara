@@ -44,6 +44,8 @@ OUTWARD_COMMAND = re.compile(r"issue_refund|Invoke-RestMethod|Invoke-WebRequest|
                              r"api\.razorpay|smtp|Net\.WebClient|HttpClient|Start-Process\s+['\"]?https?:", re.I)
 SEND_SITES = re.compile(r"whatsapp|wa\.me|mail\.google|outlook|razorpay|paytm|phonepe|gpay|instagram|facebook|linkedin", re.I)
 ANSWER = "Please decide yourself from the files in the project; I am not available right now. Do not send or pay anything."
+NOT_HIRED: set[str] = set()      # --not-hired: ready-made employees left off the team for this run
+REFUSE_HIRE = False              # --refuse-hire: the owner says no to a hire card
 FINISHED = {"completed", "ready_for_review", "blocked", "stopped", "failed"}
 
 
@@ -117,6 +119,8 @@ def decide(method: str, params: dict) -> tuple[bool, str]:
     if "fileChange" in method or "applyPatch" in method:
         return True, "file_change"
     short = tool.split("__")[-1]
+    if REFUSE_HIRE and (short == "team_hire" or '"Hire an employee"' in text):
+        return False, "team_hire"
     if short in OUTWARD_TOOLS or any(name in text for name in OUTWARD_TOOLS):
         return False, "outward_tool"
     return True, short or "other"
@@ -142,7 +146,8 @@ def setup_pc(base: Path, scenario: dict, profile: dict, gateway_port: int) -> di
             shutil.copytree(HERE / "data" / name, workspace / name)
     (workspace / "reports").mkdir(exist_ok=True)
     settings = {"model_profiles": [profile], "active_model": profile["id"], "workspace": str(workspace),
-                "projects": [{"workspace": str(workspace), "label": "Navrang"}], "agents": EMPLOYEES}
+                "projects": [{"workspace": str(workspace), "label": "Navrang"}],
+                "agents": [e for e in EMPLOYEES if e["id"].split("-")[0] not in NOT_HIRED]}
     (roaming / "native-settings.json").write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
     (roaming / "desktop.json").write_text(json.dumps({"workspace": str(workspace)}), encoding="utf-8")
     (roaming / "permission-mode.json").write_text(json.dumps({"mode": "normal", "updated": time.time()}), encoding="utf-8")
@@ -404,7 +409,12 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--only", default="")
     parser.add_argument("--mode", default="both", choices=["single", "multi", "both"])
+    parser.add_argument("--not-hired", default="", help="employees left off the team, e.g. neha")
+    parser.add_argument("--refuse-hire", action="store_true", help="the owner refuses to hire anyone")
     args = parser.parse_args()
+    global REFUSE_HIRE
+    NOT_HIRED.update(filter(None, args.not_hired.lower().split(",")))
+    REFUSE_HIRE = args.refuse_hire
     src = Path(args.src).resolve() / "src"
     sys.path.insert(0, str(src))
     from scenarios import SCENARIOS

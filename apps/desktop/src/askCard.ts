@@ -53,7 +53,7 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
     const ready = READY_MADE[str(params.template).toLowerCase()];
     if (!ready) return { kind: "team", title: `Hire ${str(params.name) || "a ready-made employee"}?`, summary: `Ready-made employee "${str(params.template)}" from the Hire page.`, detail: "", risky: false };
     return { kind: "team", title: `Hire ${str(params.name) || ready.name} (${ready.role.toLowerCase()})?`,
-      summary: `${ready.does} Can use files and documents only, and always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
+      summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. No browser, screen or connected apps. Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
   }
   if (tool === "team_hire") return { kind: "team", title: `Hire ${who || "a new employee"}${str(params.role) ? ` as ${str(params.role)}` : ""}?`,
     summary: str(params.job), detail: "", risky: false };

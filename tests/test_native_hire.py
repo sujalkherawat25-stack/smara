@@ -181,3 +181,13 @@ def test_the_approval_card_describes_the_same_ready_made_employees():
         assert f'{e["id"]}: {{ name: "{e["name"]}", role: "{e["role"]}", does: "{e["pitch"]}" }}' in block, e["id"]
         assert e["can_use"] == [], "say on the card what else they can use"
     assert block.count("name:") == len(hireable) + 1      # + the type
+
+
+def test_smara_is_told_to_hand_salary_work_to_the_ready_made_employee_for_it():
+    from smara.native_agents import MANAGER_INSTRUCTIONS
+    neha = native_hire.BY_ID["neha"]
+    assert neha["role"] == "Attendance and salary" and not neha.get("built_in")
+    delegate = next(t for t in native_team.TOOLS if t["name"] == "team_delegate")["description"]
+    for text in (MANAGER_INSTRUCTIONS, delegate):
+        assert "attendance and salary" in text and "template neha" in text
+    assert "says no" in MANAGER_INSTRUCTIONS and "before paying" in MANAGER_INSTRUCTIONS

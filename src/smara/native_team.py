@@ -71,7 +71,8 @@ TOOLS = [
           {"employee": _EMP, "rule": {"type": "string", "description": "The rule in one sentence, in the owner's words"}},
           ["employee", "rule"], title="Remember a rule"),
     _tool("team_delegate", "Hand a job to one employee. It runs in the background as that employee's task (visible on the task board) "
-          "and reports back when done. Use it for work that takes several steps; answer quick questions yourself. Inside a "
+          "and reports back when done. Use it for work that takes several steps; answer quick questions yourself. Salary or wage "
+          "sheets always go to the attendance and salary employee (none on the team: team_hire, template neha). Inside a "
           "background task, never wait for the job: hand over every step, end your turn, and you are run again with the reports. "
           "The employee can work in the owner's own browser (Brave, Chrome) and Windows apps; the owner gets one card to allow it. "
           "There is one screen: when two jobs both need the owner's own browser or apps, give the second one 'after' the first.",
