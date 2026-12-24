@@ -63,6 +63,8 @@ def owner_mode():
 
 def approval_mode(name):
     """"approve" runs without a card, "prompt" shows the owner an approval card first."""
+    if name == "browser_open":             # answered without a card unless the address could carry something from this PC (native_addresses)
+        return "prompt"
     return "approve" if name in LOOK_ONLY or name in {"browser_act", "browser_steps"} else "prompt"
 
 

@@ -309,13 +309,39 @@ def routine_shop_step(params: dict) -> str:
     return "look"
 
 
-def auto_answer(message: dict, mode: str, workspace=None, codes=None):
+def opened_page(message: dict, addresses):
+    """An address about to be opened: "carries" when the owner decides (native_addresses), "free" when it needs no card, "" for
+    anything else. The same in every mode: reading a page never needed a card, sending the owner's text with it does."""
+    from .native_addresses import ADDRESS, OPENS_A_PAGE
+    method, params = message.get("method"), message.get("params") or {}
+    if method == "mcpServer/elicitation/request" and _plain_tool_request(params) and (params.get("serverName"), asked_tool(params)) in OPENS_A_PAGE:
+        url = ((params.get("_meta") or {}).get("tool_params") or {}).get("url")
+        return "free" if isinstance(url, str) and not addresses.carries(params.get("threadId"), url) else "carries"
+    if method == "item/commandExecution/requestApproval":
+        command = params.get("command")
+        text = " ".join(map(str, command)) if isinstance(command, list) else str(command or "")
+        return "carries" if any(addresses.carries(params.get("threadId"), url) for url in ADDRESS.findall(text)) else ""
+    return ""
+
+
+def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None):
     """``(the engine's answer, what it was)`` for a request the owner need not see, or None to show the card as before.
 
     A command that is a plain look at the PC or opens an app, file, folder or page; a screen step that code finds nothing outward
     about; the same apps allowed again soon after the owner allowed them; a sign-in code the owner just gave (``codes``). The engine's own delete rules and every other kind of
     request (a tool that sends, a permission, a file change outside the project) still reach the owner."""
-    if mode != "normal" or "id" not in message:
+    if "id" not in message:
+        return None
+    if addresses is not None:
+        try:
+            page = opened_page(message, addresses)
+        except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
+            return None
+        if page == "carries":
+            return None
+        if page == "free":
+            return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "page_opened"
+    if mode != "normal":
         return None
     method, params = message.get("method"), message.get("params") or {}
     try:

@@ -107,7 +107,8 @@ def test_the_two_tools_and_who_asks_for_each():
     assert approval_mode("browser_act") == "approve" and approval_mode("browser_act_confirmed") == "prompt"
     for name in ("browser_login", "browser_fill_code", "browser_upload", "browser_download"):
         assert approval_mode(name) == "prompt"
-    for name in ("browser_open", "browser_observe", "browser_scroll", "browser_close", "browser_handoff"):
+    assert approval_mode("browser_open") == "prompt"          # answered by the relay unless the address carries something (native_addresses)
+    for name in ("browser_observe", "browser_scroll", "browser_close", "browser_handoff"):
         assert approval_mode(name) == "approve"
     shapes = {entry["name"]: entry["inputSchema"] for entry in TOOLS}
     assert shapes["browser_act"] == shapes["browser_act_confirmed"]

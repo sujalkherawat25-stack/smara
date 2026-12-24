@@ -132,7 +132,7 @@ def start(world, mode, owner=lambda name, arguments: True):
 
 def test_the_approval_settings_the_runtime_writes_are_what_this_flow_uses(world):
     assert world["approvals"]["browser_act"] == "approve" and world["approvals"]["browser_act_confirmed"] == "prompt"
-    assert world["approvals"]["browser_open"] == "approve" and world["approvals"]["browser_upload"] == "prompt"
+    assert world["approvals"]["browser_open"] == "prompt" and world["approvals"]["browser_upload"] == "prompt"
 
 
 def test_normal_routine_steps_run_without_a_card_and_only_the_send_asks(world):

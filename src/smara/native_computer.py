@@ -94,7 +94,7 @@ TOOLS = [
           "from_date": {"type": "string", "description": "YYYYMMDD"}, "to_date": {"type": "string", "description": "YYYYMMDD"}, "voucher_type": {"type": "string"},
           "limit": {"type": "integer", "minimum": 1, "maximum": 500}, "port": {"type": "integer"}}, ["report"]),
 ]
-PROMPTED = {"computer_act_confirmed", "excel_save", "computer_request_access"}
+PROMPTED = {"computer_open_url", "computer_act_confirmed", "excel_save", "computer_request_access"}
 READONLY = {"computer_windows", "tally_read"}
 for entry in TOOLS:
     entry["annotations"].update(readOnlyHint=entry["name"] in READONLY, destructiveHint=entry["name"] in PROMPTED, idempotentHint=False, openWorldHint=True)

@@ -221,6 +221,8 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         # A bounded OCR job includes submission, polling and result retrieval;
         # its transport must outlast those bounded phases to preserve its ID.
         "mcp_servers.smara_readers.tool_timeout_sec": 90,
+        # Answered without a card unless the address could carry something from this PC (native_addresses).
+        "mcp_servers.smara_readers.tools.fetch_url.approval_mode": "prompt",
         "mcp_servers.smara_readers.tools.document_ocr.approval_mode": "prompt",
         "mcp_servers.smara_readers.tools.image_analyze.approval_mode": "prompt",
         "mcp_servers.smara_readers.tools.outreach_draft.approval_mode": "prompt",
@@ -495,6 +497,8 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser")
         from .native_codes import GivenCodes
         codes = GivenCodes()
+        from .native_addresses import KnownAddresses
+        addresses = KnownAddresses()
         ended = threading.Event()
 
         def write_output(line):
@@ -568,6 +572,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                 if reload_connectors.answers(message):
                     continue                    # our own request; the app never asked for it
                 auditor.from_runtime(message)
+                addresses.observe(message)
                 with activity_lock:
                     project_activity.observe(message)
                     if not project_activity.busy:
@@ -575,7 +580,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                 # A command that only looks at the PC or opens an app, and a screen step with nothing outward about it, are answered here: no card (docs/ASK_POLICY.md).
                 from .native_ask_policy import auto_answer
                 from .native_browser_control import current_mode
-                answered = auto_answer(message, current_mode(), workspace, codes)
+                answered = auto_answer(message, current_mode(), workspace, codes, addresses)
                 if answered:
                     response, kind = answered
                     auditor.auto_approved(message, kind)

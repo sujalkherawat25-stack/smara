@@ -30,6 +30,11 @@ Creating and editing files in the owner's project folders, Word/Excel/PDF/PowerP
 - **Another app or a change to Smara's own team and skills** (`computer_request_access` for an app not allowed lately, team changes, `skill_save`), a picture or a voice line sent to an outside service, a connector tool.
 - **A command Smara cannot read with confidence** (see below).
 
+**A web address that could carry your text.** After something on the PC has been read in a chat, opening an address Smara put together
+itself asks, in every mode: the site sees the whole address. An address the owner gave, one found on the web, a site's front page, and
+the owner's own words in a site's search do not ask (`native_addresses.py`). Web searches are not covered: their words go to the search
+service, not to a site that a page can name.
+
 ## What does not ask (Auto mode only)
 1. **A command that only looks.** `native_ask_policy.routine_command`: PowerShell made only of the look-at-the-PC and reshape-the-output cmdlets (`Get-Process`, `Get-ChildItem`, `Get-Content` of one named file, `Get-Volume`, `Get-CimInstance`, `Test-Path`, `Select-Object`, `Format-Table` ...). Only a plain `powershell -Command` call: anything else asks.
 2. **A command that opens something.** `Start-Process` / `Invoke-Item` of an everyday app by name (Notepad, Excel, Word, Brave ...), a web address (the owner's browser, as `computer_open_url` already does), a document or picture, or a folder. Not a program or script, never with its own arguments, never run as another user, never hidden.
