@@ -83,6 +83,27 @@ def test_smaras_own_folders_are_read_only_and_missing_ones_are_skipped(fake_pc):
     assert names(secrets.read_only_paths(), fake_pc) == {"AppData/Roaming/Smara", "AppData/Local/Smara Desktop"}
 
 
+def test_a_store_copys_own_folder_is_covered_too(fake_pc):
+    private = "AppData/Local/Packages/someone.smara_abc/LocalCache"
+    for folder in ("Roaming/Smara", "Roaming/Other", "Local/Smara"):
+        (fake_pc / private / folder).mkdir(parents=True)
+    (fake_pc / private / "Roaming/Smara/credentials.json").write_text("{}")
+    assert names(secrets.read_only_paths(), fake_pc) == {"AppData/Roaming/Smara", f"{private}/Roaming/Smara", f"{private}/Local/Smara"}
+    assert f"{private}/Roaming/Smara/credentials.json" in names(secrets.denied_paths(), fake_pc)
+
+
+def test_a_name_that_only_works_inside_a_store_app_is_replaced_by_the_real_folder(fake_pc, monkeypatch):
+    usual, real = fake_pc / "AppData/Roaming/Smara", fake_pc / "AppData/Local/Packages/someone.smara_abc/LocalCache/Roaming/Smara"
+    real.mkdir(parents=True)
+    (real / "credentials.json").write_text("{}")
+    plain = os.path.realpath
+    monkeypatch.setattr(secrets.os.path, "realpath", lambda path, **k: plain(str(path).replace(str(usual), str(real)), **k))
+    rules = secrets.profile_flags()[3]
+    assert f'{json.dumps(str(real))} = "read"' in rules and f'{json.dumps(str(real / "credentials.json"))} = "deny"' in rules
+    assert json.dumps(str(usual)) not in rules and json.dumps(str(usual / "credentials.json")) not in rules
+    assert usual / "credentials.json" in secrets.denied_paths()             # the approval check still knows the usual name
+
+
 def test_launch_options_use_the_profile_for_chats_and_a_read_only_one_for_scheduled_runs(fake_pc, tmp_path, monkeypatch):
     from smara import native_connectors
     monkeypatch.setattr(native_connectors, "state_path", lambda: tmp_path / "state.json")

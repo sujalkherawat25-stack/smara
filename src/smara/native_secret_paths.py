@@ -8,7 +8,8 @@ Only paths that exist when the engine starts are listed: a missing one stops the
 Smara's own folders (settings, scheduled jobs, the installed app) are read-only for commands. Inside an ordinary project
 they were never writable; a chat opened on the whole user folder made everything under it writable, these included, so a
 command could change the approval mode or the employees without a card. Smara's own tool servers run outside the sandbox
-and still save there.
+and still save there. In a copy from the Microsoft Store, Windows keeps these folders inside the app's own package folder, so
+the list names that real location too.
 """
 from __future__ import annotations
 
@@ -37,12 +38,36 @@ SMARA_STATE_ENTRIES = ("credentials.json", "hosted-approvals.json", "connectors.
 SMARA_LOCAL_ENTRIES = ("Smara", "Smara Desktop", "com.syntarus.smara.desktop")
 
 
+def _package_copies(paths: list[Path]) -> list[Path]:
+    """Where Windows keeps these for an app from the Store: Packages\\<app>\\LocalCache\\Roaming (or Local) holds that app's own
+    copy of whatever it saves under %APPDATA% (or %LOCALAPPDATA%)."""
+    home = Path.home()
+    local = Path(os.path.abspath(os.getenv("LOCALAPPDATA", str(home / "AppData" / "Local"))))
+    roots = {"Roaming": Path(os.path.abspath(os.getenv("APPDATA", str(home / "AppData" / "Roaming")))), "Local": local}
+    try:
+        caches = [package / "LocalCache" for package in (local / "Packages").iterdir()]
+    except OSError:
+        return []
+    copies = []
+    for name, root in roots.items():
+        inside = [path.relative_to(root) for path in map(Path, map(os.path.abspath, paths)) if path.is_relative_to(root)]
+        copies += [cache / name / entry for cache in caches if (cache / name).is_dir() for entry in inside]
+    return copies
+
+
+def _redirected(path: Path) -> bool:
+    """True when this name works only inside a Store app: Windows answers it from the app's own folder."""
+    real = os.path.normcase(os.path.realpath(path))
+    return "\\localcache\\" in real and real != os.path.normcase(str(path))
+
+
 def _existing(paths: list[Path]) -> list[Path]:
     unique: dict[str, Path] = {}
-    for path in paths:
-        resolved = Path(os.path.abspath(path))
-        if resolved.exists():
-            unique.setdefault(os.path.normcase(str(resolved)), resolved)
+    for path in [*paths, *_package_copies(paths)]:
+        named = Path(os.path.abspath(path))
+        if named.exists():
+            for found in (named, Path(os.path.realpath(named))) if _redirected(named) else (named,):
+                unique.setdefault(os.path.normcase(str(found)), found)
     return list(unique.values())
 
 
@@ -93,6 +118,9 @@ def profile_flags(parent: str = ":workspace", runtime_home: Path | None = None) 
         raise ValueError("parent must be :workspace or :read-only")
     # A JSON string is a valid TOML basic string (ensure_ascii=False keeps non-Latin user names out of surrogate escapes).
     entries = [(path, "read") for path in read_only_paths()] + [(path, "deny") for path in denied_paths(runtime_home)]
+    # The sandbox's permission helper starts outside the Store package, where a redirected name does not exist: it would
+    # protect nothing. The real location is in the list too, and it is the same folder.
+    entries = [(path, access) for path, access in entries if not _redirected(path)]
     rules = ", ".join(f'{json.dumps(str(path), ensure_ascii=False)} = "{access}"' for path, access in entries)
     flags = ["-c", f'default_permissions="{PROFILE}"',
              "-c", f'permissions.{PROFILE}={{extends = "{parent}", filesystem = {{{rules}}}}}']
