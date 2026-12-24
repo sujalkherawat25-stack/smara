@@ -148,10 +148,18 @@ export function commandWarning(request: { method: string; params: Record<string,
   const headline = HIDDEN.test(text) ? "This command has HIDDEN (encoded) contents. Don't allow it unless you know what it is."
     : found.length ? `This command can ${found.join(", and ")}.`
     : "Smara recognised no delete, change or internet step in this command, but it cannot check every effect.";
+  // What the shell itself is given: its own quotes are not part of any file's name.
+  const given = (/\s[-/]l?c(?:ommand)?\s+(["'])([\s\S]*)\1\s*$/i.exec(command)?.[2] ?? command).replace(/\\"/g, '"');
+  // A name in quotes is one name, spaces and all.
+  const quoted: string[] = [];
+  const rest = given.replace(/"([^"]*)"|'([^']*)'/g, (all: string, double?: string, single?: string) => {
+    const name = (double ?? single ?? "").split(/[\\/]/).pop() ?? "";
+    return FILE_NAME.test(name) ? (quoted.push(name), " ") : all;
+  });
   // Right after a folder separator, spaces belong to the file name; elsewhere they separate words.
-  const pieces = [...command.matchAll(/([\\/]?)([^\\/"'|;=,]+)/g)].flatMap(([, slash, run]) =>
+  const pieces = [...rest.matchAll(/([\\/]?)([^\\/"'|;=,]+)/g)].flatMap(([, slash, run]) =>
     slash && !/\.(pdf|docx?|xlsx?|pptx?|csv|txt|md|json|png|jpe?g|webp|zip|exe|msi|bat|ps1|py)\s/i.test(run.trim()) ? [run.trim()] : run.split(/\s+/));
-  const names = [...new Set(pieces.filter(piece => FILE_NAME.test(piece) && !/^(powershell|pwsh|cmd)\.exe$/i.test(piece)))];
+  const names = [...new Set([...quoted, ...pieces].filter(piece => FILE_NAME.test(piece) && !/^(powershell|pwsh|cmd)\.exe$/i.test(piece)))];
   return headline + (names.length ? `\nFiles it names: ${names.slice(0, 6).join(", ")}` : "");
 }
 
@@ -209,6 +217,9 @@ export function askView(request: { method: string; params: Record<string, unknow
     const sends = /sends it to the website|\bSEND the file\b|replaces a file/.test(plain);
     return { kind: server === "smara_computer" ? "computer" : "browser", title: server === "smara_computer" ? "Let Smara do this on your PC?" : "Let Smara do this in the browser?",
       summary: plain, detail: message, risky: sends || RISKY.test(plain) };
+  }
+  if (plain && server === "smara_readers") {
+    return { kind: "browser", title: "Open this web address?", summary: plain.replace(/^Open this web address\? /, ""), detail: message, risky: false };
   }
   if (server === "smara_computer" || server === "smara_browser") {
     // The page or window was no longer on file when the card was made: say what the step does from its own arguments, never the tool's name.

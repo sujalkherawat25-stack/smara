@@ -160,6 +160,10 @@ FILE_NAME = re.compile(r"^[^<>:*?$(){}]{1,100}\.(pdf|docx?|xlsx?|pptx?|csv|txt|m
 SPACED_ON = re.compile(r"\.(pdf|docx?|xlsx?|pptx?|csv|txt|md|json|png|jpe?g|webp|zip|exe|msi|bat|ps1|py)\s", re.I)
 
 
+SHELL_GIVES = re.compile(r"""\s[-/]l?c(?:ommand)?\s+(["'])(.*)\1\s*$""", re.I | re.S)
+QUOTED = re.compile(r""""([^"]*)"|'([^']*)'""")
+
+
 def command_effects(command: str) -> str:
     """A command in words the owner can act on. It names what it recognises and never promises a command is harmless."""
     text = HARMLESS_REDIRECT.sub(" ", command)
@@ -172,8 +176,19 @@ def command_effects(command: str) -> str:
     else:
         headline = ("run a command on your PC. Smara recognised no delete, change or internet step in it, but it cannot "
                     "check every effect.")
-    names = []
-    for after_slash, run in re.findall(r'''([\\/]?)([^\\/"'|;=,]+)''', command):
+    # What the shell itself is given: its own quotes are not part of any file's name. A name in quotes is one name, spaces and all.
+    inner = SHELL_GIVES.search(command)
+    given, names = (inner.group(2) if inner else command).replace('\\"', '"'), []
+
+    def take(match):
+        name = re.split(r"[\\/]", match.group(1) or match.group(2) or "")[-1]
+        if not FILE_NAME.match(name):
+            return match.group(0)
+        if name not in names and name.lower() not in {"powershell.exe", "pwsh.exe", "cmd.exe"}:
+            names.append(name)
+        return " "
+
+    for after_slash, run in re.findall(r'''([\\/]?)([^\\/"'|;=,]+)''', QUOTED.sub(take, given)):
         # Right after a folder separator, spaces belong to the file name; elsewhere they separate words.
         whole = after_slash and not SPACED_ON.search(run.strip())
         for piece in ([run.strip()] if whole else run.split()):

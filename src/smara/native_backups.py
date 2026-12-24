@@ -207,13 +207,21 @@ def _when(seconds: float) -> str:
 
 
 def versions(workspace, name: str) -> list[dict]:
-    """The copies of one file, newest first."""
+    """The earlier copies of one file, newest first. A copy of how the file is now is not an earlier one, and would shift the numbers
+    whenever the copying beside a turn gets to it."""
     home = _home(Path(workspace))
+
+    def as_it_is_now(key, copy):
+        with contextlib.suppress(OSError):
+            info = (Path(workspace) / key).stat()
+            return copy["changed"] == info.st_mtime_ns and copy["size"] == info.st_size
+        return False
+
     wanted = str(name or "").replace("\\", "/").strip("/").lower()
     for key, copies in _index(home).items():
         if key.lower() == wanted:
             return [{"version": i + 1, "last_changed": _when(c["changed"] / 1e9), "copied": _when(c["taken"]), "bytes": c["size"], "_file": home / c["file"], "_name": key}
-                    for i, c in enumerate(reversed(copies)) if (home / c["file"]).is_file()]
+                    for i, c in enumerate(c for c in reversed(copies) if (home / c["file"]).is_file() and not as_it_is_now(key, c))]
     return []
 
 

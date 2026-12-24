@@ -244,6 +244,11 @@ def test_file_names_are_listed_without_the_words_around_them():
     effects = native_hosted.command_effects
     assert effects("python report.py").endswith("Files it names: report.py")
     assert effects('Remove-Item "C:/Docs/Smara test certificate.pdf"').endswith("Files it names: Smara test certificate.pdf")
+    shell = '"C:\\Windows\\powershell.exe" -Command '
+    for command in ("""Remove-Item 'old list.csv'""", shell + "\"Remove-Item 'old list.csv'\"", shell + '"Remove-Item \\"old list.csv\\""',
+                    shell + "'del \"C:/My Docs/old list.csv\"'"):
+        assert effects(command).endswith("Files it names: old list.csv"), command
+    assert effects(shell + '"del a.csv"').endswith("Files it names: a.csv") and effects('cmd /c "del a.csv"').endswith("Files it names: a.csv")
     assert effects("Copy-Item C:/a/one.pdf two.pdf").endswith("Files it names: one.pdf, two.pdf")
 
 

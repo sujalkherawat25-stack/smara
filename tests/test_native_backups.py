@@ -50,7 +50,7 @@ def test_five_copies_newest_first(project):
         change(project / "sales" / "nov.csv", "x" * (i + 1))
         nb.back_up(project)
     copies = nb.versions(project, "sales/nov.csv")
-    assert [c["bytes"] for c in copies] == [7, 6, 5, 4, 3]
+    assert [c["bytes"] for c in copies] == [6, 5, 4, 3]                    # five are kept; the fifth is the file as it is now
     assert len(list(copies[0]["_file"].parent.glob("*.copy"))) == 5
 
 
@@ -101,3 +101,13 @@ def test_another_chat_at_work_is_waited_for_and_a_left_lock_is_cleared(project):
     os.utime(lock, (time.time() - 120,) * 2)
     change(project / "sales" / "nov.csv", "zz")
     assert nb.back_up(project) == 1 and not lock.exists()
+
+
+def test_the_newest_earlier_copy_is_never_the_file_as_it_is_now(project):
+    nb.back_up(project)
+    change(project / "sales" / "nov.csv", "replaced\n")
+    before = nb.versions(project, "sales/nov.csv")
+    nb.back_up(project)                                 # the next turn copies the new contents too
+    after = nb.versions(project, "sales/nov.csv")
+    assert [c["_file"].read_text(encoding="utf-8") for c in after] == ["a,1\n"] and [c["_file"] for c in before] == [c["_file"] for c in after]
+    assert nb.put_back(project, "sales/nov.csv", 1).read_text(encoding="utf-8") == "a,1\n"
