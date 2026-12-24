@@ -127,7 +127,8 @@ def test_a_chat_on_the_whole_user_folder_cannot_change_smaras_own_folders(tmp_pa
     user, project, secret = fake_pc(tmp_path)
     state, local = user / "AppData" / "Roaming" / "Smara", user / "AppData" / "Local"
     kept = [state / "native-settings.json", state / "permission-mode.json", state / "desktop.json", state / "agent-skills" / "smara" / "a.json",
-            local / "Smara" / "native-goals.sqlite", local / "Smara Desktop" / "smara-desktop.exe"]
+            local / "Smara" / "native-goals.sqlite", local / "Smara Desktop" / "smara-desktop.exe",
+            local / "Packages" / "someone.smara_abc" / "LocalCache" / "Roaming" / "Smara" / "permission-mode.json"]    # a Store copy's settings
     for path in kept:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"original": true}')
