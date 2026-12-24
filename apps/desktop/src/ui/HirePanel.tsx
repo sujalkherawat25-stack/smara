@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentRoster } from "../agents";
-import { EMPTY_CATALOG, canUseLine, choiceProblem, defaultChoice, hireRequest, ownRules, shown, type HireCatalog, type HireChoice, type HireEntry } from "../hire";
+import { EMPTY_CATALOG, canUseLine, choiceProblem, defaultChoice, hireRequest, listState, ownRules, shown, teamKey, type HireCatalog, type HireChoice, type HireEntry } from "../hire";
 
 const manage = <T,>(request: Record<string, unknown>) => invoke<T>("native_manage", { request: { operation: "hire", ...request } });
+
+/** The last list and the team it was fetched for: fetching starts a program, so reopening the page should not wait for it. */
+let last: { team: string; catalog: HireCatalog } | null = null;
 
 /**
  * The Hire page: ready-made employees, each with a written job, rules that keep the owner in charge, and only the tools
@@ -13,7 +16,7 @@ export default function HirePanel({ roster, locked, onHired, onRoster, onCustom,
   roster: AgentRoster; locked: boolean; onHired: (agentId: string, firstJob: string) => void; onRoster: (roster: AgentRoster) => void;
   onCustom: () => void; onOpen: (agentId: string) => void; onClose: () => void;
 }) {
-  const [catalog, setCatalog] = useState<HireCatalog>(EMPTY_CATALOG);
+  const [catalog, setCatalog] = useState<HireCatalog>(() => last?.team === teamKey(roster.roster) ? last.catalog : EMPTY_CATALOG);
   const [department, setDepartment] = useState("");
   const [open, setOpen] = useState<HireEntry | null>(null);
   const [choice, setChoice] = useState<HireChoice | null>(null);
@@ -21,13 +24,16 @@ export default function HirePanel({ roster, locked, onHired, onRoster, onCustom,
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const team = teamKey(roster.roster);
   const load = async () => {
-    try { const value = await manage<{ hire: HireCatalog }>({ action: "list" }); if (alive.current) setCatalog(value.hire); }
+    setError("");
+    try { const value = await manage<{ hire: HireCatalog }>({ action: "list" }); last = { team, catalog: value.hire }; if (alive.current) setCatalog(value.hire); }
     catch (reason) { if (alive.current) setError(String(reason)); }
   };
-  useEffect(() => { void load(); }, [roster.roster.length]);
+  useEffect(() => { void load(); }, [team]);
   const pick = (entry: HireEntry) => { setOpen(entry); setChoice(defaultChoice(entry)); setError(""); };
   const taken = roster.roster.map(agent => agent.name);
+  const waiting = listState(catalog, error);
   const problem = choice ? choiceProblem(choice, taken) : "";
   const hire = async () => {
     if (!open || !choice || problem) return;
@@ -39,7 +45,7 @@ export default function HirePanel({ roster, locked, onHired, onRoster, onCustom,
         const member = value.agents.roster.find(agent => agent.template === open.id);
         if (member) onHired(member.id, open.first_jobs[0] ?? "");
       }
-      setOpen(null); setChoice(null); void load();
+      setOpen(null); setChoice(null);
     } catch (reason) { if (alive.current) setError(String(reason)); } finally { if (alive.current) setBusy(false); }
   };
   const toggle = (list: string[], item: string) => list.includes(item) ? list.filter(value => value !== item) : [...list, item];
@@ -47,7 +53,9 @@ export default function HirePanel({ roster, locked, onHired, onRoster, onCustom,
   return <section className="hosted-panel hire-panel" aria-label="Hire an employee">
     <header className="task-board-head"><div><h2>Hire an employee</h2><p>Each one comes with a job, rules that keep you in charge, and only the tools the job needs. Nothing is sent, paid or deleted without your OK.</p></div><button className="text-button" onClick={onClose}>Close</button></header>
     {error && <p role="alert" className="native-error">{error}</p>}
-    {!open && <>
+    {!open && waiting === "loading" && <p role="status" className="hire-waiting">Loading employees…</p>}
+    {!open && waiting === "failed" && <button className="text-button" onClick={() => void load()}>Try again</button>}
+    {!open && !waiting && <>
       <div className="hire-departments" role="tablist" aria-label="Departments">
         <button role="tab" aria-selected={department === ""} onClick={() => setDepartment("")}>All</button>
         {catalog.departments.filter(d => catalog.employees.some(e => e.department === d.id)).map(d => <button role="tab" key={d.id} aria-selected={department === d.id} onClick={() => setDepartment(d.id)}>{d.label}</button>)}
