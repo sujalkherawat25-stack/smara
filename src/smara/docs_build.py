@@ -473,11 +473,13 @@ class Grid:
     FUNCTIONS = {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "ROUND", "ABS"}
 
     def __init__(self, cells: dict[str, object]):
-        self.cells, self.memo, self.active = cells, {}, set()
+        self.cells, self.memo, self.active, self.left = cells, {}, set(), 3_000_000
 
     def value(self, ref: str):
         ref = ref.replace("$", "").upper()
         if ref in self.memo:
+            if isinstance(self.memo[ref], Unverifiable):
+                raise Unverifiable(str(self.memo[ref]))
             return self.memo[ref]
         raw = self.cells.get(ref)
         if isinstance(raw, str) and raw.startswith("="):
@@ -486,6 +488,9 @@ class Grid:
             self.active.add(ref)
             try:
                 self.memo[ref] = self.evaluate(raw[1:])
+            except (Unverifiable, OverflowError, ValueError, ZeroDivisionError, RecursionError) as exc:
+                self.memo[ref] = exc if isinstance(exc, Unverifiable) else Unverifiable("could not be calculated")   # once is enough
+                raise self.memo[ref] from None
             finally:
                 self.active.discard(ref)
             return self.memo[ref]
@@ -495,6 +500,9 @@ class Grid:
         a, b = _CELL.match(start), _CELL.match(end)
         if not a or not b:
             raise Unverifiable("bad range")
+        self.left -= (abs(column_number(a[1]) - column_number(b[1])) + 1) * (abs(int(a[2]) - int(b[2])) + 1)
+        if self.left < 0:
+            raise Unverifiable("too many cells to add up here")
         out = []
         for column in range(min(column_number(a[1]), column_number(b[1])), max(column_number(a[1]), column_number(b[1])) + 1):
             for row in range(min(int(a[2]), int(b[2])), max(int(a[2]), int(b[2])) + 1):
@@ -551,7 +559,9 @@ class Grid:
                 return self.numbers(node.args[0].value, node.args[1].value)
             upper = name.upper()
             if upper in self.FUNCTIONS:
-                args = [self._eval(a) for a in node.args]
+                # An empty cell named on its own is left out of these, as in Excel; it is not a 0.
+                blank = lambda a: isinstance(a, ast.Call) and getattr(a.func, "id", "") == "_cell" and self.value(a.args[0].value) is None
+                args = [[] if upper not in {"ROUND", "ABS"} and blank(a) else self._eval(a) for a in node.args]
                 flat = [v for a in args for v in (a if isinstance(a, list) else [a])]
                 if upper == "SUM":
                     return sum(flat)
@@ -562,7 +572,7 @@ class Grid:
                 if upper == "ROUND" and len(args) in (1, 2):
                     digits = int(args[1]) if len(args) == 2 else 0
                     factor = 10 ** digits
-                    return math.floor(abs(args[0]) * factor + .5) / factor * (1 if args[0] >= 0 else -1)
+                    return math.floor(round(abs(args[0]) * factor, 6) + .5) / factor * (1 if args[0] >= 0 else -1)
                 if upper in {"AVERAGE", "MIN", "MAX"} and flat:
                     return {"AVERAGE": lambda v: sum(v) / len(v), "MIN": min, "MAX": max}[upper](flat)
         raise Unverifiable("formula not understood")
