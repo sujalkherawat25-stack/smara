@@ -67,6 +67,17 @@ OUTWARD_STEP = re.compile(
     # anything that deletes or wipes: the owner confirms every one
     r"deleted?|remove|trash|bin|recycle|erase|discard|wipe|purge|uninstall|clear all|clear history|clear data|"
     r"clear (?:browsing|cache|cookies|chat)|empty (?:trash|bin|folder|cart)|deactivate|close account)\b", re.I)
+# The last button of an order, a payment or a filing often says none of those words: "Confirm", "Proceed", "Yes, continue", or the same in
+# Hindi. Choosing a place, a date or a filter with such a button is not one.
+COMMIT_BUTTON = re.compile(
+    r"\b(?:confirm(?! (?:location|address|city|area|pin ?code|date|dates|selection|filters?|language)\b)|proceed|finali[sz]e|generate (?:irn|invoice|challan|e-?way)|"
+    r"i agree|agree (?:and|&)|accept (?:and|&)|authori[sz]e|approve|yes,? (?:continue|proceed|i am sure|do it)|issue refund|refund|"
+    r"bhugtan|kharid(?:en|ein|o)|order kar(?:en|ein|o)|pushti kar(?:en|ein|o)|aage badh(?:en|ein|o))\b", re.I)
+COMMIT_WORDS = ("भुगतान", "पेमेंट", "पुष्टि", "कन्फर्म", "खरीद", "ख़रीद", "ऑर्डर करें", "ऑर्डर दें", "बुक करें", "जमा करें", "सबमिट", "भेजें", "हटाएं", "हटाएँ", "रद्द करें",
+                "आगे बढ़ें", "आगे बढ़ें", "सहमत", "स्वीकार", "रजिस्टर", "पंजीकरण")
+# A button in a script the lists above cannot read is not taken for harmless, unless it plainly only looks or opens something.
+OTHER_SCRIPT = re.compile(r"[^\W\d_\u0000-\u024f]")
+LOOK_WORDS = ("खोज", "और देखें", "और पढ़ें", "और पढ़ें", "देखें", "मेनू", "मेन्यू", "बंद करें", "फ़िल्टर", "फ़िल्टर", "फिल्टर", "अगला", "पिछला", "वापस", "कार्ट में", "भाषा", "हिन्दी", "हिंदी", "डाउनलोड")
 # Boxes Smara never types into.
 SECRET_FIELD = re.compile(r"pass(word|wd)|\botp\b|\bm?pin\b(?!.?code)|cvv|card.?number|\bupi.?pin\b|secret", re.I)
 # Pages where any click or typing waits for the owner: signing in, paying, one-time codes.
@@ -172,7 +183,18 @@ def server_looks_around(args: dict, ctx) -> bool:
 def sensitive_step(args: dict, ctx=None) -> bool:
     """True when this step must not run on its own even where the agent is otherwise free to act."""
     words = target_words(args, ctx) if ctx is not None else str(args.get("selector") or "")
-    return bool(OUTWARD_STEP.search(f"{words} {args.get('value', '')}"))
+    if OUTWARD_STEP.search(f"{words} {args.get('value', '')}"):
+        return True
+    return args.get("action") in ("click", "press") and commits(words)
+
+
+def commits(words: str) -> bool:
+    """A button that agrees to something: "Confirm", "Proceed", "भुगतान करें". Links only move, and a list option, tab or tick only chooses."""
+    if words.startswith(("link ", *PICKS)):
+        return False
+    if COMMIT_BUTTON.search(words) or any(w in words for w in COMMIT_WORDS):
+        return True
+    return words.startswith("button ") and bool(OTHER_SCRIPT.search(words)) and not any(w in words for w in LOOK_WORDS)
 
 
 def refs_in(name: str, args: dict) -> list:
