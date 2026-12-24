@@ -193,7 +193,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       if (request.operation === "hosted_memory") return { connected: true, shop: "Sharma Traders", enabled: request.action === "set" ? request.enabled === true : false } as T;
       if (request.operation === "connectors") return connectorsPreview(request) as T;
       if (request.operation === "teach") return teachPreview(request) as T;
-      if (request.operation === "hire" && request.action === "list") return { hire: hireCatalog } as T;
+      if (request.operation === "hire" && request.action === "list") { await new Promise(done => setTimeout(done, 1500)); return { hire: hireCatalog } as T; }  // slow on purpose: the page must say it is loading
       if (request.operation === "hire") return { agents: setup.agents } as T;
       if (request.operation === "hosted_login") return loginPreview(String(request.action)) as T;
       if (request.operation === "hosted_approvals") return hostedPreview(request) as T;

@@ -49,3 +49,21 @@ test("a chat of a limited employee starts without their missing tools; others ge
   assert.equal(agents.chatConfigFor({ engine_config: {} }), undefined);
   assert.equal(agents.chatConfigFor(undefined), undefined);
 });
+
+test("the page says it is loading or failed instead of looking empty", () => {
+  assert.equal(hire.listState(hire.EMPTY_CATALOG, ""), "loading");
+  assert.equal(hire.listState(hire.EMPTY_CATALOG, "Settings worker failed"), "failed");
+  assert.equal(hire.listState({ ...hire.EMPTY_CATALOG, employees: [{}] }, ""), "");
+});
+
+test("a kept list is reused only for the same team", () => {
+  const team = [{ id: "a1", name: "Neha" }];
+  assert.equal(hire.teamKey(team), hire.teamKey([{ id: "a1", name: "Neha" }]));
+  assert.notEqual(hire.teamKey(team), hire.teamKey([{ id: "a1", name: "Asha" }]));
+  assert.notEqual(hire.teamKey(team), hire.teamKey([]));
+});
+
+test("the Voice button is as wide as its word, not a round icon button", () => {
+  const css = readFileSync(new URL("../src/ui/simple.css", import.meta.url), "utf8");
+  assert.match(css, /\.composer-toolbar \.voice-mode-toggle \{ width: auto;/);
+});

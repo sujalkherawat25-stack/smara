@@ -10,6 +10,14 @@ export type HireChoice = { name: string; keep: string[]; own: string; canUse: st
 
 export const EMPTY_CATALOG: HireCatalog = { departments: [], employees: [], capabilities: [] };
 
+/** Who is on the team. A list fetched for the same team can be shown again at once; for another team it would be out of date. */
+export const teamKey = (team: { id: string; name: string }[]): string => JSON.stringify(team.map(member => [member.id, member.name]));
+
+/** What stands in for the list while there is nobody to show: "" once it is here. */
+export function listState(catalog: HireCatalog, error: string): "" | "loading" | "failed" {
+  return catalog.employees.length ? "" : error ? "failed" : "loading";
+}
+
 /** Everyone in a department ("" is all), people not yet on the team first, in the page's order otherwise. */
 export function shown(catalog: HireCatalog, department: string): HireEntry[] {
   const list = catalog.employees.filter(entry => !department || entry.department === department);
