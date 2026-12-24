@@ -125,7 +125,8 @@ class BrowserSessions:
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 start_new_session=os.name == "posix", **worker_settings())
         if state is not None:                      # the first line: the person's saved sign-ins (decrypted only in memory)
-            proc.stdin.write(json.dumps({"cookies": state.get("cookies", []), "origins": state.get("origins", [])}) + "\n")
+            proc.stdin.write(json.dumps({"cookies": state.get("cookies", []), "origins": state.get("origins", []),
+                                         "sites": list(state.get("sites", {}))}) + "\n")
             proc.stdin.flush()
         ready: list[str] = []
         reader = __import__("threading").Thread(target=lambda: ready.append(proc.stdout.readline()), daemon=True)
@@ -141,7 +142,9 @@ class BrowserSessions:
         proc.stdin.flush()
         return json.loads(proc.stdout.readline() or '{"error": "browser worker exited"}')
 
-    async def step(self, sid: str, args: dict, tenant_id: str | None = None, by_person: bool = False) -> dict:
+    async def step(self, sid: str, args: dict, tenant_id: str | None = None, by_person: bool = False,
+                   leave: str = "ask", search: bool = False) -> dict:
+        """`leave`: what the step may send without the owner's tap, `search`: the words typed are a search (policy.step_leave)."""
         await self._reap()
         if str(args.get("action", "")).startswith("person_") and not by_person:
             return {"error": "unknown action"}
@@ -175,6 +178,7 @@ class BrowserSessions:
             proc = self._procs[sid][0]
             cmd = {k: args[k] for k in ("action", "url", "ref", "text", "selector", "value", "links", "x", "y", "dy", "phone", "site")
                    if args.get(k) is not None}
+            cmd.update(leave=leave, search=search)            # never from the model's arguments
             try:
                 out = await asyncio.wait_for(asyncio.to_thread(self._exchange, proc, cmd), self.step_timeout_s)
             except asyncio.TimeoutError:

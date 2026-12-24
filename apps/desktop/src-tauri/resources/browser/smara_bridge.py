@@ -25,7 +25,7 @@ import shutil
 import socket
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, quote_plus, unquote_plus, urlparse
 
 import httpx
 
@@ -83,6 +83,46 @@ PROGRESS_JS = r"""() => {
   return [size, busy, document.readyState === 'loading' ? 1 : 0];
 }"""
 BUSY_FOR_MS = 4500          # a page showing a spinner is waited for up to this long; one that always shows one is not waited on forever
+
+
+# ---- What a request would do: the rule both of Smara's browsers use to stop a step that sends something ----
+# The button's words cannot be trusted for this ("Confirm", an icon, any language), so the request itself is judged.
+TELEMETRY = re.compile(r"(^|/)(log|logs|logging|gen_204|generate_204|collect|batchlog|jserror|csi|ping|beacon|analytics|stats|metrics|"
+                       r"measure|rum|telemetry|pixel|track|tracking|events?/log)(/|$|\?)|/(log|jserror|csi)\b", re.I)
+CHANGING_ADDRESS = re.compile(r"(delete|remove|erase|destroy|send|submit|publish|post(?![a-z])|share|invite|pay(?![a-z])|payment|purchase|buy|checkout|"
+                              r"order|transfer|withdraw|insert|create|update|save|patch|upload|forward|reply|subscribe|book(?![a-z])|confirm)", re.I)
+
+
+def holds_text(typed, body: bytes, query: str, headers: dict) -> bool:
+    """True when a request holds text the model typed, in plain, URL-encoded or JSON-escaped form. A compressed body cannot be read,
+    so while anything has been typed it counts as holding it."""
+    if not typed:
+        return False
+    encoding = {str(k).lower(): str(v).lower() for k, v in (headers or {}).items()}.get("content-encoding", "identity")
+    if encoding not in {"", "identity"}:
+        return True
+    text = (body or b"").decode("utf-8", "ignore") + " " + query
+    seen = (text + " " + unquote_plus(text)).lower()
+    return any(form.lower() in seen for item in typed for form in {item, json.dumps(item)[1:-1], quote(item), quote_plus(item)})
+
+
+def request_effect(*, method: str, url: str, kind: str, headers: dict, body: bytes, typed) -> str:
+    """What a request that is not a plain GET does, read from the request alone:
+      "form"     a form being submitted (a page load by POST)
+      "changes"  PUT, PATCH, DELETE, an address that names a changing action, or a GraphQL mutation
+      "logging"  plainly the page's own logging
+      "carries"  it holds text the model typed into the page
+      "unknown"  none of these: often a read made through POST, but nothing says so"""
+    where = urlparse(url)
+    if kind == "document":
+        return "form"
+    if method in {"PUT", "PATCH", "DELETE"}:
+        return "changes"
+    if TELEMETRY.search(where.path):
+        return "logging"
+    if CHANGING_ADDRESS.search(unquote_plus(where.path + "?" + where.query)) or re.search(rb'"query"\s*:\s*"\s*mutation\b', body or b""):
+        return "changes"
+    return "carries" if holds_text(typed, body, where.query, headers) else "unknown"
 
 
 async def settle(page, max_ms: int = 12000, idle_ms: int = 1500) -> None:

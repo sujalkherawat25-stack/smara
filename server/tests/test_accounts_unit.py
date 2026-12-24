@@ -63,7 +63,7 @@ async def test_a_code_reply_goes_into_the_page_and_never_to_the_agent(monkeypatc
         def alive(self, sid):
             return True
 
-        async def step(self, sid, args, tenant_id=None, by_person=False):
+        async def step(self, sid, args, tenant_id=None, by_person=False, **kw):
             assert by_person
             typed.append((sid, args))
             return {"ok": True}

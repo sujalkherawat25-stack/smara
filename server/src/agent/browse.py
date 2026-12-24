@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 from src import clock
 from dataclasses import replace
 
-from src.agent.policy import control, pre_tool_use
+from src.agent.policy import browser_leave, control, pre_tool_use
 
 log = logging.getLogger(__name__)
 
@@ -263,8 +263,12 @@ class Job:
                 return "", {"stopped": "the next step needs the owner's tap, so the helper did not do it",
                             "step_not_done": f"{a['action']} {what}".strip()[:200]}
             before = browsers.page(sid).get("url", "")
-            out = await browsers.step(sid, a, tenant_id=str(self.row["tenant_id"])) if browsers else {"error": "no browser"}
+            out = await browsers.step(sid, a, tenant_id=str(self.row["tenant_id"]), **browser_leave(a, ctx)) if browsers else {"error": "no browser"}
             out = out if isinstance(out, dict) else {"error": "no answer from the browser"}
+            if out.get("stopped_before_sending"):      # the browser held the click back: only the owner can let it go
+                self.steps.append(f"{a['action']}: would send something, stopped before it did")
+                return "", {"stopped": "the next step needs the owner's tap, so the helper did not do it",
+                            "step_not_done": f"{a['action']} {control(ctx.controls, a.get('ref', ''))}".strip()[:200]}
             from src.agent import web as _web
             read = await _web.read_anyway(self.app, a, out)
             if read is not out:                          # read another way: the text is here, but the site stays off the browser

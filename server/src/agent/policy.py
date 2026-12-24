@@ -175,6 +175,24 @@ def sensitive_step(args: dict, ctx=None) -> bool:
     return bool(OUTWARD_STEP.search(f"{words} {args.get('value', '')}"))
 
 
+def step_leave(args: dict, ctx) -> str:
+    """How much a step that runs without the owner's tap may do, held to by the browser itself (box/click_guard.py):
+      "look"  the step only chooses, types or searches: what it sends to do that is fine, a request that changes something is not
+      "ask"   any other click: once the site knows the person or has details of theirs, what it cannot tell apart from a send waits
+      "all"   refusing cookies, which is a send and never needs a tap"""
+    words = target_words(args, ctx)
+    if args.get("action") == "click" and COOKIE_REFUSE.match(words):
+        return "all"
+    looks = args.get("action") == "fill" or SEARCH_BUTTON.match(words) or words.startswith(PICKS) or picks_suggestion(args, ctx) \
+        or (args.get("action") == "press" and SEARCH_BOX.search(typed_box(ctx))) or (ctx.host and ctx.host in ctx.grants)
+    return "look" if looks else "ask"
+
+
+def browser_leave(args: dict, ctx) -> dict:
+    """The settings a browser step that was allowed without a tap is sent with."""
+    return {"leave": step_leave(args, ctx), "search": args.get("action") == "fill" and bool(SEARCH_BOX.search(target_words(args, ctx)))}
+
+
 def refs_in(name: str, args: dict) -> list:
     """The files a document tool would open: pdf_tool's files and picture, a format's logo or sample, a document's photos and logo."""
     if not isinstance(args, dict):

@@ -32,7 +32,7 @@ class Browsers:
     def page(self, sid):
         return {"url": self.url}
 
-    async def step(self, sid, a, tenant_id=None):
+    async def step(self, sid, a, tenant_id=None, **kw):
         self.steps.append(a)
         if a["action"] == "navigate":
             self.url = a["url"]

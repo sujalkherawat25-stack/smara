@@ -27,7 +27,7 @@ class FakeServer:
     def release(self, sid):
         self.held.pop(sid, None)
 
-    async def step(self, sid, args, tenant_id=None, by_person=False):
+    async def step(self, sid, args, tenant_id=None, by_person=False, **kw):
         assert by_person
         self.steps.append(args)
         return {"jpeg": "AAAA"} if args["action"] == "person_shot" else {"ok": True}

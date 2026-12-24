@@ -115,14 +115,16 @@ def launch_options(headless: bool, proxy: dict | None = None) -> dict:
 
 
 def context_options(headless: bool) -> dict:
-    opts = {"viewport": VIEWPORT, "locale": LOCALE, "timezone_id": TIMEZONE}
+    # A page's background worker could send around the request checks below, so none is started.
+    opts = {"viewport": VIEWPORT, "locale": LOCALE, "timezone_id": TIMEZONE, "service_workers": "block"}
     if headless:
         opts["user_agent"] = UA                        # headless only: do not announce HeadlessChrome
     return opts
 
 
 @asynccontextmanager
-async def browser_page(tenant_id: str | None = None, storage_state: dict | None = None):
+async def browser_page(tenant_id: str | None = None, storage_state: dict | None = None, allows=None):
+    """`allows(request)`: a second say on each request (click_guard.ClickGuard)."""
     # BROWSER_CDP_URL points the server at a hosted remote browser (a provider's real browsers and network). The same
     # SSRF route guard applies either way. Empty = run Chromium on this server: headed on a virtual screen when Xvfb is
     # installed, with the shop's own persistent profile when BROWSER_PROFILE_ROOT is set; else headless and fresh.
@@ -155,7 +157,7 @@ async def browser_page(tenant_id: str | None = None, storage_state: dict | None 
                     ctx = await browser.new_context(**context_options(headless), **({"storage_state": state} if state else {}))
 
             async def guard(route):  # a second check on what the page asks for (redirect hops only the egress proxy sees)
-                if await resolves_private(urlparse(route.request.url).hostname or ""):
+                if await resolves_private(urlparse(route.request.url).hostname or "") or (allows is not None and not allows(route.request)):
                     await route.abort()
                 else:
                     await route.continue_()

@@ -8,6 +8,7 @@ from src.ingest.debtor_flow import handle_debtor
 from src import limits
 from src.ingest.onboarding import _code_from, handle_stranger
 from src.ingest.owner_flow import handle_owner
+from src.loop import restart
 from src.loop.owner_channel import send_to_owner
 from src.loop.whatsapp import text_message
 from src.ingest.payload import InboundMessage
@@ -31,11 +32,22 @@ async def _mark_read(app, msg: InboundMessage) -> None:
         task.add_done_callback(bg.discard)
 
 
-async def _claim(pool, wamid: str) -> bool:
-    """True the first time a WhatsApp message id is seen (retries and replays are dropped)."""
-    async with pool.connection() as conn:
+def replaying(app) -> set:
+    """Message ids being taken up again after a restart (loop/restart.py): seen before, and still let through once."""
+    if not hasattr(app.state, "replaying"):
+        app.state.replaying = set()
+    return app.state.replaying
+
+
+async def _claim(app, msg: InboundMessage) -> bool:
+    """True the first time a message id is seen (retries and replays are dropped). The message is kept until it has been handled
+    (restart.finished), so one cut off by a restart is answered after it."""
+    if msg.wamid in replaying(app):
+        replaying(app).discard(msg.wamid)
+        return True
+    async with app.state.pool.connection() as conn:
         cur = await conn.execute(
-            "INSERT INTO processed_messages (wamid) VALUES (%s) ON CONFLICT DO NOTHING RETURNING wamid", (wamid,))
+            "INSERT INTO processed_messages (wamid, payload) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING wamid", (msg.wamid, restart.pack(msg)))
         return await cur.fetchone() is not None
 
 
@@ -54,10 +66,16 @@ async def _is_stranger(pool, msg: InboundMessage) -> bool:
 
 async def dispatch(app, msg: InboundMessage) -> None:
     pool = app.state.pool
-    if not await _claim(pool, msg.wamid):
+    if not await _claim(app, msg):
         return
     if msg.kind == "reaction":              # a 👍 on one of our messages: nobody asked anything, so it never starts a reply
-        return
+        return await restart.finished(pool, msg.wamid)
+    async with restart.until_handled(pool, msg.wamid):
+        await _handle(app, msg)
+
+
+async def _handle(app, msg: InboundMessage) -> None:
+    pool = app.state.pool
     if msg.channel == "whatsapp":
         await _mark_read(app, msg)
     try:
