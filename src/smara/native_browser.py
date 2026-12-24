@@ -184,6 +184,8 @@ class NativeBrowser:
                 return
             if verdict == "send":
                 self.note_blocked_write(request)
+                await route.abort("aborted")          # a cancelled load leaves the page as it is, ready for the approved step
+                return
         await route.abort("blockedbyclient")
 
     def judge_request(self, request):
