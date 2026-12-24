@@ -92,6 +92,18 @@ async def test_half_an_emoji_does_not_lose_the_message(pool, monkeypatch):
     assert len(got) == 1
 
 
+async def test_deleting_the_account_removes_a_message_kept_for_a_restart(pool):
+    from src.erasure import _erase_rows
+    tenant = await owner_of(pool)
+    async with pool.connection() as c:
+        for wamid, sender in (("wamid.D1", tenant.owner_phone), ("wamid.D2", "919800000099")):
+            await c.execute("INSERT INTO processed_messages (wamid, payload) VALUES (%s, %s)", (wamid, restart.pack(note(sender, wamid))))
+    await _erase_rows(pool, tenant)
+    async with pool.connection() as c:
+        left = await (await c.execute("SELECT wamid FROM processed_messages WHERE payload IS NOT NULL")).fetchall()
+    assert [r["wamid"] for r in left] == ["wamid.D2"]
+
+
 async def test_a_handled_or_admin_message_leaves_nothing_behind(pool, monkeypatch):
     app, tenant = make_app(pool), await owner_of(pool)
 

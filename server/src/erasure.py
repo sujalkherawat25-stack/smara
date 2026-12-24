@@ -110,6 +110,8 @@ async def _erase_rows(pool, tenant, continuum_users: int = 0, files: int = 0) ->
             if tenant.telegram_chat_id:
                 await run("DELETE FROM processed_messages WHERE starts_with(wamid, %s)", f"tg:{tenant.telegram_chat_id}:")
             await run("DELETE FROM processed_messages WHERE starts_with(wamid, %s)", f"app:{tid}:")
+            # A message still being worked on is kept for a restart (loop/restart.py); its id stays, so it is not taken in twice.
+            await run("UPDATE processed_messages SET payload = NULL WHERE payload->>'sender' = %s", tenant.owner_phone)
             await run("DELETE FROM tenants WHERE id = %s", tid)
             await conn.execute("""INSERT INTO erasure_log (tenant_hash, rows_removed, continuum_users, files_removed)
                                   VALUES (%s, %s, %s, %s)""",
