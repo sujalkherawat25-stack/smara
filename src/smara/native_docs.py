@@ -134,6 +134,15 @@ TOOLS = [
                            "them out: only after checking they should not count, and the answer must say so"},
            "save_as": {"type": "string", "description": "Optional new .xlsx or .csv file for the whole result, e.g. crm/leads_clean.xlsx"}},
           ["path"], readonly=True),
+    _tool("sheet_edit", "Change cells in an Excel file that is already there and keep everything else in it: look, widths, formulas, charts, other "
+          "sheets. No Excel or screen access needed. Use it instead of making the workbook again. For a rule over many rows (10% up on "
+          "all bulbs) give columns, so code works it out. An owner's file is saved as a new version; then call file_replace.",
+          {"path": {"type": "string", "description": "The .xlsx or .xlsm file"},
+           "cells": {"type": "array", "items": {"type": "object"}, "description": "[{cell:'B2', value:110, sheet?}]; '=B2*C2' is a formula, null "
+                     "empties the cell, cells under the last row add a row"},
+           "columns": {"type": "array", "items": {"type": "object"}, "description": "[{column:'Rate', formula:'ROUND([Rate] * 1.1, 2)' or value, "
+                       "where?:[{column, op, value}] as in table_calc, sheet?}]"},
+           "save_as": _PATH}, ["path"]),
     _tool("file_versions", "Get back an earlier copy of a file in the project. Smara copies the documents before every turn, so a file that was "
           "changed, overwritten or removed by mistake is not lost. Give path to list its copies; add version to save that copy beside the "
           "file under a new name (nothing is overwritten). Without path it lists the files that have copies.",
@@ -325,6 +334,31 @@ def _typed_note(root: Path, spec: dict) -> dict:
     return {}
 
 
+def _sheet_edit(root: Path, spec: dict) -> dict:
+    from . import docs_sheet, native_backups
+    from .docs_table import TableError
+    from .native_originals import ours
+    source = _inside(root, spec["path"], True)
+    # What Smara made and nobody changed since is its own to change; the owner's file gets a new version beside it.
+    own = ours(source) and not spec.get("save_as")
+    path = source if own else _new_path(root, spec.get("save_as") or source.relative_to(root).with_name(f"{source.stem} new{source.suffix}").as_posix(), source.suffix.lower())
+    if own and not native_backups.keep_copy(root, source):
+        raise DocsError("A copy of the present file could not be kept, so nothing was changed")
+    staged = path.with_name(f"~$smara-{os.getpid()}{path.suffix}")
+    try:
+        info = docs_sheet.edit(source, staged, spec)
+        os.replace(staged, path)
+    except PermissionError:
+        raise DocsError("The file is open in another program. Ask the owner to close it, then try again") from None
+    except (docs_sheet.SheetError, TableError) as exc:
+        raise DocsError(str(exc)) from None
+    finally:
+        staged.unlink(missing_ok=True)
+    name, was = path.relative_to(root).as_posix(), source.relative_to(root).as_posix()
+    return _finish(root, path, {**info, "next": "Tell the owner what changed." if own else
+                                f"{was} itself is unchanged. Put this version in its place with file_replace(path={was!r}, new_version={name!r}); the owner is asked."})
+
+
 def call(name: str, arguments: dict, workspace: str) -> dict:
     if not isinstance(arguments, dict):
         raise DocsError("Invalid arguments")
@@ -348,6 +382,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         path, replacing = _target(root, spec, ".xlsx")
         info = _make(path, replacing, lambda out: build.build_xlsx(out, spec))
         return _finish(root, path, {**info, **_typed_note(root, spec), "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
+    if name == "sheet_edit":
+        return _sheet_edit(root, _spec(arguments, {"path", "cells", "columns", "sheet", "save_as"}))
     if name == "doc_make_pptx":
         spec = _spec(arguments, {"path", "slides", "theme", "replace"})
         path, replacing = _target(root, spec, ".pptx")

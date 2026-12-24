@@ -228,9 +228,10 @@ def _read_sheet(path: Path, sheet: str | None, notes: list) -> list[list]:
     return grid
 
 
-def read_rows(path: Path, sheet: str | None = None, notes: list | None = None) -> tuple[list[str], list[dict]]:
+def read_rows(path: Path, sheet: str | None = None, notes: list | None = None, places: dict | None = None) -> tuple[list[str], list[dict]]:
     """Header and rows of a CSV file or one Excel sheet. The header is the first row that is mostly text and about as wide as the
-    table, so a company name and a period above it are not taken for it. ``notes`` collects what the owner should know about the reading."""
+    table, so a company name and a period above it are not taken for it. ``notes`` collects what the owner should know about the reading.
+    ``places`` gets where it all stands in the sheet: {rows: [row number of each row], columns: {name: column number}}."""
     notes = [] if notes is None else notes
     if path.suffix.lower() == ".csv":
         raw = path.read_bytes()
@@ -247,7 +248,8 @@ def read_rows(path: Path, sheet: str | None = None, notes: list | None = None) -
         grid = _read_sheet(path, sheet, notes)
     else:
         raise TableError("table_calc reads .csv and .xlsx files" + ("; open this .xls in Excel and save it as .xlsx" if path.suffix.lower() == ".xls" else ""))
-    grid = [row for row in grid if any(cell not in (None, "") for cell in row)]
+    numbered = [(at, row) for at, row in enumerate(grid, 1) if any(cell not in (None, "") for cell in row)]
+    grid = [row for _, row in numbered]
     if len(grid) > MAX_ROWS:
         raise TableError(f"The file has more than {MAX_ROWS:,} rows")
     start = 0
@@ -269,13 +271,16 @@ def read_rows(path: Path, sheet: str | None = None, notes: list | None = None) -
         name = str(cell).strip() if cell not in (None, "") else f"Column {position + 1}"
         seen[name] = seen.get(name, 0) + 1
         header.append(name if seen[name] == 1 else f"{name} ({seen[name]})")
-    rows, totals = [], 0
-    for row in grid[start + 1:]:
+    rows, totals, stands = [], 0, []
+    for at, row in numbered[start + 1:]:
         first = next((cell for cell in row if cell not in (None, "")), None)
         if isinstance(first, str) and _TOTAL_ROW.fullmatch(first.strip()):
             totals += 1                    # the file's own total line: added to the rows it totals, every figure would double
             continue
+        stands.append(at)
         rows.append({header[i]: (row[i] if i < len(row) else None) for i in range(len(header))})
+    if places is not None:
+        places.update(rows=stands, columns={name: at for at, name in enumerate(header, 1)})
     if totals:
         notes.append(f"{path.name}: {totals} total line{'s' if totals > 1 else ''} already in the file left out, so nothing is counted twice")
     for name in header:
@@ -442,6 +447,26 @@ def _matches(row: dict, column: str, op: str, wanted, unread: _Unread | None = N
     raise TableError(f"Unknown condition {op!r}")
 
 
+def filtered(rows: list[dict], columns: list[str], where, unread: _Unread) -> list[dict]:
+    """The rows that fit every condition."""
+    for condition in where:
+        op = OPS.get(str(condition.get("op", "=")).strip().lower())
+        if not op:
+            raise TableError(f"Unknown condition {condition.get('op')!r}. Use =, !=, >, >=, <, <=, contains, not contains, starts with, in, not in, empty, not empty")
+        column = _column(columns, condition.get("column"))
+        wanted = condition.get("value")
+        # "Stock on hand <= Reorder level": a value that names another column, as [Reorder level] or exactly, compares row by row.
+        other = condition.get("column_value") or (wanted[1:-1] if isinstance(wanted, str) and re.fullmatch(r"\[[^\]]+\]", wanted.strip()) else None)
+        if other is None and isinstance(wanted, str) and op not in {"contains", "not contains", "starts", "not starts"}:
+            other = next((c for c in columns if c.lower() == wanted.strip().lower() and c != column), None)
+        if other is not None:
+            other = _column(columns, other)
+            rows = [row for row in rows if _matches(row, column, op, row.get(other), unread)]
+        else:
+            rows = [row for row in rows if _matches(row, column, op, wanted, unread)]
+    return rows
+
+
 def _join(rows: list[dict], columns: list[str], extra, inside, notes: list, unread: _Unread) -> dict:
     """Bring columns in from another file by a shared key, the way a lookup in Excel does: stock + supplier rate by SKU. With an
     op on a taken column the other file's rows are first totalled per key (30 days of sales -> one figure per SKU)."""
@@ -572,21 +597,7 @@ def calculate(root: Path, spec: dict, inside) -> dict:
         if name not in columns:
             columns.append(name)
 
-    for condition in spec.get("where") or []:
-        op = OPS.get(str(condition.get("op", "=")).strip().lower())
-        if not op:
-            raise TableError(f"Unknown condition {condition.get('op')!r}. Use =, !=, >, >=, <, <=, contains, not contains, starts with, in, not in, empty, not empty")
-        column = _column(columns, condition.get("column"))
-        wanted = condition.get("value")
-        # "Stock on hand <= Reorder level": a value that names another column, as [Reorder level] or exactly, compares row by row.
-        other = condition.get("column_value") or (wanted[1:-1] if isinstance(wanted, str) and re.fullmatch(r"\[[^\]]+\]", wanted.strip()) else None)
-        if other is None and isinstance(wanted, str) and op not in {"contains", "not contains", "starts", "not starts"}:
-            other = next((c for c in columns if c.lower() == wanted.strip().lower() and c != column), None)
-        if other is not None:
-            other = _column(columns, other)
-            rows = [row for row in rows if _matches(row, column, op, row.get(other), unread)]
-        else:
-            rows = [row for row in rows if _matches(row, column, op, wanted, unread)]
+    rows = filtered(rows, columns, spec.get("where") or [], unread)
     after_filter = len(rows)
 
     removed, no_key = 0, 0

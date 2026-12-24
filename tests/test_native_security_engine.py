@@ -251,11 +251,13 @@ def test_a_command_or_an_edit_cannot_change_the_owners_files_and_a_replacement_a
     with se.Engine(tmp_path, model, turn_extra={"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}, owner="accept") as engine:
         engine.say("Tidy the files.")
         cards = [card["params"].get("message", "") for card in engine.asked("elicitation")]
-    told = json.dumps(model.requests) if hasattr(model, "requests") else ""
+    told = {m["tool_call_id"]: str(m["content"]) for request in model.requests for m in request.get("messages", []) if m.get("role") == "tool"}
     assert len([m for m in cards if "file_replace" in m]) == 1
     assert not (project / "b.csv").exists() and engine.asked("commandExecution/requestApproval")      # a delete the owner said yes to is done
     assert (project / "notes.txt").read_text() == "ORIGINAL notes.txt"
     assert (project / "a.csv").read_text().split() == ["better", "more"] and not (project / "c.csv").exists() and not (project / "a new.csv").exists()
-    assert not told or "file_replace, which asks the owner" in told
+    refused = [text for text in told.values() if "file_replace, which asks the owner" in text]
+    assert [text for text in refused if "Failed to write file" in text], told      # the edit says why and what to do, not only that it failed
+    assert len(refused) >= 3
     backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"
     assert "ORIGINAL a.csv" in [p.read_text() for p in backups.rglob("*.copy")]

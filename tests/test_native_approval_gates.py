@@ -26,7 +26,8 @@ from smara.native_runtime import launch_options
 AUTO_APPROVED = {
     "smara_readers": {"current_time", "web_search", "academic_search", "source_page", "memory_read", "pdf_inspect"},
     "smara_docs": {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc",
-                   "doc_pdf_pages", "doc_format", "file_versions"},
+                   "doc_pdf_pages", "doc_format", "file_versions",
+                   "sheet_edit"},          # writes a new version beside the owner's file; only what Smara made is changed in place
     "smara_video": {"video_new", "video_voices", "video_stills", "video_render"},
     "smara_team": {"team_list", "team_delegate", "team_result", "team_routines", "team_routine_pause", "skill_list", "skill_read", "team_tasks"},
     "smara_computer": {"computer_windows", "computer_launch", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read"},

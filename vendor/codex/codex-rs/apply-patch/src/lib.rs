@@ -406,7 +406,8 @@ async fn apply_hunks_with_options(
             Ok(delta)
         }
         Err(error) => {
-            let msg = error.to_string();
+            // With the reason, not only the step that failed: the caller decides what to do next from it.
+            let msg = format!("{error:#}");
             writeln!(stderr, "{msg}").map_err(|error| {
                 ApplyPatchFailure::new(ApplyPatchError::from(error), delta.clone())
             })?;
