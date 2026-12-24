@@ -43,7 +43,7 @@ class Browsers:
             return '[5] combobox "From"\n[6] combobox "To"\n[9] button "Search"\n[12] textbox "Message to the airline"\n[13] button "Send"'
         return ""
 
-    async def step(self, sid, a, tenant_id=None):
+    async def step(self, sid, a, tenant_id=None, **kw):
         self.steps.append(a)
         if a["action"] == "navigate":
             if "refuses.example" in a["url"]:

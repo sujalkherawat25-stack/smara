@@ -28,7 +28,7 @@ from src.agent import actions, bookkeeping, calc, doc_formats, doc_tools, docume
 from src.agent import answers, browse, claim_check, context, due_run, estimate, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
-from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, control, pre_tool_use, sensitive_step, typed_into_form
+from src.agent.policy import SENSITIVE_PAGE, SessionCtx, approval_text, browser_leave, control, pre_tool_use, sensitive_step, typed_into_form
 from src.agent.prompt import build_system, latest_owner_text
 from src.loop.llm import METER_FOR, RateLimited
 from src.loop.owner_channel import CURRENT_REPLY_CHANNEL, send_to_owner
@@ -1211,7 +1211,7 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         activity = _ACTIVITY.get(str(row["id"])) or {"done": []}
         activity["now"], activity["detail"] = name, _detail(name, args)    # for the progress notes: what is being done right now
         ctx = _ctx(row, cid, getattr(app.state, "browsers", None))
-        d = pre_tool_use(ctx, name, args, tools.TOOL_NAMES)
+        d, result = pre_tool_use(ctx, name, args, tools.TOOL_NAMES), None
         if name in PC_DOES_IT and handed_to_pc(messages):
             result = {"error": ON_THE_PC}
         elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or estimate.split_by_hand(messages, name, args)
@@ -1239,7 +1239,10 @@ async def _process(app, row, messages: list, calls: list) -> bool:
                 row["files"] = [*row["files"], *new]
                 async with app.state.pool.connection() as conn:
                     await conn.execute("UPDATE agent_sessions SET files = files || %s WHERE id = %s", (new, ctx.id))
-        else:
+        stopped = d.verdict == "allow" and name == "browser_step" and isinstance(result, dict) and result.get("stopped_before_sending")
+        if stopped and args.get("action") not in ("click", "press"):
+            result["next"] = "The page tried to send something and it was held back. Nothing was sent."
+        elif stopped or d.verdict == "approve" and result is None:      # its words, or what the page tried to send: the owner decides
             err = await actions.validate_gated(app, ctx, name, args)
             if err is None:
                 page = getattr(getattr(app.state, "browsers", None), "page", lambda _: None)(ctx.id)
@@ -1336,7 +1339,7 @@ async def _execute(app, ctx, tenant, name, args) -> dict:
             via = await send_to_owner(app, tenant, text, kind=kind, requested=ctx.asked_by_owner)
             return {"sent": via != "held", "to": "owner", "queued_until_owner_reachable": via == "held"}
         if name == "browser_step":
-            return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id)
+            return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id, **browser_leave(args, ctx))
         return await EXECUTORS[name](app, ctx, args)
     except Exception as e:
         health_watch.tool_failed(name, e)            # counted for the hourly ops report (no tokens, no model)

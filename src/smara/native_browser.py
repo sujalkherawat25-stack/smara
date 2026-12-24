@@ -20,7 +20,7 @@ from pathlib import Path
 import re
 import sys
 import time
-from urllib.parse import quote, quote_plus, unquote_plus, urlsplit
+from urllib.parse import urlsplit
 import uuid
 
 from .managed_browser import KEEP_LOOKS, ManagedBrowser, StaleObservation, WindowClosed
@@ -29,6 +29,7 @@ from .native_browser_policy import ENTRY_ROLES, host_of, refusal, site_of
 from .native_computer import redact
 from .native_tools import MAX_BYTES, page, tool
 from .research import _is_public_http_url
+from .smara_bridge import request_effect
 
 
 def origin(url):
@@ -119,12 +120,6 @@ for entry in TOOLS:
 
 
 # Plainly logging or measuring (never a question) and plainly changing (always a send), judged on the request's path.
-TELEMETRY = re.compile(r"(^|/)(log|logs|logging|gen_204|generate_204|collect|batchlog|jserror|csi|ping|beacon|analytics|stats|metrics|"
-                       r"measure|rum|telemetry|pixel|track|tracking|events?/log)(/|$|\?)|/(log|jserror|csi)\b", re.I)
-CHANGING_ADDRESS = re.compile(r"(delete|remove|erase|destroy|send|submit|publish|post(?![a-z])|share|invite|pay(?![a-z])|payment|purchase|buy|checkout|"
-                              r"order|transfer|withdraw|insert|create|update|save|patch|upload|forward|reply|subscribe|book(?![a-z])|confirm)", re.I)
-
-
 NAMED_REF = re.compile(r'\s*(?:([a-z]+)[\s,:]+)?["“](.+)["”]\s*', re.I | re.S)
 
 
@@ -189,6 +184,8 @@ class NativeBrowser:
                 return
             if verdict == "send":
                 self.note_blocked_write(request)
+                await route.abort("aborted")          # a cancelled load leaves the page as it is, ready for the approved step
+                return
         await route.abort("blockedbyclient")
 
     def judge_request(self, request):
@@ -208,36 +205,15 @@ class NativeBrowser:
         typed, or is a form, or names its action. The residual case is an unlabelled control that changes something with no typed
         text and no action word in its address; that is what the owner's activity log records every step for."""
         try:
-            host = host_of(request.url)
-            if request.resource_type == "document" or request.method in {"PUT", "PATCH", "DELETE"}:
+            effect = request_effect(method=request.method, url=request.url, kind=request.resource_type, headers=request.headers,
+                                    body=request.post_data_buffer or b"", typed=self.typed)
+            if effect == "form" or request.method in {"PUT", "PATCH", "DELETE"}:
                 return "send"
-            if site_of(host) != self.page_site:
+            if site_of(host_of(request.url)) != self.page_site or effect == "logging":
                 return "drop"
-            where = urlsplit(request.url)
-            if TELEMETRY.search(where.path):
-                return "drop"
-            if CHANGING_ADDRESS.search(unquote_plus(where.path + "?" + where.query)):
-                return "send"
-            return "send" if self.carries_typed(request) else "background"
+            return "background" if effect == "unknown" else "send"
         except Exception:  # noqa: BLE001 - when in doubt it is a send, which is what happened before this rule
             return "send"
-
-    def carries_typed(self, request):
-        """True when the request holds text the model typed, in plain, URL-encoded or JSON-escaped form. A compressed body cannot be
-        read, so while anything has been typed it counts as carrying it."""
-        if not self.typed:
-            return False
-        headers = {str(key).lower(): str(value).lower() for key, value in (request.headers or {}).items()}
-        if headers.get("content-encoding", "identity") not in {"", "identity"}:
-            return True
-        raw = request.post_data_buffer or b""
-        text = raw.decode("utf-8", "ignore") + " " + urlsplit(request.url).query
-        seen = (text + " " + unquote_plus(text)).lower()
-        for item in self.typed:
-            for form in {item, json.dumps(item)[1:-1], quote(item), quote_plus(item)}:
-                if form.lower() in seen:
-                    return True
-        return False
 
     def note_blocked_write(self, request):
         """Keep what a page tried to send while no step was confirmed, so a routine step can say so."""

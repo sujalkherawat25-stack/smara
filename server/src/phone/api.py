@@ -192,6 +192,7 @@ async def _read(app, tenant_id: str, msg: InboundMessage) -> None:
     """One thing the person said or tapped, on the same road as a WhatsApp or Telegram message."""
     from src import limits
     from src.ingest.owner_flow import handle_owner
+    from src.loop import restart
     from src.loop.owner_channel import resend_undelivered, send_to_owner
     from src.loop.whatsapp import text_message
     tenant = await tenants.by_id(app.state.pool, tenant_id)
@@ -205,6 +206,7 @@ async def _read(app, tenant_id: str, msg: InboundMessage) -> None:
     except Exception:
         log.exception("a message from the app failed")
         await send_to_owner(app, tenant, text_message(tenant.owner_phone, NOT_READ), kind="owner_text", reply_channel="app")
+    await restart.finished(app.state.pool, msg.wamid)              # not reached when the server is being stopped: it is taken up at the next start
     if (tenant := await tenants.by_id(app.state.pool, tenant_id)) is not None:        # gone when they just deleted the account
         await resend_undelivered(app, tenant, channel="app")
 
@@ -212,7 +214,7 @@ async def _read(app, tenant_id: str, msg: InboundMessage) -> None:
 async def _accept(app, tenant_id: str, msg: InboundMessage) -> bool:
     """Take it once, then work on it in the background: the phone is not kept waiting while Smara thinks."""
     from src.ingest.dispatch import _claim
-    if not await _claim(app.state.pool, msg.wamid):
+    if not await _claim(app, msg):
         return False
     await tenants.touch_owner_inbound(app.state.pool, tenant_id, "app")
     if getattr(app.state, "agent_background", True):

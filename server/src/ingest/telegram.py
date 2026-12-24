@@ -238,13 +238,18 @@ async def handle_update(app, upd: dict) -> None:
 
 async def _owner(app, tenant, msg: InboundMessage) -> None:
     from src.ingest.dispatch import _claim
-    from src.ingest.owner_flow import handle_owner
-    from src.loop.owner_channel import resend_undelivered
+    from src.loop import restart
 
-    if not await _claim(app.state.pool, msg.wamid):
+    if not await _claim(app, msg):
         return
+    async with restart.until_handled(app.state.pool, msg.wamid):
+        await _answer(app, tenant, msg)
+
+
+async def _answer(app, tenant, msg: InboundMessage) -> None:
     from src import limits
-    from src.loop.owner_channel import send_to_owner
+    from src.ingest.owner_flow import handle_owner
+    from src.loop.owner_channel import resend_undelivered, send_to_owner
     from src.loop.whatsapp import text_message
 
     await tenants.touch_owner_inbound(app.state.pool, tenant.id, "telegram")   # approvals now follow the owner here

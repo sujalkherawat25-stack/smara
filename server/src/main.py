@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import hmac
+import logging
 import os
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -37,6 +38,7 @@ from src.box.sandbox import Sandbox
 from src.loop.llm import LLM
 from src.agent_loop import meter as _meter
 from src.loop.pay import router as pay_router
+from src.loop import restart
 from src.loop.scheduler import run_forever
 from src.loop.whatsapp import WhatsAppClient
 
@@ -78,9 +80,14 @@ async def lifespan(app: FastAPI):
     health_watch.install()                 # counts logged exceptions for the hourly ops report
     if app.state.tg is not None:
         app.state.bg.add(asyncio.create_task(_telegram_menu(app.state.tg)))
+    try:
+        await restart.recover(app)          # answer what the last restart cut off
+    except Exception:
+        logging.getLogger(__name__).exception("could not take up unfinished work after the restart")
     ticker = asyncio.create_task(run_forever(app))
     yield
     ticker.cancel()
+    await restart.stop_work(app)        # before anything it uses is closed: a run that fails on a closed connection would be given up on
     await app.state.browsers.close_all()
     if app.state.tg:
         await app.state.tg.aclose()

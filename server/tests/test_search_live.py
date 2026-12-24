@@ -74,7 +74,7 @@ class _RealPage:
         self.page = page
         self.steps = []
 
-    async def step(self, sid, args, tenant_id=None):
+    async def step(self, sid, args, tenant_id=None, **kw):
         self.steps.append(args)
         return await mb.handle(self.page, args, allow_private=True)
 
