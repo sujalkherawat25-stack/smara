@@ -175,12 +175,33 @@ def sensitive_step(args: dict, ctx=None) -> bool:
     return bool(OUTWARD_STEP.search(f"{words} {args.get('value', '')}"))
 
 
+def refs_in(name: str, args: dict) -> list:
+    """The files a document tool would open: pdf_tool's files and picture, a format's logo or sample, a document's photos and logo."""
+    if not isinstance(args, dict):
+        return []
+    if name == "pdf_tool":
+        refs = args.get("file_refs") or ([args["file_ref"]] if args.get("file_ref") else [])
+        refs = [refs] if isinstance(refs, str) else list(refs) if isinstance(refs, list) else [None]
+        return refs + ([args["picture_ref"]] if args.get("picture_ref") else [])
+    if name == "doc_format":
+        return [args[k] for k in ("logo_ref", "sample_ref") if args.get(k)]
+    if name == "make_document":
+        look = args.get("look") if isinstance(args.get("look"), dict) else {}
+        refs = [look["logo"]] if look.get("logo") else []
+        for b in args.get("blocks") if isinstance(args.get("blocks"), list) else []:
+            if isinstance(b, dict) and b.get("type") == "image":
+                refs.append(b.get("file_ref") or b.get("src") or b.get("ref"))
+        return refs
+    return []
+
+
 def can_open(ref, ctx) -> bool:
-    """A file the agent may open: one attached to this conversation, or, in a conversation with the owner, one of the
-    owner's own kept files (local:<token>:<name>; the store itself only ever opens a shop's own, not-deleted files)."""
+    """A file the agent may open: one attached to this conversation, or, in a conversation with the owner or in a reminder
+    they asked for, one of the owner's own kept files (local:<token>:<name>; the store itself only ever opens a shop's own,
+    not-deleted files). A reminder that says 'read my timetable' has to be able to: refused, it guessed the lectures."""
     if ref in ctx.files:
         return True
-    return ctx.trust == "TRUSTED" and isinstance(ref, str) and ref.startswith("local:") and ref.count(":") >= 2
+    return (ctx.trust == "TRUSTED" or ctx.asked_by_owner) and isinstance(ref, str) and ref.startswith("local:") and ref.count(":") >= 2
 
 
 def deletes(name: str, args: dict) -> bool:
@@ -196,8 +217,10 @@ def tier_of(name: str, args: dict) -> str:
     if name in ("query_ledger_sql", "resolve_continuum_memory", "run_python", "get_current_time", "calculate", "estimate_costs", "check_gstin",
                 "build_payment_request", "list_followups", "web_search", "browse", "law_lookup", "read_attachment", "make_document", "load_skill",
                 "search_chat_history", "gst_reconcile", "bank_reconcile", "ageing_report", "audit_gst_register", "tds_check", "find_customer", "list_my_files", "react_to_message",
-                "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document"):
+                "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document", "pdf_tool"):
         return "T0"
+    if name == "doc_format":
+        return "T0" if args.get("action") == "list" else "T1"
     if name == "google_calendar":
         return "T0" if args.get("action") == "list" else "T1"
     if name == "gmail":
@@ -270,6 +293,8 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
         return Decision("deny", tier, "only files attached to this conversation can be opened")
     if name in ("open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document") and not can_open(args.get("file_ref"), ctx):
         return Decision("deny", tier, "only files attached to this conversation, or the owner's kept files, can be opened")
+    if name in ("pdf_tool", "doc_format", "make_document") and not all(can_open(r, ctx) for r in refs_in(name, args)):
+        return Decision("deny", tier, "only files attached to this conversation, or the owner's kept files, can be used")
     if name == "ask_owner" and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can ask the owner a question this way")
     if name == "send_file_to_owner":
@@ -284,6 +309,8 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name in ("record_sale", "record_payment") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can write to the books; a customer's message or a "
                                       "scheduled job can only propose an adjustment")
+    if name == "doc_format" and args.get("action") != "list" and ctx.trust != "TRUSTED":
+        return Decision("deny", tier, "only the person's own chat can save or delete their document formats")
     if name in ("save_skill", "delete_skill") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can save or delete a skill; a customer's message, "
                                       "a file or a scheduled job cannot change how Smara works for the shop")

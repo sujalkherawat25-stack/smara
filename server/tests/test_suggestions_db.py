@@ -64,14 +64,14 @@ async def test_saving_what_was_offered_makes_later_offers_welcome_again(env):
     assert out["saved"] and (await person(env))["skill_offers"] == 0
 
 
-async def test_one_next_step_is_allowed_after_a_few_messages_and_then_only_every_few(env):
+async def test_one_next_step_is_allowed_after_the_first_messages(env):
     await wrote(env, prefs.BRIEF_AFTER - 2)
     assert prefs.SUGGEST not in await system_for(env, "s0", "Explain compound interest simply")       # message 2: too early
     tasks = ["Write a cover letter for a data analyst job", "Plan my week of exam revision", "Compare three laptops under 50000",
              "Summarise this article on rainfall", "Draft a leave application for Monday"]
     allowed = [prefs.SUGGEST in await system_for(env, f"s{i}", t) for i, t in enumerate(tasks, 1)]
-    assert allowed == [True] + [False] * (prefs.SUGGEST_GAP - 1) + [True] + [False] * (len(tasks) - prefs.SUGGEST_GAP - 1)
-    assert (await person(env))["suggest_at"] == prefs.BRIEF_AFTER + prefs.SUGGEST_GAP
+    assert allowed == [True] * len(tasks)                 # the model leaves it out where it does not help; it is never a menu
+    assert (await person(env))["suggest_at"] == prefs.BRIEF_AFTER + len(tasks) - 1
 
 
 async def test_suggestions_off_stops_them_and_on_brings_them_back(env):

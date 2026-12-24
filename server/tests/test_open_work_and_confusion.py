@@ -17,36 +17,34 @@ def flat(text: str) -> str:
 # ---------------------------------------------------------------- the rules are in the instructions (no database)
 def test_a_pending_work_request_is_answered_from_the_open_requests_in_the_chat():
     rule = flat(BASE)
-    assert "asks about 'pending' or 'the same' work" in rule and "remind me for work pending" in rule
-    assert "first read the open requests in the earlier chats below" in rule
-    assert "what you are waiting on from them" in rule and "including what your own earlier follow-up asked" in rule
-    assert "offer a reminder for it" in rule
-    assert "Ask what the work is only when nothing in the chat is open" in rule
-    assert "never say you have nothing noted and never ask them to say it all again" in rule
+    assert "'What is pending', 'remind me for work pending'" in rule
+    assert "first read the open requests in the earlier chats below" in rule and "a detail you are waiting on" in rule
+    assert "with a reminder for it if they want one" in rule
+    assert "Never say nothing is noted while one is open there" in rule
 
 
 def test_someone_who_does_not_understand_is_answered_before_anything_new():
     rule = flat(BASE)
-    assert "says they do not understand something, or were never taught it" in rule
-    assert "explain that one thing in simpler words with one small example before anything else" in rule
-    assert "No new question, no quiz and no file until they say it is clear" in rule
-    assert "explain a concept before you ask about it" in rule
-    assert "tired, stressed or anxious, keep each reply short and calm and do one thing at a time" in rule
+    assert "They do not understand, or were never taught it" in rule
+    assert "explain that one thing in simpler words with one small example first" in rule
+    assert "No new question, quiz or file until it is clear" in rule
+    assert "Tired, stressed or anxious: short, calm, one thing at a time" in rule
 
 
 def test_no_file_is_made_that_nobody_asked_for():
     rule = flat(BASE)
-    assert "Make no file, document or PDF unless they asked for one" in rule
-    assert "a long answer of theirs or a pause is not a request for a file" in rule
-    assert "offer it in one short line instead of making it" in rule
+    assert "No file unless they asked for one" in rule
+    assert "A long answer of theirs or a pause is not a request for a file" in rule
     assert "the writing is for a report or paper they will submit" in rule          # the one other case, kept as it was
     assert "never start things nobody asked for" in rule.lower()
 
 
-def test_no_new_text_breaks_the_template():
-    """BASE is filled with str.format: a stray brace in a rule would crash every answer."""
-    text = BASE.format(shop="Asha", now="Mon 7 Dec 10:00", ledger="No ledger.", pc_hint="")
-    assert "remind me for work pending" in text and "samajh nahi aaya" in text
+def test_only_the_changing_part_is_a_template():
+    """NOW is filled with str.format; BASE is not, so that it is the same text (and cached by the provider) for everyone."""
+    from src.agent.prompt import NOW
+    text = NOW.format(shop="Asha", now="Mon 7 Dec 10:00", ledger="No ledger.", pc_hint="")
+    assert "Asha" in text and "{" not in text
+    assert not any(slot in BASE for slot in ("{now}", "{shop}", "{ledger}", "{pc_hint}"))
 
 
 def test_the_new_scenarios_are_in_the_regression_suite_with_made_up_data():

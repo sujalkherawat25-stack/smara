@@ -102,6 +102,72 @@ def hex_color(value, default: str) -> str:
     return value if isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value) else default
 
 
+STYLES = ("report", "letter", "invoice", "certificate", "flyer", "timetable", "minimal")
+# Soft fills for timetable subjects: each has dark text on it.
+PASTELS = ("#DBEAFE", "#DCFCE7", "#FEF3C7", "#FCE7F3", "#EDE9FE", "#FFEDD5", "#CCFBF1", "#FEE2E2", "#E0E7FF", "#ECFCCB", "#F5F5F4", "#CFFAFE")
+
+
+def colors_for(spec: dict) -> tuple[str, str, str, str]:
+    """The theme's colours, with the person's own main colour (accent_color, from them or their saved format) in front."""
+    primary, dark, accent, soft = theme_colors(spec.get("theme"))
+    if spec.get("style") == "minimal":
+        primary, dark = "#222222", "#111111"
+    own = hex_color(spec.get("accent_color"), "")
+    if own:
+        primary = own
+        dark = "#" + "".join(f"{int(int(own[i:i + 2], 16) * 0.62):02X}" for i in (1, 3, 5))
+    return primary, dark, accent, soft
+
+
+def landscape_for(spec: dict) -> bool:
+    return bool(spec["landscape"]) if spec.get("landscape") is not None else spec.get("style") in ("certificate", "timetable")
+
+
+def subject_key(text) -> str:
+    first = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
+    return " ".join(first.lower().replace("-", " ").split())
+
+
+def timetable_grid(block: dict) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Columns and rows of a timetable, written as rows [label, cell, ...] / {label, cells} or entries [{row, column, text}]."""
+    cols = [clean_text(c, 60) for c in block.get("columns") or block.get("days") or []]
+    rows = []
+    for r in block.get("rows") or []:
+        if isinstance(r, dict):
+            rows.append((clean_text(r.get("label") or r.get("time"), 60), [clean_text(c, 200) for c in (r.get("cells") or [])]))
+        elif isinstance(r, (list, tuple)) and r:
+            rows.append((clean_text(r[0], 60), [clean_text(c, 200) for c in r[1:]]))
+    if not rows and isinstance(block.get("entries"), list):
+        order_r, order_c, cell = [], list(cols), {}
+        for e in block["entries"][:600]:
+            if not isinstance(e, dict):
+                continue
+            rr, cc = clean_text(e.get("row") or e.get("time"), 60), clean_text(e.get("column") or e.get("day"), 60)
+            order_r += [rr] if rr not in order_r else []
+            order_c += [cc] if cc not in order_c else []
+            cell[(rr, cc)] = clean_text(e.get("text") or e.get("subject"), 200)
+        cols = order_c
+        rows = [(rr, [cell.get((rr, cc), "") for cc in cols]) for rr in order_r]
+    width = max([len(cols)] + [len(c) for _, c in rows] or [0])
+    cols = cols + [""] * (width - len(cols))
+    return cols[:16], [(label, (cells + [""] * (width - len(cells)))[:16]) for label, cells in rows[:80]]
+
+
+def subject_colours(rows) -> dict[str, str]:
+    colour: dict[str, str] = {}
+    for _, cells in rows:
+        for c in cells:
+            k = subject_key(c)
+            if k and k not in colour:
+                colour[k] = PASTELS[len(colour) % len(PASTELS)]
+    return colour
+
+
+def is_band(cells: list[str]) -> bool:
+    """A row that is the same in every column (Lunch break): one band across."""
+    return len(cells) > 1 and len(set(cells)) == 1 and bool(cells[0].strip())
+
+
 # ------------------------------------------------------------------------------------------------ fonts for PDF
 _FONTS: dict[str, tuple[str, str]] = {}
 
@@ -185,8 +251,17 @@ def clean_blocks(blocks) -> list[dict]:
             item = {"type": "image", "path": clean_text(block.get("path"), 500), "width_cm": min(18.0, max(2.0, float(block.get("width_cm") or 12)))}
         elif kind in {"page_break", "spacer"}:
             item = {"type": kind}
+        elif kind == "signature":
+            item = {"type": "signature", "text": clean_text(block.get("text") or "Authorised signatory", 120)}
+        elif kind == "timetable":
+            cols, rows = timetable_grid(block)
+            if not cols or not rows:
+                raise ValueError("A timetable needs columns (days) and rows: [[time, cell, cell, ...]] or entries [{row, column, text}]")
+            legend = [[clean_text(x[0], 40), clean_text(x[1], 120)] for x in (block.get("legend") or [])[:20] if isinstance(x, (list, tuple)) and len(x) >= 2]
+            item = {"type": "timetable", "columns": cols, "rows": rows, "legend": legend, "corner": clean_text(block.get("corner"), 30),
+                    "title": clean_text(block.get("title"), 120)}
         else:
-            raise ValueError(f"Unknown block type {kind!r}. Use heading, paragraph, bullets, numbered, table, image, page_break or spacer")
+            raise ValueError(f"Unknown block type {kind!r}. Use heading, paragraph, bullets, numbered, table, image, timetable, signature, page_break or spacer")
         out.append(item)
     return out
 
@@ -226,14 +301,14 @@ def build_docx(path: Path, spec: dict, resolve_image) -> dict:
     from docx.oxml.ns import qn
     from docx.shared import Cm, Pt, RGBColor
     blocks = clean_blocks(spec.get("blocks"))
-    primary, dark, _accent, _soft = theme_colors(spec.get("theme"))
+    primary, dark, _accent, _soft = colors_for(spec)
     document = Document()
     section = document.sections[0]
     if str(spec.get("page") or "A4").upper() == "LETTER":
         section.page_width, section.page_height = Cm(21.59), Cm(27.94)
     else:
         section.page_width, section.page_height = Cm(21.0), Cm(29.7)
-    if spec.get("landscape"):
+    if landscape_for(spec):
         section.orientation = WD_ORIENT.LANDSCAPE
         section.page_width, section.page_height = section.page_height, section.page_width
     for side in ("left_margin", "right_margin", "top_margin", "bottom_margin"):
@@ -248,9 +323,22 @@ def build_docx(path: Path, spec: dict, resolve_image) -> dict:
         style.font.name, style.font.size, style.font.bold = "Calibri", Pt(size), True
         style.font.color.rgb = RGBColor.from_string(primary.lstrip("#"))
         style.element.rPr.rFonts.set(qn("w:cs"), "Nirmala UI")
+    if spec.get("logo"):
+        document.add_picture(str(resolve_image(spec["logo"])), height=Cm(1.8))
+    if spec.get("letterhead"):
+        head = document.add_paragraph()
+        run = head.add_run(clean_text(spec["letterhead"], 80))
+        run.bold, run.font.size = True, Pt(18)
+        run.font.color.rgb = RGBColor.from_string(primary.lstrip("#"))
+        head.paragraph_format.space_after = Pt(0)
+        if spec.get("letterhead_line"):
+            line = document.add_paragraph().add_run(clean_text(spec["letterhead_line"], 160))
+            line.font.size, line.font.color.rgb = Pt(9), RGBColor(0x55, 0x5B, 0x63)
     title = clean_text(spec.get("title"), 200)
     if title:
         heading = document.add_paragraph()
+        if spec.get("style") == "certificate":
+            heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
         run = heading.add_run(title)
         run.bold, run.font.size = True, Pt(22)
         run.font.color.rgb = RGBColor.from_string(dark.lstrip("#"))
@@ -315,6 +403,38 @@ def build_docx(path: Path, spec: dict, resolve_image) -> dict:
         elif kind == "page_break":
             document.add_page_break()
         elif kind == "spacer":
+            document.add_paragraph()
+        elif kind == "signature":
+            sign = document.add_paragraph("\n\n______________________________\n" + block["text"])
+            sign.paragraph_format.space_before = Pt(18)
+        elif kind == "timetable":
+            colour = subject_colours(block["rows"])
+            if block["title"]:
+                document.add_heading(block["title"], level=2)
+            table = document.add_table(rows=1, cols=len(block["columns"]) + 1)
+            table.style = "Table Grid"
+            for cell, text in zip(table.rows[0].cells, [block["corner"]] + block["columns"]):
+                cell.text = ""
+                run = cell.paragraphs[0].add_run(text)
+                run.bold = True
+                run.font.color.rgb = RGBColor.from_string(text_on(primary).lstrip("#"))
+                _shade(cell, primary)
+            for label, cells in block["rows"]:
+                row = table.add_row().cells
+                row[0].text = label
+                if is_band(cells):
+                    merged = row[1].merge(row[-1])
+                    merged.text = cells[0]
+                    merged.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    _shade(merged, "#ECEFF1")
+                    continue
+                for cell, text in zip(row[1:], cells):
+                    cell.text = text
+                    cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    if subject_key(text):
+                        _shade(cell, colour[subject_key(text)])
+            for code, meaning in block["legend"]:
+                document.add_paragraph(f"{code}: {meaning}")
             document.add_paragraph()
     document.save(str(path))
     return {"blocks": len(blocks)}
@@ -554,16 +674,26 @@ def build_pdf_report(path: Path, spec: dict, resolve_image) -> dict:
     from reportlab.lib.units import cm
     from reportlab.platypus import Image, ListFlowable, ListItem, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
     blocks = clean_blocks(spec.get("blocks"))
-    primary, dark, _accent, _soft = theme_colors(spec.get("theme"))
+    primary, dark, _accent, _soft = colors_for(spec)
     regular, bold = pdf_fonts()
     size = letter if str(spec.get("page") or "A4").upper() == "LETTER" else A4
-    if spec.get("landscape"):
+    if landscape_for(spec):
         size = landscape(size)
     base = ParagraphStyle("body", fontName=regular, fontSize=10.5, leading=15, spaceAfter=6, textColor=colors.HexColor("#16181B"))
     styles = {1: ParagraphStyle("h1", parent=base, fontName=bold, fontSize=16, leading=20, spaceBefore=10, textColor=colors.HexColor(primary)),
               2: ParagraphStyle("h2", parent=base, fontName=bold, fontSize=13, leading=17, spaceBefore=8, textColor=colors.HexColor(primary)),
               3: ParagraphStyle("h3", parent=base, fontName=bold, fontSize=11.5, leading=15, spaceBefore=6, textColor=colors.HexColor(primary))}
     story = []
+    if spec.get("logo"):
+        from PIL import Image as PilImage
+        file = resolve_image(spec["logo"])
+        with PilImage.open(file) as picture:
+            ratio = picture.width / picture.height
+        story.append(Image(str(file), width=1.8 * cm * ratio, height=1.8 * cm, hAlign="LEFT"))
+    if spec.get("letterhead"):
+        story.append(Paragraph(escape(clean_text(spec["letterhead"], 80)), ParagraphStyle("lh", parent=base, fontName=bold, fontSize=18, leading=22, textColor=colors.HexColor(primary), spaceAfter=1)))
+        if spec.get("letterhead_line"):
+            story.append(Paragraph(escape(clean_text(spec["letterhead_line"], 160)), ParagraphStyle("lhl", parent=base, fontSize=9, textColor=colors.HexColor("#555B63"), spaceAfter=10)))
     title = clean_text(spec.get("title"), 200)
     if title:
         story.append(Paragraph(escape(title), ParagraphStyle("title", parent=base, fontName=bold, fontSize=22, leading=27, textColor=colors.HexColor(dark), spaceAfter=3)))
@@ -617,6 +747,32 @@ def build_pdf_report(path: Path, spec: dict, resolve_image) -> dict:
             story.append(PageBreak())
         elif kind == "spacer":
             story.append(Spacer(1, 14))
+        elif kind == "signature":
+            story += [Spacer(1, 30), Paragraph("______________________________<br/>" + escape(block["text"]), base)]
+        elif kind == "timetable":
+            colour = subject_colours(block["rows"])
+            cell = ParagraphStyle("tt", parent=base, fontSize=8.5, leading=10.5, spaceAfter=0, alignment=TA_CENTER)
+            head = ParagraphStyle("tth", parent=cell, fontName=bold, textColor=colors.HexColor(text_on(primary)))
+            data = [[Paragraph(escape(t), head) for t in [block["corner"]] + block["columns"]]]
+            commands = [("GRID", (0, 0), (-1, -1), .5, colors.HexColor("#C9CED3")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(primary)), ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#F4F6F8"))]
+            for r, (label, cells) in enumerate(block["rows"], 1):
+                data.append([Paragraph(f"<b>{escape(label)}</b>", cell)] + [Paragraph(escape(c).replace("\n", "<br/>"), cell) for c in cells])
+                if is_band(cells):
+                    commands += [("SPAN", (1, r), (-1, r)), ("BACKGROUND", (1, r), (-1, r), colors.HexColor("#ECEFF1"))]
+                    continue
+                for c, text in enumerate(cells, 1):
+                    if subject_key(text):
+                        commands.append(("BACKGROUND", (c, r), (c, r), colors.HexColor(colour[subject_key(text)])))
+            width = size[0] - 4 * cm
+            first = width * 0.13
+            table = Table(data, colWidths=[first] + [(width - first) / max(1, len(block["columns"]))] * len(block["columns"]), repeatRows=1)
+            table.setStyle(TableStyle(commands))
+            if block["title"]:
+                story.append(Paragraph(escape(block["title"]), styles[2]))
+            story += [table, Spacer(1, 6)]
+            if block["legend"]:
+                story.append(Paragraph(" · ".join(f"<b>{escape(a)}</b> {escape(b)}" for a, b in block["legend"]), base))
     footer_text = clean_text(spec.get("footer_text"), 200)
 
     def decorate(canvas, document):

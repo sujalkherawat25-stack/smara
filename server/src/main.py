@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import hmac
+import os
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
@@ -30,7 +31,7 @@ from src.bridge.pc_tasks import router as pc_tasks_router
 from src.phone.api import router as phone_router
 from src.desktop_updates import router as desktop_updates_router
 from src.android_releases import router as android_releases_router
-from src.box.browser_session import BrowserSessions
+from src.box.browser_session import BrowserSessions, keep_private
 from src.box.saved_sites import SavedSites
 from src.box.sandbox import Sandbox
 from src.loop.llm import LLM
@@ -71,6 +72,7 @@ async def lifespan(app: FastAPI):
     app.state.bg = set()
     # Saved sign-ins are kept encrypted in the vault; without a vault key the browser keeps nothing of the person's.
     app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(store=SavedSites(app.state.pool) if _vault_ready() else None))   # Smara's own cloud browser; the owner's PC is reached only through run_on_pc
+    keep_private(s.owner_files_dir, os.environ.get("BROWSER_PROFILE_ROOT", ""))
     app.state.sandbox = Sandbox(s.sandbox_jobs_dir, s.sandbox_mode)
     app.state.tg = TelegramClient(s.telegram_bot_token) if s.telegram_bot_token else None
     health_watch.install()                 # counts logged exceptions for the hourly ops report

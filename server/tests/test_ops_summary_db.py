@@ -46,7 +46,7 @@ async def test_the_summary_route_needs_the_shared_token_and_is_off_without_one()
 async def test_a_new_person_gets_the_getting_to_know_you_instructions_and_an_old_hand_does_not(env):
     from src.agent.prompt import build_system
     text = await build_system(env.app, env.t, "TRUSTED")
-    assert "This person is new to you" in text and "Ask for nothing they have not offered" in text
+    assert "This person is new to you" in text and "nothing private (no address, ID, bank details, passwords or OTPs)" in text
     for i in range(16):
         await chatlog.record(env.pool, env.t.id, "telegram", "owner", f"message {i}")
     assert "This person is new to you" not in await build_system(env.app, env.t, "TRUSTED")

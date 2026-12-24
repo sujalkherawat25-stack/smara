@@ -52,7 +52,7 @@ async def test_a_long_task_sends_a_note_on_the_channel_the_owner_used(monkeypatc
     await agent_loop._progress(None, {"channel": "whatsapp"}, tenant)
     assert len(calls) == 2
     assert all(kw["reply_channel"] == "whatsapp" and kw["kind"] == "owner_text" for _, kw in calls)
-    assert calls[0][0].startswith("Still working on it")
+    assert calls[0][0].startswith("Still on it")
 
 
 async def test_voice_notes_are_sent_to_speech_as_wav(monkeypatch):

@@ -107,12 +107,32 @@ INPUT_WAIT_S = 25     # well inside the 60 seconds a computer_* call may take
 def approval_mode(name): return "prompt" if name in PROMPTED else "approve"
 
 
-CRITICAL = re.compile(r"\b(send|submit|pay|payment|purchase|buy|place order|order now|checkout|delete|remove|erase|discard|empty|format|uninstall|install|"
+# Filing a tax return, making or cancelling an e-invoice, e-way bill or challan, using up credit, giving a refund: none can simply
+# be undone. "File" and "refund" alone are everyday words (the File menu, "Refund policy"), so they count only with what follows.
+FILING = (r"file (gstr?|nil|return|itr|tds|form|statement|now|with (evc|dsc|otp))|e[- ]?verify|proceed to (file|pay|payment|submit|e[- ]?verify)|"
+          r"(generate|create|cancel|make) (an? |the |new |your )?(irn|e[- ]?way|e[- ]?invoice|einvoice|challan)|"
+          r"(off[- ]?set|set[- ]?off|utili[sz]e) (the )?(liability|itc|credit|cash|tax)|finali[sz]e|"
+          r"(issue|process|initiate|make|give|full|partial|approve) (an? |the |full |partial )?refund|refund (now|customer|order|amount|payment|in full)")
+CRITICAL = re.compile(r"\b(" + FILING + r"|send|submit|pay|payment|purchase|buy|place order|order now|checkout|delete|remove|erase|discard|empty|format|uninstall|install|"
                       r"transfer|withdraw|confirm|publish|post|share|sign ?out|log ?out|authori[sz]e|approve|accept|overwrite|replace all|"
                       r"e-?file|file return|upload|email|forward|reply|cancel (order|subscription|voucher)|close without saving|don't save|do not save)\b", re.I)
 # The same words on an app or a site shown in Hindi. No word boundaries: Python's \b breaks on Devanagari vowel signs.
 CRITICAL_HINDI = re.compile(r"भेजें|भेजे |भेजो|भेज दें|भुगतान|पेमेंट|हटाएं|हटाएँ|हटायें|मिटाएं|मिटाएँ|खरीदें|ख़रीदें|जमा करें|सबमिट|पोस्ट करें|प्रकाशित करें|"
-                            r"साझा करें|शेयर करें|ऑर्डर करें|पुष्टि करें|स्वीकार करें|ट्रांसफर|अपलोड|रद्द करें|लॉग ?आउट|साइन ?आउट")
+                            r"साझा करें|शेयर करें|ऑर्डर करें|पुष्टि करें|स्वीकार करें|ट्रांसफर|अपलोड|रद्द करें|लॉग ?आउट|साइन ?आउट|"
+                            r"फाइल करें|फ़ाइल करें|फ़ाइल करें|दाखिल करें|दाख़िल करें|रिफंड (करें|दें|जारी)|रिफ़ंड (करें|दें|जारी)|चालान (बनाएं|बनाएँ|जनरेट)|ई-?वे बिल (बनाएं|बनाएँ|जनरेट)")
+# Pages and programs about tax, banks and payments. There a button that says only "Proceed", "Yes" or "OK", or has no name at
+# all, can be the step that files or pays, so it asks. Everywhere else those buttons are routine and do not.
+FINANCE_PAGE = re.compile(r"\bgst(n|in)?\b|goods (and|&) services tax|e[- ]?way ?bill|e[- ]?invoice|income[- ]?tax|e-?filing|\btraces\b|\bepfo?\b|\besic\b|"
+                          r"\bmca\b|net ?banking|internet banking|\bbank\b|onlinesbi|razorpay|paytm|phonepe|cashfree|billdesk|\bpayu\b|ccavenue|"
+                          r"\bstripe\b|paypal|\bcheckout\b|payment", re.I)
+FINANCE_APPS = re.compile(r"^(tally|busy|marg)", re.I)
+GOES_AHEAD = re.compile(r"^\W*(yes|ok(ay)?|proceed|continue|generate|finish|complete|(i )?agree|हाँ|हां|ठीक है|आगे बढ़ें|आगे बढ़ें|जारी रखें)(?!\w).{0,30}$", re.I)
+# Programs, and sites by their page title, where Enter (or Ctrl+Enter in mail) sends what was typed, whatever the box is called.
+CHAT_APPS = re.compile(r"^(whatsapp|telegram|slack|ms-teams|teams|discord|signal|skype|lync)", re.I)
+CHAT_PAGES = re.compile(r"\b(whatsapp|telegram|slack|discord|messenger|microsoft teams|google chat|messaging)\b", re.I)
+MAIL_APPS = re.compile(r"^(outlook|olk|hxoutlook|thunderbird|mailbird|emclient)", re.I)
+MAIL_PAGES = re.compile(r"\b(gmail|outlook|mail|inbox)\b", re.I)
+SEARCH_BOX = re.compile(r"search|find|address|filter|jump to|go to|खोज", re.I)
 # Buttons that only open a box to write or look in ("Start a post", "New message", "View post"): nothing leaves the PC yet.
 ONLY_OPENS = re.compile(r"^(start|create|write|compose|new|view|see|open|show|read|edit|draft)( an?| the| your| new)* (post|message|email|mail|reply|story|reel|share)s?$|"
                         r"^share your thoughts\b.{0,12}$|^share (to|with|via)\s?(\.\.\.|…)$", re.I)
@@ -212,6 +232,28 @@ def chooses_file(elements, args, focused):
     return action == "type_text" and "\n" in args.get("text", "")
 
 
+def _finance(app, title):
+    return bool(FINANCE_APPS.match(app or "") or app in BROWSER_EXES and FINANCE_PAGE.search(title or ""))
+
+
+def _goes_ahead(item):
+    """A plain go-ahead button ("Proceed", "Yes") or one with no name, on a page or program about money or tax."""
+    if not item: return False
+    name = (item.get("name") or "").strip()
+    return bool(GOES_AHEAD.match(name)) if name else item.get("type") in {"Button", "SplitButton", "Image", "Custom"}
+
+
+def _place(app, title, apps, pages):
+    return bool(apps.match(app or "") or app in BROWSER_EXES and pages.search(title or ""))
+
+
+def _enter_sends_here(app, title, chord, item):
+    """Enter in a chat program's box, or Ctrl+Enter in a chat or mail program, sends; its search box and address bar do not."""
+    box = not item or item.get("type") in {"Edit", "ComboBox", "Document"}
+    if not box or item and SEARCH_BOX.search((item.get("name") or "") + " " + (item.get("automation_id") or "")): return False
+    return _place(app, title, CHAT_APPS, CHAT_PAGES) or chord == "control+return" and _place(app, title, MAIL_APPS, MAIL_PAGES)
+
+
 def _sends_on_enter(item):
     return bool(item) and item.get("type") in {"Edit", "ComboBox", "Document"} and bool(ENTER_SENDS.search((item.get("name") or "").strip()))
 
@@ -229,11 +271,16 @@ def critical_reason(app, title, blob, elements, args, focused, dialog=None):
         if OVERWRITE_PROMPT.match(title or "") and target and (target.get("name") or "").strip().lstrip("&").lower() in {"yes", "replace"}:
             return "replaces a file that already exists"
         if label_hit(target): return "clicks '" + (target["name"] or target["automation_id"])[:60] + "'"
+        if action != "right_click" and _finance(app, title) and (target is None or _goes_ahead(target)):
+            return "clicks " + (f"'{target['name'][:60]}'" if target and target.get("name") else "a control with no name") + " on a tax, bank or payment page"
         if target is None and CRITICAL.search(title or ""): return "blind click in a dialog titled '" + title[:60] + "'"
     elif action == "press_key":
         chord = canonical_chord(args["key"])
         if chord in CRITICAL_CHORDS: return "key " + chord + " closes or discards"
         if chord in {"return", "control+return"} and _sends_on_enter(focused): return "sends what is in '" + (focused.get("name") or "")[:60] + "'"
+        if chord in {"return", "control+return"} and _enter_sends_here(app, title, chord, focused): return "sends the message being written"
+        if chord in {"return", "space", "control+return"} and _finance(app, title) and focused and focused.get("type") not in {"Edit", "ComboBox", "Document"} and _goes_ahead(focused):
+            return "presses '" + (focused.get("name") or "a control with no name")[:60] + "' on a tax, bank or payment page"
         if chord in {"return", "space", "control+return"} and label_hit(focused): return "activates focused '" + (focused.get("name") or "")[:60] + "'"
         deletes = {"delete", "shift+delete"} | ({"control+d"} if app == "explorer.exe" else set())       # shift+delete skips the bin
         if chord in deletes and not (focused and focused.get("type") in {"Edit", "Document", "ComboBox"}): return "Delete outside a text field"
@@ -244,6 +291,7 @@ def critical_reason(app, title, blob, elements, args, focused, dialog=None):
     elif action == "type_text":
         field = next((e for e in elements if e["index"] == args["element_index"]), None) if "element_index" in args else focused
         if "\n" in args["text"] and _sends_on_enter(field): return "has a line break, which sends what is in '" + (field.get("name") or "")[:60] + "'"
+        if re.search(r"[\r\n]", args["text"]) and _enter_sends_here(app, title, "return", field): return "has a line break, which sends the message being written"
         if re.search(r"[\r\n]\s*$", args["text"]) and (label_hit(field) or CRITICAL.search(title or "")): return "text ends with Enter in a critical dialog"
     return None
 

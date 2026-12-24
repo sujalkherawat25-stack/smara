@@ -129,7 +129,7 @@ def _owner_words(messages: list, due: dict | None, same_task: bool = False) -> s
     and anything else the run plans on its own has no words of the owner's to keep."""
     if due is not None:
         return due["owner_said"][:500] if same_task else ""
-    users = [m["content"] for m in messages if m["role"] == "user" and not m["content"].startswith("[Earlier conversation omitted")
+    users = [m["content"] for m in messages if m["role"] == "user" and not m["content"].startswith(("[Earlier conversation omitted", "[system note]"))
              and not due_run.is_due_prompt(m["content"])]
     return users[-1][:500] if users else ""
 
@@ -263,7 +263,7 @@ async def _whatsapp_cannot_reach(app, tenant_id: str, at: datetime) -> str | Non
     if pick_channel(app, tenant, at) != "whatsapp" or window_open(tenant, at):
         return None
     due = at.astimezone(clock.IST).strftime("%I:%M %p on %d %b").lstrip("0")
-    return ("IMPORTANT, say this to the owner in one short line in their language: WhatsApp only lets Smara message them within "
+    return ("IMPORTANT, say this to the owner in ONE line of at most 20 words, in their language: WhatsApp only lets Smara message them within "
             f"24 hours of their own last message, and this is due later than that. If they send any message in the 24 hours "
             f"before {due}, it will arrive on time; otherwise it arrives the next time they write.")
 

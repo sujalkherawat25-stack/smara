@@ -55,13 +55,17 @@ BANNER_JS = """() => {
 # The bar sits at the top centre, where most sites keep their search box and button, and it caught Smara's own clicks there (18 Dec
 # 2026: the Search button on Wikipedia). It lets clicks through, and its Stop button steps aside for the moment of Smara's own press:
 # until the mouse button is up again, or 1.5 s. The owner can press Stop at any other time.
+# Each time ends the one before: a timer left from an earlier press used to bring Stop back under the next one, and Smara paused itself.
 BANNER_ASIDE_JS = """() => {
   const s = document.querySelector('#smara-agent-banner button');
   if (!s) return;
+  if (s.smaraBack) s.smaraBack();
   s.style.pointerEvents = 'none';
-  const back = () => { s.style.pointerEvents = 'auto'; };
-  window.addEventListener('mouseup', back, {once: true, capture: true});
-  setTimeout(back, 1500);
+  const back = () => { s.style.pointerEvents = 'auto'; s.smaraBack = null;
+    clearTimeout(timer); window.removeEventListener('mouseup', back, true); };
+  const timer = setTimeout(back, 1500);
+  window.addEventListener('mouseup', back, true);
+  s.smaraBack = back;
 }"""
 # The page's size, whether it shows it is still loading (a spinner, a skeleton, a progress bar or aria-busy in view), and whether
 # the document itself is still being parsed. Read every few hundred milliseconds while a page settles.

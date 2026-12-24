@@ -44,6 +44,42 @@ def _bank_statement(data: bytes, password: str = "") -> dict | None:
                     "`import smara_helpers as mh; r = mh.bank_statement_pdf(path)`; r['rows'] has every row."}
 
 
+_CHUNK = re.compile(r"\S+(?: \S+)*")      # words one space apart: one cell of a row
+_GAP = 2                                  # spaces kept where a whole strip of the page is empty
+
+
+def _narrowed(lines: list[str]) -> str:
+    """The laid-out page with its empty vertical strips narrowed. A strip is narrowed in every line alike, so a column stays
+    a column."""
+    used = {i for line in lines for i, ch in enumerate(line) if ch != " "}
+    kept, empty = [], 0
+    for i in range(max(used, default=-1) + 1):
+        empty = 0 if i in used else empty + 1
+        if empty <= _GAP:
+            kept.append(i)
+    return "\n".join("".join(line[i] for i in kept if i < len(line)).rstrip() for line in lines if line.strip())
+
+
+def _page_text(page) -> str:
+    """One page's words. A page with a table keeps its columns: read as a plain run of words, an empty or merged cell
+    vanishes and every value after it moves under the wrong heading (a week's timetable came out with days swapped)."""
+    plain = page.extract_text() or ""
+    try:
+        laid = (page.extract_text(extraction_mode="layout") or "").splitlines()
+    except Exception:                     # a page the layout reader cannot follow is still read the plain way
+        return plain
+    if sum(len(_CHUNK.findall(line)) >= 4 for line in laid) < 3:
+        return plain                      # ordinary writing
+    return _narrowed(laid)
+
+
+def column_padding(result: dict) -> int:
+    """The spaces that only hold a table's columns in place: they cost next to nothing to read, so they do not count towards
+    the length a file's text is cut at."""
+    text = str(result.get("text") or "") if isinstance(result, dict) else ""
+    return len(text) - len(re.sub(" {3,}", "  ", text))
+
+
 def pdf_text(data: bytes, password: str = "") -> dict:
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(data))
@@ -52,7 +88,7 @@ def pdf_text(data: bytes, password: str = "") -> dict:
                          "or for an unprotected copy", "need_password": True}
     pages = []
     for page in reader.pages[:MAX_PDF_PAGES]:
-        pages.append(page.extract_text() or "")
+        pages.append(_page_text(page))
     out = {"pages": len(reader.pages), **_cap("\n\n".join(pages))}
     if not out["text"]:
         out["note"] = "no text layer: this looks like a scan. Ask the owner for the original file or a clear photo of each page."

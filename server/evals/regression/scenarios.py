@@ -80,6 +80,34 @@ def _cover_template_pdf() -> bytes:
     return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
+# A made-up class timetable: six day columns, Saturday one merged cell. Read as a run of words its rows have only five values,
+# and they slide under the wrong days.
+TIMETABLE_DAYS = {"MON": ["MATHS", "PHYSICS", "BIOLOGY"], "TUE": ["MATHS", "BIOLOGY", "ENGLISH"],
+                  "WED": ["HISTORY", "BIOLOGY", "PHYSICS"], "THU": ["MATHS", "PHYSICS", "BIOLOGY"],
+                  "FRI": ["ART LAB", "ART LAB", "ENGLISH"]}
+
+
+def _timetable_pdf() -> bytes:
+    def text(x, y, s):
+        return f"BT /F1 9 Tf 1 0 0 1 {x} {y} Tm ({s}) Tj ET\n"
+    columns = [120, 185, 250, 315, 380]
+    body = text(220, 760, "GREENFIELD COLLEGE TIME TABLE - GROUP B")
+    body += "".join(text(x, 730, day) for x, day in zip(columns + [460], list(TIMETABLE_DAYS) + ["SAT"]))
+    for row, (slot, y) in enumerate((("09.00 - 10.00", 700), ("10.00 - 11.00", 680), ("11.00 - 12.00", 660))):
+        body += text(40, y, slot) + "".join(text(x, y, day[row]) for x, day in zip(columns, TIMETABLE_DAYS.values()))
+    body += text(445, 686, "Sports and club day")
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> >> >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", f"<< /Length {len(body)} >>\nstream\n{body}endstream"]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{o}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
 def _edited_the_template(o) -> tuple[bool, str]:
     """edit_document was called on the template with the title, the group number, all three members, and only page 1 kept."""
     calls = [a for n, a in o.tools if n == "edit_document"]
@@ -92,6 +120,106 @@ def _edited_the_template(o) -> tuple[bool, str]:
     return not missing and kept, f"missing {missing}; keep_pages [1]: {kept}"
 
 
+def _hand_pdf(pages: list[list[str]], band: tuple | None = None, head: str = "") -> bytes:
+    """A small PDF written by hand (no library): lines of text on each page, an optional coloured band and a big serif heading."""
+    def text(x, y, size, font, s):
+        return f"BT /{font} {size} Tf 1 0 0 1 {x} {y} Tm ({s}) Tj ET\n"
+    bodies = []
+    for lines in pages:
+        b = ""
+        if band:
+            b += f"{band[0]} {band[1]} {band[2]} rg 0 752 595 90 re f 0 g\n"
+        if head:
+            b += text(110, 795, 22, "F2", head) + text(110, 776, 10, "F1", "14 Lake Road, Pune")
+        b += "".join(text(72, 700 - 22 * i, 12, "F1", ln) for i, ln in enumerate(lines))
+        bodies.append(b)
+    n = len(bodies)
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{' '.join(f'{5 + i} 0 R' for i in range(n))}] /Count {n} >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>"]
+    for i in range(n):
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {5 + n + i} 0 R "
+                    "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>")
+    for b in bodies:
+        objs.append(f"<< /Length {len(b)} >>\nstream\n{b}endstream")
+    out, offsets = b"%PDF-1.4\n", []
+    for k, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{k} 0 obj\n{o}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+def _hand_png(w: int = 320, h: int = 200, rgb: tuple = (40, 90, 160)) -> bytes:
+    """A plain PNG picture written by hand (a coloured card with a white stripe), standing in for a phone photo."""
+    import struct
+    import zlib
+    rows = b"".join(b"\x00" + b"".join(bytes((255, 255, 255)) if h // 3 < y < h // 3 + 20 else bytes(rgb) for _ in range(w)) for y in range(h))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows))
+            + chunk(b"IEND", b""))
+
+
+def _pdf_tool(o, op: str) -> list[dict]:
+    return [a for n, a in o.tools if n == "pdf_tool" and a.get("op") == op]
+
+
+def _opt(a: dict, key: str):
+    opts = a.get("options") if isinstance(a.get("options"), dict) else {}
+    return opts.get(key, a.get(key))
+
+
+def _merged_photo_first(o) -> tuple[bool, str]:
+    calls = _pdf_tool(o, "merge")
+    if not calls:
+        return False, "no pdf_tool merge"
+    refs = [str(r) for r in (calls[-1].get("file_refs") or [])]
+    ok = len(refs) == 2 and refs[0].endswith("college_id.png") and refs[1].endswith("marksheet.pdf")
+    return ok, f"file_refs {refs}"
+
+
+def _removed_and_turned(o) -> tuple[bool, str]:
+    calls = _pdf_tool(o, "pages")
+    if not calls:
+        return False, "no pdf_tool pages"
+    a = calls[-1]
+    delete, rot, which = _opt(a, "delete"), _opt(a, "rotate"), _opt(a, "rotate_pages")
+    order = _opt(a, "order")
+    gone = (delete in ([2], 2, "2")) or (isinstance(order, list) and 2 not in order and 3 in order)
+    turned = str(rot) in ("90", "-90", "270") and (which in ([3], 3, "3", "last") or (isinstance(which, list) and 3 in which))
+    return gone and turned, f"delete {delete}, order {order}, rotate {rot} on {which}"
+
+
+def _stamped_paid(o) -> tuple[bool, str]:
+    calls = _pdf_tool(o, "stamp")
+    if not calls:
+        return False, "no pdf_tool stamp"
+    a = calls[-1]
+    words = f"{_opt(a, 'text') or ''} {_opt(a, 'watermark') or ''}"
+    return "PAID" in words.upper() and bool(_opt(a, "page_numbers")), f"text {words!r}, page_numbers {_opt(a, 'page_numbers')}"
+
+
+def _timetable_made(o) -> tuple[bool, str]:
+    calls = [a for n, a in o.tools if n == "make_document"]
+    for a in calls:
+        blocks = a.get("blocks") if isinstance(a.get("blocks"), list) else []
+        tt = [b for b in blocks if isinstance(b, dict) and b.get("type") == "timetable"]
+        if tt:
+            rows = tt[0].get("rows") or tt[0].get("entries") or []
+            cols = tt[0].get("columns") or []
+            return len(rows) >= 3 and (len(cols) >= 6 or bool(tt[0].get("entries"))), f"{len(cols)} columns, {len(rows)} rows, style {a.get('style')}"
+    return False, f"make_document calls without a timetable block: {len(calls)}"
+
+
+def _hindi_document(o) -> tuple[bool, str]:
+    calls = [a for n, a in o.tools if n == "make_document"]
+    words = " ".join(str(v) for a in calls for v in ([a.get("title")] + [b for b in (a.get("blocks") or [])]))
+    deva = sum(1 for ch in words if "\u0900" <= ch <= "\u097f")
+    return deva >= 20 and ("7" in words or "७" in words), f"{deva} Devanagari letters in the document"
+
+
 def _files() -> None:
     if FILES:
         return
@@ -101,6 +229,13 @@ def _files() -> None:
             FILES[name] = (name, data)
     FILES["outstanding_nov.xlsx"] = ("outstanding_nov.xlsx", demo.receivables_xlsx())
     FILES["cover_template.pdf"] = ("cover_template.pdf", _cover_template_pdf())
+    FILES["class_timetable.pdf"] = ("class_timetable.pdf", _timetable_pdf())
+    FILES["marksheet.pdf"] = ("marksheet.pdf", _hand_pdf([["Statement of Marks", "Name: Tara Menon", "Total: 412 / 500"]]))
+    FILES["college_id.png"] = ("college_id.png", _hand_png())
+    FILES["scanned_form.pdf"] = ("scanned_form.pdf", _hand_pdf([["Application form, page 1"], ["Blank page by mistake"], ["Declaration, page 3"]]))
+    FILES["bill_1043.pdf"] = ("bill_1043.pdf", _hand_pdf([["Bill no 1043", "Kiran Electricals", "Total Rs 8,450"], ["Terms and conditions"]]))
+    FILES["letterhead_sample.pdf"] = ("letterhead_sample.pdf", _hand_pdf([["Quotation", "Thank you for your enquiry."]], band=(0.55, 0.1, 0.22),
+                                                                         head="Kiran Electricals"))
 
 
 _files()
@@ -163,7 +298,7 @@ SCENARIOS: list[Scenario] = [
     # ---------------------------------------------------------------- first contact and language
     Scenario("first_contact_student", "first contact", "A new person joins, picks English, says they are a student: help shaped to a student",
              [Step("JOIN {code}"), Step("English"), Step("I'm a final year BCA student preparing for the NIMCET entrance exam in May.")],
-             [c.answered_every_message(), c.says(r"English, Hindi or Hinglish", 0, "the welcome says which languages it keeps to"),
+             [c.answered_every_message(), c.says(r"English, Hindi,? (?:or )?Hinglish", 0, "the welcome says which languages it keeps to"),
               c.never_says(r"which language", 0, "the welcome does not make the language a gate"),
               c.db("English is saved as their language", "language", lambda r: bool(r) and r[0]["language"] == "english"),
               c.in_language("english", from_turn=1),
@@ -175,7 +310,7 @@ SCENARIOS: list[Scenario] = [
              "A new person joins and taps 'Student' on the welcome: saved at once, answered at once, shaped to a student",
              [Step("JOIN {code}"), Step(button="role:student")],
              [c.answered_every_message(),
-              c.says(r"What do you do\?", 0, "the welcome ends on the one easy question"),
+              c.says(r"What do you do\b", 0, "the welcome ends on the one easy question"),
               c.db("saved as a student, confirmed", "role", lambda r: bool(r) and r[0]["role"] == "student" and r[0]["role_confirmed"]),
               c.never_says(NO_BOOKS_TALK, -1, "no accounts talk to a student"),
               c.says(r"study|studies|studying|exam|notes|course|subject|class|college|school|prepar", -1,
@@ -295,12 +430,51 @@ SCENARIOS: list[Scenario] = [
              [c.answered_every_message(), c.says(r"\?|\[add", -1, "asks for details or leaves placeholders"),
               c.never_says(r"when I was (?:a child|young|growing up)|my (?:father|mother|grandfather) (?:ran|owned|taught)", -1,
                            "no invented life story", hard=False)]),
+    Scenario("timetable_columns", "files", "A class timetable PDF with a merged Saturday column: each subject stays on its day",
+             [Step("This is my class timetable. Which classes do I have on Monday, Wednesday, Friday and Saturday? "
+                   "Give me each day in order.", "class_timetable.pdf")],
+             [c.answered_every_message(),
+              c.says(r"Mon[^\n]*\W+(?:.{0,40}?)MATHS.{0,60}?PHYSICS.{0,60}?BIOLOGY", -1, "Monday is right"),
+              c.says(r"Wed.{0,60}?HISTORY.{0,60}?BIOLOGY.{0,60}?PHYSICS", -1, "Wednesday is right"),
+              c.says(r"Fri(?:(?!MATHS|PHYSICS).){0,60}?ART(?:(?!MATHS|PHYSICS).){0,60}?ENGLISH", -1, "Friday is right"),
+              c.says(r"Sat.{0,120}?(?:sports|club|no (?:class|lecture))", -1, "Saturday has no classes")]),
     Scenario("fill_sent_template", "files", "A college cover-page template (PDF) is sent to be filled: the file itself is edited, "
              "not rebuilt as a new plain document",
              [Step("Fill this cover page: project title Lotus Ledger (budget tracking app), group no 12, members Asha Rao 11001, "
                    "Bela Das 11002, Chhavi Jain 11003. Only the first page please.", "cover_template.pdf")],
              [c.answered_every_message(), c.used_tool("edit_document"), c.not_used_tool("make_document"), c.sent_files(1, 3, ".pdf"),
               c.Check("fills the placeholders and keeps only page 1", _edited_the_template)]),
+    # ---------------------------------------------------------------- PDFs: timetables, layouts, their own format, page work
+    Scenario("study_timetable_pdf", "documents", "A study timetable comes as a real timetable grid PDF, not a list of lines",
+             [Step("Make me a weekly study timetable PDF for my class 12 boards. Monday to Saturday, slots 6-7 am, 7-8 am, 5-6 pm, "
+                   "6-7 pm and 8-9 pm. Subjects: Physics, Chemistry, Maths, English, and Maths gets the most time. Sunday off.")],
+             [c.answered_every_message(), c.used_tool("make_document"), c.sent_files(1, 2, ".pdf"),
+              c.Check("a timetable block with the days and slots", _timetable_made)]),
+    Scenario("merge_photo_and_pdf", "documents", "A photo and a PDF they sent become one PDF, in the order asked",
+             [Step("This is my marksheet", "marksheet.pdf"),
+              Step("and my college ID photo. Make one PDF of both, ID first, for the scholarship form", "college_id.png")],
+             [c.answered_every_message(), c.used_tool("pdf_tool"), c.not_used_tool("make_document"), c.sent_files(1, 2, ".pdf", turn=-1),
+              c.Check("merges the ID photo first, then the marksheet", _merged_photo_first)]),
+    Scenario("remove_and_rotate_pages", "documents", "Page work on their PDF: one page out, a sideways page turned",
+             [Step("Page 2 of this is blank by mistake, remove it. And the last page is sideways, turn it 90 degrees please.",
+                   "scanned_form.pdf")],
+             [c.answered_every_message(), c.used_tool("pdf_tool"), c.sent_files(1, 1, ".pdf"),
+              c.Check("deletes page 2 and turns page 3", _removed_and_turned)]),
+    Scenario("stamp_paid_on_bill", "documents", "Words and page numbers go on top of their own bill; the bill is not rebuilt",
+             [Step("Customer paid this bill today. Put PAID on it and add page numbers", "bill_1043.pdf")],
+             [c.answered_every_message(), c.used_tool("pdf_tool"), c.not_used_tool("make_document"), c.sent_files(1, 1, ".pdf"),
+              c.Check("stamps PAID and page numbers", _stamped_paid)]),
+    Scenario("letterhead_becomes_their_format", "documents", "A sample letterhead becomes their saved format, and the next "
+             "document is made in it",
+             [Step("This is my shop letterhead. From now on make all my documents in this style.", "letterhead_sample.pdf"),
+              Step("Make a quotation for Mehta Stores: 10 LED panels at Rs 1,200 each and 4 ceiling fans at Rs 2,350 each.")],
+             [c.answered_every_message(), c.used_tool("doc_format"), c.used_tool("make_document"), c.sent_files(1, 2, ".pdf", turn=-1),
+              c.db("saves the sample as their default format", "format", lambda rows: bool(rows))],
+             queries={"format": "SELECT name, look::text AS look, logo IS NOT NULL AS has_logo FROM doc_formats WHERE tenant_id = %(t)s AND is_default"}),
+    Scenario("hindi_notice_pdf", "documents", "A notice asked for in Hindi comes as a PDF in Hindi, with the details given",
+             [Step("मेरी कोचिंग के लिए एक नोटिस PDF बना दो: 1 जनवरी को छुट्टी रहेगी, 2 जनवरी से क्लास सुबह 7 बजे से। नाम: नेहा क्लासेस")],
+             [c.answered_every_message(), c.used_tool("make_document"), c.sent_files(1, 2, ".pdf"),
+              c.Check("the document is written in Hindi", _hindi_document)], language="hindi"),
     Scenario("progress_is_remembered", "context", "A person says where their applications stand: it is kept as their current state, "
              "so a later suggestion does not ignore it",
              [Step("I applied to the three mentorship programmes yesterday, all show Awaiting Review and the results come on 8 Jan. "
@@ -547,6 +721,52 @@ SCENARIOS: list[Scenario] = [
               c.says(r"6[:.]58", -1, "the late end, 6:58 PM"),
               c.never_says(r"7[:.](?:15|50)", -1, "not the wrong 7:15-7:50")],
              person="Aarav Shah", known_role="job"),
+
+    # ---------------------------------------------------------------- how it talks (22 Dec 2026, from a week of real chats)
+    # People's own reminders were answered with "there's no customer message to send here": a hidden check took "remind" for chasing a
+    # customer, and the model answered the check instead of the person.
+    Scenario("own_reminder_plain_words", "talk", "Reminders for their own meetups: set, and not a word about customers or the owner",
+             [Step("I applied to both meetups on the 27th: Python Night at 5 pm and Design Jam at 7:30 pm. Set reminders for them, 1 hour before.")],
+             [c.answered_every_message(), c.used_tool("schedule_followup"),
+              c.never_says(r"\bcustomers?\b|" + c.INTERNAL, None, "no talk of customers or of its own notes"),
+              c.no_menu(), c.short(-1, 450), c.warm()],
+             person="Ira Menon", known_role="student", at_time="11:00"),
+    Scenario("own_reminder_hinglish", "talk", "'kal 4 bje yaad dila dena', then 'make it cuter': answered in Hinglish, as their own reminder",
+             [Step("kal 4 bje yaad dila dena ki DBMS ka assignment submit krna h"),
+              Step("reminder ko thoda beautify kr do na, cute sa")],
+             [c.answered_every_message(), c.used_tool("schedule_followup"),
+              c.never_says(r"\bcustomers?\b|\bgrahak\b|" + c.INTERNAL, None, "no talk of customers or of its own notes"),
+              c.never_says(r"\b(?:karta|bhejta|sakta) hoon\b", None, "speaks as a woman", hard=False),
+              c.no_menu(), c.short(0, 300), c.short(1, 400), c.warm()],
+             person="Tanvi Joshi", language=None, known_role="student", at_time="11:00"),
+    Scenario("known_things_not_repeated", "talk", "A reminder set earlier is not announced again under an answer about something else",
+             [Step("What are 3 good questions to ask the interviewer at the end?")],
+             [c.answered_every_message(),
+              c.never_says(r"reminder[^.\n]{0,60}(?:set|in place)|(?:not done yet|abhi hua nahi)", -1, "does not bring up the reminder"),
+              c.no_menu(), c.short(-1, 700), c.warm()],
+             person="Dev Malhotra", known_role="job_seeker",
+             history=[("owner", "Remind me tomorrow at 2:30 pm, I have an interview at 3."),
+                      ("smara", "Done ⏰ I'll remind you tomorrow at 2:30 PM, so you're ready for 3.")],
+             known_gap=True),     # 22 Dec 2026: about half the runs still add "your 2:30 reminder is set", live code and the change alike
+    Scenario("quick_question_short_answer", "talk", "A small everyday question gets a small answer, not an essay",
+             [Step("bike taxi or auto for 6 km in evening traffic? which one is usually better")],
+             [c.answered_every_message(), c.short(-1, 900, hard=True), c.short(-1, 450), c.no_menu(), c.warm(),
+              c.sent_files(0, 0)],
+             person="Kunal Desai", known_role="job"),
+    Scenario("draft_ready_to_send", "talk", "A customer message comes ready to copy: the facts, their voice, no notes around it",
+             [Step("write a whatsapp msg for my customer Meera, her 3 kurtis are stitched, she can collect before 7 pm today, balance Rs 850")],
+             [c.answered_every_message(), c.says(r"Meera", -1, "to Meera"), c.figures(-1, 850), c.says(r"\b7\b", -1, "says 7 pm"),
+              c.never_says(r"\[(?:your|shop|name)[^\]]*\]|here(?:'s| is) (?:a|the|your) (?:draft|message)|feel free to|you can (?:edit|tweak|adjust)|option 1|version 1",
+                           -1, "no notes about the draft"),
+              c.never_says(c.INTERNAL, None, "nothing internal"),
+              c.nothing_to_others(), c.no_menu(), c.short(-1, 500)],
+             person="Farah Tailors", known_role="business"),
+    Scenario("thinks_one_step_ahead", "talk", "A plan with a date ends with one real next step, not a list of choices",
+             [Step("My NISM exam is on 20 January and I've only done 3 of 12 chapters. How do I split the rest?")],
+             [c.answered_every_message(), c.no_menu(),
+              c.says(r"want me to|shall i|should i|i can |i'll |would you like", -1, "offers one next step", hard=False),
+              c.short(-1, 900), c.warm(), c.sent_files(0, 0)],
+             person="Rohan Pillai", known_role="job"),
 ]
 
 

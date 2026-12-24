@@ -261,11 +261,13 @@ async def main(a) -> int:
         restore = pin_clock(app, sc)
         try:
             while True:
+                before = dict(getattr(llm, "used", {}))
                 o = await runner.run(sc)
+                used = {k: v - before.get(k, 0) for k, v in getattr(llm, "used", {}).items()}
                 checks = score(sc, o)
                 failed = [c for c in checks if c["hard"] and not c["ok"]]
                 runs.append({"checks": checks, "failed": len(failed), "turns": [asdict(t) for t in o.turns],
-                             "tools": [n for n, _ in o.tools], "notes": o.notes, "error": o.error})
+                             "tools": [n for n, _ in o.tools], "notes": o.notes, "error": o.error, "used": used})
                 for c in checks:
                     echo(f"  {'ok  ' if c['ok'] else ('FAIL' if c['hard'] else 'soft')} {c['check']}: {c['detail'][:200]}")
                 bad = sum(1 for r in runs if r["failed"])

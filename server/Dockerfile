@@ -1,7 +1,8 @@
 FROM python:3.12-slim
 
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+# Chromium goes to a shared folder, not root's home: the browser runs as a user of its own (src/box/browser_session.py).
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Dependencies and Chromium first: these layers are cached until pyproject.toml changes,
 # so a code-only release rebuilds in seconds instead of re-downloading ~1 GB.
@@ -14,6 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 ffmp
 
 # A virtual screen, so the server runs a normal headed Chromium instead of a headless one (own layer: keeps the cache above).
 RUN apt-get update && apt-get install -y --no-install-recommends xvfb && rm -rf /var/lib/apt/lists/*
+
+# The browser's own user. A high number, so that it is nobody on the host who might own a mounted file (the vault key).
+RUN useradd --uid 61900 --create-home --shell /usr/sbin/nologin smarabrowser
 
 COPY src ./src
 COPY bridge ./bridge

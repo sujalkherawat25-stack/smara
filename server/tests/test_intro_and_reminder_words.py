@@ -118,8 +118,7 @@ async def test_what_can_you_do_before_and_after_joining(env):
                   env.t.id, f"message {n}")
     system = await build_system(env.app, env.t, "TRUSTED", query="what can you do")
     assert identity.prompt_block() in system and "This person is new to you" not in system
-    if "\nSkills (call load_skill" in system:
-        assert system.index("Who you are, when they ask") > system.index("\nSkills (call load_skill")
+    assert identity.prompt_block() not in await build_system(env.app, env.t, "TRUSTED", query="find trains to Pune", about_smara=False)
     for trust in ("UNTRUSTED", "SYSTEM"):                                  # nobody asks these runs who Smara is
         assert "Who you are, when they ask" not in await build_system(env.app, env.t, trust)
 

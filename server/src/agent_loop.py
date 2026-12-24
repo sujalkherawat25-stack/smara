@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta, timezone
 from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
 from src.accounts import google as google_account
 from src.box import browser_codes, signin_link
-from src.agent import actions, bookkeeping, calc, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
+from src.agent import actions, bookkeeping, calc, doc_formats, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, due_run, estimate, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
@@ -40,13 +40,11 @@ PROGRESS_FIRST_S = 25      # a task that runs this long gets a note, so the owne
 PROGRESS_EVERY_S = 90      # the gap after the first note; each later gap is half as long again, up to PROGRESS_GAP_MAX_S
 PROGRESS_GAP_MAX_S = 300
 PROGRESS_MAX = 6           # 25 s, then about 2, 4, 7, 12 and 17 minutes in; each note says what is being done, never the same twice
-PROGRESS_NOTES = ("Still working on it. I'll send the answer as soon as it's ready.",
-                  "Still working on it. This one is taking longer than usual.")
+PROGRESS_NOTES = ("Still on it 👀", "Still on it, this one is taking a little longer ⏳")
 # for someone who picked a language; everyone else gets the English notes above
 PROGRESS_NOTES_IN = {
-    "hindi": ("इस पर काम चल रहा है। जवाब तैयार होते ही भेज दूँगी।", "अभी काम चल रहा है। इसमें थोड़ा ज़्यादा समय लग रहा है।"),
-    "hinglish": ("Is par kaam chal raha hai. Jawab taiyar hote hi bhej dungi.",
-                 "Abhi kaam chal raha hai. Isme thoda zyada samay lag raha hai."),
+    "hindi": ("अभी इसी पर लगी हूँ 👀", "अभी इसी पर लगी हूँ, थोड़ा समय और लगेगा ⏳"),
+    "hinglish": ("Abhi isi par lagi hoon 👀", "Abhi isi par lagi hoon, thoda time aur lagega ⏳"),
 }
 # What a long task is doing, for the progress notes: tool -> (doing it now, done). Tools not listed are quick or internal.
 ACTIVITY = {
@@ -57,6 +55,7 @@ ACTIVITY = {
         "query_spreadsheet": ("working out figures from the sheet", "worked out figures from the sheet"),
         "edit_spreadsheet": ("updating the sheet", "updated the sheet"),
         "edit_document": ("editing your file", "edited your file"),
+        "pdf_tool": ("working on your PDF", "made the PDF"),
         "run_python": ("working on the data", "worked on the data"),
         "gst_reconcile": ("matching your books with GSTR-2B", "matched your books with GSTR-2B"),
         "bank_reconcile": ("matching the bank statement with your books", "matched the bank statement with your books"),
@@ -81,6 +80,7 @@ ACTIVITY = {
         "query_spreadsheet": ("sheet se hisaab nikaal rahi hoon", "sheet se hisaab nikaal liya"),
         "edit_spreadsheet": ("sheet update kar rahi hoon", "sheet update kar di"),
         "edit_document": ("aapki file edit kar rahi hoon", "file edit kar di"),
+        "pdf_tool": ("aapki PDF par kaam kar rahi hoon", "PDF bana di"),
         "run_python": ("data par kaam kar rahi hoon", "data par kaam kar liya"),
         "gst_reconcile": ("books aur GSTR-2B mila rahi hoon", "books aur GSTR-2B mila liye"),
         "bank_reconcile": ("bank statement aur books mila rahi hoon", "bank statement aur books mila liye"),
@@ -105,6 +105,7 @@ ACTIVITY = {
         "query_spreadsheet": ("शीट से हिसाब निकाल रही हूँ", "शीट से हिसाब निकाल लिया"),
         "edit_spreadsheet": ("शीट में बदलाव कर रही हूँ", "शीट में बदलाव कर दिया"),
         "edit_document": ("आपकी फाइल एडिट कर रही हूँ", "फाइल एडिट कर दी"),
+        "pdf_tool": ("आपकी PDF पर काम कर रही हूँ", "PDF बना दी"),
         "run_python": ("डेटा पर काम कर रही हूँ", "डेटा पर काम कर लिया"),
         "gst_reconcile": ("आपकी बुक्स और GSTR-2B मिला रही हूँ", "बुक्स और GSTR-2B मिला लिए"),
         "bank_reconcile": ("बैंक स्टेटमेंट और बुक्स मिला रही हूँ", "बैंक स्टेटमेंट और बुक्स मिला लिए"),
@@ -123,11 +124,10 @@ ACTIVITY = {
         "send_file_to_owner": ("आपको फ़ाइल भेज रही हूँ", "फ़ाइल भेज दी"),
     },
 }
-PROGRESS_LINE = {     # (opening, "done so far" label, "now", what it is doing between tools, closing)
-    "english": ("Still working on it.", "Done so far: {}.", "Now {}.", "working out the next step",
-                "I'll send the answer as soon as it's ready."),
-    "hinglish": ("Abhi kaam chal raha hai.", "Ho gaya: {}.", "Ab {}.", "agla step soch rahi hoon", "Jawab taiyar hote hi bhej dungi."),
-    "hindi": ("काम चल रहा है।", "हो गया: {}।", "अब {}।", "अगला कदम सोच रही हूँ", "जवाब तैयार होते ही भेज दूँगी।"),
+PROGRESS_LINE = {     # (opening, with something finished: "last thing done, now this", what it is doing between tools)
+    "english": ("Still on it 👀", "I {}, now {}", "putting it together"),
+    "hinglish": ("Abhi isi par lagi hoon 👀", "{}, ab {}", "jawab bana rahi hoon"),
+    "hindi": ("अभी इसी पर लगी हूँ 👀", "{}, अब {}", "जवाब बना रही हूँ"),
 }
 _ACTIVITY: dict[str, dict] = {}     # session id -> {"now": tool running or None, "done": tools finished}, for the progress notes
 SEARCH_ENOUGH, SEARCH_PLENTY = 4, 7      # web searches for one request before the model is told to answer (never blocked)
@@ -161,7 +161,7 @@ EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memo
              "audit_gst_register": register_audit.audit_gst_register, "tds_check": tds_check.tds_check,
              "open_spreadsheet": sheet_tools.open_spreadsheet,
              "edit_spreadsheet": sheet_tools.edit_spreadsheet, "query_spreadsheet": sheet_tools.query_spreadsheet,
-             "edit_document": doc_tools.edit_document,
+             "edit_document": doc_tools.edit_document, "pdf_tool": doc_tools.pdf_tool, "doc_format": doc_formats.doc_format,
              "ask_owner": extras.ask_owner, "law_lookup": statutes.law_lookup}
 
 
@@ -438,7 +438,7 @@ async def start_session(app, *, tenant, trust: str, trigger: str, content: str, 
 
 
 HEAVY_TOOLS = frozenset({"run_python", "inspect_and_import_file", "browser_step", "browse", "read_attachment", "make_document",
-                         "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document"})
+                         "open_spreadsheet", "edit_spreadsheet", "query_spreadsheet", "edit_document", "pdf_tool"})
 
 
 def heavy(messages: list[dict]) -> bool:
@@ -485,6 +485,9 @@ def careful(messages: list[dict]) -> bool:
 
 
 _FILE_ASK = re.compile(r"\b(pdf|excel|xlsx)\b", re.I)
+# A file named as where to read from, in a saved reminder: 'notes.pdf', 'timetable PDF (name.pdf) se padh ke', 'from the excel'.
+_FILE_READ = re.compile(r"[\w-]+\.(?:pdf|xlsx)\b|\b(?:pdf|excel|xlsx)\b(?:\s*\([^)]*\))?(?:\s+files?)?\s+(?:se\b(?!\s+bhej)|से)"
+                        r"|\b(?:from|read)\s+(?:(?:the|my|your|this)\s+)?(?:\w+\s+)?(?:pdf|excel|xlsx)\b", re.I)
 
 # How hard to think, step by step. Most steps are routine (pick a tool, quote its sentences) and run at the server's default ("low":
 # fast and cheap). A step thinks more when the turn shows it needs to: law and accounting always at "max" (careful); "high" once the
@@ -570,8 +573,6 @@ def _detail(name: str, args) -> str:
     if name == "browser_step" and args.get("action") == "navigate" and args.get("url"):
         host = re.sub(r"^(?:https?://)?(?:www\.|m\.)?", "", str(args["url"])).split("/")[0]
         return host[:40]
-    if name == "browse" and args.get("goal"):
-        return _words(str(args["goal"]))
     if name == "web_search" and args.get("query"):
         return _words(str(args["query"]))
     return ""
@@ -592,22 +593,23 @@ def progress_text(activity: dict | None, language: str, n: int) -> str:
     about the work yet (no tool has run), the plain notes."""
     plain = PROGRESS_NOTES_IN.get(language, PROGRESS_NOTES)
     lang = language if language in ACTIVITY else "english"
-    words, (opening, done_fmt, now_fmt, thinking, closing) = ACTIVITY[lang], PROGRESS_LINE[lang]
+    words, (opening, both, thinking) = ACTIVITY[lang], PROGRESS_LINE[lang]
     activity = activity or {}
-    done = list(dict.fromkeys(words[t][1] for t in activity.get("done", ()) if t in words))[-3:]
     now = words[activity["now"]][0] if activity.get("now") in words else ""
     if now and activity.get("detail"):
-        now = f"{now}: {activity['detail']}"
+        now = f"{now} ({activity['detail']})"
+    # the last thing finished, when it is not the same kind of work as now ("I looked it up, now looking it up" says nothing)
+    done = [words[t][1] for t in activity.get("done", ()) if t in words and t != activity.get("now")][-1:]
     if not done and not now:
         return plain[min(n, len(plain) - 1)]
-    parts = [opening] + ([done_fmt.format(", ".join(done))] if done else []) + [now_fmt.format(now or thinking), closing]
-    return " ".join(parts)
+    line = both.format(done[0], now or thinking) if done else now
+    return f"{opening} {line[0].upper()}{line[1:]}"
 _SEND_ASK = re.compile(r"(bhej|send|bana|de do|dedo|chahiye|chahie|mail)", re.I)
 
 
 # A job handed to the owner's PC must not also be done here: the owner gets two results, and ours was made without reading
 # their files. These are the tools that would do or deliver it. A new owner message lifts the block.
-PC_DOES_IT = frozenset({"run_python", "make_document", "edit_spreadsheet", "edit_document", "send_file_to_owner", "browser_step"})
+PC_DOES_IT = frozenset({"run_python", "make_document", "edit_spreadsheet", "edit_document", "pdf_tool", "send_file_to_owner", "browser_step"})
 ON_THE_PC = ("This job is on the owner's PC now; do not do or send it here. Reply in one or two lines that their PC is working on it "
              "and the result will come in this chat. If they also asked for something separate, say you will do it when they send "
              "it as its own message.")
@@ -634,7 +636,12 @@ def owes_file(messages: list[dict]) -> bool:
     if handed_to_pc(messages):
         return False      # the PC makes it
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
-    if last < 0 or not (_FILE_ASK.search(messages[last]["content"]) and _SEND_ASK.search(messages[last]["content"])):
+    if last < 0:
+        return False
+    asked = messages[last]["content"]
+    if due := due_run.parse(asked):     # a due reminder: only what it says to do, and a file it only reads from is not one to make
+        asked = _FILE_READ.sub(" ", due["instruction"])
+    if not (_FILE_ASK.search(asked) and _SEND_ASK.search(asked)):
         return False
     return not any(m["role"] == "tool" and (('"sent": true' in m["content"] and '"filename"' in m["content"]) or '"files_sent_to_owner": ["' in m["content"])
                    for m in messages[last:])        # gst_reconcile / bank_reconcile / ageing_report send their own files
@@ -913,6 +920,9 @@ _NOT_POSSIBLE = re.compile(r"((phone|number|mobile).{0,40}(nahi|not |missing|no 
                            r"ledger mein nahi|no customer|koi customer nahi|kaunsa|which one)", re.I)
 
 
+OWN_REMINDER_TOOLS = frozenset({"schedule_followup", "list_followups", "cancel_followup"})
+
+
 def _sent_to_customer(call: dict) -> bool:
     if call["function"]["name"] != "send_whatsapp_message":
         return False
@@ -930,6 +940,13 @@ def owes_card(messages: list[dict], reply: str) -> bool:
     ask = messages[last]["content"] if last >= 0 else ""
     if handed_to_pc(messages):
         return False      # "send it from my laptop" is the PC's job, with its own approval
+    # Seen live, 19-22 Dec 2026: students and founders who asked for their OWN reminders ("set reminders", "reminder kr dena 4 bje",
+    # "beautify the reminder") were answered "there is no customer message to send here". A reminder for themselves needs no card.
+    system = str(messages[0].get("content") or "") if messages and messages[0]["role"] == "system" else ""
+    if prompt.NO_LEDGER in system:
+        return False      # no customers at all
+    if any(c["function"]["name"] in OWN_REMINDER_TOOLS for m in messages[last:] for c in (m.get("tool_calls") or [])):
+        return False      # this turn set, listed or changed a reminder for the person themselves
     if not _REMIND_ASK.search(ask) or _QUESTION.search(ask) or _LIST_ASK.search(ask) or _NOT_POSSIBLE.search(reply or ""):
         return False
     return not any(_sent_to_customer(c) for m in messages[last:] for c in (m.get("tool_calls") or []))
@@ -943,12 +960,14 @@ async def run(app, sid: str, fallback=None) -> None:
         _mark(app, sid, False)
 
 
-async def _language(app, tenant) -> str:
+async def _language(app, tenant, asked: str = "") -> str:
+    """The language they chose, else the one they just wrote in."""
     pool = getattr(getattr(app, "state", None), "pool", None)
     if pool is None:
         return ""
     try:
-        return (await prefs.get(pool, str(tenant.id)))["language"] or ""
+        chosen = (await prefs.get(pool, str(tenant.id)))["language"] or ""
+        return prefs.written_in(asked) if chosen in ("", "auto") else chosen
     except Exception:
         log.warning("language setting not read for a progress note")
         return ""
@@ -966,7 +985,10 @@ async def _progress(app, row, tenant) -> None:
         tg = getattr(getattr(app, "state", None), "tg", None)
         typing = row["channel"] == "telegram" and tg is not None and getattr(tenant, "telegram_chat_id", None)
         sid = str(row.get("id") or "")
-        language = await _language(app, tenant)
+        turn = row.get("messages") or []
+        asked = next((str(m.get("content") or "") for m in reversed(turn) if m.get("role") == "user"
+                      and not str(m.get("content") or "").startswith("[system note]")), "")
+        language = await _language(app, tenant, asked)
         sent, last, gap = 0, "", PROGRESS_FIRST_S
         for _ in range(PROGRESS_MAX * 3):
             waited = 0.0
@@ -1022,7 +1044,8 @@ async def _run(app, sid: str, fallback=None) -> None:
             messages[0] = {"role": "system", "content": await build_system(app, tenant, row["trust"], str(row["id"]),
                                                                           query=latest_owner_text(messages),
                                                                           law=look["law"] if look is not None else None,
-                                                                          books=look["books"] if look is not None else None)}
+                                                                          books=look["books"] if look is not None else None,
+                                                                          about_smara=look.get("smara", True) if look is not None else None)}
         while budget < limit or (limit < STEP_CEILING and still_progressing(messages)):
             if budget >= limit:            # a long task that is still getting somewhere: more steps, not a stop
                 limit = min(limit + STEP_GRACE, STEP_CEILING)
@@ -1034,7 +1057,7 @@ async def _run(app, sid: str, fallback=None) -> None:
             await _take_inbox(app, row, messages)          # owner messages sent during the last step are read now
             messages = compact(messages)
             try:
-                msg = await app.state.llm.chat(messages, tools_for(messages), allow_fallback=not heavy(messages),
+                msg = await app.state.llm.chat(messages, offered(app, messages), allow_fallback=not heavy(messages),
                                                effort=effort_for(messages))
             except (RateLimited, httpx.TransportError, httpx.HTTPStatusError) as err:
                 if isinstance(err, httpx.HTTPStatusError) and err.response.status_code < 500:
@@ -1088,7 +1111,8 @@ async def _run(app, sid: str, fallback=None) -> None:
                                  "but you did not call send_whatsapp_message to the CUSTOMER, so the owner has no approval card (a draft sent to the owner "
                                  "is not one). Call send_whatsapp_message now with to set to the customer and the exact message (after the owner's tap they get a link and send it from their own WhatsApp). "
                                  "If it cannot be sent (no phone number, unknown customer, or a supplier who is not a customer), say that "
-                                 "plainly instead; for a supplier, give the owner the text to send from their own WhatsApp."})
+                                 "plainly instead; for a supplier, give the owner the text to send from their own WhatsApp. If they were asking for a reminder "
+                                 "for THEMSELVES, ignore this note and answer them as you were about to. " + claim_check.REWRITE})
                 continue
             if not calls and not claims_checked and row["trust"] == "TRUSTED" and claim_check.worth_checking(messages[:-1], msg.get("content") or ""):
                 claims_checked = True      # self-check, any subject and language: done-claims against the receipts, figures from nowhere
@@ -1225,7 +1249,7 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             result = {"error": err}
         if name == "web_search" and (advice := search_advice(messages)):
             result = {"advice": advice, **result}        # first, so the cut on long results never removes it
-        limit = 6000
+        limit = 6000 + (reader.column_padding(result) if name == "read_attachment" else 0)
         if name == "browser_step":
             from src.agent import web as _web
             result = await _web.read_anyway(app, args, result)
@@ -1252,6 +1276,15 @@ def tools_for(messages: list[dict]) -> list[dict]:
     if any(c["function"]["name"] in tools.ACCOUNTS_TOOLS for m in messages for c in (m.get("tool_calls") or [])):
         return tools.TOOLS
     return tools.CORE_TOOLS
+
+
+def offered(app, messages: list[dict]) -> list[dict]:
+    """tools_for, without the Google tools where Google sign-in is not set up: they could only fail (connect_account stays, it says so)."""
+    chosen = tools_for(messages)
+    settings = getattr(app.state, "settings", None)
+    if settings is None or google_account.configured(app):
+        return chosen
+    return [t for t in chosen if t["function"]["name"] not in tools.GOOGLE_TOOLS]
 
 
 GUIDE_KEY = "how_to_work_the_page"

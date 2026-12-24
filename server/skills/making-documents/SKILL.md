@@ -1,6 +1,6 @@
 ---
 name: making-documents
-description: Creating professional PDF and Word documents for the owner (statements, reminder letters, schedules, reports, custom workings). Use whenever the owner asks for a PDF, a Word file, a statement, a letter or any document to send or print.
+description: Making PDF and Word documents in any layout (reports, letters, invoices, certificates, flyers, timetables for school, study or shifts, statements), with their photos and logo, in the person's own saved format. Use whenever they ask for a PDF, Word file, timetable, letter or any document to send or print.
 ---
 
 # Making documents that look professional
@@ -23,6 +23,45 @@ original file when they want it exact.
 
 After it returns: read `figures`, confirm they match what the owner asked about, then `send_file_to_owner(file_ref)`. Send the file; do not paste its contents. If the owner wants a customer to receive it, tell them where it is and offer to draft the covering WhatsApp message for their approval. Files go to the owner only.
 
+## Pick the layout: `style`
+| style | for | what it does |
+|---|---|---|
+| `report` (default) | workings, reports, summaries | letterhead band, headline numbers, tables |
+| `letter` | applications, notices, letters | letterhead, date on the right, `title` shown as the subject line; write the body as `letter` blocks |
+| `invoice` | bills, quotations, receipts | big INVOICE title (use `title` for Quotation etc.), meta box (date, bill to, due), table with a strong total row |
+| `certificate` | certificates, awards | landscape, framed, centred, serif; `subtitle` = "This certificate is presented to", a `heading` = the name, `signature` blocks sit side by side |
+| `flyer` | offers, events, notices to put up | coloured title band, big centred text, photos |
+| `timetable` | school, study, exam, shift or duty schedules | landscape, compact, made for one `timetable` block |
+| `minimal` | plain black and white | no colours |
+
+`look` changes the details: `accent` (#RRGGBB or a colour name), `font` (serif | sans), `landscape`, `page` (A4 | A5 | A3 | Letter),
+`letterhead` (the name at the top), `line` (address or contact under it), `footer`, `border` (a frame), `logo` (the file_ref of a picture
+they sent). Use their exact words for names and addresses.
+
+## Their own format (remember how they like it)
+- If they have a saved format, make_document uses it by itself (the result says `used_format`). `my_format: "none"` makes one plain.
+- When they say they like a document's look, want "always like this", send a sample of their format (a PDF or photo of their letterhead,
+  bill or certificate), or send a logo for their documents: `doc_format(action: "save", name, style, look, logo_ref | sample_ref,
+  default: true)`. With `sample_ref` the colour, font, letterhead and logo are read from the sample; tell them what was taken in one
+  line so they can correct it. The first saved format becomes the default.
+- Offer to save a look at most once, after they liked a document. Never save one without their wish.
+- To change only the colour or logo later, save again with the same name; `doc_format(action: "list")` shows what is saved.
+
+## Timetables
+One `timetable` block, `style: "timetable"`:
+`{"type": "timetable", "corner": "Time", "columns": ["Mon", "Tue", ...], "rows": [["8:00-8:45", "Maths\nMr Rao", "English", ...], ...],
+"legend": [["Lab", "Room 12"]]}`. A cell can have up to 3 lines (subject, teacher, room): the first is bold. Every subject keeps one
+colour; a row that is the same in every column ("Lunch break") becomes one band; the same subject in back-to-back rows of a day
+becomes one tall cell. A shift roster is the same grid: columns = days or dates, rows = people or shifts. A study plan: columns = days,
+rows = time slots or weeks. Work out the slots first (start, period length, breaks) and check that each subject gets the hours asked
+for before you make it; ask once if periods per day, days or breaks are missing. A long plan (a month) is one block per week with a
+`heading` before each.
+
+## Photos and logos
+`{"type": "image", "file_ref": "<a photo from the chat>", "width": 60, "caption": "...", "align": "center"}` (width = % of the page
+width). The logo goes in `look.logo` (or their saved format). Only pictures they sent or files you made can be used; a picture that
+cannot be read is left out and named in `notes`.
+
 ## Custom documents: blocks
 `blocks` is a list; each block has a `type`:
 - `heading` {text}
@@ -32,8 +71,15 @@ After it returns: read `figures`, confirm they match what the owner asked about,
 - `table` {columns: [{label, kind?: "money", align?}], rows: [[...]], total_row?: [...], caption?}. Give money columns as plain rupee numbers with `kind: "money"`; they are shown as Rs with Indian grouping. Dates as text like "05 Nov 2026".
 - `bar_chart` {title, items: [{label, value}], money?: true}
 - `keyvalues` {items: [[label, value]]}
+- `bullets` / `numbered` {items: [...]}
+- `letter` {text} (letter body, greeting and sign-off included) and `signature` {text: "Principal"}
+- `image` and `timetable` (above), `page_break`, `spacer`
 
 Limits: 60 blocks, 500 rows per table, 12 columns. Longer detail belongs in an Excel file.
+
+## Their own PDF files (not made by you)
+Joining PDFs or photos into one, splitting, removing, reordering or turning pages, adding blank pages, putting a logo, signature,
+"PAID", a watermark or page numbers on pages: `pdf_tool` (see editing-files-in-place). Changing words in their file: `edit_document`.
 
 ## Quality rules (these are what separate good from sloppy)
 1. **Verify first.** Compute with `run_python`, print the totals, and only then put them in the document. A total row must equal the sum of its rows.

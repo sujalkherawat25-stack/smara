@@ -64,7 +64,7 @@ services:
     networks: [smara, memoryos_default]
 
   # Runs the agent's Python on uploaded files. No network at all, read-only root,
-  # tmpfs scratch, capped memory/CPU/pids; jobs run as `nobody` (see sandbox/runner.py).
+  # tmpfs scratch, capped memory/CPU/pids; each worker's jobs run as a user of their own (see sandbox/runner.py).
   smara_sandbox:
     build:
       context: ..
@@ -84,7 +84,7 @@ services:
     cpus: 3
     pids_limit: 512
     cap_drop: [ALL]
-    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE]   # runner only; jobs run as nobody with no caps
+    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE]   # runner only; jobs run as their own users with no caps
     security_opt:
       - no-new-privileges:true
 

@@ -202,6 +202,9 @@ class BrowserRouter:
     async def close(self, sid: str) -> None:
         await self.server.close(sid)
 
+    async def erase(self, tenant_id: str) -> None:
+        await self.server.erase(tenant_id)
+
     async def close_all(self) -> None:
         self._walls.clear()
         await self.server.close_all()

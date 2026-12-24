@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from . import smara_bridge as bridge
 from .agent_audit import scrub
-from .native_computer import CRITICAL, luhn_card_like, redact
+from .native_computer import CRITICAL, CRITICAL_HINDI, GOES_AHEAD, luhn_card_like, redact
 
 # Things the engine's own secret test (OTP, PIN, card, UPI, Aadhaar, account number) does not name: a PAN or other tax
 # or bank identifier, a bank code.
@@ -81,6 +81,17 @@ DISK_WORDS = re.compile(r"\b(disk|drive|partition|volume|memory card|sd card|usb
 WEB_COMMIT = re.compile(r"\b(save|update|apply|book|reserve|invite|subscribe|unsubscribe|donate|resend|register|enrol+|sign ?up)\b", re.I)
 
 
+# Sites about tax, government filings, banks and payments, by address. There a button that says only "Proceed", "Yes" or "OK", or
+# one with no name, asks too: it can be the step that files a return or pays.
+FINANCE_HOST = re.compile(r"(^|\.)(gov|nic)\.in$|bank|(^|\.)(onlinesbi|razorpay|paytm|phonepe|cashfree|billdesk|payu|ccavenue|stripe|paypal|instamojo|"
+                          r"tdscpc|traces|pay|payments|checkout|netbanking)\.", re.I)
+
+
+def goes_ahead(label: str, facts: dict) -> bool:
+    name = " ".join(str(label or facts.get("words") or "").split())
+    return bool(GOES_AHEAD.match(name)) if name else True
+
+
 def critical_label(label: str, facts: dict) -> str:
     """The first send/pay/delete/submit-like word on the control: its visible name, or (for a button) its title, name or id."""
     named = [label]
@@ -89,6 +100,8 @@ def critical_label(label: str, facts: dict) -> str:
         for found in CRITICAL.finditer(_words(text)):
             if PAGE_HARMLESS.match(found.group(0)) and not (found.group(0).lower() == "format" and DISK_WORDS.search(text)):
                 continue
+            return found.group(0)
+        if (found := CRITICAL_HINDI.search(str(text))):
             return found.group(0)
         found = WEB_COMMIT.search(_words(text))
         if found:
@@ -129,5 +142,8 @@ def refusal(action: str, value, label: str, facts: dict, host: str):
         word = critical_label(label, facts)
         if word:
             return "critical", (f"“{shown}” looks like a step that sends, pays, deletes, posts, confirms or submits something (“{word.lower()}”). "
+                                "Call browser_act_confirmed with the same arguments so the owner is asked first.")
+        if FINANCE_HOST.search(host or "") and goes_ahead(label, facts):
+            return "critical", (f"“{shown}” is on a tax, government, bank or payment site, where such a button can file or pay. "
                                 "Call browser_act_confirmed with the same arguments so the owner is asked first.")
     return None

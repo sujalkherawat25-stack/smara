@@ -48,8 +48,9 @@ def test_progress_notes_name_the_site_or_the_question():
     act = {"now": "browser_step", "detail": al._detail("browser_step", {"action": "navigate", "url": "https://www.ca2013.com/section-188/"}), "done": ["web_search"]}
     assert act["detail"] == "ca2013.com"
     assert "ca2013.com" in al.progress_text(act, "english", 0)
-    goal = al._detail("browse", {"goal": "Due dates for filing Form MSME-1 half-yearly return under the Specified Companies rules"})
+    goal = al._detail("web_search", {"query": "Due dates for filing Form MSME-1 half-yearly return under the Specified Companies rules"})
     assert goal == "Due dates for filing Form MSME-1 half-yearly…"     # cut, and marked as cut
+    assert al._detail("browse", {"goal": "Today is Monday 21 December 2026. Get the fares"}) == ""   # an order to the web helper, not for them
     assert al._detail("browser_step", {"action": "click", "ref": 3}) == "" and al._detail("browser_step", None) == ""
     assert "ca2013" not in al.progress_text({"now": "browser_step", "done": []}, "english", 0)      # no detail: as before
 

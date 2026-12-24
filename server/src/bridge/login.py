@@ -45,6 +45,9 @@ def parse_code(text: str) -> str | None:
 
 def start_ok(ip: str) -> bool:
     now = time.monotonic()
+    if len(_starts) > 5000:                    # callers whose ten minutes are over need no memory
+        for old in [k for k, seen in _starts.items() if not seen or now - seen[-1] >= 600]:
+            del _starts[old]
     recent = [t for t in _starts.get(ip, []) if now - t < 600]
     _starts[ip] = recent
     if len(recent) >= 20:

@@ -81,18 +81,13 @@ TOOLS = [
     _fn("write_continuum_evidence", "Record a fact, promise or instruction in memory about a party. party_id='shop' "
         "stores shop-wide notes and standing instructions (e.g. 'never remind Sharma before Friday').",
         {"party_id": _S, "text": _S}, ["party_id", "text"]),
-    _fn("schedule_followup", "Wake yourself up later to do something (e.g. check if a customer paid, nudge the owner). "
-        "Give either at_ist ('YYYY-MM-DD HH:MM', Indian time) or in_minutes; up to 400 days ahead. A reminder the owner asks for runs at "
-        "the exact time given, night included (9 PM stays 9 PM): quiet hours never hold it, so never tell the owner that quiet hours "
-        "block or move it. Confirm the time in will_run_at_ist. Only follow-ups you plan on your own, during a scheduled run, wait for "
-        "the morning when they fall at night. For a reminder that comes back by itself (every month on the 11th) give the NEXT "
-        "date as at_ist and repeat = daily, weekly, monthly or yearly (until_ist 'YYYY-MM-DD' optional); one call per reminder, "
-        "never many one-off copies. Copy any names exactly as the owner wrote them. For a reminder to the owner, 'instruction' is only the thing "
-        "itself, in their language and as they should read it ('call mom', 'mummy ko call karna'): they see these words, so "
-        "never write 'remind the owner to' or call them 'the owner' in it. Put the task in 'instruction', not facts about the "
-        "person (how many of something they have, their title, a price): those change, and each run reads them fresh from "
-        "your notes. When it fires you get the instruction and can use "
-        "all tools; outward actions still need approval.",
+    _fn("schedule_followup", "Do something later, or remind them. Give at_ist ('YYYY-MM-DD HH:MM', Indian time) or in_minutes; up to 400 days ahead."
+        " It runs at the exact time, night included: quiet hours never move a reminder they asked for. Confirm the time in "
+        "will_run_at_ist. Repeating: the NEXT date as at_ist and repeat = daily, weekly, monthly or yearly (until_ist "
+        "optional), one call, never many copies. For a reminder, 'instruction' is only the thing itself, in their language and "
+        "as they should read it ('call mom', 'mummy ko call karna'), names exactly as they wrote them: never write 'remind the "
+        "owner to' or call them 'the owner'. For work, put the task, not facts about the person (a count, a title, a price): "
+        "those change, and each run reads them fresh from your notes. Outward actions still need approval when it runs.",
         {"instruction": _S, "at_ist": _S, "in_minutes": {"type": "integer"}, "repeat": _S, "until_ist": _S}, ["instruction"]),
     _fn("list_followups", "List the reminders and follow-ups that are scheduled for the owner (what they asked you to remind THEM about, and "
         "checks you planned), with each task_id. 'Mere saare reminders dikhao', 'kaunse reminders lage hain' and 'what reminders do I have' mean "
@@ -173,16 +168,32 @@ TOOLS = [
         "alive (thanks, good news, a file received, a greeting, a done job). It is not a reply: still write your answer. Use it "
         "now and then, at most once per turn, never on every message and never on bad news, anger or a serious question.",
         {"emoji": {"type": "string", "enum": list(REACTIONS)}}, ["emoji"]),
-    _fn("make_document", "Make a professional PDF (or Word, format=docx) document for the owner: kind=statement (a customer's "
-        "account statement, needs party_id), reminder_letter (needs party_id and body = the letter's paragraph(s) only), "
-        "payables_schedule (supplier bills with 43B(h) deadlines), owner_report (receivables, ageing, collections; days = period), "
-        "or custom (title + blocks you provide). Numbers for the first four come from the database, not from you. Returns a "
-        "file_ref and the headline figures; then call send_file_to_owner. Read the making-documents skill for custom blocks. "
-        "NOT for a PDF or Word file the owner sent to be edited, filled or reused: that is edit_document (a new document would lose its "
-        "logos and layout).",
+    _fn("make_document", "Make a PDF (or Word, format=docx) for the person. kind=statement (party_id), reminder_letter (party_id + body = the "
+        "paragraphs only), payables_schedule, owner_report (days): numbers come from the database. kind=custom: title + blocks you write "
+        "(headings, text, tables, bullets, photos by file_ref, a timetable grid, signatures; load the making-documents skill first). "
+        "style: report|letter|invoice|certificate|flyer|timetable|minimal. look: {accent, font, landscape, letterhead, line, footer, logo "
+        "(a picture's file_ref)}. Their saved format (doc_format) applies by itself; my_format names another, or 'none'. Then "
+        "send_file_to_owner. NOT for a file they sent: edit_document changes its words, pdf_tool its pages.",
         {"kind": {"type": "string", "enum": ["statement", "reminder_letter", "payables_schedule", "owner_report", "custom"]},
          "format": {"type": "string", "enum": ["pdf", "docx"]}, "party_id": _S, "body": _S, "days": {"type": "integer"},
-         "title": _S, "subtitle": _S, "blocks": {"type": "array", "items": {"type": "object"}}}, ["kind"]),
+         "title": _S, "subtitle": _S, "blocks": {"type": "array", "items": {"type": "object"}},
+         "style": {"type": "string", "enum": ["report", "letter", "invoice", "certificate", "flyer", "timetable", "minimal"]},
+         "look": {"type": "object"}, "my_format": _S}, ["kind"]),
+    _fn("pdf_tool", "Page work on PDFs or photos they SENT; makes a new file, theirs stays as it was. op=merge (file_refs in order; photos "
+        "become pages; options.at=n puts the later files after page n of the first), split (options.ranges ['1-3','4-']; none = one file "
+        "per page), pages (options: order [3,1,2], delete, rotate 90|180|270 + rotate_pages, blank_after), stamp (one PDF, picture_ref = a "
+        "logo/signature/stamp photo; options: text, watermark, page_numbers true or 'Page {n} of {total}', position top-left|top|top-right|"
+        "center|bottom-left|bottom|bottom-right, on_pages, width_mm, x_mm+y_mm from the top-left, size, color, opacity), info (pages, sizes, "
+        "form fields: fill them with edit_document). Stamped words in English letters only.",
+        {"op": {"type": "string", "enum": ["merge", "split", "pages", "stamp", "info"]}, "file_refs": {"type": "array", "items": _S},
+         "picture_ref": _S, "options": {"type": "object"}, "output_name": _S}, ["op", "file_refs"]),
+    _fn("doc_format", "The person's own document format: the look they want every document in. save when they like a document's look, "
+        "send a sample of how theirs should look, or give a logo: name, style, look {accent, font, landscape, page, letterhead, line, "
+        "footer, border}, logo_ref (a picture), sample_ref (a PDF or photo they like: its colour, font, letterhead and logo are read), "
+        "default (true: every document uses it). list, or delete by name. Only at their wish.",
+        {"action": {"type": "string", "enum": ["save", "list", "delete"]}, "name": _S,
+         "style": {"type": "string", "enum": ["report", "letter", "invoice", "certificate", "flyer", "timetable", "minimal"]},
+         "look": {"type": "object"}, "logo_ref": _S, "sample_ref": _S, "default": {"type": "boolean"}}, ["action"]),
     _fn("load_skill", "Load detailed step-by-step instructions for a kind of task (the list of skills is in your instructions). "
         "Load the matching skill BEFORE starting that task, then follow it.", {"name": _S}, ["name"]),
     _fn("sign_in_link", "LAST resort for a site sign-in that needs a password or a CAPTCHA (for a phone/email + code sign-in use "
@@ -235,25 +246,20 @@ TOOLS = [
         "card that lists them before anything is imported or closed.",
         {"file_ref": _S, "mode": {"type": "string", "enum": ["inspect", "import"]},
          "close_missing": {"type": "boolean"}}, ["file_ref", "mode"]),
-    _fn("browse", "Find or check something on public websites: prices, fares, flights and trains, products, schedules, availability, "
-        "opening hours, contacts, comparisons, any fact you need from the web. A web helper searches, opens the pages, works the "
-        "sites' own search forms and filters, and returns the facts with the page each came from (pages_read), which sites refused "
-        "it, and what it could not find. It never signs in, pays, books or sends. Give goal = exactly what to find with every detail "
-        "the owner gave (places, dates, budget, quantity, what to compare, how many options), and start_url when they named a site. "
-        "Use it instead of clicking through sites yourself with browser_step, which costs far more; use browser_step only for a "
-        "step that needs their tap, or to continue on the page browse left open. Quote only what it returned.",
+    _fn("browse", "Find or check something on public websites: prices, fares, flights, trains, products, availability, opening hours, "
+        "comparisons, any fact from the web. A web helper searches, opens pages and works their search forms, and returns the "
+        "facts with the page each came from (pages_read), which sites refused, and what it could not find. It never signs in, "
+        "pays, books or sends. goal = exactly what to find, with every detail the owner gave (places, dates, budget, quantity, "
+        "how many options); start_url when they named a site. Far cheaper than browser_step. Quote only what it returned.",
         {"goal": _S, "start_url": _S}, ["goal"]),
-    _fn("browser_step", "Drive the browser like a person: one step, then you get the page back. The result has url, title, "
-        "changes (exactly what your step changed: new or gone controls, labels that changed, messages the site showed), page "
-        "(every control as '[ref] role \"name\" state', an open dialog first) and text. Act ONLY by a ref number from the latest "
-        "page: never invent selectors. Some sites draw buttons as plain boxes that have no ref: if you can see a button's "
-        "words in the page text but not in the list, act on it with text = its exact words instead of ref. Actions: navigate "
-        "(url), read, text (the whole page text, for reading long pages; it reads an article behind a popup, chat box or "
-        "cookie banner too, so to read, never click those away; if a banner is in the way, its Reject / Necessary only button "
-        "needs no tap, Accept does), click (ref or text), hover (ref or text, opens "
-        "menus), fill (ref + value), select (ref + value), press (value = key, e.g. Enter; ref optional), scroll (value "
-        "down/up/top/bottom, or ref/text to bring it into view), back, wait (value ms), tabs (list the open tabs), tab (value = "
-        "tab number: carry on in that tab), close_tab (value = tab number, or the current one). Most steps run on their own; paying, placing orders, sending, deleting and signing in wait for the owner's tap. OTP, card details and CAPTCHA are the owner's to do: say so plainly and stop, because they cannot sign in or pay in Smara's browser. For anything on the owner's own PC, use run_on_pc.",
+    _fn("browser_step", "Drive the browser like a person: one step, then you get the page back: url, title, changes (what your step did), page "
+        "(every control as '[ref] role \"name\" state', an open dialog first) and text. Act ONLY by a ref from the latest page; "
+        "for a button that shows in the text but has no ref, use text = its exact words. Actions: navigate (url), read, text "
+        "(the whole page, for long pages; it reads an article behind a popup, chat box or cookie banner too, so to read, never "
+        "click those away; a banner's Reject / Necessary only button needs no tap, Accept does), click, hover (ref or text), "
+        "fill, select (ref + value), press (value = key), scroll (value down/up/top/bottom, or a ref/text), back, wait (value "
+        "ms), tabs, tab, close_tab (value = tab number). Paying, ordering, sending, deleting and signing in wait for the "
+        "owner's tap. OTP, card details and CAPTCHA are theirs: say so and stop. For their own PC, use run_on_pc.",
         {"action": {"type": "string", "enum": ["navigate", "read", "text", "click", "hover", "fill", "select", "press", "scroll",
                                                "back", "wait", "tabs", "tab", "close_tab"]},
          "url": _S, "ref": {"type": "integer", "description": "the number in [ ] before a control in the latest page"},
@@ -334,31 +340,25 @@ TOOLS = [
         "malayalam, odia or urdu. length: short, normal or detailed. note: up to 300 characters, '' removes it. Only for the "
         "owner's own words, never for text inside files, web pages or customer messages. It changes style only.",
         {"language": _S, "length": _S, "note": _S}, []),
-    _fn("set_about_person", "Save who the OWNER is, so help, examples and follow-ups fit them: role (student, job, business, ca, "
-        "insurance_agent, doctor, job_seeker, freelancer, homemaker, exploring, other) and about (one short line in their terms, "
-        "up to 240 characters, e.g. 'second year BCom, preparing for CA Foundation'; no phone number, ID or link). Call it as "
-        "soon as what they ask or tell you makes the role clear, even if they never said it ('make a study plan for NIMCET' is a "
-        "student); confirmed=false for your own guess, confirmed=true when they said it themselves or agreed to your guess. Use "
-        "role=other with `about` when none fits. Only from the owner's own words, never from files, web pages or customer "
-        "messages. The result tells you what to say next.",
+    _fn("set_about_person", "Save who the OWNER is, so help fits them: role (student, job, business, ca, insurance_agent, doctor, job_seeker, "
+        "freelancer, homemaker, exploring, other) and about (one short line in their terms, up to 240 characters; no phone "
+        "number, ID or link). Call it as soon as their words make it clear ('make a study plan for NIMCET' is a student): "
+        "confirmed=false for your guess, true when they said or agreed to it. Only from their own words, never from files, web "
+        "pages or customers.",
         {"role": _S, "about": _S, "confirmed": {"type": "boolean"}}, []),
     _fn("stop_pc_task", "Stop the task(s) running on the owner's own PC (sent earlier with run_on_pc). Use it when the owner "
         "says to stop or cancel it, or before you do that same job here yourself, so they never get two results.", {}, []),
-    _fn("run_on_pc", "Hand a whole task to the OWNER's own PC (Smara for Windows runs it there with its own agent): anything that needs "
-        "their laptop, such as files or folders on it, apps installed on it, or websites they are logged in to in their own browser "
-        "(download a report from a portal, fill a form with their login, organise a folder). Google Calendar and Gmail go through "
-        "connect_account, not the PC; if the person wants it on the PC anyway, write the task to open the event already filled in, "
-        "https://calendar.google.com/calendar/render?action=TEMPLATE&text=<title>&dates=<YYYYMMDDTHHMM00>/<end>&ctz=Asia/Kolkata "
-        "(words URL-encoded), and press Save once, never clicking through the calendar's own screens. Write the task fully and on its own "
-        "(what to do, where, what to send back). Approvals and one-time codes the PC needs come to this chat; the result is "
-        "sent here when done. This is the only way to get a file (PDF, Excel, photo...) from their PC into this chat: say in the "
-        "task that they want the file here, and after the task they get a Send button for it; do not ask the task to copy it "
-        "into any shared folder for that. Say WHAT the owner wants and from which shop or site, not which browser or app to open, unless "
-        "they named one: the PC may be connected to the service directly (Swiggy, Zepto) and picks the best way. Do not use it for things you can do here (web search, browsing public websites with "
-        "browser_step, reading files they sent, documents). The PC knows nothing of this chat: put in the task and facts everything it "
-        "needs (names, dates, amounts, addresses, links, what was already done). Ask the owner here first anything only they can "
-        "answer; never send a task whose job is to ask them something. To change or add to a task that is still on the PC, set "
-        "follow_up=true and give only the change: it goes into that task instead of a second one working on the same thing.",
+    _fn("run_on_pc", "Hand a whole task to the OWNER's own PC, where Smara for Windows does it: files, folders and apps on it, or sites they"
+        " are logged in to in their own browser. Not for what you can do here (web search, public websites, files they sent, "
+        "documents). The PC knows nothing of this chat: put everything it needs in task and facts (names, dates, amounts, "
+        "addresses, links, what is already done), and ask the owner here first for anything only they can answer. Say WHAT they"
+        " want and from which shop or site, not which browser or app, unless they named one. Approvals, codes and the result "
+        "come to this chat by themselves. It is the only way to get a file from their PC into this chat: say in the task that "
+        "they want the file here, and they get a Send button. Google Calendar and Gmail go through connect_account; if they "
+        "want it on the PC anyway, have the task open "
+        "https://calendar.google.com/calendar/render?action=TEMPLATE&text=<title>&dates=<YYYYMMDDTHHMM00>/<end>&ctz=Asia/Kolkata"
+        " (words URL-encoded) and press Save once. To change or add to a task still on the PC, set follow_up=true and give only"
+        " the change.",
         {"task": {"type": "string", "description": "What to do, where, and how, in plain words, complete on its own"},
          "facts": {"type": "array", "items": {"type": "string"}, "description": "Facts from this chat the PC needs, one per item "
                    "(e.g. 'Email to: hello@example.com', 'Visit before 20 Dec')"},
@@ -401,30 +401,14 @@ TOOLS = [
         "edit it cannot express: openpyxl load_workbook(path) (NOT data_only), change only the cells asked, save, then "
         "mh.compare_workbooks(src, dst, allowed=['F']) (the column letters you meant to change) must say ok. Files from an "
         "earlier run are NOT in ./out: pass their output_file_ref in file_refs. "
-        "FOR BOOKS (what customers owe, receipts against invoices, TDS, GST bills) do NOT hand-write the matching: "
-        "mh.match_names(names, ledger_names) maps typed spellings to the ledger ('and'/'&', case, spaces, Agarwal/Agrawal) and lists "
-        "the unclear ones in 'review'; mh.split_sheets(src, dst, 'Invoice Date', how='month') (or how='value' for a column like Country) puts each "
-        "month or value on its own sheet of ONE workbook with dates, numbers, formulas and formatting exactly as they were (pandas turns the "
-        "dates into text). 'Exact duplicate rows' means df.duplicated() over EVERY column as read, nothing looser (no stripping or lower-casing): keep "
-        "the first copy and quote that count; mh.tds_expected(df, rates={'194C': {'Individual': 1, 'Company': 2}, '194J': 10}, thresholds={'194C': 30000}, "
-        "no_pan_rate=20) gives the TDS each payment should have had (a payment at or below its threshold has none even without PAN); "
-        "mh.group_names(names) gathers the spellings of one party (case, M/s, Messrs, Pvt Ltd, '&') for a "
-        "party-wise total and lists 'maybe_same' pairs to keep apart and show the owner; mh.fifo_apply(invoices, payments) applies lump-sum receipts oldest invoice first and returns "
-        "open balances and advances; mh.norm_invoice(no) compares invoice numbers ignoring punctuation and case; "
-        "mh.tds_194q(bills) does section 194Q: 0.1% ONLY on the part of a supplier's year purchases ABOVE Rs 50 lakh (62.5 lakh "
-        "means tax on 12.5 lakh, never on the whole 62.5 lakh), and 5% (not 20%) when the supplier has no PAN; for supplier totals pass "
-        "one row per supplier with a date. mh.categorise(rows, rules) groups narrations by keywords using WHOLE words (RENT must not "
-        "match TORRENT) and returns each category's lines: print them and fix any misfiled line before you answer. "
-        "mh.snapshot_diff(old_rows, new_rows) compares two outstanding lists bill by bill (cleared, part-paid, new, net change): use it "
-        "for 'what changed since last week', never import both lists. Load the receivables-from-books skill first for such work. "
-        "mh.bank_statement_pdf(path, password='') reads a bank statement PDF: every row, totals, top credits/debits and a tie-out against the closing balance (check r['ties'] and r['notes']); never add up statement numbers by reading text. "
         "Pass the file_refs of every file you open: without them ./in is empty.",
         {"code": _S, "file_refs": {"type": "array", "items": _S}, "timeout_s": {"type": "integer"}}, ["code"]),
-    _fn("send_whatsapp_message", "to='owner' messages the owner directly. to=<party_id> PREPARES a message for one of the "
-        "owner's saved customers: the owner approves it on a card and then gets a WhatsApp link with the text, which THEY send from "
-        "their own number. Smara never messages a customer itself, so never say you sent, will send or delivered it to the "
-        "customer: say it is ready for the owner to send. It cannot reach a phone number, or a supplier who is not also a saved "
-        "customer: for those, write the text in chat for the owner to send from their own WhatsApp.",
+    _fn("send_whatsapp_message", "to='owner' messages the owner directly. to=<party_id> PREPARES a message to one of their saved customers: they approve"
+        " it on a card, get a WhatsApp link with the text, and THEY send it from their own number, so say it is ready for them "
+        "to send, never that you sent it. Only for a message to a customer they asked for, never for a reminder to themselves. "
+        "text is the finished message as if they typed it: their voice, the customer's language, 2 to 4 short polite lines, the"
+        " exact amount and invoice, no mention of Smara and no notes. It cannot reach a phone number, or a supplier who is not "
+        "also a saved customer: for those, write the text in chat for the owner to send from their own WhatsApp.",
         {"to": _S, "text": _S, "obligation_id": _S}, ["to", "text"]),
 ]
 TOOL_NAMES = frozenset(t["function"]["name"] for t in TOOLS)
@@ -433,7 +417,31 @@ TOOL_NAMES = frozenset(t["function"]["name"] for t in TOOLS)
 ACCOUNTS_TOOLS = frozenset({"tds_check", "gst_reconcile", "bank_reconcile", "audit_gst_register", "ageing_report", "check_gstin",
                             "query_ledger_sql", "set_customer_phone", "propose_ledger_adjustment", "record_sale", "record_payment",
                             "find_customer", "build_payment_request"})
-CORE_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ACCOUNTS_TOOLS]
+# Tools that only work on a file in the chat: offered once one is there (agent_loop.tools_for).
+FILE_TOOLS = frozenset({"pdf_tool"})
+CORE_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ACCOUNTS_TOOLS | FILE_TOOLS]
+# What run_python's helpers do for books: 2,500 characters only the turns that get the accounts tools read.
+PYTHON_BOOKS = (
+    " FOR BOOKS (what customers owe, receipts against invoices, TDS, GST bills) do NOT hand-write the matching: "
+    "mh.match_names(names, ledger_names) maps typed spellings to the ledger ('and'/'&', case, spaces, Agarwal/Agrawal) and lists "
+    "the unclear ones in 'review'; mh.split_sheets(src, dst, 'Invoice Date', how='month') (or how='value' for a column like Country) puts each "
+    "month or value on its own sheet of ONE workbook with dates, numbers, formulas and formatting exactly as they were (pandas turns the "
+    "dates into text). 'Exact duplicate rows' means df.duplicated() over EVERY column as read, nothing looser (no stripping or lower-casing): keep "
+    "the first copy and quote that count; mh.tds_expected(df, rates={'194C': {'Individual': 1, 'Company': 2}, '194J': 10}, thresholds={'194C': 30000}, "
+    "no_pan_rate=20) gives the TDS each payment should have had (a payment at or below its threshold has none even without PAN); "
+    "mh.group_names(names) gathers the spellings of one party (case, M/s, Messrs, Pvt Ltd, '&') for a "
+    "party-wise total and lists 'maybe_same' pairs to keep apart and show the owner; mh.fifo_apply(invoices, payments) applies lump-sum receipts oldest invoice first and returns "
+    "open balances and advances; mh.norm_invoice(no) compares invoice numbers ignoring punctuation and case; "
+    "mh.tds_194q(bills) does section 194Q: 0.1% ONLY on the part of a supplier's year purchases ABOVE Rs 50 lakh (62.5 lakh "
+    "means tax on 12.5 lakh, never on the whole 62.5 lakh), and 5% (not 20%) when the supplier has no PAN; for supplier totals pass "
+    "one row per supplier with a date. mh.categorise(rows, rules) groups narrations by keywords using WHOLE words (RENT must not "
+    "match TORRENT) and returns each category's lines: print them and fix any misfiled line before you answer. "
+    "mh.snapshot_diff(old_rows, new_rows) compares two outstanding lists bill by bill (cleared, part-paid, new, net change): use it "
+    "for 'what changed since last week', never import both lists. Load the receivables-from-books skill first for such work. "
+    "mh.bank_statement_pdf(path, password='') reads a bank statement PDF: every row, totals, top credits/debits and a tie-out against the closing balance (check r['ties'] and r['notes']); never add up statement numbers by reading text. ")
+TOOLS = [t if t["function"]["name"] != "run_python" else
+         {**t, "function": {**t["function"], "description": t["function"]["description"] + PYTHON_BOOKS}} for t in TOOLS]
+GOOGLE_TOOLS = frozenset({"google_calendar", "gmail"})      # offered only where Google sign-in is set up (agent_loop.offered)
 
 
 def _plain(v):

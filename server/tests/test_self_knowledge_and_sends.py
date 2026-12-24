@@ -155,10 +155,10 @@ def test_a_cut_list_says_how_many_rows_there_are_and_how_to_read_every_one():
 
 # ---------------------------------------------------------------------------------------- 4. what Smara knows about itself
 def test_smara_knows_who_makes_it_where_its_pages_are_and_what_it_cannot_do():
-    block = " ".join(identity.prompt_block().split())
+    block = " ".join((identity.CORE + identity.prompt_block()).split())        # what a turn asking about Smara reads
     for fact in ("Syntarus", "ai.syntarus.com", "ai.syntarus.com/privacy", "hello@syntarus.com", "Never search the web about yourself",
                  "DELETE MY ACCOUNT", "DELETE ALL FILES", "'delete 3'", "file a return", "passwords or OTPs",
-                 "never offer to walk them through a portal", "Keep internal details private", "hardware", "cloud provider",
+                 "or to walk them through a portal", "Keep internal details private", "hardware", "cloud provider",
                  "www.syntarus.com", "Continuum", identity.STORE_URL, "out now for everyone", "login ABCD-EFGH"):
         assert fact in block, fact
     assert site_pages.EMAIL == identity.EMAIL                       # the site and the agent give one address
