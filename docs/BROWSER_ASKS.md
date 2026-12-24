@@ -40,3 +40,12 @@ The approval card, the phone card and the Desktop job board show "Click the “S
 
 ## Smara's own bar (18 Dec 2026)
 The blue "Smara is working on this page" bar sits at the top centre of the page, where most sites keep their search. It lets clicks through, and its Stop button steps aside only while Smara itself presses (until the button is up, at most 1.5 s). Stop still works at every other moment.
+
+## The same rule on Hosted
+
+What a request does is read by one function in the shared engine (`request_effect` in `smara_bridge.py`), used by both apps. On Hosted
+(`server/src/box/click_guard.py`) a click is only held back once the site knows the person (a saved sign-in, or one made through the
+sign-in link) or has been given details of theirs; before that a click cannot commit them to anything. A held-back click becomes the
+usual approval card, and runs once after a Yes. The button's words are not used for this, so any language or an icon is covered.
+
+Limits: a change sent as a plain GET or over a WebSocket is not seen; a page's background worker is not started, so it cannot send around the check.

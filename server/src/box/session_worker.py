@@ -20,6 +20,7 @@ import re
 import sys
 from pathlib import Path
 
+from src.box.click_guard import ClickGuard
 from src.box.guard import check_url
 from src.box.tools import browser_page
 
@@ -81,7 +82,17 @@ async def person(page, cmd: dict) -> dict:
     return {"error": "unknown action"}
 
 
-async def handle(page, cmd: dict) -> dict:
+async def handle(page, cmd: dict, guard: ClickGuard | None = None) -> dict:
+    if guard is None:
+        return await _handle(page, cmd)
+    guard.begin(cmd, engine.current(page).url)
+    out = await _handle(page, cmd)
+    if guard.stopped and isinstance(out, dict):
+        out["stopped_before_sending"], guard.stopped = guard.stopped, None
+    return out
+
+
+async def _handle(page, cmd: dict) -> dict:
     action = cmd.get("action")
     if str(action).startswith("person_"):
         return await person(page, cmd)
@@ -107,11 +118,12 @@ async def main() -> None:
     state = None
     if "--state" in sys.argv:
         state = json.loads(await loop.run_in_executor(None, sys.stdin.readline) or "{}")
-    async with browser_page(tenant_id=tenant, storage_state=state) as page:
+    guard = ClickGuard(engine.request_effect, (state or {}).get("sites") or ())
+    async with browser_page(tenant_id=tenant, storage_state=state, allows=guard.allows) as page:
         print(json.dumps({"ready": True}), flush=True)
         while line := await loop.run_in_executor(None, sys.stdin.readline):
             try:
-                out = await handle(page, json.loads(line))
+                out = await handle(page, json.loads(line), guard)
             except Exception as e:
                 out = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
             print(json.dumps(out, default=str), flush=True)

@@ -100,7 +100,7 @@ class Browsers:
     def page(self, sid):
         return {}
 
-    async def step(self, sid, args, tenant_id=None):
+    async def step(self, sid, args, tenant_id=None, **kw):
         self.calls.append(args["action"])
         return self.later.pop(0) if args["action"] == "read" and self.later else {}
 
@@ -131,7 +131,7 @@ class Cloud:
     def page(self, sid):
         return {}
 
-    async def step(self, sid, args, tenant_id=None):
+    async def step(self, sid, args, tenant_id=None, **kw):
         url = args.get("url", "")
         self.opened.append(url)
         if "indeed" in url:
@@ -195,7 +195,7 @@ class Pages(Cloud):
         super().__init__()
         self.shows = shows
 
-    async def step(self, sid, args, tenant_id=None):
+    async def step(self, sid, args, tenant_id=None, **kw):
         url = args.get("url", "")
         self.opened.append(url)
         return {"url": url, **self.shows(url)}

@@ -288,7 +288,7 @@ async def open_gate(app, ctx: SessionCtx, tenant, name: str, args: dict, card: s
 
 async def execute_approved(app, ctx: SessionCtx, tenant, name: str, args: dict) -> dict:
     if name == "browser_step":
-        return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id)
+        return await app.state.browsers.step(ctx.id, args, tenant_id=ctx.tenant_id, leave="all")
     if name == "cancel_followup":
         from src.agent import extras
         return await extras.cancel_followup(app, ctx, args)

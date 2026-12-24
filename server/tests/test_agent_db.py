@@ -277,6 +277,27 @@ async def test_browser_read_runs_but_click_waits_for_owner(env):
     assert [s["action"] for s in br.steps] == ["navigate", "click"] and "Submit" in br.steps[1]["selector"]
 
 
+async def test_a_click_the_browser_held_back_becomes_a_card_and_runs_once_approved(env):
+    """The button's words said nothing; what the page tried to send did."""
+    br, left = env.app.state.browsers, []
+
+    async def step(sid, args, leave="ask", **kw):
+        br.open.add(sid)
+        left.append((args["action"], leave))
+        held = {"stopped_before_sending": {"site": "example.com", "what": "changes"}} if args["action"] == "click" and leave != "all" else {}
+        return {"url": "https://example.com/form", "title": "Form", "page": '[3] button "OK"', "text": "ok", **held}
+    br.step = step
+    br.page = lambda sid: {"url": "https://example.com/form", "title": "Form", "page": '[3] button "OK"'} if sid in br.open else {}
+    env.app.state.llm = ScriptLLM(call("browser_step", action="navigate", url="https://example.com/form"),
+                                  call("browser_step", action="click", ref=3), say("Done."))
+    await dispatch(env.app, owner("w9h", "carry on at example.com"))
+    sid = (await one(env.pool, "select id from agent_sessions where status = 'WAITING_APPROVAL'"))["id"]
+    assert left[-1] == ("click", "ask")
+    await dispatch(env.app, owner("w10h", button=f"ag_ok:{sid}"))
+    assert left[1:] == [("click", "ask"), ("click", "all")]
+    assert (await one(env.pool, "select status from agent_sessions where id = %s", sid))["status"] == "DONE"
+
+
 # ---------------------------------------------------------------- import with self-verification
 
 def attached_ref(messages) -> str:

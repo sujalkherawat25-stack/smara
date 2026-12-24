@@ -38,7 +38,7 @@ class _Browsers:
     def __init__(self, page_result):
         self.page_result, self.steps = page_result, []
 
-    async def step(self, sid, args, tenant_id=None):
+    async def step(self, sid, args, tenant_id=None, **kw):
         self.steps.append(args)
         return self.page_result(args)
 
