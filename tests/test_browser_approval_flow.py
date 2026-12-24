@@ -17,6 +17,8 @@ import threading
 
 import pytest
 
+from smara.native_addresses import KnownAddresses
+from smara.native_ask_policy import auto_answer
 from smara.native_browser_control import manage
 from smara.native_provider import ChatEndpoint, ResponsesAdapter
 from smara.native_runtime import launch_options
@@ -58,8 +60,15 @@ class Host:
         self.server, self.approvals, self.mode, self.owner = server, approvals, mode, owner
         self.cards, self.reached, self.declined = [], [], []
 
+    def answered_by_the_relay(self, name, arguments):
+        """The relay's own rule for opening an address (native_addresses), as the app gets it; every other step asks here."""
+        request = {"id": 1, "method": "mcpServer/elicitation/request", "params": {
+            "threadId": "t", "serverName": "smara_browser", "mode": "form", "message": f'Allow the smara_browser MCP server to run tool "{name}"?',
+            "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_params": arguments}, "requestedSchema": {"type": "object", "properties": {}}}}
+        return name == "browser_open" and bool(auto_answer(request, self.mode, addresses=KnownAddresses()))
+
     def call(self, name, arguments):
-        if self.approvals[name] == "prompt":
+        if self.approvals[name] == "prompt" and not self.answered_by_the_relay(name, arguments):
             self.cards.append((name, arguments.get("action"), arguments.get("ref")))
             answer = False if self.mode == "plan" else self.owner(name, arguments)    # Plan only says No at once, without asking
             if not answer:
