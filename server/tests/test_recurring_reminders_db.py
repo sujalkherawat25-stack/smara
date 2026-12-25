@@ -97,7 +97,7 @@ async def test_a_daily_reminder_that_fails_keeps_its_time_and_is_not_set_twice(e
     env.app.state.settings = NIGHT
     monkeypatch.setattr(clock, "now", lambda: ist(2026, 12, 24, 10))
     ctx = SessionCtx(str(uuid4()), env.t.id, "TRUSTED")
-    await extras.schedule_followup(env.app, ctx, {"instruction": "Share market news bhejo: Sensex, Nifty, LIC share price",
+    await extras.schedule_followup(env.app, ctx, {"instruction": "Share market news bhejo: Sensex, Nifty, bank stocks",
                                                   "at_ist": "2026-12-25 09:00", "repeat": "daily"})
     env.app.state.llm = ScriptLLM(*[RuntimeError("down")] * 12)
     for i in range(4):
@@ -107,7 +107,7 @@ async def test_a_daily_reminder_that_fails_keeps_its_time_and_is_not_set_twice(e
     assert "due_at" not in nxt["payload"]                               # the next day starts clean
 
     monkeypatch.setattr(clock, "now", lambda: ist(2026, 12, 25, 12, 30))
-    again = await extras.schedule_followup(env.app, ctx, {"instruction": "Share market news 9:00 AM par, Sensex, Nifty, LIC share price ke saath",
+    again = await extras.schedule_followup(env.app, ctx, {"instruction": "Share market news 9:00 AM par, Sensex, Nifty aur bank stocks ke saath",
                                                           "at_ist": "2026-12-26 09:00", "repeat": "daily"})
     assert again.get("already_scheduled") is True
     async with env.pool.connection() as c:

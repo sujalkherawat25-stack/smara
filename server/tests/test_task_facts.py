@@ -63,7 +63,7 @@ def test_a_task_the_model_says_does_not_carry_the_fact_is_left_alone():
     # code put a note about the 10:00 news in front of it anyway.
     old = "Owner wants insurance news daily at 8:30 and share market news at 9:00 on WhatsApp."
     new = "Owner wants insurance news daily at 8:30, share market news at 9:00 and ET breaking news at 10:00 on WhatsApp, as PDF."
-    task = "Share market news bhejo: Sensex, Nifty, LIC aur insurance stocks, market reaction - owner ko WhatsApp par PDF mein."
+    task = "Share market news bhejo: Sensex, Nifty, bank stocks, market reaction - owner ko WhatsApp par PDF mein."
     llm = FakeLLM(task)
     assert asyncio.run(tf._rewrite(llm, task, old, new, old)) == task
     assert len(llm.asked) == 1                                               # not asked again, and no note added
