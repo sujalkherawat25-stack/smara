@@ -174,3 +174,15 @@ async def test_after_three_turned_back_repeats_the_job_ends_with_what_it_has():
     app.state.browsers.url = "https://fly.example/"
     out = await job(app)
     assert out["unfinished"] and out["model_calls"] == 6 and acted(app) == ["click", "click"]
+
+
+async def test_a_browser_that_breaks_ends_the_step_not_the_chat():
+    """25 Dec 2026: one TypeError inside the helper failed six reminder runs in a row; a broken step is now an error the job can act on."""
+    llm = LLM(call("act", actions=[{"action": "navigate", "url": "https://fly.example/"}]), say("Not found: fares. The browser failed."))
+    app = App(llm)
+
+    async def broken(*_a, **_k):
+        raise TypeError("step() got an unexpected keyword argument")
+    app.state.browsers.step = broken
+    out = await job(app)
+    assert out["found"].startswith("Not found") and "the browser failed on this step (TypeError)" in llm.seen[1][0][-1]["content"]

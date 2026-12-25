@@ -178,7 +178,9 @@ class BrowserRouter:
     def page(self, sid: str) -> dict:
         return self.server.page(sid)
 
-    async def step(self, sid: str, args: dict, tenant_id: str | None = None) -> dict:
+    async def step(self, sid: str, args: dict, tenant_id: str | None = None, leave: str = "ask", search: bool = False) -> dict:
+        """`leave` and `search` come from the app (policy.browser_leave) and go to the browser unchanged: they decide what a click
+        may send without the owner's tap. Named here, not taken as **kwargs, so a new one cannot be dropped without notice."""
         args = {k: v for k, v in args.items() if k != "on_pc"}     # an old habit from the PC browser: ignored here
         navigate = args.get("action") == "navigate"
         if not navigate and not self.server.alive(sid):
@@ -188,7 +190,7 @@ class BrowserRouter:
             return {"error": f"{site} turned Smara's cloud browser away earlier in this chat ({what}), so it was not opened again: "
                              "it would show the same page. Use another site that has the same information. If only this site has "
                              "it, tell the owner plainly.", "refused": True, "browser": "cloud"}
-        out = await self.server.step(sid, args, tenant_id=tenant_id)
+        out = await self.server.step(sid, args, tenant_id=tenant_id, leave=leave, search=search)
         self._note_wall(sid, args, out)
         return {**out, "browser": "cloud"} if isinstance(out, dict) else out
 
