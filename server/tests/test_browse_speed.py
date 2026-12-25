@@ -222,3 +222,28 @@ async def test_a_spinner_that_never_goes_away_is_looked_at_once_not_three_times(
     b = Browsers([dict(stuck), dict(stuck), dict(stuck)])
     await job(b).loaded(dict(stuck))
     assert b.calls.count("read") == 1
+
+
+# ---------------------------------------------------------------- what a click may send reaches the real browser through the router
+
+def test_the_router_takes_every_setting_the_browser_takes():
+    """24 Dec 2026: the browser began taking `leave` and `search` and the router in front of it did not, so every page step in a
+    chat or a reminder failed with a TypeError. The fakes in these tests took **kw and hid it."""
+    import inspect
+    from src.box.browser_session import BrowserSessions
+    browser = set(inspect.signature(BrowserSessions.step).parameters) - {"by_person"}      # the sign-in link calls the browser itself
+    assert browser <= set(inspect.signature(device.BrowserRouter.step).parameters)
+
+
+async def test_what_a_click_may_send_is_passed_on_unchanged():
+    seen = []
+
+    class Exact(Cloud):
+        async def step(self, sid, args, tenant_id=None, by_person=False, leave="ask", search=False):
+            seen.append((leave, search))
+            return {"url": args.get("url", ""), "title": "ok"}
+    router = device.BrowserRouter(None, Exact())
+    await router.step("chat", {"action": "navigate", "url": "https://shop.example/"})
+    await router.step("chat", {"action": "click", "ref": 3}, leave="all")
+    await router.step("chat", {"action": "fill", "ref": 2, "value": "atta"}, leave="look", search=True)
+    assert seen == [("ask", False), ("all", False), ("look", True)]
