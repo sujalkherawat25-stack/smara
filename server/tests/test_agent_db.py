@@ -521,3 +521,19 @@ def test_a_question_about_whom_to_chase_is_not_an_order_to_send_a_reminder():
     for text in ("Gupta ko reminder bhejo", "Ravi ko payment ka reminder bhej do", "remind Ravi about the payment",
                  "अग्रवाल एजेंसीज को पेमेंट का रिमाइंडर भेजो", "Gupta Traders ko payment ka reminder bhejo, UPI ke saath."):
         assert owes_card([{"role": "user", "content": text}], "Draft ready."), text
+
+
+async def test_a_web_lookup_that_crashes_ends_that_step_not_the_chat(env, monkeypatch):
+    # 24-25 Dec 2026: an error inside the browse helper failed whole chats ("Sorry, I could not finish that") and reminders
+    from src.agent import browse
+
+    async def broken(*a, **k):
+        raise RuntimeError("the browser went away")
+
+    monkeypatch.setattr(browse, "run", broken)
+    llm = env.app.state.llm = ScriptLLM(call("browse", goal="find the syllabus for an exam"),
+                                        say("I could not open the site just now; here is what I know."))
+    await dispatch(env.app, owner("w-browse", "Syllabus for the entrance exam"))
+    assert "the web lookup failed (RuntimeError)" in llm.last_tool_result(1)["error"]      # the model was told, and carried on
+    assert (await one(env.pool, "select status from agent_sessions"))["status"] == "DONE"
+    assert "could not open the site" in env.app.state.wa.sent[-1]["text"]["body"]

@@ -55,3 +55,15 @@ def test_a_bad_rewrite_is_retried_once_then_the_new_value_goes_in_front():
 def test_without_a_model_the_new_value_goes_in_front():
     out = asyncio.run(tf._rewrite(None, TASK, OLDS, NEW, OLD15))
     assert out == tf.NOTE.format(new=NEW) + TASK
+
+
+def test_a_task_the_model_says_does_not_carry_the_fact_is_left_alone():
+    # 25 Dec 2026: "news at 8:30 and share market news at 9:00" became "... and ET news at 10:00"; the 9:00 share market
+    # reminder shares those words but carries no outdated value. The model returned it unchanged, as it is told to, and the
+    # code put a note about the 10:00 news in front of it anyway.
+    old = "Owner wants insurance news daily at 8:30 and share market news at 9:00 on WhatsApp."
+    new = "Owner wants insurance news daily at 8:30, share market news at 9:00 and ET breaking news at 10:00 on WhatsApp, as PDF."
+    task = "Share market news bhejo: Sensex, Nifty, bank stocks, market reaction - owner ko WhatsApp par PDF mein."
+    llm = FakeLLM(task)
+    assert asyncio.run(tf._rewrite(llm, task, old, new, old)) == task
+    assert len(llm.asked) == 1                                               # not asked again, and no note added

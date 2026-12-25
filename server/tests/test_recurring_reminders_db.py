@@ -91,6 +91,30 @@ async def test_a_run_that_fails_for_good_still_keeps_the_monthly_series_alive(en
     assert any(r["status"] == "PENDING" and r["run_at"] > ist(2026, 12, 31) for r in rows), rows
 
 
+async def test_a_daily_reminder_that_fails_keeps_its_time_and_is_not_set_twice(env, monkeypatch):
+    # 25 Dec 2026: three failed tries moved a daily 8:30 reminder to 8:51 the next day, and to 9:20 for the 9:00 one, so
+    # setting the 9:00 one again was not seen as a copy and the owner would have had it twice
+    env.app.state.settings = NIGHT
+    monkeypatch.setattr(clock, "now", lambda: ist(2026, 12, 24, 10))
+    ctx = SessionCtx(str(uuid4()), env.t.id, "TRUSTED")
+    await extras.schedule_followup(env.app, ctx, {"instruction": "Share market news bhejo: Sensex, Nifty, bank stocks",
+                                                  "at_ist": "2026-12-25 09:00", "repeat": "daily"})
+    env.app.state.llm = ScriptLLM(*[RuntimeError("down")] * 12)
+    for i in range(4):
+        await tasks.run_due(env.app, ist(2026, 12, 25, 9, 1) + timedelta(minutes=11 * i))
+    nxt = await one(env.pool, "select run_at, payload from agent_tasks where status = 'PENDING'")
+    assert nxt["run_at"] == ist(2026, 12, 26, 9, 0)                    # the time it was set for, not when the last try ran
+    assert "due_at" not in nxt["payload"]                               # the next day starts clean
+
+    monkeypatch.setattr(clock, "now", lambda: ist(2026, 12, 25, 12, 30))
+    again = await extras.schedule_followup(env.app, ctx, {"instruction": "Share market news 9:00 AM par, Sensex, Nifty aur bank stocks ke saath",
+                                                          "at_ist": "2026-12-26 09:00", "repeat": "daily"})
+    assert again.get("already_scheduled") is True
+    async with env.pool.connection() as c:
+        n = (await (await c.execute("select count(*) n from agent_tasks where status = 'PENDING'")).fetchone())["n"]
+    assert n == 1
+
+
 async def test_limits_and_bad_input(env, monkeypatch):
     env.app.state.settings = NIGHT
     monkeypatch.setattr(clock, "now", lambda: ist(2026, 11, 21, 10))

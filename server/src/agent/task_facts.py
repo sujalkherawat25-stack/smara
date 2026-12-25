@@ -11,7 +11,7 @@ import logging
 import re
 
 log = logging.getLogger(__name__)
-STATS = {"checked": 0, "rewritten": 0, "noted": 0, "failed": 0}
+STATS = {"checked": 0, "rewritten": 0, "unchanged": 0, "noted": 0, "failed": 0}
 MAX_TASKS = 50
 _SKIP = frozenset("the and for are was has have had now with that this from you your our not but all any per its owner "
                   "owners shop they them their she her him his who what when will can changed changes since about".split())
@@ -69,6 +69,11 @@ async def _rewrite(llm, instruction: str, old: str, new: str, latest: str) -> st
                 if clean(instruction, r, old, new):
                     STATS["rewritten"] += 1
                     return r
+                if r == instruction.strip() and not (stale_terms(old, new)[0] & _numbers(instruction)):
+                    # The model says this task does not carry the fact, and no outdated number is in it: it is left as it is.
+                    # (25 Dec 2026: a 9:00 share market reminder got a note about the 10:00 news one this way.)
+                    STATS["unchanged"] += 1
+                    return instruction
             except Exception:
                 log.warning("could not rewrite a task for a changed fact", exc_info=True)
     STATS["noted"] += 1
@@ -94,6 +99,8 @@ async def refresh_tasks(app, tenant_id: str, olds: list[str], new: str) -> int:
             if not instruction or NOTE.split("{")[0] in instruction and new in instruction or not mentions(instruction, old, new):
                 continue
             updated = await _rewrite(getattr(app.state, "llm", None), instruction, old, new, olds[0])
+            if updated == instruction:
+                continue
             async with app.state.pool.connection() as conn:
                 cur = await conn.execute(
                     """UPDATE agent_tasks SET payload = jsonb_set(payload, '{instruction}', %s::jsonb)
