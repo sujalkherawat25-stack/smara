@@ -3,8 +3,8 @@
     docker exec -w /app -e PYTHONPATH=/app smara_app python -m src.release_check
 
 deploy/release.sh runs this right after the new container is healthy and rolls back to the previous image when it fails.
-It changes nothing and messages no one: it reads pages over localhost, sends a webhook call with a wrong signature (refused
-before anything is read), builds the instructions for a few accounts (reads only), runs one tiny job in the code sandbox,
+It changes nothing and messages no one: it reads pages over localhost, opens Smara's own privacy page in the cloud browser,
+sends a webhook call with a wrong signature (refused before anything is read), builds the instructions for a few accounts (reads only), runs one tiny job in the code sandbox,
 and makes a few model calls with the full tool list and both effort settings, so a tool the provider refuses or a broken
 effort setting shows here instead of in every real chat. Exit code 1 when anything failed.
 """
@@ -90,6 +90,46 @@ async def sandbox(r: Report, settings) -> None:
           f"{time.monotonic() - started:.1f}s {str(out.get('error') or '')[:120]}")
 
 
+BROWSER_PAGE = "/privacy"     # Smara's own public page: the check never opens anyone else's site
+
+
+async def browser(r: Report, app) -> None:
+    """Opens one of Smara's own pages in the cloud browser through the very code a chat step and an approved click use
+    (agent_loop._execute, actions.execute_approved), with the same classes the app builds. On 24 Dec 2026 a setting the app
+    sent was refused one layer down and every browser step failed for 15 hours, while tests with stand-in browsers passed and
+    this check opened no page."""
+    from urllib.parse import urlsplit
+    from uuid import uuid4
+
+    from src.agent import actions
+    from src.agent.policy import SessionCtx
+    from src.agent_loop import _execute
+    from src.bridge.device import BrowserRouter
+    from src.box.browser_session import BrowserSessions
+    from src.desktop_updates import DEFAULT_BASE
+
+    base = urlsplit(app.state.settings.public_base_url or DEFAULT_BASE)
+    url = f"{base.scheme}://{base.netloc}{BROWSER_PAGE}"
+    app.state.browsers = BrowserRouter(app.state.pool, BrowserSessions(store=None))     # as src.main, with no saved sign-ins
+    ctx = SessionCtx(id=f"release-check-{uuid4()}", tenant_id="", trust="TRUSTED")
+    started = time.monotonic()
+    try:
+        opened = await _execute(app, ctx, None, "browser_step", {"action": "navigate", "url": url})
+        read = await actions.execute_approved(app, ctx, None, "browser_step", {"action": "read"}) \
+            if isinstance(opened, dict) and not opened.get("error") else {}
+        words = len(str((read or {}).get("text") or ""))
+        problem = (opened or {}).get("error") or (read or {}).get("error") or ("" if words > 200 else f"only {words} characters read")
+        r.add("cloud browser opens a page (chat step and approved step)", not problem,
+              f"{time.monotonic() - started:.1f}s" + (f", {str(problem)[:200]}" if problem else f", {words} characters"))
+    except Exception as e:
+        r.add("cloud browser opens a page (chat step and approved step)", False, f"{type(e).__name__}: {str(e)[:200]}")
+    finally:
+        try:
+            await app.state.browsers.close_all()
+        except Exception:
+            pass
+
+
 async def model(r: Report, llm, system: str) -> None:
     from src.agent import tools
     from src.agent_loop import CAREFUL_EFFORT
@@ -131,6 +171,7 @@ async def main() -> int:
     try:
         own = await instructions(r, app)
         await sandbox(r, s)
+        await browser(r, app)
         if llm.enabled:
             await model(r, llm, own)
         else:
