@@ -35,8 +35,13 @@ async def run_due(app, now: datetime) -> int:
             log.exception("agent task %s failed", t["id"])
             final = t["attempts"] >= MAX_ATTEMPTS
             async with app.state.pool.connection() as conn:
+                # A retry moves run_at; the time it was due is kept (due_at), so a daily reminder does not creep later each
+                # day it fails (8:30 became 8:51 on 25 Dec 2026), and a same-time copy is still recognised as one.
                 await conn.execute(
-                    "UPDATE agent_tasks SET status = %s, last_error = %s, run_at = %s WHERE id = %s",
+                    """UPDATE agent_tasks SET status = %s, last_error = %s, run_at = %s,
+                              payload = CASE WHEN payload ? 'due_at' THEN payload
+                                             ELSE payload || jsonb_build_object('due_at', run_at) END
+                        WHERE id = %s""",
                     ("FAILED" if final else "PENDING", f"{type(e).__name__}: {e}"[:300], now + RETRY_AFTER, t["id"]))
             if final:
                 await _chain(app, t, now)       # a failed run must not end a monthly reminder
@@ -60,12 +65,24 @@ async def _chain(app, t: dict, now: datetime) -> None:
     rec = (t["payload"] or {}).get("recur")
     if not rec:
         return
-    nxt = extras.next_run(t["run_at"], rec, now)
+    nxt = extras.next_run(due_time(t), rec, now)
     if nxt is None:
         return
+    payload = {k: v for k, v in reminder_text.clean_payload(t["payload"]).items() if k != "due_at"}
     async with app.state.pool.connection() as conn:
         await conn.execute("INSERT INTO agent_tasks (tenant_id, run_at, kind, payload, created_by_session) VALUES (%s, %s, 'followup', %s, %s)",
-                           (t["tenant_id"], nxt, json.dumps(reminder_text.clean_payload(t["payload"])), t["created_by_session"]))
+                           (t["tenant_id"], nxt, json.dumps(payload), t["created_by_session"]))
+
+
+def due_time(t: dict) -> datetime:
+    """When a task was due: its run_at, or the time kept before retries moved run_at."""
+    kept = (t["payload"] or {}).get("due_at")
+    if kept:
+        try:
+            return datetime.fromisoformat(str(kept))
+        except ValueError:
+            pass
+    return t["run_at"]
 
 
 def _asked_for(payload: dict) -> str:

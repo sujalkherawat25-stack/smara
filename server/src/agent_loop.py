@@ -1226,8 +1226,14 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         elif d.verdict == "allow" and name == "browse" and (turned_back := enough_lookups(messages)):
             result = turned_back
         elif d.verdict == "allow" and name == "browse":
-            result = await browse.run(app, row, args, lambda: _ctx(row, cid, getattr(app.state, "browsers", None)),
-                                      lambda pool, row, usage: _record_usage(pool, row, usage, "browse"), tools.TOOL_NAMES)
+            try:
+                result = await browse.run(app, row, args, lambda: _ctx(row, cid, getattr(app.state, "browsers", None)),
+                                          lambda pool, row, usage: _record_usage(pool, row, usage, "browse"), tools.TOOL_NAMES)
+            except Exception as e:      # a broken lookup ends this step, not the person's chat (as any tool in _execute)
+                health_watch.tool_failed(name, e)
+                log.warning("tool browse raised %s", type(e).__name__, exc_info=True)
+                result = {"error": f"the web lookup failed ({type(e).__name__}). Use web_search, or answer with what you "
+                                   "have and say plainly what you could not check."}
         elif d.verdict == "allow":
             result = await _execute(app, ctx, tenant, name, args)
             if name == "make_document" and args.get("_unchecked") and isinstance(result, dict) and result.get("file_ref"):
