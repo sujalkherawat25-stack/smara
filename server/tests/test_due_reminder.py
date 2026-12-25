@@ -101,3 +101,26 @@ def test_a_reminder_that_carries_the_whatsapp_window_note_is_recognised(text):
 ])
 def test_an_ordinary_reminder_is_not_mistaken_for_the_note(text):
     assert not due_run.has_window_note(text)
+
+
+# ------------------------------------------------------------------------------------------------ our tags are not their words
+FILE_LINE = "[The owner attached a file: file_ref=local:abc123:notes.pdf; caption: -]"
+
+
+def test_the_tags_smara_adds_are_not_kept_as_the_owners_words():
+    said = f"[sent while you were working]\nsend me insurance news daily at 8:30\n{FILE_LINE}"
+    messages = [{"role": "user", "content": said}]
+    assert extras._owner_words(messages, None) == "send me insurance news daily at 8:30"
+
+
+def test_a_message_that_was_only_a_file_leaves_no_words_and_the_note_is_used():
+    from src.loop import tasks
+    only_file = f"[sent while you were working]\n{FILE_LINE}"
+    assert extras._owner_words([{"role": "user", "content": only_file}], None) == ""
+    # a task saved before this fix still has the tags: the note the owner gets is the instruction, never the file tag
+    assert due_run.saved_words(only_file) == ""
+    assert tasks._asked_for({"instruction": "send the insurance news", "owner_said": only_file}) == "send the insurance news"
+
+
+def test_the_owners_own_brackets_are_kept():
+    assert due_run.owner_text("[urgent] call Ravi at 5") == "[urgent] call Ravi at 5"

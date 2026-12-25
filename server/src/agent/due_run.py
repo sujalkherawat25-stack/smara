@@ -13,6 +13,13 @@ DUE_TRIGGERS = ("scheduled_followup", "owner_reminder")
 
 _SAYS = re.compile(r"What it says:\n(.*?)\n\[end of what it says\]", re.S)
 _WORDS = re.compile(r"Their exact words when they asked[^\n]*:\n\"(.*?)\"\n\[end of their words\]", re.S)
+# Tags Smara adds to a message it hands the model: they are ours, not the owner's words (src.agent.context, src.ingest.owner_flow)
+_OUR_TAGS = re.compile(r"^\[sent while you were working\]\s*$|^\[The owner attached a file: [^\n]*\]\s*$", re.M)
+
+
+def owner_text(content) -> str:
+    """A message as the owner wrote it: without the tags Smara added for the model. Empty when it was only a file."""
+    return "\n".join(line for line in _OUR_TAGS.sub("", str(content or "")).splitlines() if line.strip()).strip()
 
 
 def build(instruction: str, owner_said: str, now_text: str) -> str:
@@ -59,9 +66,9 @@ def saved_words(owner_said) -> str:
     if said.startswith("[system note]"):      # saved before 23 Dec 2026: a check of ours, kept in place of their words
         return ""
     if not is_due_prompt(said):
-        return said
+        return owner_text(said)
     inner = parse(said)
-    return inner["owner_said"] if inner else ""
+    return owner_text(inner["owner_said"]) if inner else ""
 
 
 def due_of(messages: list[dict]) -> dict | None:
