@@ -29,6 +29,7 @@ MAX_CALLS = 35               # model calls in one job (about 3,000 tokens each)
 MAX_TOKENS = 350_000         # prompt + answer tokens in one job (the old way spent this in about 13 clicks)
 MAX_SECONDS = 240            # one job's time: four jobs of 4 to 8 minutes each made one job search take 31 minutes (5 Dec 2026)
 PAGE_CHARS = 11000           # the latest page as the helper reads it
+HELPER_TEXT_CHARS = 2000     # a search result's page text as the helper reads it (up to 4 results carry one)
 LISTING_CHARS = 9000         # of which the numbered controls (a calendar or results list sits far down)
 TEXT_ROOM = 4000             # ...but the page's own words always get at least this much: a job or product page with 250 links
                              # left no room for its text, and the helper reopened it again and again (5 Dec 2026)
@@ -47,7 +48,8 @@ SYSTEM = """You are Smara's web helper. You do ONE job on public websites and re
 
 How to work:
 - Think in one line before each step: what you know, what is next. Take the shortest path. First use search to find a page that \
-already shows the answer (a listing, comparison, schedule or the official page), open it and read it. Use a site's own search form \
+already shows the answer (a listing, comparison, schedule or the official page), open it and read it; when search already gives \
+that page's text, read it there and do not open it. Use a site's own search form \
 only when no page shows the answer directly.
 - act runs up to 5 browser actions in order on the current page. It stops early when one fails or the page moves to a new address, \
 and then shows you the new page. Use refs only from the LATEST page. When you can see the controls, do a whole form in one act \
@@ -74,7 +76,8 @@ NOTED = {"type": "string", "description": "Facts from the page you are on now (o
 
 TOOLS = [
     {"type": "function", "function": {
-        "name": "search", "description": "Search the web: up to 8 results with title, address and a short snippet.",
+        "name": "search", "description": "Search the web: up to 8 results with title, address and a short snippet, and often the "
+                                          "text of the top pages.",
         "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "noted": NOTED}, "required": ["query"]}}},
     {"type": "function", "function": {
         "name": "act", "description": "Run 1 to 5 browser actions in order, then see the page. Actions: navigate (url), read, "
@@ -222,7 +225,8 @@ class Job:
             return json.dumps({"error": out["error"]})
         rows = out.get("results") or []
         self.steps.append(f"search {args.get('query')!r}: {len(rows)} results")
-        return "\n".join(f"- {r.get('title', '')} | {r.get('url', '')} | {r.get('snippet', '')[:200]}" for r in rows) or "no results"
+        return "\n".join(f"- {r.get('title', '')} | {r.get('url', '')} | {r.get('snippet', '')[:200]}"
+                         + (f"\n  page text: {r['text'][:HELPER_TEXT_CHARS]}" if r.get("text") else "") for r in rows) or "no results"
 
     async def act(self, args: dict) -> tuple[str, dict | None]:
         """Run the actions. Returns (what the helper sees, a stop for the main agent or None)."""

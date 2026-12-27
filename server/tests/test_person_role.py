@@ -1,6 +1,7 @@
 """Who the person is (role and one line), the search API order and the numbers by role. No database here: see
 test_person_role_db.py for the saved role, the tool, the follow-up and the operator summary. All names are made up."""
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -63,6 +64,35 @@ def test_tavily_results_become_the_same_list_the_agent_already_reads():
     assert out == [{"title": "LIC Jeevan Utsav", "url": "https://licindia.example/p/871", "snippet": ("Plan 871 details " * 40)[:300]}]
     url, auth, body = seen[0]
     assert url == "https://api.tavily.com/search" and auth == "Bearer tvly-test" and b"lic plan 871" in body
+
+
+def test_tavily_brings_the_text_of_the_top_pages_so_a_fact_needs_no_browser():
+    seen = []
+    page = "Darshan timings: 4:30 AM to 1 PM and 4 PM to 8:45 PM. Sandhya aarti at 6:30 PM. " * 60
+    rows = [{"title": f"Page {i}", "url": f"https://site{i}.example/t", "content": "short", "raw_content": page} for i in range(6)]
+    rows[1]["raw_content"] = "too short to be a page"
+    out = asyncio.run(web.tavily_search("tvly-test", "temple evening timings", client=tavily_client(rows, seen)))
+    assert json.loads(seen[0][2])["include_raw_content"] == "markdown"
+    assert [("text" in r) for r in out] == [True, False, True, True, False, False]        # the top 4 that have a real page
+    assert len(out[0]["text"]) == web.PAGE_TEXT_CHARS + 1 and out[0]["text"].endswith("…") and "\n" not in out[0]["text"]
+
+
+def test_with_page_text_the_agent_is_told_to_answer_from_it_and_the_helper_sees_it(monkeypatch):
+    with_text = [{"title": "A", "url": "https://a.example", "snippet": "s", "text": "Opens at 4 PM. " * 20}]
+    out, _ = search_with(monkeypatch, tavily="k", tavily_rows=with_text)
+    assert out["next"] == web.WITH_TEXT
+    out, _ = search_with(monkeypatch, tavily="k", tavily_rows=ROW)
+    assert "browser_step navigate" in out["next"]
+    from src.agent import browse
+
+    async def search(app, ctx, args):
+        return {"results": with_text}
+    monkeypatch.setattr(web, "web_search", search)
+    helper = browse.Job.__new__(browse.Job)
+    helper.steps, helper.app = [], None
+    helper.ctx = lambda: None
+    seen = asyncio.run(helper.search({"query": "q"}))
+    assert "page text: Opens at 4 PM." in seen
 
 
 class App:

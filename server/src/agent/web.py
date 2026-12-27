@@ -1,7 +1,8 @@
 """Web search for the agent.
 
 Runs the search API when one is set up, then Smara's own cloud browser. Read-only, so it runs without a
-tap; it returns a short list the agent can then open with browser_step.
+tap; it returns a short list the agent can then open with browser_step. Through Tavily the list also carries the text of the
+top pages, so most facts need no browser at all.
 """
 import base64
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
@@ -15,6 +16,11 @@ ENGINES = (
 )
 SKIP_HOSTS = ("duckduckgo.com", "bing.com", "microsoft.com", "msn.com", "go.microsoft.com", "r.bing.com")
 MAX_RESULTS = 8
+# Seen live, 20-27 Dec 2026: 3 in 4 replies that took over 3 minutes were web look-ups that opened page after page in the
+# browser for a fact the search itself could have carried. Tavily returns each result's page text in the same call (same credit).
+TEXT_RESULTS, PAGE_TEXT_CHARS = 4, 2500
+WITH_TEXT = ("The text of the top pages is in each result's `text`: answer from it and name the page it came from. Open a page "
+             "with browser_step only for what is not there (a form to fill, a list that loads later, a page the text cut off).")
 
 
 def real_url(href: str) -> str:
@@ -80,14 +86,21 @@ async def tavily_search(key: str, query: str, client=None) -> list[dict]:
     http = client or httpx.AsyncClient(timeout=15)
     try:
         r = await http.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"},
-                            json={"query": query, "max_results": MAX_RESULTS, "search_depth": "basic", "country": "india"})
+                            json={"query": query, "max_results": MAX_RESULTS, "search_depth": "basic", "country": "india",
+                                  "include_raw_content": "markdown"})
         r.raise_for_status()
         rows = r.json().get("results") or []
     finally:
         if client is None:
             await http.aclose()
-    return [{"title": (x.get("title") or "")[:150], "url": x.get("url", ""), "snippet": (x.get("content") or "")[:300]}
-            for x in rows if (x.get("url") or "").startswith("http")][:MAX_RESULTS]
+    out = [{"title": (x.get("title") or "")[:150], "url": x.get("url", ""), "snippet": (x.get("content") or "")[:300],
+            "raw": " ".join(str(x.get("raw_content") or "").split())}
+           for x in rows if (x.get("url") or "").startswith("http")][:MAX_RESULTS]
+    for i, row in enumerate(out):        # the text of the top pages comes with the search: a fact needs no browser trip
+        raw = row.pop("raw")
+        if i < TEXT_RESULTS and len(raw) >= 200:
+            row["text"] = raw[:PAGE_TEXT_CHARS] + ("…" if len(raw) > PAGE_TEXT_CHARS else "")
+    return out
 
 
 async def tavily_extract(key: str, url: str, client=None) -> str:
@@ -148,7 +161,8 @@ async def web_search(app, ctx: SessionCtx, args: dict) -> dict:
         try:
             if results := await tavily_search(tavily, query):
                 return {"query": query, "engine": "tavily-api", "via": "api", "results": results,
-                        "next": "open a result with browser_step navigate, then read it"}
+                        "next": WITH_TEXT if any("text" in r for r in results) else
+                                "open a result with browser_step navigate, then read it"}
         except Exception as e:
             last_error = f"tavily failed: {type(e).__name__}"
     key = getattr(app.state.settings, "brave_search_api_key", "")
