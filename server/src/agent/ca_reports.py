@@ -172,7 +172,10 @@ async def deliver(app, ctx, *, title: str, subtitle: str, blocks: list, xl_name:
             r = await extras.send_file_to_owner(app, ctx, {"file_ref": file_ref, "caption": caption if name == xl_name else f"{caption} (PDF)",
                                                            "resend": resend},
                                                 report_ref=ref)
-            (out["sent"].append(name) if r.get("sent") else out["not_sent"].__setitem__(name, r.get("error", "not sent")))
+            if r.get("sent") or r.get("queued_until_owner_reachable"):    # a held file goes the moment they reply
+                out["sent"].append(name if r.get("sent") else f"{name} (goes out when they next write)")
+            else:
+                out["not_sent"][name] = r.get("error", "not sent")
     return out
 
 

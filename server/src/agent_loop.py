@@ -129,6 +129,7 @@ PROGRESS_LINE = {     # (opening, with something finished: "last thing done, now
     "hinglish": ("Abhi isi par lagi hoon 👀", "{}, ab {}", "jawab bana rahi hoon"),
     "hindi": ("अभी इसी पर लगी हूँ 👀", "{}, अब {}", "जवाब बना रही हूँ"),
 }
+_SAME_WORK = {"web_search": "web", "browse": "web", "law_lookup": "web"}   # tools a progress note names as the same work
 _ACTIVITY: dict[str, dict] = {}     # session id -> {"now": tool running or None, "done": tools finished}, for the progress notes
 SEARCH_ENOUGH, SEARCH_PLENTY = 4, 7      # web searches for one request before the model is told to answer (never blocked)
 TYPING_EVERY_S = 4.5        # Telegram shows 'typing…' for about 5 seconds per call
@@ -598,8 +599,10 @@ def progress_text(activity: dict | None, language: str, n: int) -> str:
     now = words[activity["now"]][0] if activity.get("now") in words else ""
     if now and activity.get("detail"):
         now = f"{now} ({activity['detail']})"
-    # the last thing finished, when it is not the same kind of work as now ("I looked it up, now looking it up" says nothing)
-    done = [words[t][1] for t in activity.get("done", ()) if t in words and t != activity.get("now")][-1:]
+    # the last thing finished, when it is not the same kind of work as now ("I looked it up, now looking it up" says nothing;
+    # nor does "I searched the web, now looking it up on the web")
+    kind = lambda t: _SAME_WORK.get(t, t)
+    done = [words[t][1] for t in activity.get("done", ()) if t in words and kind(t) != kind(activity.get("now"))][-1:]
     if not done and not now:
         return plain[min(n, len(plain) - 1)]
     line = both.format(done[0], now or thinking) if done else now
@@ -643,7 +646,8 @@ def owes_file(messages: list[dict]) -> bool:
         asked = _FILE_READ.sub(" ", due["instruction"])
     if not (_FILE_ASK.search(asked) and _SEND_ASK.search(asked)):
         return False
-    return not any(m["role"] == "tool" and (('"sent": true' in m["content"] and '"filename"' in m["content"]) or '"files_sent_to_owner": ["' in m["content"])
+    return not any(m["role"] == "tool" and (('"sent": true' in m["content"] and '"filename"' in m["content"]) or '"files_sent_to_owner": ["' in m["content"]
+                                            or ('"queued_until_owner_reachable": true' in m["content"] and '"filename"' in m["content"]))
                    for m in messages[last:])        # gst_reconcile / bank_reconcile / ageing_report send their own files
 
 
@@ -1086,7 +1090,8 @@ async def _run(app, sid: str, fallback=None) -> None:
                                  "turn. Create it with run_python (the file type they asked for) and send it with send_file_to_owner, "
                                  "then confirm. Do this even if you sent a similar file earlier."})
                 continue
-            if not calls and not unsent_nudged and row["trigger"] == "owner_reminder" and not due_run.reached(messages):
+            if not calls and not unsent_nudged and row["trigger"] == "owner_reminder" and not due_run.reached(messages) \
+                    and not due_run.rightly_quiet(messages):     # it looked, and has said why there is nothing to send
                 unsent_nudged = True       # self-check: a reminder they asked for is due and nothing went out (tasks.py sends it if this fails)
                 messages.append({"role": "user", "content": due_run.UNSENT_NOTE})
                 continue

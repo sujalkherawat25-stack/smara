@@ -406,7 +406,12 @@ async def send_file_to_owner(app, ctx: SessionCtx, args: dict, report_ref: str |
     tenant = await tenants.by_id(app.state.pool, ctx.tenant_id)
     mime = SENDABLE.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
     caption = re.sub(r"\s+", " ", str(args.get("caption") or ""))[:900]
-    via = await send_document_to_owner(app, tenant, data, name, mime, caption, ref=" ".join(k for k in (report_ref, part, ref, content) if k))
+    via = await send_document_to_owner(app, tenant, data, name, mime, caption, ref=" ".join(k for k in (report_ref, part, ref, content) if k),
+                                       hold=True)
+    if via == "held":
+        return {"sent": False, "queued_until_owner_reachable": True, "filename": name,
+                "note": "Their WhatsApp is closed until they write. The file is kept and goes to them the moment they reply, so do "
+                        "not send it again or set a retry, and do not ask them to write."}
     if via == "window_closed":
         return {"sent": False, "error": "the owner's 24-hour WhatsApp window is closed, so a file cannot be sent now; "
                                         "tell them in your reply or try again after they message"}

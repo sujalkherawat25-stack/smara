@@ -43,6 +43,17 @@ async def test_a_reminder_with_a_condition_may_stay_quiet(env, monkeypatch):
     assert to_owner(env) == []
 
 
+async def test_a_lecture_reminder_stays_quiet_when_the_timetable_it_read_has_no_lecture_today(env, monkeypatch):
+    # Seen live, 26-27 Dec 2026: on a holiday and a Sunday every lecture slot sent "no lecture today", six notes a day
+    await add_due(env, instruction="5 min baad 2:00 PM ki lecture — aaj ka subject batao (timetable PDF se)", said="", asked=True,
+                  recur=DAILY)
+    llm = await run_due(env, monkeypatch, call("search_chat_history", query="timetable"),
+                        say(f"{due_run.NOTHING}: the timetable has no lecture on Sundays"))
+    assert to_owner(env) == [] and len(llm.seen) == 2                 # no 'nothing went out' note: it looked and said why
+    assert len(await pending(env)) == 1                               # tomorrow's one is still set
+    assert due_run.NOTHING in due_run.build("x", "", "now")
+
+
 async def test_smaras_own_follow_up_may_stay_quiet(env, monkeypatch):
     await add_due(env, instruction="check the import finished", said="", asked=False)
     await run_due(env, monkeypatch, say("It finished."))
