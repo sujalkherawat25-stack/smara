@@ -16,6 +16,7 @@ import types
 from src.config import load_settings
 
 mod = types.ModuleType("branch_llm")
+mod.__package__ = "src.loop"   # llm.py imports its neighbours relatively (from ..db import ...)
 sys.modules["branch_llm"] = mod
 exec(compile(LLMSRC.decode("utf-8"), "branch_llm.py", "exec"), mod.__dict__)  # noqa: F821  (LLMSRC is set by the caller)
 
