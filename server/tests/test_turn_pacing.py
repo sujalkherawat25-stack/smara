@@ -81,6 +81,10 @@ def test_the_progress_note_says_what_is_done_and_what_is_happening_now():
     assert "अब आपकी बुक्स और GSTR-2B मिला रही हूँ" in al.progress_text(act, "hindi", 1)
     # the same kind of work again: said once, not "looked it up, now looking it up"
     assert al.progress_text({"now": "browse", "done": ["browse"]}, "english", 1) == "Still on it 👀 Looking it up on the web"
+    # nor two ways of the same web work (seen live: "I searched the web, now looking it up on the web")
+    assert al.progress_text({"now": "browse", "done": ["web_search"]}, "english", 1) == "Still on it 👀 Looking it up on the web"
+    assert al.progress_text({"now": "browse", "done": ["browser_step"]}, "english", 1) == \
+        "Still on it 👀 I worked on the website, now looking it up on the web"
     assert "now putting it together" in al.progress_text({"now": None, "done": ["run_python"]}, "english", 2)
     assert al.progress_text(None, "gujarati", 0) == al.PROGRESS_NOTES[0]       # nothing done yet: the plain note
 

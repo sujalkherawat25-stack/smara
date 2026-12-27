@@ -32,7 +32,9 @@ def build(instruction: str, owner_said: str, now_text: str) -> str:
             "have changed since: where your notes or this chat now say something different, use the newer value, not the "
             "saved one.\n"
             "This reminder still stands: a cancelled one never gets here. A note, a saved rule or an earlier remark ('no lecture "
-            "today', 'that one was wrong') may change HOW you write it, never WHETHER you send it. If they plainly asked to stop "
+            "today', 'that one was wrong') may change HOW you write it, never WHETHER you send it. Only the record the reminder itself "
+            "names can say it is off: when you have read it and it shows the thing is not happening now (the timetable it names has "
+            f"no lecture in this slot today), send nothing and reply {NOTHING}: and what the record shows. If they plainly asked to stop "
             "exactly this reminder, do not go quiet: send one short line asking whether to switch it off.\n"
             "What to do:\n"
             "- Do it now, in this run. Do NOT call schedule_followup for it again: it is already due, and a second copy of "
@@ -97,7 +99,8 @@ UNSENT_NOTE = (
     "[system note] Nothing from this run has reached the person: what you write here is not delivered. They asked for this reminder "
     "and it still stands, so send it now with send_whatsapp_message(to='owner') (or the file they asked for), also when a note or an "
     "earlier remark made you think of skipping it. If something stopped you, send that in one line. Only when the reminder's own "
-    f"words say to stay quiet in a case like today's ('only if the price falls'), reply {NOTHING}: and the reason.")
+    f"words say to stay quiet in a case like today's ('only if the price falls'), or the record it names, which you read in this run, "
+    f"shows the thing is not happening now, reply {NOTHING}: and the reason.")
 _CONDITION = re.compile(r"\b(?:if|unless|except|only when|when it|skip|agar|warna|tabhi|jab tak|sirf jab|chhod ?kar|ho to hi)\b|अगर|तभी|सिर्फ जब|छोड़कर", re.I)
 _NO_LOOK = frozenset({"list_followups", "get_current_time", "schedule_followup", "cancel_followup", "react_to_message"})
 

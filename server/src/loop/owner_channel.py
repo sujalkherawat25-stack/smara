@@ -206,11 +206,27 @@ async def _deliver(app, tenant, payload: dict, *, kind: str, obligation_id=None,
     return "whatsapp"
 
 
+HELD_FILE_DAYS = 7
+
+
 async def send_document_to_owner(app, tenant, data: bytes, filename: str, mime: str, caption: str,
-                                 reply_channel: str | None = None, ref: str | None = None) -> str:
+                                 reply_channel: str | None = None, ref: str | None = None, hold: bool = False) -> str:
     """Send a file to the owner: Telegram if linked, else WhatsApp (needs the 24h window).
-    Returns 'telegram', 'whatsapp', 'app' or 'window_closed'. A sent file is noted in the conversation log."""
+    Returns 'telegram', 'whatsapp', 'app' or 'window_closed'. A sent file is noted in the conversation log.
+    `hold`: when WhatsApp's window is closed, keep the file and send it the moment the owner replies ('held'), with the one
+    template nudge, as a held note is. Seen live, 27 Dec 2026: a daily news PDF was made, refused for the closed window, and
+    lost; the owner replied 15 minutes later and got only a note asking them to write."""
     how = await _deliver_document(app, tenant, data, filename, mime, caption, reply_channel, ref)
+    if how == "window_closed" and hold and app.state.settings.wa_owner_template:
+        msg_id = f"held:{uuid4()}"
+        async with app.state.pool.connection() as conn:
+            await conn.execute("DELETE FROM held_files WHERE created_at < now() - make_interval(days => %s)", (HELD_FILE_DAYS,))
+            await conn.execute("INSERT INTO held_files (msg_id, tenant_id, data, filename, mime, caption, ref) "
+                               "VALUES (%s, %s, %s, %s, %s, %s, %s)", (msg_id, tenant.id, data, filename, mime, caption, ref))
+        await record(app.state.pool, msg_id, tenant_id=tenant.id, kind="owner_document", to_phone=tenant.owner_phone,
+                     status="held", payload={"file": filename})
+        await nudge(app, tenant)
+        return "held"
     if how not in ("window_closed", "app") and getattr(app.state, "pool", None) is not None:
         await chatlog.record(app.state.pool, tenant.id, how, "smara", f"[sent file: {filename}] {caption}".strip(),
                              kind="owner_document", session_id=chatlog.CURRENT_SESSION_ID.get(), ref=ref)
@@ -266,7 +282,8 @@ async def flush_held(app) -> int:
 _HELD_WORDS = {"owner_reminder_card": "a payment reminder waiting for your OK",
                "owner_claim_card": "a payment someone says they made, for you to check",
                "owner_agent_card": "a step waiting for your OK",
-               "owner_note": "a message from Smara"}
+               "owner_note": "a message from Smara",
+               "owner_document": "a file from Smara"}
 TEMPLATE_TEXT_MAX = 120
 
 
@@ -279,6 +296,8 @@ def template_text(text: str, limit: int = TEMPLATE_TEXT_MAX) -> str:
 def _said(payload) -> str:
     if not isinstance(payload, dict):
         return ""
+    if payload.get("file"):              # a held file is named by its file name
+        return f"your file {payload['file']}"
     return (payload.get("text") or {}).get("body") or ((payload.get("interactive") or {}).get("body") or {}).get("text") or ""
 
 
@@ -322,11 +341,14 @@ async def resend_undelivered(app, tenant, channel: str, only: list[str] | None =
                   AND (status = 'held' OR (status = 'failed' AND (kind <> 'owner_text' OR
                        (payload IS NOT NULL AND COALESCE((payload->'_resend'->>'first_at')::timestamptz, created_at) > now() - interval '48 hours'))))
             RETURNING msg_id, kind, obligation_id, adjustment_id, agent_session_id, payload, error_code, created_at""",
-            (tenant.id, list(kinds or (*CARD_KINDS, "owner_text")), only, only))
+            (tenant.id, list(kinds or (*CARD_KINDS, "owner_text", "owner_document")), only, only))
         rows = sorted(await cur.fetchall(), key=lambda r: r["created_at"])
     sent = 0
     for i, r in enumerate(rows):
         try:
+            if r["kind"] == "owner_document":
+                sent += await _send_held_file(app, tenant, r["msg_id"], channel)
+                continue
             payload = await _rebuild(app, tenant, r)
             if payload:
                 first = first_sent(r)
@@ -345,6 +367,21 @@ async def resend_undelivered(app, tenant, channel: str, only: list[str] | None =
             if not refused:         # the channel is down: this and the rest are tried again by the next pass
                 break
     return sent
+
+
+async def _send_held_file(app, tenant, msg_id: str, channel: str) -> int:
+    """A file kept while WhatsApp's window was closed goes out now, and is then removed. One that has expired is skipped."""
+    async with app.state.pool.connection() as conn:
+        f = await (await conn.execute("SELECT * FROM held_files WHERE msg_id = %s", (msg_id,))).fetchone()
+    if not f:
+        return 0
+    how = await send_document_to_owner(app, tenant, bytes(f["data"]), f["filename"], f["mime"], f["caption"],
+                                       reply_channel=channel, ref=f["ref"])
+    if how == "window_closed":
+        raise RuntimeError("the WhatsApp window is still closed")     # kept, and tried again with the rest
+    async with app.state.pool.connection() as conn:
+        await conn.execute("DELETE FROM held_files WHERE msg_id = %s", (msg_id,))
+    return 1
 
 
 # The channel refused this one message itself. It waits for their next message instead of being retried every minute,

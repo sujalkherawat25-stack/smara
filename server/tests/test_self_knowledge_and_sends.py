@@ -174,3 +174,17 @@ async def test_with_no_pc_connected_smara_is_told_that_sign_in_work_cannot_be_do
     async with env.pool.connection() as c:
         await c.execute("INSERT INTO bridge_devices (tenant_id, name, token_hash, last_seen_at) VALUES (%s, 'Laptop', 'h1', now())", (env.t.id,))
     assert "has NOT connected a PC" not in await build_system(env.app, env.t, "TRUSTED", query="can you file my gst return")
+
+
+def test_a_file_kept_for_a_closed_window_counts_as_on_its_way_and_is_asked_to_be_held(outbox, monkeypatch):
+    o = outbox
+    holds = []
+
+    async def held(app, tenant, data, name, mime, caption, ref=None, hold=False, **kw):
+        holds.append(hold)
+        return "held"
+    monkeypatch.setattr(extras, "send_document_to_owner", held)
+    o.files[("j9", "news.pdf")] = b"%PDF-1.7 made-up news"
+    r = send(o, "sandbox:j9:news.pdf")
+    assert holds == [True] and r["queued_until_owner_reachable"] is True and r["sent"] is False
+    assert "do not send it again" in r["note"]
