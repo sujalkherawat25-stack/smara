@@ -947,6 +947,14 @@ def flush_mail_news(store: CrmStore, routines: RoutineStore, now: float) -> str:
     return report(store, f"crm-mail:{int(now)}", "\n".join(lines))
 
 
+def take_mail(store: CrmStore, routines: RoutineStore, force: bool = False) -> dict:
+    """Reads new mail if the owner switched that on, and drops the questions that a reply has answered."""
+    mail = crm_inbox.check(store, force=force)
+    for who in mail["replies"] + mail["opted_out"]:
+        drop_waiting(store, routines, who["client"], "They wrote back" if who in mail["replies"] else "They asked not to be messaged")
+    return mail
+
+
 def tick(store: CrmStore, routines: RoutineStore, now: float | None = None, employee: str = "") -> list[dict]:
     """One beat of the client desk: watch for new files and leads, run what is due. Called about once a minute by the
     background worker; safe to call as often as wanted. With `employee`, only that employee's routines run (an employee who
@@ -958,9 +966,7 @@ def tick(store: CrmStore, routines: RoutineStore, now: float | None = None, empl
     if events["placed"] or events["unplaced"] or events["new_leads"]:
         done.append({"events": events})
     report_events(store, events, now)
-    mail = crm_inbox.check(store)
-    for who in mail["replies"] + mail["opted_out"]:
-        drop_waiting(store, routines, who["client"], "They wrote back" if who in mail["replies"] else "They asked not to be messaged")
+    mail = take_mail(store, routines)
     acted = live(store, routines, employee)
     if acted and (acted["done"] or acted["asked"] or acted["failed"]):
         done.append({"live": acted})
@@ -1280,6 +1286,8 @@ def manage(request: dict) -> dict:
     if action == "check_now":
         if who is None:
             raise ValueError("Hire a client desk employee first")
+        take_mail(store, routines, force=True)              # "Check now" includes the email that has just arrived
+        live(store, routines, who["id"])
         stamp = dt.datetime.fromtimestamp(store.clock()).replace(microsecond=0).isoformat()
         return sweep(store, routines, occurrence=f"now:{stamp}", employee=who["id"], to_phone=False)
     raise ValueError("Unknown client desk action")

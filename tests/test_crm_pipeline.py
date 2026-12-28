@@ -537,3 +537,32 @@ def test_the_window_clicks(desk, monkeypatch):
     assert crm_desk.manage({"action": "clients", "query": "asha"})["clients"][0]["name"] == "Asha Traders"
     with pytest.raises(ValueError):
         crm_desk.manage({"action": "add_lead", "name": " "})
+
+
+def test_the_form_address_is_kept_when_email_reading_cannot_start(desk, monkeypatch):
+    # Without it, every website enquiry later becomes a "lead" named after the form's sender, and the reply goes there.
+    store, routines, _clock, _tmp = desk
+    monkeypatch.delenv("SMARA_CRM_FAKE_INBOX")
+
+    def refuse():
+        raise ValueError("Connect Gmail before sending; drafts remain local")
+
+    monkeypatch.setattr("smara.native_outreach.account", refuse)
+    with pytest.raises(ValueError, match="other settings are saved.*Connect Gmail"):
+        native_crm.call("crm_settings", {"firm_name": "Test and Co", "form_from": ["forms@site.example"], "read_email": True},
+                        store=store, routines=routines)
+    now = crm_inbox.settings(store)
+    assert now["form_from"] == ["forms@site.example"] and now["on"] is False and store.firm()["name"] == "Test and Co"
+
+
+def test_check_now_reads_new_email_without_waiting(desk, monkeypatch):
+    store, routines, _clock, tmp = desk
+    monkeypatch.setattr(crm_desk, "CrmStore", lambda: store)
+    monkeypatch.setattr(crm_desk, "RoutineStore", lambda: routines)
+    monkeypatch.setattr(native_crm, "hired", lambda: {"id": EMPLOYEE, "name": "Tara"})
+    crm_inbox.configure(store, on=True)
+    crm_desk.tick(store, routines, employee=EMPLOYEE)                     # it has only just looked
+    mail(tmp, "m1", "Meera Shah <meera@example.example>", "Enquiry", "How much for a website?")
+    crm_desk.manage({"action": "check_now"})
+    assert store.find("Meera") and [a["what"]["to"] for a in routines.asks()] == ["meera@example.example"]
+    assert not lines(tmp / "reports.jsonl")                               # the owner is at the PC: nothing goes to the phone

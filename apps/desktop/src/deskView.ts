@@ -33,8 +33,10 @@ export function deskAlerts(summary: Record<string, number>, who = "your client d
 }
 
 const KIND_TITLES: Record<string, string> = {
+  lead_new: "New enquiries", quote_follow: "Quotation follow-ups",
   fee_overdue: "Fee reminders", docs_missing: "Document requests", deadline_soon: "Deadline reminders", deadline_missed: "Missed deadlines",
-  follow_up_due: "Follow-ups", lead_stale: "Lead follow-ups", routine: "From your routines",
+  follow_up_due: "Follow-ups", lead_step: "Enquiry follow-ups", lead_stale: "Lead follow-ups", client_welcome: "Welcome messages",
+  routine: "From your routines",
 };
 const KIND_ORDER = Object.keys(KIND_TITLES);
 

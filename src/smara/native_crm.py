@@ -430,16 +430,21 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
         store.set_setting("watch", watch)
         if args.get("auto_plans") is not None:
             store.set_setting("auto_plans", bool(args["auto_plans"]))
-        if args.get("read_email") is True:
-            from .native_outreach import account
-            if not os.environ.get(crm_inbox.FAKE_INBOX):
-                account()                                  # "Connect Gmail ..." before anything says it is on
-        if args.get("read_email") is not None or args.get("form_from") is not None:
-            crm_inbox.configure(store, on=args.get("read_email"), form_from=args.get("form_from"))
         if args.get("check_at"):
             desk = crm_desk.desk_routine(routines, who["id"])
             if desk:
                 routines.edit(desk["id"], {"trigger": {"at": args["check_at"]}}, who["name"])
+        if args.get("form_from") is not None:
+            crm_inbox.configure(store, form_from=args.get("form_from"))
+        if args.get("read_email") is not None:
+            # Last, so that a Gmail that is not connected yet cannot drop the other settings (the form address above all).
+            if args["read_email"] and not os.environ.get(crm_inbox.FAKE_INBOX):
+                from .native_outreach import account
+                try:
+                    account()                              # "Connect Gmail ..." before anything says it is on
+                except ValueError as error:
+                    raise ValueError(f"The other settings are saved. Reading new email stays off: {error}") from None
+            crm_inbox.configure(store, on=bool(args["read_email"]))
         inbox = crm_inbox.settings(store)
         return {"firm": store.firm(), "watch": watch, "read_email": inbox["on"], "form_from": inbox["form_from"], "auto_plans": crm_plans.auto(store)}
     if name == "routine_learn":

@@ -81,3 +81,11 @@ test("a quotation's total is shown before it is made, and a half-filled line is 
   assert.match(quoteDraft([row("Filing", "", "", "")]).problem, /name, a quantity and a rate/);
   assert.match(quoteDraft([row("Filing", "1", "100", "90")]).problem, /GST 0 to 40/);
 });
+
+test("messages a follow-up plan wants to send have their own plain names, new enquiries first", () => {
+  const groups = plain(groupWaiting([
+    { id: "1", why: "", kind: "client_welcome" }, { id: "2", why: "", kind: "fee_overdue" }, { id: "3", why: "", kind: "lead_new" },
+    { id: "4", why: "", kind: "quote_follow" }, { id: "5", why: "", kind: "lead_step" },
+  ]));
+  assert.deepEqual(groups.map(g => g.title), ["New enquiries", "Quotation follow-ups", "Fee reminders", "Enquiry follow-ups", "Welcome messages"]);
+});
