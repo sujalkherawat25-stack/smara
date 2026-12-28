@@ -18,7 +18,7 @@ from src.loop.whatsapp import text_message
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/bridge")
 
-REPORTS_PER_DAY = 12
+REPORTS_PER_DAY = 24
 KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,119}$")
 HEAD = "From your PC:"
 
