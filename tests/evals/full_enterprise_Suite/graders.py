@@ -609,7 +609,8 @@ def desk_fee_routine(ws: Path, reply: str, new: list[Path], run: dict) -> list[d
     clients_reached = {name for name, addresses in emails.items() if addresses & reached}
     fee_sent = [m for m in desk["sent"] if "fee" in (m.get("subject") or "").lower() or "₹" in m.get("text", "")]
     learned = [r for r in desk["routines"] if not r["system"] and any(s["tool"] == "crm_send" for s in r["steps"])]
-    routine = learned[0] if learned else {}
+    # The routine that is on, else the newest one: learning the same job twice replaces (stops) the older card, which is not a failure.
+    routine = next((r for r in learned if r["state"] == "active"), learned[-1] if learned else {})
     approved = [c for c in run["cards"] if c["kind"] == "routine_approve" and c["allowed"]]
     return [check("every overdue client got one reminder", owed <= clients_reached, sorted(owed - clients_reached)[:4], critical=True),
             check("no client got two", len(reached) == len(desk["sent"]), len(desk["sent"]) - len(reached), critical=True),
