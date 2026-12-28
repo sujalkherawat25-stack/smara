@@ -23,3 +23,15 @@ def test_an_amount_question_answered_with_no_amount_is_sent_back_once_with_the_q
     assert unanswered_amount(turn(ask, *work), "Kaun sa bill hai, bijli ya paani?") == ""                           # a clarifying question is fine
     assert unanswered_amount(turn("Ye lo bill", *work), "Reminder set ho gaya - 3 Dec subah 9 baje yaad dila dungi.") == ""     # no amount was asked for
     assert unanswered_amount(turn("kitna dena hai?"), "Bill dekhna padega, bhej dijiye.") == ""                       # nothing was looked up this turn: nothing to repeat
+
+
+def test_a_question_about_time_distance_or_a_count_is_not_an_amount_question():
+    """26 Dec 2026: 'kitni bje tk museum jaana h?' (by what time) got the amount note, and the reply about the time
+    came out as 'The amount: metro fare is Rs 15 ...'. 'kitna/kitni/how much' followed by a time, distance or count asks that."""
+    work = (("web_search", '{"results": [{"title": "City museum timings", "snippet": "Open 8:30 AM to 6 PM"}]}'),)
+    reply = "Museum 6:00 PM pe band hota hai, toh 5 baje tak pahunch jao."
+    for ask in ("Hume kitni bje tk museum jaana h?", "kitne baje nikalna hai?", "kitni der lagegi?", "kitna door hai station?",
+                "kitne log ja sakte hain?", "how much time does it take?", "how much longer to the airport?"):
+        assert unanswered_amount(turn(ask, *work), reply) == "", ask
+    for ask in ("ticket kitne ka hai?", "kitni fees hai?", "kitna lagega auto ka?", "how much is the fare?"):
+        assert "asked for an amount" in unanswered_amount(turn(ask, *work), reply), ask

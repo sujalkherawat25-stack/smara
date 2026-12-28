@@ -651,7 +651,12 @@ def owes_file(messages: list[dict]) -> bool:
                    for m in messages[last:])        # gst_reconcile / bank_reconcile / ageing_report send their own files
 
 
-_ASKS_AMOUNT = re.compile(r"(kitna|kitne|kitni|how much|total kya|kya total|amount kya|kya amount|dena hai|dena padega|payable)", re.I)
+# 'kitna/kitne/kitni' and 'how much' ask a money amount unless a time, distance or count follows: 'kitni bje tak jaana hai?' (by
+# what time) got the note on 26 Dec, and the reply about the time came out as 'The amount: metro fare is Rs 15 ...'.
+_NOT_MONEY = (r"(?!\s*(?:baj|bje|der\b|dair|din\b|dino|dinon|ghant|minute|min\b|mins\b|sec|saal|sal\b|mahin|haft|week|log\b|logo|logon|"
+              r"km\b|kilomet|meter|metre|door\b|dur\b|time\b|samay|waqt|baar\b|bar\b|stop|station|lecture|class|seat|bande|students?\b))")
+_ASKS_AMOUNT = re.compile(rf"(kitn[aei]+\b{_NOT_MONEY}|how much\b(?!\s+(?:time|longer|further|more time|distance)\b)|total kya|kya total|"
+                          r"amount kya|kya amount|dena hai|dena padega|payable)", re.I)
 _MONEYISH = re.compile(r"(?:rs\.?|₹|inr|rupees?|rupaye)\s*[\d,]+|\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{3,}", re.I)
 
 

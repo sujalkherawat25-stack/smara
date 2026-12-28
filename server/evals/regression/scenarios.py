@@ -193,12 +193,18 @@ def _removed_and_turned(o) -> tuple[bool, str]:
 
 
 def _stamped_paid(o) -> tuple[bool, str]:
+    """PAID goes on the bill as a stamp, or written into it next to the total with edit_document (both keep their bill; in the
+    27 Dec runs the stamp then carried only the page numbers); the page numbers come from the stamp."""
     calls = _pdf_tool(o, "stamp")
     if not calls:
         return False, "no pdf_tool stamp"
     a = calls[-1]
     words = f"{_opt(a, 'text') or ''} {_opt(a, 'watermark') or ''}"
-    return "PAID" in words.upper() and bool(_opt(a, "page_numbers")), f"text {words!r}, page_numbers {_opt(a, 'page_numbers')}"
+    written = [str(r.get("replace") or "") for n, e in o.tools if n == "edit_document"
+               for r in (e.get("replacements") if isinstance(e.get("replacements"), list) else []) if isinstance(r, dict)
+               if "PAID" in str(r.get("replace") or "").upper() and "PAID" not in str(r.get("find") or "").upper()]
+    paid = "PAID" in words.upper() or bool(written)
+    return paid and bool(_opt(a, "page_numbers")), f"text {words!r}, written {written[:1]!r}, page_numbers {_opt(a, 'page_numbers')}"
 
 
 def _timetable_made(o) -> tuple[bool, str]:

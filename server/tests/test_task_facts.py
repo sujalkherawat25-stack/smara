@@ -67,3 +67,10 @@ def test_a_task_the_model_says_does_not_carry_the_fact_is_left_alone():
     llm = FakeLLM(task)
     assert asyncio.run(tf._rewrite(llm, task, old, new, old)) == task
     assert len(llm.asked) == 1                                               # not asked again, and no note added
+
+
+def test_only_the_notes_for_earlier_values_of_this_fact_come_off():
+    other = "Owner's shop is at 12 MG Road."
+    noted = tf.NOTE.format(new=OLD15) + tf.NOTE.format(new=other) + tf.NOTE.format(new=OLD13) + TASK
+    assert tf.without_notes(noted, [OLD15, OLD13]) == tf.NOTE.format(new=other) + TASK
+    assert tf.without_notes(TASK, [OLD15, OLD13]) == TASK
