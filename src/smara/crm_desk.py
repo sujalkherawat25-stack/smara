@@ -711,7 +711,8 @@ def learn_from_journal(store: CrmStore, routines: RoutineStore, session: str, *,
                           "channel": result.get("channel") or args.get("channel") or "email", "fingerprint": result.get("fingerprint"),
                           "amount": result.get("amount", 0)})
     if not sends:
-        raise ValueError("Nothing was sent in this chat yet, so there is nothing to repeat. Do the job once (each message asks you), then learn it.")
+        raise ValueError("Nothing was sent from this chat yet, so there is nothing to repeat. Messages waiting in the Client desk window do "
+                         "not count: send each one here with crm_send (the owner confirms each on a card), then learn it.")
     templates = sorted({s["template"] for s in sends})
     channels = sorted({s["channel"] for s in sends})
     if len(templates) > 1:

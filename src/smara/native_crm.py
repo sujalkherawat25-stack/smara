@@ -92,7 +92,8 @@ TOOLS = [
           ["form", "period", "due"], title="Change a due date"),
     _tool("crm_sweep", "The daily check: what is due (follow-ups, filings, missing documents, stale leads, overdue fees). With run false "
           "(default) it only lists the findings and what would happen to each; run true does the check now: messages covered by an approved "
-          "routine go, the rest wait for the owner.",
+          "routine go, the rest wait for the owner in More > Client desk & routines, not in this chat. Messages the owner asks for in this "
+          "chat are sent with crm_send, one card each, and only those can be learned as a routine.",
           {"run": {"type": "boolean"}}, title="Daily check"),
     _tool("crm_send", "Send one message to a client from a fixed template (doc_request, deadline_reminder, fee_reminder, lead_follow_up), "
           "made from the client book. Email goes through the owner's Gmail; WhatsApp becomes a tap-to-send link for the owner. "

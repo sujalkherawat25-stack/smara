@@ -183,6 +183,10 @@ def _client_desk(tool: str, args: dict) -> str:
             return routine["card"]
         from .crm_store import CrmStore
         store = CrmStore()
+        if tool in ("crm_send", "crm_contact") and not store.exists(str(args.get("client") or "")):
+            # A card is never blank: one for a client the book does not have says so (the step then fails and changes nothing).
+            return (f"There is no client {_words(args.get('client'), 60)} in the client book, so nothing can be sent or changed. "
+                    "Saying yes does nothing.")
         if tool == "crm_send":
             from .crm_desk import compose
             message = compose(store, str(args.get("template") or ""), str(args.get("client") or ""), channel=str(args.get("channel") or ""))

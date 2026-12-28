@@ -383,7 +383,7 @@ class CrmStore:
     def _client_row(self, db, client_id: str) -> sqlite3.Row:
         row = db.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
         if row is None:
-            raise ValueError("No such client in the book")
+            raise ValueError(f"No such client in the book: {str(client_id)[:60]!r}. Use the id crm_find gives for the client.")
         return row
 
     def find(self, query: str = "", kind: str = "", tags: str = "", gst: str = "", stage: str = "", limit: int = 50) -> list[dict]:
@@ -412,6 +412,10 @@ class CrmStore:
                 "tds": bool(row["tds"]), "itr": row["itr"], "entity": row["entity"],
                 "contact": ({"id": contact["id"], "name": contact["name"], "phone": contact["phone"], "email": contact["email"],
                              "verified": bool(contact["verified"])} if contact else None)}
+
+    def exists(self, client_id: str) -> bool:
+        with self.connect() as db:
+            return db.execute("SELECT 1 FROM clients WHERE id=?", (str(client_id or ""),)).fetchone() is not None
 
     def client(self, client_id: str) -> dict:
         with self.connect() as db:

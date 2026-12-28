@@ -331,6 +331,12 @@ def test_the_approval_card_shows_the_exact_message_and_the_stored_routine_card(d
     assert native_views.describe("smara_crm", "routine_approve", {"routine_id": routine["id"], "card_hash": routine["card_hash"],
                                                                  "card": "something else the model wrote"}) == routine["card"]
     assert "changed" in native_views.describe("smara_crm", "routine_approve", {"routine_id": routine["id"], "card_hash": "old"})
+    for wrong in ("c_0000deadbeef", "Chambal Electricals", ""):            # a made-up id or a name: the card says so, never blank
+        for tool in ("crm_send", "crm_contact"):
+            text = native_views.describe("smara_crm", tool, {"client": wrong, "template": "fee_reminder", "field": "email", "value": "x@y.example"})
+            assert "no client" in text and "does nothing" in text, (tool, wrong, text)
+    with pytest.raises(ValueError, match="Use the id crm_find gives"):
+        crm_desk.compose(store, "fee_reminder", "Chambal Electricals")
 
 
 # ------------------------------------------------------------------------------------------------ the tool server
