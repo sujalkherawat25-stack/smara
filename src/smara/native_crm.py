@@ -253,7 +253,7 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
         store.plan_filings()
         found = crm_desk.findings(store)
         active = routines.active("sweep")
-        return {"findings": [{"kind": f["kind"], "client": f["name"], "due": f["due"], "what": f["what"],
+        return {"findings": [{"kind": f["kind"], "client": f["client"], "name": f["name"], "due": f["due"], "what": f["what"],
                               **({"amount": crm_templates.rupees(f["amount"])} if f.get("amount") else {}),
                               "covered_by": next((r["name"] for r in active if r["trigger"].get("item") == f["kind"]), "") if f.get("template") else "",
                               "outward": bool(f.get("template"))} for f in found][:80], "count": len(found),

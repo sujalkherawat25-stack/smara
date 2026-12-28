@@ -460,6 +460,10 @@ def test_the_check_gives_the_books_own_totals(desk):
     listed = native_crm.call("crm_sweep", {}, store=store, routines=routines)
     assert listed["totals"]["fees_overdue"] == "₹15,000" and listed["totals"]["overdue_bills"] == 2 and listed["totals"]["clients_owing"] == 1
     assert {f.get("amount") for f in listed["findings"] if f["kind"] == "fee_overdue"} <= {"₹12,000", "₹3,000"}
+    # each finding names the client by the id crm_send takes, so the model never has to look it up (or make one up)
+    assert {(f["client"], f["name"]) for f in listed["findings"] if f["kind"] == "fee_overdue"} == {(client, "Banas Agro")}
+    message = crm_desk.compose(store, "fee_reminder", listed["findings"][0]["client"])
+    assert message is not None and message["recipient"] == "a@banas.example"
 
 
 def test_an_import_says_where_the_book_stands(desk):
