@@ -708,8 +708,8 @@ def tick(store: CrmStore, routines: RoutineStore, now: float | None = None, empl
         done.append({"events": events})
     report_events(store, events, now)
     for routine in routines.active():
-        if routine["trigger"]["every"] == "sweep" or (employee and routine["employee"] != employee):
-            continue
+        if routine["trigger"]["every"] == "sweep" or (employee and routine["employee"] != employee) or routine["kind"] == "odoo":
+            continue            # Odoo routines run in odoo_routines
         result = run_scheduled(store, routines, routine, now)
         if result:
             done.append(result)

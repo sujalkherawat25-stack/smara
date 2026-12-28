@@ -179,7 +179,11 @@ def test_the_approval_card_describes_the_same_ready_made_employees():
     hireable = [e for e in native_hire.CATALOG if not e.get("built_in")]
     for e in hireable:
         assert f'{e["id"]}: {{ name: "{e["name"]}", role: "{e["role"]}", does: "{e["pitch"]}" }}' in block, e["id"]
-        assert e["can_use"] == [], "say on the card what else they can use"
+        uses = source.split("READY_USES", 1)[1].split("};", 1)[0]
+        if e["can_use"]:     # only connected apps so far, and the card says so
+            assert e["can_use"] == ["accounts"] and f'{e["id"]}: "Can use your connected apps' in uses, "say on the card what else they can use"
+        else:
+            assert f'{e["id"]}:' not in uses
     assert block.count("name:") == len(hireable) + 1      # + the type
 
 

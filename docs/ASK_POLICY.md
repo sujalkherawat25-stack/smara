@@ -49,6 +49,7 @@ service, not to a site that a page can name.
 6. **A mobile number or email in the box for it on a sign-in page.**
 7. **The first "Keep going?" of a phone task.** It carries on by itself once (unless it already has an answer to show); a task still unfinished after that asks.
 8. **Looking at Swiggy's coupons.** Applying one still asks.
+9. **A draft in the owner's Odoo** (`native_odoo.py`, `ODOO_DRAFTS`): a contact, a lead, an internal note, or a DRAFT quotation, invoice, vendor bill or purchase order. None of these reaches anyone outside. Confirming an order, posting an invoice or bill, recording a payment, cancelling and approving a routine are not on the list: they ask in every mode, and the Odoo server checks the number, party and total on the card against Odoo before it acts. Deleting, e-mailing and e-invoices cannot be done from Smara at all.
 
 Rules 3 and 4 had never applied on a real PC until 19 Dec 2026: they looked for the tool's name in a field the engine does not send (the tests had added it).
 

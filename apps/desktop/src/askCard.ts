@@ -44,6 +44,11 @@ export const READY_MADE: Record<string, { name: string; role: string; does: stri
   neha: { name: "Neha", role: "Attendance and salary", does: "Turns the attendance register into a salary sheet with every deduction shown." },
   crm: { name: "Tara", role: "Client relations", does: "Keeps one client book, checks it every morning, sends follow-ups and payment reminders, and learns a routine job once to do it every time." },
   cadesk: { name: "Dev", role: "CA firm client desk", does: "Tracks every client's GST, TDS, ITR, advance tax and ROC dates, collects their documents and follows up on fees, every day." },
+  odoo: { name: "Arjun", role: "Odoo back office", does: "Works in your Odoo: quotations from leads, vendor bills from PDFs, reorder drafts, payment reminders and the GST summary. Drafts only; you confirm and post." },
+};
+/** What a ready-made employee may use beyond files, said on the hire card (native_hire.CATALOG can_use; tests/test_native_hire.py). */
+const READY_USES: Record<string, string> = {
+  odoo: "Can use your connected apps (Settings > Connectors), such as your Odoo: reading and drafts there. No browser or screen.",
 };
 /** Ready-made employees who keep the client book (native_hire.CLIENT_DESK). */
 const CLIENT_DESK = ["crm", "cadesk"];
@@ -60,7 +65,7 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
       ? " Gets the client desk: one client book, a check every morning at 9:00 that reports to you, and messages only when you say yes or under a routine you approved."
       : "";
     return { kind: "team", title: `Hire ${str(params.name) || ready.name} (${ready.role.toLowerCase()})?`,
-      summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. No browser, screen or connected apps.${desk} Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
+      summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. ${READY_USES[str(params.template).toLowerCase()] ?? "No browser, screen or connected apps."}${desk} Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
   }
   if (tool === "team_hire") return { kind: "team", title: `Hire ${who || "a new employee"}${str(params.role) ? ` as ${str(params.role)}` : ""}?`,
     summary: str(params.job), detail: "", risky: false };
@@ -143,6 +148,28 @@ export function clientDeskView(tool: string, plain: string, params: Record<strin
   const titles: Record<string, string> = { crm_import: "Add these to your client book?", crm_contact: "Change a client's address?",
     crm_due_date: "Change a due date for every client?", crm_settings: "Change the client desk's settings?" };
   return { kind: "tool", title: titles[tool] ?? "Allow this client desk step?", summary: plain || toolWords(tool), detail: "", risky: tool === "crm_contact" };
+}
+
+/** An Odoo step (native_odoo). The words come from the PC (native_views), and the PC checks the figures against Odoo before it acts.
+ * A draft reaches nobody; confirming, posting, recording a payment and cancelling are marked as such and never auto-answered. */
+export function odooView(tool: string, plain: string): AskView {
+  if (tool === "odoo_routine_approve") {
+    const who = /^(.{1,40}?) will do this by itself/.exec(plain)?.[1] ?? "your employee";
+    return { kind: "team", title: `Let ${who} do this in your Odoo by itself from now on?`,
+      summary: plain || "The routine's card could not be read. Say Not now and ask to see the card again.",
+      detail: "", risky: false, allow: plain ? "Yes, every time" : "Allow", deny: "Not now" };
+  }
+  const commits: Record<string, [string, string, string]> = {
+    odoo_confirm: ["Confirm this in your Odoo?", "Confirm", "Don't confirm"],
+    odoo_post: ["Post this in your Odoo?", "Post it", "Don't post"],
+    odoo_register_payment: ["Record a payment in your Odoo?", "Record it", "Don't record"],
+    odoo_cancel: ["Cancel this draft in your Odoo?", "Cancel it", "Keep it"],
+  };
+  const commit = commits[tool];
+  if (commit) return { kind: "tool", title: commit[0], detail: "", risky: true, allow: commit[1], deny: commit[2],
+    summary: plain || `${toolWords(tool)} in your Odoo. The PC could not show the figures; if unsure, say ${commit[2]}.` };
+  return { kind: "tool", title: "Save this draft in your Odoo?", detail: "", risky: false, allow: "Save draft", deny: "Not now",
+    summary: plain || `${toolWords(tool)}: a draft in your Odoo. Nothing is sent, confirmed or posted.` };
 }
 
 /** The agent asking for permission to use the owner's apps, in chat, with the time and apps spelled out. */
@@ -245,6 +272,7 @@ export function askView(request: { method: string; params: Record<string, unknow
       summary: plain, detail: message, risky: sends || RISKY.test(plain) };
   }
   if (server === "smara_crm") return clientDeskView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain, params);
+  if (server === "smara_odoo") return odooView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain);
   if (plain && server === "smara_readers") {
     return { kind: "browser", title: "Open this web address?", summary: plain.replace(/^Open this web address\? /, ""), detail: message, risky: false };
   }

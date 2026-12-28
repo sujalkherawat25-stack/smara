@@ -283,6 +283,13 @@ ZEPTO_LOOK = {"search_products", "search_multiple_products", "get_product_detail
 ZEPTO_ORDER = {"create_order", "create_online_payment_order", "create_wallet_order", "create_upi_reserve_pay_order"}
 
 
+# Odoo (native_odoo): a draft quotation, invoice, bill or purchase order, a contact, a lead or an internal note reaches nobody
+# outside, so in Auto mode it needs no card. Confirming, posting, recording a payment, cancelling and approving a routine are not
+# here: they always ask, in every mode.
+ODOO_SERVER = "smara_odoo"
+ODOO_DRAFTS = {"odoo_save_contact", "odoo_save_lead", "odoo_draft_quote", "odoo_draft_invoice", "odoo_draft_bill", "odoo_draft_purchase", "odoo_note"}
+
+
 def routine_zepto_step(params: dict) -> str:
     """"look" for a Zepto tool that only looks or edits the cart, "preview" for a bill preview, else "" (it asks)."""
     tool = asked_tool(params)
@@ -363,6 +370,9 @@ def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=
             kind = routine_shop_step(params)
             tool = asked_tool(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "swiggy_" + tool) if kind else None
+        if method == "mcpServer/elicitation/request" and params.get("serverName") == ODOO_SERVER and _plain_tool_request(params):
+            tool = asked_tool(params)
+            return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "odoo_" + tool) if tool in ODOO_DRAFTS else None
         if method == "mcpServer/elicitation/request" and params.get("serverName") == ZEPTO_SERVER and _plain_tool_request(params):
             kind = routine_zepto_step(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}},

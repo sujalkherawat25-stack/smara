@@ -22,7 +22,7 @@ APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
          "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "picturetext": "text", "option": "option", "document": "page"}
-DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm"}
+DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm", "smara_odoo"}
 CARRIES = "Smara put this address together itself after reading something on this PC, so it may hold your own text. The site will see all of it."
 
 
@@ -168,6 +168,8 @@ def describe(server: str, tool: str, arguments) -> str:
         return ""
     if server == "smara_crm":
         return _client_desk(tool, arguments)[:2400]
+    if server == "smara_odoo":
+        return _odoo(tool, arguments)[:2400]
     return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
 
 
@@ -232,6 +234,56 @@ def _client_desk(tool: str, args: dict) -> str:
     except (OSError, ValueError, KeyError, RuntimeError):
         return ""
     return ""
+
+
+ODOO_KIND = {"quote": "quotation", "purchase_order": "purchase order", "invoice": "invoice", "bill": "vendor bill", "credit_note": "credit note"}
+
+
+def _odoo(tool: str, args: dict) -> str:
+    """An Odoo step in the owner's words. The figures are the ones Smara read; native_odoo refuses the step if Odoo shows others."""
+    try:
+        from .business.odoo import rupees2
+        money = lambda value: rupees2(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else _words(value, 20)  # noqa: E731
+        kind = ODOO_KIND.get(str(args.get("kind") or ""), _words(args.get("kind"), 30))
+        check = "Smara checks that Odoo still shows these figures first; if not, nothing is done."
+        if tool == "odoo_routine_approve":
+            from .native_routines import RoutineStore
+            routine = RoutineStore().get(str(args.get("routine_id") or ""))
+            if str(args.get("card_hash") or "") != routine["card_hash"]:
+                return "This routine changed after its card was made. Say No and ask to see the new card."
+            return routine["card"]
+        if tool == "odoo_confirm":
+            after = ("It becomes a sales order." if args.get("kind") == "quote" else "The vendor is not sent anything; you send it from Odoo.")
+            return (f"Confirm {kind} {_words(args.get('number'), 40)} in your Odoo, {money(args.get('total'))} with GST. {after} "
+                    f"Nobody is e-mailed.\n{check}")
+        if tool == "odoo_post":
+            return (f"Post the draft {kind} for {_words(args.get('party'), 120)}, {money(args.get('total'))} with GST, in your Odoo. It becomes "
+                    f"final in your books and counts for GST. No e-invoice is made and nobody is e-mailed.\n{check}")
+        if tool == "odoo_register_payment":
+            way = "received from the customer" if args.get("kind") == "invoice" else "paid to the vendor"
+            ref = f", reference {_words(args.get('reference'), 80)}" if args.get("reference") else ""
+            return (f"Record in your Odoo {money(args.get('amount'))} {way} against {kind} {_words(args.get('number'), 40)}, on "
+                    f"{_words(args.get('date'), 12)} by {_words(args.get('method'), 10)}{ref}. This only writes it in Odoo's books; no money "
+                    f"moves. Say yes only if the money really {'came in' if args.get('kind') == 'invoice' else 'went out'}.\n{check}")
+        if tool == "odoo_cancel":
+            return f"Cancel the draft {kind} {_words(args.get('number'), 40)} that Smara made in your Odoo. Nothing is deleted."
+        lines = len(args.get("lines") or [])
+        drafts = {
+            "odoo_draft_quote": f"Save a DRAFT quotation in your Odoo ({lines} line(s), Odoo's prices). It is not sent or confirmed.",
+            "odoo_draft_invoice": f"Save a DRAFT invoice in your Odoo ({lines} line(s), Odoo's prices). It is not posted or sent.",
+            "odoo_draft_bill": (f"Save a DRAFT vendor bill {_words(args.get('bill_number'), 60)} of {money(args.get('bill_total'))} in your Odoo, "
+                                f"from {_words(args.get('source_file'), 200)}. It is not posted or paid."),
+            "odoo_draft_purchase": ("Save DRAFT purchase orders in your Odoo for everything below its reorder level, one per vendor. Nothing is "
+                                    "confirmed or sent to vendors." if args.get("reorder") else
+                                    f"Save a DRAFT purchase order in your Odoo ({lines} line(s), the vendor's price). It is not confirmed or sent."),
+            "odoo_save_contact": f"Add {_words(args.get('name'), 120)} as a {_words(args.get('role'), 20)} in your Odoo (if not there already).",
+            "odoo_save_lead": ("Change the lead in your Odoo (stage, value, priority or deadline)." if args.get("id") else
+                               f"Add the lead \u201c{_words(args.get('title'), 120)}\u201d in your Odoo."),
+            "odoo_note": f"Add an internal note to a {_words(args.get('kind'), 20)} in your Odoo (nobody is e-mailed): {_words(args.get('text'), 300)}",
+        }
+        return drafts.get(tool, "")
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return ""
 
 
 def summarised(params: dict) -> dict:
