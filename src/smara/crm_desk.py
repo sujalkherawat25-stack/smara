@@ -506,8 +506,10 @@ def _send_to_phone(key: str, text: str) -> str:
                            headers={"Authorization": f"Bearer {token}"}, timeout=20, follow_redirects=False)
     except httpx.HTTPError:
         return ""
-    if reply.status_code in (400, 404, 422, 429):
+    if reply.status_code in (400, 422, 429):
         return "refused"                    # the server will not take this one (too many today, or malformed): not retried
+    # Anything else (a server without /bridge/reports yet answers 404, a sign-in that lapsed 401, a busy server 5xx) is kept and
+    # tried again later, at most hourly and for three days.
     return "phone" if reply.status_code == 200 else ""
 
 

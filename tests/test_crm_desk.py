@@ -378,13 +378,13 @@ def test_the_background_beat_runs_the_desk_only_while_someone_keeps_it(monkeypat
     assert calls and set(calls) == {"dev"}
 
 
-def test_a_report_the_server_refuses_is_kept_and_not_retried_but_a_lost_link_is(desk, monkeypatch):
+def test_a_report_the_server_refuses_is_kept_and_not_retried_but_a_lost_link_or_an_older_server_is(desk, monkeypatch):
     import httpx
     from smara import native_hosted
     store, *_ = desk
     monkeypatch.delenv("SMARA_CRM_FAKE_REPORT")
     monkeypatch.setattr(native_hosted, "credentials", lambda: ("https://hosted.test", "made-up-token"))
-    answers = iter([httpx.Response(429), httpx.ConnectError("down"), httpx.Response(200)])
+    answers = iter([httpx.Response(429), httpx.ConnectError("down"), httpx.Response(404), httpx.Response(200), httpx.Response(200)])
 
     def post(url, **kw):
         answer = next(answers)
@@ -400,7 +400,13 @@ def test_a_report_the_server_refuses_is_kept_and_not_retried_but_a_lost_link_is(
     record = json.loads(saved.read_text(encoding="utf-8"))
     record["next_try"] = 0
     saved.write_text(json.dumps(record), encoding="utf-8")
-    assert crm_desk.resend_kept_reports(store) == 1
+    assert crm_desk.report(store, "crm-report:c", "three") == "kept"     # a server without /bridge/reports yet: kept for later
+    saved = store.path.parent / "reports" / "crm-report-c.json"
+    record = json.loads(saved.read_text(encoding="utf-8"))
+    assert record["next_try"] > 0
+    record["next_try"] = 0
+    saved.write_text(json.dumps(record), encoding="utf-8")
+    assert crm_desk.resend_kept_reports(store) == 2
 
 
 def test_files_and_leads_that_come_in_reach_the_phone_at_most_once_an_hour(desk):
