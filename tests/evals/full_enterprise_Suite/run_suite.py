@@ -259,6 +259,8 @@ def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir:
                SMARA_NATIVE_BINARY=str(binary),     # the employees' supervisor starts the same engine as the chat
                SMARA_CRM_FAKE_SEND=str(base / "crm-sent.jsonl"), SMARA_CRM_FAKE_REPORT=str(base / "crm-reports.jsonl"))  # no client message leaves
     env.pop("SMARA_TEAM_DRYRUN_LOG", None)      # real hand-overs, run by the test's own supervisor
+    for variable in ("PYTHONIOENCODING", "PYTHONUTF8"):
+        env.pop(variable, None)                 # the app's tools get Windows' own codepage: they must set UTF-8 themselves
     store_path = pc["runtime"] / "native-goals.sqlite"
     supervisor = subprocess.Popen([sys.executable, "-u", "-m", "smara.native_goals", "--store", str(store_path), "run"], env=env, cwd=src,
                                   stdout=subprocess.DEVNULL, stderr=open(base / "supervisor.log", "w", encoding="utf-8"),

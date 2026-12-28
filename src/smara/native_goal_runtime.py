@@ -892,7 +892,10 @@ def run_client_desk(stop: threading.Event, beat: float = CLIENT_DESK_BEAT) -> No
                 from .native_routines import RoutineStore
                 tick(CrmStore(), RoutineStore(), employee=who["id"])
         except Exception as exc:  # noqa: BLE001 - one bad beat must not end the background worker
-            print(f"client desk: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr, flush=True)
+            try:                # the packaged worker may have no console, or a codepage without ₹: logging must not end the beat
+                print(f"client desk: {type(exc).__name__}: {ascii(str(exc)[:200])}", file=sys.stderr, flush=True)
+            except Exception:  # noqa: BLE001
+                pass
         stop.wait(beat)
 
 

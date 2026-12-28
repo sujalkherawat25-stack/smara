@@ -347,7 +347,9 @@ def test_the_tool_server_speaks_mcp_and_keeps_imports_inside_the_project(desk):
              {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "routine_approve",
                                                                           "arguments": {"routine_id": "r_x", "card_hash": "h", "card": "c"}}}]
     process = subprocess.run([sys.executable, "-m", "smara.native_crm", "--workspace", str(work)], input="\n".join(map(json.dumps, lines)) + "\n",
-                             capture_output=True, text=True, encoding="utf-8", timeout=60, env={**__import__("os").environ, "PYTHONPATH": str(ROOT / "src")})
+                             capture_output=True, text=True, encoding="utf-8", timeout=60,
+                             env={**{k: v for k, v in __import__("os").environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")},
+                                  "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "cp1252"})   # the Windows default a packaged app gets
     replies = {r["id"]: r for r in map(json.loads, process.stdout.splitlines())}
     assert {t["name"] for t in replies[2]["result"]["tools"]} >= {"crm_find", "crm_send", "routine_learn", "routine_approve", "routine_pause"}
     assert '"added": 1' in replies[3]["result"]["content"][0]["text"]
@@ -446,3 +448,36 @@ def test_the_check_gives_the_books_own_totals(desk):
     listed = native_crm.call("crm_sweep", {}, store=store, routines=routines)
     assert listed["totals"]["fees_overdue"] == "₹15,000" and listed["totals"]["overdue_bills"] == 2 and listed["totals"]["clients_owing"] == 1
     assert {f.get("amount") for f in listed["findings"] if f["kind"] == "fee_overdue"} <= {"₹12,000", "₹3,000"}
+
+
+def test_an_import_says_where_the_book_stands(desk):
+    from smara import native_crm
+    store, routines, clock, tmp_path = desk
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    (work / "fees.csv").write_text("Client Name,City,Invoice No,Invoice Date,Amount,Paid,Due Date\n"
+                                   "Kesar Foods,Surat,F-1,2026-10-01,4000,1000,2026-10-15\nKesar Foods,Surat,F-2,2026-12-01,5000,0,2026-12-30\n",
+                                   encoding="utf-8")
+    result = native_crm.call("crm_import", {"path": "fees.csv"}, workspace=str(work), store=store, routines=routines)
+    assert result["book_now"]["fees_overdue"] == "₹3,000" and result["book_now"]["overdue_bills"] == 1 and result["book_now"]["clients"] == 1
+
+
+def test_a_failing_beat_is_logged_and_the_next_beat_still_runs_without_a_console(monkeypatch):
+    import sys as system
+    import threading
+    from smara import native_crm, native_goal_runtime
+    calls = []
+
+    def tick(store, routines, employee=""):
+        calls.append(employee)
+        raise ValueError("₹1,87,875 could not be read")
+    monkeypatch.setattr(crm_desk, "tick", tick)
+    monkeypatch.setattr(native_crm, "hired", lambda: {"id": "dev", "name": "Dev"})
+    monkeypatch.setattr(system, "stderr", None)                           # a windowed packaged app has no console
+    stop = threading.Event()
+    thread = threading.Thread(target=native_goal_runtime.run_client_desk, args=(stop, .01))
+    thread.start()
+    stop.wait(.15)
+    stop.set()
+    thread.join(2)
+    assert len(calls) >= 3 and not thread.is_alive()

@@ -171,6 +171,18 @@ def _inside(path: str, workspace: str, store: CrmStore) -> Path:
     return target
 
 
+TOTALS_NOTE = "Totals are worked out from the client book (the unpaid part of each bill): give these figures, do not add them up again."
+
+
+def book_totals(store: CrmStore) -> dict:
+    """Where the client book stands, worked out here from the book itself: clients, overdue fees (unpaid part of each bill), and
+    what else is due. The model quotes these; it never adds them up from a sheet."""
+    overdue = [o for o in store.outstanding() if o["overdue"]]
+    return {"fees_overdue": crm_templates.rupees(sum(o["outstanding"] for o in overdue)), "overdue_bills": len(overdue),
+            "clients_owing": len({o["client"] for o in overdue}), **{k: v for k, v in store.summary().items() if k != "fees_overdue"},
+            "note": TOTALS_NOTE}
+
+
 def call(name: str, args: dict, workspace: str = "", store: CrmStore | None = None, routines: RoutineStore | None = None) -> dict:
     store = store or CrmStore()
     routines = routines or RoutineStore()
@@ -199,7 +211,8 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
             result["note"] = "Some details differ from what the book already has; the book kept its own and the owner will see the conflict."
         return result
     if name == "crm_import":
-        return crm_desk.import_file(store, _inside(str(args.get("path") or ""), workspace, store), kind=args.get("kind") or "client")
+        result = crm_desk.import_file(store, _inside(str(args.get("path") or ""), workspace, store), kind=args.get("kind") or "client")
+        return {**result, "book_now": book_totals(store)}
     if name == "crm_contact":
         return store.set_address(str(args.get("client") or ""), str(args.get("field") or ""), str(args.get("value") or ""),
                                  str(args.get("contact_name") or ""), verified=True)
@@ -239,15 +252,11 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
         store.plan_filings()
         found = crm_desk.findings(store)
         active = routines.active("sweep")
-        overdue = [o for o in store.outstanding() if o["overdue"]]
         return {"findings": [{"kind": f["kind"], "client": f["name"], "due": f["due"], "what": f["what"],
                               **({"amount": crm_templates.rupees(f["amount"])} if f.get("amount") else {}),
                               "covered_by": next((r["name"] for r in active if r["trigger"].get("item") == f["kind"]), "") if f.get("template") else "",
                               "outward": bool(f.get("template"))} for f in found][:80], "count": len(found),
-                # Totals worked out here from the book (unpaid part of each bill): quote these, do not add them up again.
-                "totals": {"fees_overdue": crm_templates.rupees(sum(o["outstanding"] for o in overdue)), "overdue_bills": len(overdue),
-                           "clients_owing": len({o["client"] for o in overdue}), **{k: v for k, v in store.summary().items() if k != "fees_overdue"}},
-                "note": "Totals are worked out from the client book (the unpaid part of each bill): give these figures, do not add them up again."}
+                "totals": book_totals(store)}
     if name == "crm_send":
         template = str(args.get("template") or "")
         if template not in crm_templates.TEMPLATES:
@@ -321,6 +330,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", default="")
     args = parser.parse_args(argv)
+    for stream in (sys.stdin, sys.stdout):   # frozen Python can pick a Windows codepage; ₹ and Hindi text must survive
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     initialized = False
     for line in sys.stdin:
         identity = None
