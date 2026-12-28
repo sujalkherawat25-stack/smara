@@ -48,6 +48,15 @@ def mentions(instruction: str, old: str, new: str) -> bool:
     return len(have & (_words(old) & _words(new))) >= 2
 
 
+def without_notes(instruction: str, olds: list[str]) -> str:
+    """The instruction without the notes this module put on it for earlier values of the same fact. A newer value replaces
+    them: kept, they stacked up (three notes, each 'N, up from N-1', on one daily task by 27 Dec 2026), and the old
+    numbers in them meant no later rewrite could ever come out clean."""
+    for o in olds:
+        instruction = instruction.replace(NOTE.format(new=o.rstrip(".") + "."), "")
+    return instruction
+
+
 def clean(instruction: str, rewritten: str, old: str, new: str) -> bool:
     """The rewrite dropped every old number the instruction had, kept its length in reason, and is not empty."""
     r = str(rewritten or "").strip()
@@ -96,10 +105,11 @@ async def refresh_tasks(app, tenant_id: str, olds: list[str], new: str) -> int:
         for row in rows:
             instruction = str((row["payload"] or {}).get("instruction") or "")
             STATS["checked"] += 1
-            if not instruction or NOTE.split("{")[0] in instruction and new in instruction or not mentions(instruction, old, new):
+            base = without_notes(instruction, olds)
+            if not base or NOTE.split("{")[0] in base and new in base or not mentions(base, old, new):
                 continue
-            updated = await _rewrite(getattr(app.state, "llm", None), instruction, old, new, olds[0])
-            if updated == instruction:
+            updated = await _rewrite(getattr(app.state, "llm", None), base, old, new, olds[0])
+            if updated in (base, instruction):     # judged not to carry the fact: left exactly as it was, notes and all
                 continue
             async with app.state.pool.connection() as conn:
                 cur = await conn.execute(

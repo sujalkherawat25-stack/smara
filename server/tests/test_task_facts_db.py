@@ -63,3 +63,21 @@ async def test_when_the_rewrite_keeps_the_old_number_the_new_value_is_put_in_fro
     await memory_pass.remember_from_turn(env.app, env.t.id, "s1", turn("Ab 16 merged PRs ho gaye, Puppeteer aur Chrome DevTools MCP"))
     got = await _instruction(env, pending)
     assert got.startswith("[Changed since this was saved: Owner has 16 merged PRs") and got.endswith(TASK)
+
+
+async def test_a_newer_value_replaces_the_note_left_for_the_older_one(env):
+    # 27 Dec 2026: one daily task carried three notes, each saying 'N, up from N-1', and
+    # the old numbers in them meant no rewrite could ever come out clean again.
+    def fact(n):
+        return {"party": "shop", "topic": "merged_prs", "fact": f"Owner has {n} merged PRs: Puppeteer and Chrome DevTools MCP.",
+                "said": f"{n} merged", "rule": False}
+    await facts.upsert(env.pool, env.t.id, None, "merged_prs", "Owner has 13 merged PRs: Puppeteer and Chrome DevTools MCP.", "")
+    pending = await _task(env, TASK)
+    for n in (16, 17):                         # the model keeps the old number both times: each time a note goes in front
+        env.app.state.llm = LLM(fact(n), TASK)
+        await memory_pass.remember_from_turn(env.app, env.t.id, "s1", turn(f"Ab {n} merged PRs ho gaye, Puppeteer aur Chrome DevTools MCP"))
+    got = await _instruction(env, pending)
+    assert got.count("[Changed since this was saved") == 1 and "17 merged PRs" in got and "16 merged" not in got and got.endswith(TASK)
+    env.app.state.llm = LLM(fact(18), TASK.replace("13 merged PRs", "18 merged PRs"))
+    await memory_pass.remember_from_turn(env.app, env.t.id, "s1", turn("Ab 18 merged PRs ho gaye, Puppeteer aur Chrome DevTools MCP"))
+    assert await _instruction(env, pending) == TASK.replace("13 merged PRs", "18 merged PRs")    # a clean rewrite, no notes left
