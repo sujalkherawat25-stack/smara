@@ -234,7 +234,7 @@ def _client_desk(tool: str, args: dict) -> str:
             return (f"Set the due date of {_words(args.get('form'), 40)} for {_words(args.get('period'), 40)} to {_words(args.get('due'), 20)} "
                     f"for every client.{' Source: ' + _words(args.get('note'), 200) if args.get('note') else ''}")
         if tool == "crm_settings":
-            names = {"firm_name": "Firm name", "pay_line": "Payment line in fee reminders", "watch_folder": "Folder to watch for client files",
+            names = {"firm_name": "Business name", "pay_line": "Payment line in fee reminders", "watch_folder": "Folder to watch for client files",
                      "lead_sheets": "Lead sheets to read", "check_at": "Time of the daily check", "stale_lead_days": "Days before a lead is followed up",
                      "fee_after_days": "Days after the due date before a fee reminder", "form_from": "Your website form's emails come from"}
             lines = [f"{names[k]}: {_words(', '.join(map(str, v)) if isinstance(v, list) else v, 200)}" for k, v in args.items() if k in names and v not in (None, "")]

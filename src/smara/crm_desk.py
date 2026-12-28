@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import crm_inbox, crm_pipeline, crm_plans, crm_quotes, crm_templates
-from .crm_store import LEAD_STAGES, CrmStore, day, phone10
+from .crm_store import LEAD_STAGES, OLD_PLACEHOLDER, CrmStore, day, phone10
 from .native_routines import RoutineStore, latest_occurrence, missed_between
 
 DESK_ROUTINE = "Daily client check"
@@ -256,7 +256,7 @@ def compose(store: CrmStore, template: str, client_id: str, item: dict | None = 
         fields.update(number=quote_record["number"], total=crm_templates.rupees(quote_record["total"]), valid_until=nice(quote_record["valid_until"]),
                       lines=crm_quotes.lines_text(quote_record))
         item.update(amount=quote_record["total"], ref=quote_record["number"])
-        attachment = quote_record["file"] if template == "quote_send" else ""
+        attachment = crm_quotes.current_pdf(store, quote_record) if template == "quote_send" else ""
     elif template in ("meeting_invite", "meeting_reminder"):
         meeting = next((f for f in client["open_follow_ups"] if f["kind"] == "meeting" and f["due"] >= today.isoformat()
                         and (template == "meeting_invite" or f["id"] == item.get("ref", f["id"]))), None)
@@ -285,19 +285,69 @@ def compose(store: CrmStore, template: str, client_id: str, item: dict | None = 
             "amount": float(item.get("amount") or 0), "ref": item.get("ref", ""), "attachment": attachment}
 
 
+def _meeting_title(business: str, client_name: str) -> str:
+    title = f"Meeting: {business} and {client_name}" if business else "Meeting"
+    return re.sub(r"[\r\n,;\\]+", " ", title)[:120]
+
+
 def _invite(store: CrmStore, meeting: dict, client_name: str) -> Path:
     """A calendar file for one meeting, attached to the invite email (times are the PC's local time)."""
     folder = store.path.parent / "invites"
     folder.mkdir(parents=True, exist_ok=True)
     begins = dt.datetime.fromisoformat(f"{meeting['due']}T{meeting['at_time']}:00")
     stamp = lambda moment: moment.strftime("%Y%m%dT%H%M%S")  # noqa: E731
-    title = re.sub(r"[\r\n,;\\]+", " ", f"Meeting: {store.firm()['name']} and {client_name}")[:120]
+    title = _meeting_title(store.firm()["name"], client_name)
     path = folder / f"meeting-{meeting['id']}.ics"
     path.write_text("\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Smara//Client desk//EN", "BEGIN:VEVENT",
                                  f"UID:{meeting['id']}@smara.local", f"DTSTAMP:{stamp(dt.datetime.fromtimestamp(store.clock()))}",
                                  f"DTSTART:{stamp(begins)}", f"DTEND:{stamp(begins + dt.timedelta(minutes=30))}", f"SUMMARY:{title}",
                                  "END:VEVENT", "END:VCALENDAR", ""]), encoding="utf-8", newline="")
     return path
+
+
+# ------------------------------------------------------------------------------------------------ drafts from before
+# Up to 0.2.77 a desk with no business name signed as "Your CA firm". What was drafted then and can still reach a client (a
+# message waiting, a WhatsApp link not pressed yet, an open quotation) says the saved name instead, or none.
+def _as_now(store: CrmStore, words: str) -> str:
+    name = store.firm()["name"]
+    return words.replace(OLD_PLACEHOLDER, name) if name else crm_templates.without_name(words, OLD_PLACEHOLDER)
+
+
+def _redraft(store: CrmStore, message: dict) -> dict:
+    """One stored message and its attached file, put right. The file goes first: if it cannot be changed, the words keep the
+    old name too, so the next attempt to send finds it again and nothing goes meanwhile."""
+    if OLD_PLACEHOLDER not in message["subject"] + message["text"]:
+        return message
+    attached = Path(message["attachment"]) if message["attachment"] else None
+    if attached and message["template"] == "quote_send" and message["ref"]:
+        crm_quotes.current_pdf(store, crm_quotes.get(store, message["ref"]))
+    elif attached and attached.suffix == ".ics" and attached.is_file():
+        client_name = store.client(message["client_id"])["name"]
+        summary = "SUMMARY:" + _meeting_title(store.firm()["name"], client_name)
+        invite = attached.read_bytes().decode("utf-8")
+        attached.write_bytes(re.sub(r"SUMMARY:[^\r\n]*", lambda _m: summary, invite).encode("utf-8"))
+    subject, text = _as_now(store, message["subject"]), _as_now(store, message["text"])
+    detail = re.sub(r"\?text=[^\s)]+", lambda _m: "?text=" + quote(text), message["detail"])          # the WhatsApp link
+    with store.connect() as db:
+        db.execute("UPDATE outbox SET subject=?, text=?, detail=? WHERE id=?", (subject, text, detail, message["id"]))
+    return store.message(message["id"])
+
+
+def redraft_old(store: CrmStore, routines: RoutineStore) -> None:
+    """Puts right everything drafted before that the owner can still see or send. Cheap when there is nothing to do."""
+    with store.connect() as db:
+        rows = [dict(r) for r in db.execute("""SELECT * FROM outbox WHERE state IN ('queued','approved','held','asked','handed_over')
+                                               AND instr(subject || text, ?) > 0""", (OLD_PLACEHOLDER,))]
+    for row in rows:
+        try:
+            _redraft(store, row)
+        except (ValueError, OSError):
+            pass                                            # a file is open elsewhere: tried again, and checked before any send
+    for ask in routines.asks():
+        what = ask["what"]
+        if OLD_PLACEHOLDER in f"{what.get('subject')}{what.get('text')}":
+            routines.restate(ask["id"], {**what, **{k: _as_now(store, what.get(k) or "") for k in ("subject", "text")}})
+    crm_quotes.renew_old_pdfs(store)
 
 
 # ------------------------------------------------------------------------------------------------ sending
@@ -411,6 +461,11 @@ def deliver(store: CrmStore, message_id: str) -> dict:
     if message["state"] in ("sent", "handed_over", "unknown", "failed", "skipped"):
         return message
     if not store.set_message_state(message_id, "sending", only_from=("queued", "asked", "held", "approved")):
+        return store.message(message_id)
+    try:
+        message = _redraft(store, store.message(message_id))          # whichever way it got here, no stand-in name goes out
+    except (ValueError, OSError) as error:
+        store.set_message_state(message_id, "failed", str(error)[:300], only_from=("sending",))
         return store.message(message_id)
     fake = os.environ.get(FAKE_SEND)
     if fake:
@@ -962,6 +1017,7 @@ def tick(store: CrmStore, routines: RoutineStore, now: float | None = None, empl
     now = store.clock() if now is None else now
     done = []
     store.interrupted_sends()          # a message a crash or restart left half-sent: "may have gone", never sent again by itself
+    redraft_old(store, routines)
     events = watch(store, routines)
     if events["placed"] or events["unplaced"] or events["new_leads"]:
         done.append({"events": events})
@@ -1259,6 +1315,7 @@ def manage(request: dict) -> dict:
     store, routines = CrmStore(), RoutineStore()
     who = hired()
     identity = str(request.get("routine_id") or "")
+    redraft_old(store, routines)
     done = pipeline_action(store, routines, action, request)
     if done is not None:
         return done

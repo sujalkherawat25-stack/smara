@@ -96,6 +96,19 @@ TEMPLATES: dict[str, dict] = {
 LANGUAGES = ("en", "hinglish", "hi")
 # Never covered by a routine: each one asks. A quotation is a promise about price.
 ALWAYS_ASK = ("quote_send",)
+# With no business name saved, each phrase that would name it is said without it. The templates above are not changed for this,
+# so routines approved on them keep their fingerprint.
+UNNAMED = (
+    (",\n{firm}", ""),                   # the sign-off: "Regards", "Dhanyavaad" or "धन्यवाद" by itself
+    ("enquiry to {firm}.", "enquiry."),
+    ("{firm} se enquiry", "Enquiry"),
+    ("{firm} से पूछताछ", "पूछताछ"),
+    ("Welcome to {firm}", "Welcome"),
+    ("choosing {firm}", "choosing us"),
+    ("{firm} chunne", "Humein chunne"),
+    ("{firm} को चुनने", "हमें चुनने"),
+    (" from {firm}", ""),
+)
 _FIELD = re.compile(r"\{([a-z_]+)\}")
 
 
@@ -114,13 +127,23 @@ def clean_free_text(text: str, limit: int = 60) -> str:
     return text[:limit].rstrip()
 
 
+def without_name(words: str, name: str = "{firm}") -> str:
+    """The same words naming no business. `name` is how the business is written in them now."""
+    for named, unnamed in UNNAMED:
+        words = words.replace(named.replace("{firm}", name), unnamed)
+    return words
+
+
 def render(template_id: str, language: str, fields: dict) -> dict:
-    """{"subject", "text", "template", "fingerprint", "language"} for one message. Every field the template names must be given."""
+    """{"subject", "text", "template", "fingerprint", "language"} for one message. Every field the template names must be given,
+    except the business name: without one the message names none."""
     if template_id not in TEMPLATES:
         raise ValueError(f"No message template called {template_id}")
     template = TEMPLATES[template_id]
     language = language if language in LANGUAGES else "en"
     body, subject = template[language], template["subject"]
+    if not str(fields.get("firm") or "").strip():
+        body, subject = without_name(body), without_name(subject)
     needed = set(_FIELD.findall(body)) | set(_FIELD.findall(subject))
     missing = sorted(name for name in needed if fields.get(name) in (None, ""))
     if missing:

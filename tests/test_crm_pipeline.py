@@ -3,14 +3,17 @@ numbers, follow-up plans, mail intake, quotations, meetings, duplicates, the too
 mail is read from a file (SMARA_CRM_FAKE_INBOX) and messages go to a file (SMARA_CRM_FAKE_SEND)."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
+import os
 import sqlite3
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 
-from smara import crm_desk, crm_inbox, crm_pipeline, crm_plans, crm_quotes, native_crm, native_routines, native_views
+from smara import crm_desk, crm_inbox, crm_pipeline, crm_plans, crm_quotes, crm_templates, native_crm, native_routines, native_views
 from smara.crm_store import SCHEMA, CrmStore
 from smara.native_routines import RoutineStore
 
@@ -566,3 +569,127 @@ def test_check_now_reads_new_email_without_waiting(desk, monkeypatch):
     crm_desk.manage({"action": "check_now"})
     assert store.find("Meera") and [a["what"]["to"] for a in routines.asks()] == ["meera@example.example"]
     assert not lines(tmp / "reports.jsonl")                               # the owner is at the PC: nothing goes to the phone
+
+
+# ------------------------------------------------------------------------------------------------ a desk with no business name
+PLACEHOLDER = "Your CA firm"          # what 0.2.77 signed with when the owner had saved no business name
+
+
+def the_window_on(monkeypatch, store, routines):
+    monkeypatch.setattr(crm_desk, "CrmStore", lambda: store)
+    monkeypatch.setattr(crm_desk, "RoutineStore", lambda: routines)
+    monkeypatch.setattr(native_crm, "hired", lambda: {"id": EMPLOYEE, "name": "Tara"})
+
+
+def self_db():
+    return contextlib.closing(sqlite3.connect(os.environ["SMARA_CRM_DIR"] + "/crm.sqlite", isolation_level=None))
+
+
+def as_0_2_77(monkeypatch, work):
+    """Runs `work` with an unnamed desk signing the way it used to, to make what an update finds waiting."""
+    real = CrmStore.firm
+    with monkeypatch.context() as then:
+        then.setattr(CrmStore, "firm", lambda self: {**real(self), "name": PLACEHOLDER})
+        result = work()
+        with self_db() as db:
+            db.execute("DELETE FROM meta WHERE key LIKE 'pdf_name:%'")             # it kept no note of a quotation's heading
+    return result
+
+
+def pdf_words(path) -> str:
+    return "\n".join(page.extract_text() for page in PdfReader(path).pages)
+
+
+def test_messages_name_no_business_until_the_owner_gives_one(desk):
+    store, *_ = desk
+    store.set_setting("firm", {})
+    assert store.firm()["name"] == ""
+    fields = {"name": "Anita", "firm": "", "form": "GSTR-1", "period": "Nov 2026", "due": "11 Dec 2026", "ask_by": "08 Dec",
+              "items": "- Sales register", "invoice": "F-1", "invoice_date": "01 Nov 2026", "amount": "₹12,000", "days": 9, "pay_line": "Pay by UPI.",
+              "topic": "GST returns", "number": "Q-2611-001", "total": "₹11,800", "valid_until": "15 Nov 2026",
+              "lines": "- Website: ₹10,000", "date": "05 Nov 2026", "time": "11:00"}
+    said = {}
+    for template in crm_templates.TEMPLATES:
+        for language in crm_templates.LANGUAGES:
+            message = crm_templates.render(template, language, fields)
+            said[template, language] = message
+            words = message["subject"] + "\n" + message["text"]
+            assert PLACEHOLDER not in words and "{" not in words and "  " not in words and " ." not in words, words
+            assert message["text"].rstrip().endswith(("Regards", "Dhanyavaad", "धन्यवाद")), words
+            assert message["fingerprint"] == crm_templates.fingerprint(template)       # routines approved on it keep working
+    assert said["lead_welcome", "en"]["text"].startswith("Dear Anita,\n\nThank you for your enquiry. We will get back")
+    assert said["lead_welcome", "hinglish"]["text"].startswith("Namaste Anita ji,\n\nEnquiry karne ke liye dhanyavaad.")
+    assert said["lead_welcome", "hi"]["text"].startswith("नमस्ते Anita जी,\n\nपूछताछ के लिए धन्यवाद।")
+    assert said["welcome_client", "en"]["subject"] == "Welcome" and "thank you for choosing us." in said["welcome_client", "en"]["text"]
+    assert said["quote_send", "en"]["subject"] == "Quotation Q-2611-001"
+    named = crm_templates.render("lead_welcome", "en", {**fields, "firm": "Bright Web Studio"})
+    assert "enquiry to Bright Web Studio." in named["text"] and named["text"].endswith("Regards,\nBright Web Studio")
+
+
+@pytest.mark.parametrize("saved", [{}, {"name": "   "}, {"name": PLACEHOLDER}])
+def test_an_unnamed_desk_puts_no_placeholder_on_anything_a_client_gets(desk, saved):
+    store, routines, _clock, tmp = desk
+    store.set_setting("firm", saved)
+    crm_inbox.configure(store, on=True)
+    mail(tmp, "m1", "Meera Shah <meera@example.example>", "Enquiry", "How much for a website?")
+    crm_desk.tick(store, routines, employee=EMPLOYEE)
+    ask = routines.asks()[0]
+    assert PLACEHOLDER not in ask["what"]["text"] and "Thank you for your enquiry." in ask["what"]["text"]
+    meera = store.find("Meera Shah")[0]["id"]
+    quote = crm_quotes.create(store, meera, [{"description": "Website", "rate": 40000}])
+    assert PLACEHOLDER not in pdf_words(quote["file"]) and "Quotation" in pdf_words(quote["file"])
+    card = native_views.describe("smara_crm", "crm_send", {"client": meera, "template": "quote_send"})
+    assert PLACEHOLDER not in card and f"Subject: Quotation {quote['number']}\n" in card
+    store.add_follow_up(meera, "2026-12-09", "Walk through the design", kind="meeting", at_time="16:00")
+    invite = crm_desk.compose(store, "meeting_invite", meera)
+    calendar = Path(invite["attachment"]).read_text(encoding="utf-8")
+    assert PLACEHOLDER not in invite["text"] + calendar and "SUMMARY:Meeting\n" in calendar.replace("\r\n", "\n")
+
+
+def test_what_was_drafted_with_the_placeholder_is_put_right_before_it_can_go(desk, monkeypatch):
+    store, routines, _clock, tmp = desk
+    store.set_setting("firm", {})
+    the_window_on(monkeypatch, store, routines)
+    meera, ravi = lead(store), lead(store, name="Ravi Kumar", email="", phone="9000012345")
+    asha = lead(store, name="Asha Jain", email="asha@example.example")
+    run = lambda tool, **args: native_crm.call(tool, args, store=store, routines=routines)  # noqa: E731
+
+    def before_the_update():
+        crm_inbox.configure(store, on=True)
+        mail(tmp, "m1", "Dev Nair <dev@example.example>", "Enquiry", "How much for a website?")
+        crm_desk.tick(store, routines, employee=EMPLOYEE)                                  # waits for the owner
+        run("crm_quote", action="create", client=ravi, items=[{"description": "Website", "rate": 40000}])
+        with monkeypatch.context() as really:                                              # a WhatsApp link, not pressed yet
+            really.delenv("SMARA_CRM_FAKE_SEND")                                           # (nothing leaves the PC by itself)
+            handed = run("crm_send", client=ravi, template="quote_send")
+        draft = run("crm_quote", action="create", client=asha, items=[{"description": "Logo", "rate": 2000}])
+        return handed["message"], draft["file"]
+
+    handed, draft_pdf = as_0_2_77(monkeypatch, before_the_update)
+    ask = routines.asks()[0]
+    ravi_pdf = store.message(handed)["attachment"]
+    assert PLACEHOLDER in ask["what"]["text"] and "Your%20CA%20firm" in store.message(handed)["detail"]
+    assert PLACEHOLDER in pdf_words(ravi_pdf) and PLACEHOLDER in pdf_words(draft_pdf)
+
+    view = crm_desk.manage({"action": "view"})                                             # the owner opens the updated app
+    shown = view["waiting"][0]
+    assert PLACEHOLDER not in shown["subject"] + shown["text"] and shown["text"].endswith("Regards")
+    link = store.message(handed)
+    assert "https://wa.me/919000012345?text=" in link["detail"] and "attach" in link["detail"]
+    assert "Your%20CA%20firm" not in link["detail"] and PLACEHOLDER not in link["subject"] + link["text"]
+    assert PLACEHOLDER not in pdf_words(ravi_pdf) and PLACEHOLDER not in pdf_words(draft_pdf)
+    crm_desk.manage({"action": "answer", "ask_id": ask["id"], "allow": True})
+    went = lines(tmp / "sent.jsonl")[-1]
+    assert went["to"] == "dev@example.example" and PLACEHOLDER not in went["subject"] + went["text"]
+
+
+def test_an_old_draft_is_put_right_even_when_nothing_looked_at_the_book_first(desk, monkeypatch):
+    store, routines, _clock, tmp = desk
+    store.set_setting("firm", {})
+    crm_inbox.configure(store, on=True)
+    mail(tmp, "m1", "Meera Shah <meera@example.example>", "Enquiry", "How much for a website?")
+    as_0_2_77(monkeypatch, lambda: crm_desk.tick(store, routines, employee=EMPLOYEE))
+    store.set_setting("firm", {"name": "Bright Web Studio"})                               # named since: the draft says so
+    crm_desk.answer_ask(store, routines, routines.asks()[0]["id"], True)
+    went = lines(tmp / "sent.jsonl")[-1]
+    assert PLACEHOLDER not in went["text"] and "enquiry to Bright Web Studio." in went["text"]
