@@ -497,3 +497,21 @@ def test_a_failing_beat_is_logged_and_the_next_beat_still_runs_without_a_console
     stop.set()
     thread.join(2)
     assert len(calls) >= 3 and not thread.is_alive()
+
+
+def test_learning_the_same_job_again_replaces_the_older_unapproved_card_only(desk):
+    store, routines, *_ = desk
+    def card(name, item="fee_overdue", per_run=2):
+        return routines.draft(name=name, employee="dev", employee_name="Dev", kind="sweep", trigger={"every": "sweep", "item": item},
+                              steps=[{"tool": "crm_sweep"}, {"tool": "crm_send", "template": "fee_reminder", "channel": "email"}],
+                              scope={"tools": ["crm_send", "crm_sweep"], "templates": {"fee_reminder": crm_templates.fingerprint("fee_reminder")},
+                                     "channels": ["email"], "segment": {"kind": "client"}, "limits": {"per_run": per_run, "per_day": 3}})
+    approved = _routine(routines)                                         # already approved: never touched by a later card
+    first = card("Fee reminders (first try)")
+    other = card("Document requests", item="docs_missing")
+    second = card("Fee reminders", per_run=5)
+    states = {r["id"]: routines.get(r["id"])["state"] for r in (approved, first, other, second)}
+    assert states[first["id"]] == "revoked" and states[second["id"]] == "draft"
+    assert states[other["id"]] == "draft" and states[approved["id"]] == "active"
+    with pytest.raises(ValueError):
+        routines.approve(first["id"], first["card_hash"])                 # the replaced card can no longer be approved

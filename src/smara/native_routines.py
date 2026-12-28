@@ -235,12 +235,21 @@ class RoutineStore:
         now = self.clock()
         identity = "r_" + uuid.uuid4().hex[:12]
         approved = _hash(routine["trigger"], routine["steps"], routine["scope"]) if state == "active" else ""
+        replaced = []
         with self.connect() as db:
+            if state == "draft" and not system:
+                # Learning the same job again (same employee, same kind, same "when") replaces the older card that was never
+                # approved, so the owner sees one card for it, not two. Nothing approved is touched.
+                replaced = [r["id"] for r in db.execute("SELECT id FROM routines WHERE employee=? AND kind=? AND trigger=? AND state='draft'",
+                                                        (employee, kind, json.dumps(routine["trigger"])))]
+                db.executemany("UPDATE routines SET state='revoked', updated=? WHERE id=?", [(now, old_id) for old_id in replaced])
             db.execute("""INSERT INTO routines(id,name,employee,kind,trigger,steps,scope,card,card_hash,state,approved_hash,approved_at,created,
                           updated,learned_from,system) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (identity, name, employee, kind, json.dumps(routine["trigger"]), json.dumps(routine["steps"]),
                         json.dumps(routine["scope"]), card, _hash(card), state, approved, now if state == "active" else None, now, now,
                         learned_from[:120], int(system)))
+        for old_id in replaced:
+            self.log("routine_replaced", old_id, name, outcome=f"replaced by {identity}")
         self.log("routine_saved", identity, name, outcome=state)
         return self.get(identity)
 
