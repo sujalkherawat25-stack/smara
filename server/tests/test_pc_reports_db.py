@@ -72,3 +72,18 @@ async def test_at_night_a_report_waits_for_the_morning(env, monkeypatch):
     assert night.json()["channel"] == "held" and not reports(env)
     held = await one(env.pool, "SELECT kind, status FROM outbound_messages WHERE tenant_id = %s AND status = 'held'", env.t.id)
     assert held["kind"] == "owner_note"
+
+
+async def test_a_shop_without_an_owner_yet_does_not_use_up_the_key(env, monkeypatch):
+    headers = await pc(env)
+    owner = pc_reports._owner
+
+    async def nobody(app, tid):
+        return None
+    monkeypatch.setattr(pc_reports, "_owner", nobody)
+    async with api(env) as http:
+        assert (await http.post("/bridge/reports", headers=headers, json={"key": "desk:later", "text": "x"})).status_code == 404
+        monkeypatch.setattr(pc_reports, "_owner", owner)
+        await dispatch(env.app, tap("nothing:0"))
+        later = await http.post("/bridge/reports", headers=headers, json={"key": "desk:later", "text": "x"})
+    assert later.status_code == 200 and "repeat" not in later.json() and len(reports(env)) == 1

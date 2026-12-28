@@ -47,6 +47,9 @@ class Report(BaseModel):
 async def report(body: Report, request: Request, authorization: str | None = Header(default=None)):
     dev = await _device(request, authorization)
     app, tid = request.app, str(dev["tenant_id"])
+    tenant = await _owner(app, tid)          # before the key is taken, so a shop without an owner yet can report later
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="no owner")
     async with app.state.pool.connection() as conn:
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext('pc_reports:' || %s))", (tid,))   # one count per shop at a time
@@ -58,9 +61,6 @@ async def report(body: Report, request: Request, authorization: str | None = Hea
             if today >= REPORTS_PER_DAY:
                 raise HTTPException(status_code=429, detail=f"at most {REPORTS_PER_DAY} reports a day")
             await conn.execute("INSERT INTO pc_reports (tenant_id, key, device_id) VALUES (%s, %s, %s)", (tid, body.key, dev["id"]))
-    tenant = await _owner(app, tid)
-    if tenant is None:
-        raise HTTPException(status_code=404, detail="no owner")
     channel = await send_to_owner(app, tenant, text_message(tenant.owner_phone, f"{HEAD}\n\n{body.text}"), kind="owner_note")
     async with app.state.pool.connection() as conn:
         await conn.execute("UPDATE pc_reports SET channel = %s WHERE tenant_id = %s AND key = %s", (channel, tid, body.key))
