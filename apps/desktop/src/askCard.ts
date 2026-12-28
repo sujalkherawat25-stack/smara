@@ -33,6 +33,8 @@ function parseToolMessage(message: string): { tool: string; target: string } | n
   return match ? { tool: match[1], target: match[2].trim() } : null;
 }
 
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
 const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget", "Plan a job": "job_plan" };
 function toolFromTitle(title: string): string { return TEAM_TITLES[title] ?? ""; }
 
@@ -82,7 +84,9 @@ Checks every ${gap}.`,
       detail: "Stays quiet when nothing new matches; only a real finding reaches you. Read-only: anything that sends, pays or posts still asks you.", risky: false };
   }
   if (tool === "team_routine") {
-    const when = { hour: "every hour", day: `every day at ${str(params.at) || "09:00"}`, week: `every week at ${str(params.at) || "09:00"}` }[str(params.every) as "hour"] ?? str(params.every);
+    // "monday" or "Mon" from the model reads as "Monday"; nothing given keeps "every week".
+    const day = WEEKDAYS.find(name => [name.toLowerCase(), name.slice(0, 3).toLowerCase()].includes(str(params.weekday).toLowerCase()));
+    const when = { hour: "every hour", day: `every day at ${str(params.at) || "09:00"}`, week: `every ${day ?? "week"} at ${str(params.at) || "09:00"}` }[str(params.every) as "hour"] ?? str(params.every);
     return { kind: "team", title: `Let ${who || "this employee"} do this ${when}?`, summary: str(params.task),
       detail: "Each run is read-only and reports back. Anything that sends, pays or posts still asks you.", risky: false };
   }

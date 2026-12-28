@@ -274,3 +274,80 @@ def test_a_routine_still_runs_without_the_screen(ledger, setup):
     team.call("team_routine", {"employee": "Kiran", "task": "Check the dues", "every": "day"}, str(setup))
     spec = native_background.schedules(ledger)[0]["spec"]
     assert not spec.get("use_apps")
+
+
+def test_a_weekly_routine_on_a_weekday_starts_on_that_day():
+    """Asked on a Monday evening for 'every Monday at 09:00': the first run is next Monday, not Tuesday morning."""
+    import datetime
+    monday_evening = datetime.datetime(2026, 12, 28, 19, 30).timestamp()
+    first, step = team._first_run("week", "09:00", monday_evening, weekday=0)
+    assert datetime.datetime.fromtimestamp(first) == datetime.datetime(2027, 1, 4, 9, 0) and step == 7 * 86400
+    monday_morning = datetime.datetime(2026, 12, 28, 8, 0).timestamp()
+    assert datetime.datetime.fromtimestamp(team._first_run("week", "9:00", monday_morning, weekday=0)[0]) == datetime.datetime(2026, 12, 28, 9, 0)
+    assert datetime.datetime.fromtimestamp(team._first_run("week", "18:00", monday_evening, weekday=4)[0]) == datetime.datetime(2027, 1, 1, 18, 0)
+    # Without a weekday a weekly routine still starts at the next 09:00, as before.
+    assert datetime.datetime.fromtimestamp(team._first_run("week", "09:00", monday_evening)[0]) == datetime.datetime(2026, 12, 29, 9, 0)
+    assert [team._weekday(v) for v in ("Monday", "monday", " Sun ", "Fri", "", None)] == [0, 0, 6, 4, None, None]
+    for bad in ("Funday", "M", "1"):
+        with pytest.raises(ValueError, match="Monday, Tuesday"):
+            team._weekday(bad)
+    with pytest.raises(ValueError, match="only for every 'week'"):
+        team._first_run("day", "09:00", monday_evening, weekday=0)
+
+
+def test_every_monday_stays_on_mondays_even_after_a_late_run(ledger, setup):
+    import datetime
+    from smara import native_background
+    out = team.call("team_routine", {"employee": "Kiran", "task": "Send me last week's sales summary", "every": "week",
+                                     "weekday": "Monday", "at": "09:00"}, str(setup))
+    assert "every Monday at 09:00" in out["tell_the_owner"] and out["first_run"].startswith("Mon ")
+    item = native_background.schedules(ledger)[0]
+    first = datetime.datetime.fromtimestamp(item["due"])
+    assert (first.weekday(), first.hour, first.minute) == (0, 9, 0) and item["interval"] == 7 * 86400
+    listed = team.call("team_routines", {})["routines"][0]
+    assert listed["weekday"] == "Monday" and listed["at"] == "09:00" and listed["every_hours"] == 168.0
+
+    def run_at(when):
+        made = native_background.enqueue_due(ledger, when.timestamp())
+        with ledger.connect() as db:
+            db.execute("UPDATE goals SET state='completed'")     # the owner accepts the report
+        return made, datetime.datetime.fromtimestamp(native_background.schedules(ledger)[0]["due"])
+
+    made, following = run_at(first + datetime.timedelta(seconds=30))
+    assert len(made) == 1 and following == first + datetime.timedelta(days=7)
+    # Smara was not running that Monday: the run happens on Tuesday afternoon, and the next one is back on Monday at 09:00.
+    made, after_late = run_at(following + datetime.timedelta(days=1, hours=5))
+    assert len(made) == 1 and after_late == following + datetime.timedelta(days=7)
+
+
+def test_a_weekday_is_only_for_weekly_routines(ledger, setup):
+    from smara import native_background
+    with pytest.raises(ValueError, match="only for every 'week'"):
+        team.call("team_routine", {"employee": "Kiran", "task": "x", "every": "day", "weekday": "Monday"}, str(setup))
+    with pytest.raises(ValueError, match="not on a weekday"):
+        team.call("team_routine", {"employee": "Kiran", "task": "x", "every": "hour", "watch_for": "y", "weekday": "Monday"}, str(setup))
+    with pytest.raises(ValueError, match="Monday, Tuesday"):
+        team.call("team_routine", {"employee": "Kiran", "task": "x", "every": "week", "weekday": "Someday"}, str(setup))
+    assert native_background.schedules(ledger) == []
+
+
+def test_a_weekly_routine_saved_before_weekdays_keeps_its_old_rhythm(ledger, setup):
+    """A ledger from an older Smara has no weekday columns: the routine still runs 7 days after its last run."""
+    import time
+    from smara import native_background
+    from smara.native_goals import goal_spec
+    spec = goal_spec({"workspace": str(setup), "profile_id": "glm", "objective": "Check the week's dues", "success_criteria": "A short report",
+                      "agent_id": "kiran", "sandbox": "read-only"})
+    due = time.time() + 3600
+    with ledger.connect() as db:
+        db.execute("""CREATE TABLE goal_schedules (id TEXT PRIMARY KEY, name TEXT NOT NULL, spec TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL, interval INTEGER NOT NULL, max_runs INTEGER NOT NULL,
+            runs INTEGER NOT NULL DEFAULT 0, goal_id TEXT, detail TEXT NOT NULL DEFAULT 'Paused until explicitly enabled',
+            watch INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("INSERT INTO goal_schedules(id,name,spec,enabled,due,interval,max_runs) VALUES('old','Kiran: Check the dues',?,1,?,?,30)",
+                   (json.dumps(spec), due, 7 * 86400))
+    listed = team.call("team_routines", {})["routines"][0]
+    assert listed["every_hours"] == 168.0 and "weekday" not in listed and "at" not in listed
+    late = due + 5 * 3600
+    assert len(native_background.enqueue_due(ledger, late)) == 1
+    assert native_background.schedules(ledger)[0]["due"] == late + 7 * 86400

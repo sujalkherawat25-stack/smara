@@ -23,8 +23,43 @@ def initialize(store):
             interval INTEGER NOT NULL, max_runs INTEGER NOT NULL,
             runs INTEGER NOT NULL DEFAULT 0, goal_id TEXT,
             detail TEXT NOT NULL DEFAULT 'Paused until explicitly enabled')""")
-        if "watch" not in {row["name"] for row in db.execute("PRAGMA table_info(goal_schedules)")}:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(goal_schedules)")}
+        if "watch" not in columns:
             db.execute("ALTER TABLE goal_schedules ADD COLUMN watch INTEGER NOT NULL DEFAULT 0")
+        # A weekly run on a set day: weekday 0 (Monday) to 6 (Sunday) and clock HH:MM on this PC. Older rows keep NULL
+        # and go on running every interval from their last run, as before.
+        if "weekday" not in columns:
+            db.execute("ALTER TABLE goal_schedules ADD COLUMN weekday INTEGER")
+        if "clock" not in columns:
+            db.execute("ALTER TABLE goal_schedules ADD COLUMN clock TEXT")
+
+
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+WEEK_SECONDS = 7 * 86400
+
+
+def next_weekly(after: float, weekday: int, clock: str) -> float:
+    """The first `weekday` (0 is Monday) at `clock` (HH:MM, this PC's local time) strictly after `after`."""
+    import datetime
+    hour, minute = (int(part) for part in clock.split(":"))
+    local = datetime.datetime.fromtimestamp(after)
+    when = local.replace(hour=hour, minute=minute, second=0, microsecond=0) + datetime.timedelta(days=(weekday - local.weekday()) % 7)
+    if when.timestamp() <= after:
+        when += datetime.timedelta(days=7)
+    return when.timestamp()
+
+
+def _weekly_anchor(request, interval):
+    """(weekday, clock) for a weekly schedule pinned to one day, or (None, None) for a plain interval."""
+    weekday, clock = request.get("weekday"), request.get("at")
+    if weekday is None:
+        return None, None
+    if type(weekday) is not int or not 0 <= weekday <= 6 or interval != WEEK_SECONDS:
+        raise ValueError("A weekday (0 Monday to 6 Sunday) is only for a schedule that runs every week")
+    if not isinstance(clock, str) or not (len(clock) == 5 and clock[2] == ":" and clock[:2].isdigit() and clock[3:].isdigit()
+                                          and int(clock[:2]) <= 23 and int(clock[3:]) <= 59):
+        raise ValueError("A weekday needs the time as HH:MM")
+    return weekday, clock
 
 
 def add(store, request):
@@ -43,14 +78,18 @@ def add(store, request):
         raise ValueError("Recurring wakes require read-only scope")
     if spec.get("browser_origins"):
         raise ValueError("Interactive browser sessions require a foreground human")
+    weekday, clock = _weekly_anchor(request, interval)
     first = request.get("start_at")
     now = time.time()
     if first is not None and (type(first) not in (int, float) or not now - 60 <= first <= now + 366 * 86400):
         raise ValueError("The first run must be within the next year")
+    if weekday is not None and first is None:
+        first = next_weekly(now, weekday, clock)
     identity = uuid.uuid4().hex
     with store.connect() as db:
-        db.execute("INSERT INTO goal_schedules(id,name,spec,due,interval,max_runs,watch) VALUES(?,?,?,?,?,?,?)",
-                   (identity, name.strip(), json.dumps(spec), now if first is None else float(first), interval, maximum, int(watch)))
+        db.execute("INSERT INTO goal_schedules(id,name,spec,due,interval,max_runs,watch,weekday,clock) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (identity, name.strip(), json.dumps(spec), now if first is None else float(first), interval, maximum, int(watch),
+                    weekday, clock))
     return identity
 
 
@@ -153,8 +192,12 @@ def enqueue_due(store, now=None):
             identity = "wake" + row["id"] + str(row["runs"] + 1)
             options = {k: spec[k] for k in ("tools_enabled", "workers_enabled", "browser_origins")}
             store.action({**spec, "action": "create", "identity": identity, "options": options}, db)
+            # A routine pinned to a weekday goes back to that day and time, even when this run was late (the PC was off,
+            # or the last report waited for the owner); any other schedule counts its interval from this run.
+            following = (next_weekly(now, row["weekday"], row["clock"]) if row["weekday"] is not None and row["clock"]
+                         else now + row["interval"])
             db.execute("UPDATE goal_schedules SET runs=runs+1,goal_id=?,due=?,detail='Goal queued in shared ledger' WHERE id=?",
-                       (identity, now + row["interval"], row["id"]))
+                       (identity, following, row["id"]))
             created.append(identity)
     return created
 
