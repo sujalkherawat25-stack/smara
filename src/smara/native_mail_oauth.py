@@ -97,12 +97,14 @@ def authorize(*, timeout=180, client=None, opener=webbrowser.open, generation=No
         token["email"] = address(response.json()["emailAddress"])
         token["expires_at"] = time.time() + int(token.get("expires_in", 3600))
         from .native_management import management_lock, put_credential
+        from .native_mail_password import forget
         with management_lock():
             # Do not attach an old authorization to a newly selected OAuth client.
             if config()["client_id"] != options["client_id"]: raise ValueError("OAuth client changed during connection; reconnect")
             if read_object(health_path()).get("generation") != generation:
                 raise ValueError("Connection was cancelled or replaced; reconnect explicitly")
             put_credential(TOKEN_ALIAS, json.dumps(token), "gmail")
+            forget()                                            # the newest way to connect is the one in use
             write_object(health_path(), {"state": "connected", "generation": generation, "updated": time.time()})
         return {"connected": True, "sender": token["email"]}
     except Exception:

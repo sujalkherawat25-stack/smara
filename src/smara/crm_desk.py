@@ -442,10 +442,11 @@ def _gmail_send(message: dict) -> bool:
     import base64
     from email.message import EmailMessage
     import httpx
+    from . import native_mail_password
     from .native_outreach import API, access_token, account
     credentials = account()                       # "Connect Gmail before sending" when the owner has not connected it
     with httpx.Client(timeout=httpx.Timeout(15, connect=5), follow_redirects=False, trust_env=False) as client:
-        token = access_token(credentials, client)
+        token = "" if credentials.get("password") else access_token(credentials, client)
         mail = EmailMessage()
         mail["From"], mail["To"], mail["Subject"] = credentials["email"], message["recipient"], message["subject"]
         mail["Message-ID"] = f"<smara-crm-{message['id']}@smara.local>"
@@ -456,6 +457,8 @@ def _gmail_send(message: dict) -> bool:
                 raise ValueError("The file to attach is missing or too big")
             maintype, subtype = ("application", "pdf") if file.suffix.lower() == ".pdf" else ("text", "calendar")
             mail.add_attachment(file.read_bytes(), maintype=maintype, subtype=subtype, filename=file.name)
+        if credentials.get("password"):
+            return native_mail_password.send(credentials, mail)
         raw = base64.urlsafe_b64encode(mail.as_bytes()).decode()
         reply = client.post(API + "/messages/send", headers={"Authorization": "Bearer " + token}, json={"raw": raw})
     if reply.status_code == 200:
