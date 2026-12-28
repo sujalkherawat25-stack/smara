@@ -93,6 +93,9 @@ class Settings:
     fcm_service_account: str = ""    # Firebase service account (JSON or base64 of it): wakes the Smara phone app; empty = off
     google_client_id: str = ""
     google_client_secret: str = ""
+    # Swiggy MCP connector (Food and Instamart ordering from the chat): the Swiggy MCP server's base URL. Empty = off.
+    # Sign-in returns to {public_base_url}/account/swiggy/callback.
+    swiggy_base_url: str = ""
     # OpenAI-compatible chat endpoint; fast model by default, reasoning model on escalation
     llm_base_url: str = ""
     llm_api_key: str = ""
@@ -182,6 +185,7 @@ def load_settings() -> Settings:
         fcm_service_account=env.get("FCM_SERVICE_ACCOUNT", "").strip(),
         google_client_id=env.get("GOOGLE_CLIENT_ID", "").strip(),
         google_client_secret=env.get("GOOGLE_CLIENT_SECRET", "").strip(),
+        swiggy_base_url=env.get("SWIGGY_BASE_URL", "").strip().rstrip("/"),
         llm_base_url=env.get("LLM_BASE_URL", ""),
         llm_api_key=env.get("LLM_API_KEY", ""),
         llm_api_keys=env.get("LLM_API_KEYS", ""),

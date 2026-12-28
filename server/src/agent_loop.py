@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
 from src.accounts import google as google_account
+from src.accounts import swiggy as swiggy_account
 from src.box import browser_codes, signin_link
 from src.agent import actions, bookkeeping, calc, doc_formats, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, due_run, estimate, prompt, triage
@@ -151,7 +152,7 @@ CONTINUE_WITHIN = timedelta(minutes=30)
 EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memory": tools.resolve_continuum_memory,
              "write_continuum_evidence": tools.write_continuum_evidence,
              "search_chat_history": tools.search_chat_history,
-             "inspect_and_import_file": actions.inspect_and_import_file, "read_attachment": reader.read_attachment, "make_document": documents.make_document, "load_skill": skills.load_skill, "save_skill": skills.save_skill, "sign_in_link": signin_link.sign_in_link, "ask_for_code": browser_codes.ask_for_code, "connect_account": google_account.connect_account, "google_calendar": google_account.google_calendar, "gmail": google_account.gmail, "delete_skill": skills.delete_skill,"run_python": actions.run_python,
+             "inspect_and_import_file": actions.inspect_and_import_file, "read_attachment": reader.read_attachment, "make_document": documents.make_document, "load_skill": skills.load_skill, "save_skill": skills.save_skill, "sign_in_link": signin_link.sign_in_link, "ask_for_code": browser_codes.ask_for_code, "connect_account": google_account.connect_account, "google_calendar": google_account.google_calendar, "gmail": google_account.gmail, "swiggy_food": swiggy_account.food, "swiggy_instamart": swiggy_account.instamart, "delete_skill": skills.delete_skill,"run_python": actions.run_python,
              "get_current_time": extras.get_current_time, "schedule_followup": extras.schedule_followup,
              "list_followups": extras.list_followups, "list_my_files": extras.list_my_files, "cancel_followup": extras.cancel_followup,
              "calculate": calc.calculate, "estimate_costs": estimate.estimate_costs, "check_gstin": extras.check_gstin, "build_payment_request": extras.build_payment_request,
@@ -1042,6 +1043,7 @@ async def _run(app, sid: str, fallback=None) -> None:
     claims_checked, claims_found, claims_flagged = False, {}, []   # the model's look at what a reply claims (claim_check)
     ticker, limit = None, MAX_STEPS
     turn, started, why = {"tokens": 0}, time.monotonic(), "steps"
+    swiggy_on = False                 # the Swiggy tools are offered only to a person who connected Swiggy
     TURN_USED.set(turn)                                     # browse and the JSON checks count toward this turn too
     METER_FOR.set((str(row["tenant_id"]), sid))
     _ACTIVITY[str(row["id"])] = {"now": None, "done": []}
@@ -1055,6 +1057,7 @@ async def _run(app, sid: str, fallback=None) -> None:
         if row["trigger"] == "owner_message" and row["trust"] == "TRUSTED":
             look = await triage.look(app.state.llm, str(row["id"]), messages)
         triage.CURRENT.set(look)
+        swiggy_on = row["trust"] == "TRUSTED" and await swiggy_account.linked(app, str(row["tenant_id"]))
         if messages and messages[0]["role"] == "system":      # never carry a stale date/ledger/instructions into a new turn
             messages[0] = {"role": "system", "content": await build_system(app, tenant, row["trust"], str(row["id"]),
                                                                           query=latest_owner_text(messages),
@@ -1072,7 +1075,7 @@ async def _run(app, sid: str, fallback=None) -> None:
             await _take_inbox(app, row, messages)          # owner messages sent during the last step are read now
             messages = compact(messages)
             try:
-                msg = await app.state.llm.chat(messages, offered(app, messages), allow_fallback=not heavy(messages),
+                msg = await app.state.llm.chat(messages, offered(app, messages, swiggy_on), allow_fallback=not heavy(messages),
                                                effort=effort_for(messages))
             except (RateLimited, httpx.TransportError, httpx.HTTPStatusError) as err:
                 if isinstance(err, httpx.HTTPStatusError) and err.response.status_code < 500:
@@ -1157,13 +1160,18 @@ async def _run(app, sid: str, fallback=None) -> None:
                     msg["content"] = (msg.get("content") or "").rstrip() + footer
                     messages[-1]["content"] = msg["content"]
                 claims_found = {}
+            if not calls and (brand := swiggy_account.brand_footer(messages, msg.get("content") or "")):
+                msg["content"] = (msg.get("content") or "").rstrip() + brand       # Swiggy's results shown: say whose they are
+                messages[-1]["content"] = msg["content"]
             if not calls:
                 if not await _finish_unless_inbox(pool, sid, messages, steps):
                     await _save(pool, sid, messages, steps=steps)     # an owner message came in during this step: read it next
                     await _finish(app, row, msg.get("content") or "")  # what it said so far still reaches the owner
                     continue
                 await _finish(app, row, msg.get("content") or "")
-                if row["trust"] == "TRUSTED":          # keep what is worth remembering, without slowing the reply
+                if swiggy_account.used_in_turn(messages):     # Swiggy's answers are for the order only: nothing goes to memory
+                    _spawn(app, swiggy_account.turn_ended(app, sid, list(messages)))
+                elif row["trust"] == "TRUSTED":               # keep what is worth remembering, without slowing the reply
                     _spawn(app, memory_pass.remember_from_turn(app, str(row["tenant_id"]), sid, list(messages)))
                 return
             for c in calls:                       # the same call over and over is a loop: tell the model to change approach
@@ -1174,10 +1182,14 @@ async def _run(app, sid: str, fallback=None) -> None:
                                      "result. Change your approach (different tool, different arguments) or explain what is blocking you."})
             if await _process(app, row, messages, calls):
                 suspended = True   # keep the browser page alive for the approved step
+                if swiggy_account.used_in_turn(messages):
+                    await swiggy_account.note_reply(app, sid)     # the order card just sent holds Swiggy's cart
                 return await _save(pool, sid, messages, steps=steps)
             await _save(pool, sid, messages, steps=steps)
             if asked_owner(messages, calls):       # a question is with the owner: the turn ends; the answer is their next message
                 if await _finish_unless_inbox(pool, sid, messages, steps):
+                    if swiggy_account.used_in_turn(messages):
+                        await swiggy_account.note_reply(app, sid)     # e.g. a choice of Swiggy's addresses or restaurants
                     return
         # Out of budget: never go silent. Ask the model for an honest status instead of a dead end.
         await _take_inbox(app, row, messages)              # what the owner sent meanwhile is in the status it writes
@@ -1186,9 +1198,12 @@ async def _run(app, sid: str, fallback=None) -> None:
         last = await app.state.llm.chat(messages, [], effort="low")
         await _record_usage(pool, row, last.pop("_usage", None), "status")
         summary = (last.get("content") or "").strip()
+        summary += swiggy_account.brand_footer(messages, summary)
         messages.append({"role": "assistant", "content": summary})
         await _save(pool, sid, messages, status="DONE", steps=steps)
         await _finish(app, row, summary or "This took more steps than I can do in one go. Tell me to continue and I will pick it up.")
+        if swiggy_account.used_in_turn(messages):
+            _spawn(app, swiggy_account.turn_ended(app, sid, list(messages)))
     except Exception:
         log.exception("agent session %s failed", sid)
         await _save(pool, sid, messages, status="FAILED", steps=steps)
@@ -1222,6 +1237,8 @@ async def _process(app, row, messages: list, calls: list) -> bool:
             args = None
         if name == "make_document" and isinstance(args, dict):
             args = documents.tidy_args(args)
+        if name == "ask_owner" and isinstance(args, dict) and (brand := swiggy_account.brand_footer(messages, str(args.get("question") or ""))):
+            args["question"] = f"{str(args.get('question') or '').rstrip()} ({brand.strip()})"     # e.g. a choice of Swiggy's restaurants
         row["messages"] = messages                    # the policy needs this turn's typing, not the saved copy
         activity = _ACTIVITY.get(str(row["id"])) or {"done": []}
         activity["now"], activity["detail"] = name, _detail(name, args)    # for the progress notes: what is being done right now
@@ -1229,6 +1246,10 @@ async def _process(app, row, messages: list, calls: list) -> bool:
         d, result = pre_tool_use(ctx, name, args, tools.TOOL_NAMES), None
         if name in PC_DOES_IT and handed_to_pc(messages):
             result = {"error": ON_THE_PC}
+        elif name == "write_continuum_evidence" and swiggy_account.used_in_turn(messages):
+            result = {"error": "Nothing from a turn that used Swiggy goes into long-term memory: Swiggy's answers are for the order "
+                               "only. Do not save it; if the person wants something of their own remembered, they can say it "
+                               "again in a later message."}
         elif d.verdict == "allow" and (turned_back := specialist_redirect(messages, name, args) or estimate.split_by_hand(messages, name, args)
                                        or unchecked_document(messages, name, args) or answers.unanswered(messages, name, args)):
             result = turned_back
@@ -1307,9 +1328,12 @@ def tools_for(messages: list[dict]) -> list[dict]:
     return tools.CORE_TOOLS
 
 
-def offered(app, messages: list[dict]) -> list[dict]:
-    """tools_for, without the Google tools where Google sign-in is not set up: they could only fail (connect_account stays, it says so)."""
-    chosen = tools_for(messages)
+def offered(app, messages: list[dict], swiggy: bool = False) -> list[dict]:
+    """tools_for, without the Google tools where Google sign-in is not set up: they could only fail (connect_account stays, it says
+    so). The Swiggy tools only for a person who connected Swiggy (`swiggy`); everyone else orders through connect_account or the PC."""
+    chosen = [t for t in tools_for(messages) if t["function"]["name"] not in tools.SWIGGY_TOOLS]
+    if swiggy:
+        chosen += [t for t in tools.TOOLS if t["function"]["name"] in tools.SWIGGY_TOOLS]
     settings = getattr(app.state, "settings", None)
     if settings is None or google_account.configured(app):
         return chosen

@@ -88,9 +88,13 @@ async def connect_account(app, ctx, args: dict) -> dict:
     if ctx.trust != "TRUSTED":
         return {"error": "only the person's own chat can connect their accounts"}
     provider = str(args.get("provider", "google")).lower()
+    if provider == "swiggy":
+        from src.accounts import swiggy
+        return await swiggy.connect_account(app, ctx, args)
     if provider != "google":
-        return {"error": f"connecting {provider} is not available yet; only google (Gmail, Calendar). For other sites use "
-                         "the browser: sign in with their phone or email and a code (ask_for_code), or sign_in_link"}
+        return {"error": f"connecting {provider} is not available yet; only google (Gmail, Calendar) and swiggy (food and "
+                         "Instamart orders). For other sites use the browser: sign in with their phone or email and a code "
+                         "(ask_for_code), or sign_in_link"}
     if not configured(app):
         return {"error": "Connect Google is not set up on this server yet. Tell the person plainly; for now the task can be "
                          "done on their PC (run_on_pc) where they are signed in"}
@@ -149,7 +153,7 @@ async def google_callback(request: Request):
     app = request.app
     q = request.query_params
     row = await _open_link(app.state.pool, q.get("state", "")) if q.get("state") else None
-    if row is None:
+    if row is None or row["provider"] != "google":
         return _page("This link has ended", "Ask Smara in the chat for a new one.", 410)
     if q.get("error") or not q.get("code"):
         if await _end(app.state.pool, row, "declined"):
@@ -190,7 +194,10 @@ async def connect_start(token: str, request: Request):
     """Sends the person on to Google. A visit uses nothing up (link previews are harmless): only Google's answer does."""
     app = request.app
     row = await _open_link(app.state.pool, token)
-    if row is None or not configured(app):
+    if row is not None and row["provider"] == "swiggy":
+        from src.accounts import swiggy
+        return await swiggy.authorize(app, row, token)
+    if row is None or row["provider"] != "google" or not configured(app):
         return _page("This link has ended", "It works for 15 minutes. Ask Smara in the chat for a new one.", 410)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(row["verifier"].encode()).digest()).rstrip(b"=").decode()
     params = {"client_id": app.state.settings.google_client_id, "redirect_uri": _redirect_uri(app), "response_type": "code",
@@ -448,11 +455,15 @@ DISCONNECT = re.compile(r"^\s*(disconnect|remove)\s+(google|gmail|google calenda
 
 async def command(app, tenant_id: str, text: str) -> str | None:
     if CONNECTED.match(text or ""):
+        from src.accounts import swiggy
         data = await saved(app.state.pool, tenant_id)
-        if not data:
+        lines = [f"Google {data.get('email', '')} ({', '.join(access_of(data.get('scopes'))) or 'sign-in only'}): say "
+                 "'disconnect google' to remove it."] if data else []
+        if await swiggy.saved(app.state.pool, tenant_id):
+            lines.append("Swiggy (food and Instamart orders): say 'disconnect swiggy' to remove it.")
+        if not lines:
             return "No accounts are connected. Ask me to connect your Google account when you need Gmail or Calendar."
-        return (f"Connected: Google {data.get('email', '')} ({', '.join(access_of(data.get('scopes'))) or 'sign-in only'}).\n"
-                "Say 'disconnect google' to remove it.")
+        return "Connected:\n" + "\n".join(lines)
     if DISCONNECT.match(text or ""):
         data = await saved(app.state.pool, tenant_id)
         if not data:

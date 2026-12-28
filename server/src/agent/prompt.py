@@ -519,9 +519,10 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
 
     Fixed text first, then what changes (NOW onwards): the provider reuses the longest identical beginning of a prompt."""
     from src.config import pc_allowed
+    has_pc = pc_allowed(app.state.settings, tenant.id) and await _has_pc(app, tenant.id)
     if not pc_allowed(app.state.settings, tenant.id):
         pc_hint = "This account has no PC connected: never suggest pairing a PC or Smara for Windows."
-    elif await _has_pc(app, tenant.id):
+    elif has_pc:
         pc_hint = ("Their PC is paired. Web work runs in your own cloud browser, PC on or off. run_on_pc is for their files, apps and "
                    "signed-in sites, and for food and grocery orders (Swiggy, Instamart, Zepto), which refuse the cloud browser: it orders "
                    "through their own account once they OK it. Zomato and Blinkit cannot be ordered from yet.")
@@ -531,6 +532,14 @@ async def build_system(app, tenant, trust: str, session_id: str | None = None, q
                    "sign-in on a tax or bank portal can be done: say so plainly and do what you can without it. If they want that, Smara for "
                    f"Windows is free: {identity.STORE_URL} (or {site}/windows). They press Sign in there and send you the login message it "
                    "shows.")
+    if trust == "TRUSTED":
+        from src.accounts import swiggy as swiggy_account
+        if await swiggy_account.linked(app, tenant.id):
+            pc_hint += (" Their Swiggy account is connected: food and groceries on Swiggy and Instamart are ordered here with "
+                        "swiggy_food / swiggy_instamart, never run_on_pc or a browser.")
+        elif swiggy_account.configured(app):
+            pc_hint += (" To order on Swiggy or Instamart without the PC, they connect Swiggy once (connect_account, provider swiggy)"
+                        + (", but only if they ask; otherwise run_on_pc as before." if has_pc else "; then it is ordered here."))
     if trust == "TRUSTED" and pc_allowed(app.state.settings, tenant.id):
         try:
             from src.bridge import pc_tasks

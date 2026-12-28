@@ -33,6 +33,11 @@ async def tick(app, now: datetime) -> int:
         await asyncio.to_thread(owner_files.purge_due, app.state.settings.owner_files_dir, now)
     except Exception:
         log.exception("owner file purge pass failed")
+    try:                                  # Swiggy's answers leave conversations that went quiet; old order notes go
+        from src.accounts import swiggy
+        await swiggy.clean_up(app, now)
+    except Exception:
+        log.exception("swiggy clean-up pass failed")
     try:                                  # the hourly error report to the Smara team (no tokens; holds itself at night)
         await health_watch.report_due(app, now)
     except Exception:

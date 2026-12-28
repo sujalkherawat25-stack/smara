@@ -122,6 +122,21 @@ async def list_secrets(pool, tenant_id: str) -> list[str]:
     return [r["name"] for r in rows]
 
 
+def seal(name: str, data: bytes) -> bytes:
+    """A small server-wide secret (not a shop's), sealed with the current master key: version (2 bytes), nonce, ciphertext.
+    Used for an OAuth client secret a provider hands Smara once for all shops."""
+    ver, nonce = current_version(), _secrets.token_bytes(12)
+    return ver.to_bytes(2, "big") + nonce + AESGCM(master_keys()[ver]).encrypt(nonce, data, _aad("server-secret", name))
+
+
+def unseal(name: str, blob: bytes) -> bytes:
+    blob = bytes(blob)
+    mk = master_keys().get(int.from_bytes(blob[:2], "big"))
+    if mk is None:
+        raise VaultError("the master key this secret was sealed with is not configured")
+    return AESGCM(mk).decrypt(blob[2:14], blob[14:], _aad("server-secret", name))
+
+
 async def shred_tenant(pool, tenant_id: str) -> None:
     """Destroy the shop's data key and secrets: anything left in backups can no longer be decrypted."""
     async with pool.connection() as conn:

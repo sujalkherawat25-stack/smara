@@ -368,6 +368,9 @@ async def _route(app, tenant_id: str, msg: InboundMessage) -> str | None:
         from src.accounts import google as google_account     # 'connected accounts', 'disconnect google'
         if (said := await google_account.command(app, tenant_id, msg.text)):
             return said
+        from src.accounts import swiggy as swiggy_account     # 'disconnect swiggy'
+        if (said := await swiggy_account.command(app, tenant_id, msg.text)):
+            return said
     if cmd == "digest":                    # the full summary on demand: built from the ledger, no model
         digest = await build_digest(app.state.pool, tenant_id, clock.today())
         return digest

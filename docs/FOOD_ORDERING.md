@@ -33,8 +33,26 @@ Apply at https://mcp.swiggy.com/builders/access/ with:
 - Return address to allow: `https://ai.syntarus.com/smara/account/swiggy/callback`
 - Expected use: a few orders a day at first.
 
-When access is granted, the hosted side adds a Swiggy account link like the Google one (`server/src/accounts/google.py`):
-sign in once, tokens kept encrypted, the same "cart first, then OK" card on WhatsApp.
+The hosted side has a Swiggy MCP connector (`server/src/accounts/swiggy.py`), off until `SWIGGY_BASE_URL` is set:
+
+- **Connect:** the person asks to connect Swiggy; Smara sends a one-time link (15 min). They type their number and OTP on
+  Swiggy's own page; Smara never sees them. Smara registers itself with Swiggy once (dynamic client registration) and keeps
+  the tokens encrypted in the vault; they renew themselves (one renewal at a time per person; Swiggy rotates the refresh
+  token). If Swiggy ends the session (HTTP 419 or a refused renewal), the person is asked to connect again.
+- **Tools:** `swiggy_food` and `swiggy_instamart`, offered only to a trusted owner whose account is connected. Looking,
+  searching, menus and the cart need no card. Only open restaurants are shown. `place_order` always shows one card: items,
+  Swiggy's bill lines and total exactly as Swiggy wrote them, Cash on Delivery, address. Over Rs 1,000 is refused with the
+  reason, and so is a cart without Cash on Delivery. Every message showing Swiggy's results or an order ends with
+  "Powered by Swiggy" (or "Powered by Instamart").
+- **No second order by accident:** after the tap the cart is read again; if it changed, nothing is ordered. Placing is never
+  retried. If Swiggy's answer is unclear, Smara checks the person's active orders; if it still can't tell, it says so and
+  asks them to look in the Swiggy app, and refuses to place again until they have.
+- **Swiggy's data:** answers from Swiggy are never written to memory (Continuum), logs carry only the session id, a hashed
+  person id, the tool name and the outcome. Swiggy's answers, and what Smara said with them in the conversation log, are
+  removed two hours after the chat goes quiet, at once when an order is turned down or not placed, and on
+  "disconnect swiggy" (which also ends the session at Swiggy and deletes the tokens). 429 waits for Retry-After;
+  user-facing retries stop within 30 s; tracking at most every 10 s.
+- **No link:** a person without a Swiggy link keeps the PC route (`run_on_pc`).
 
 **Zomato** publishes its own connector too, but says it is not allowing third-party apps on it yet and asks to be contacted
 for integration. Worth an email; nothing to build until they say yes.
