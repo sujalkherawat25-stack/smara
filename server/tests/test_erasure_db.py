@@ -34,6 +34,7 @@ async def shop(pool, tmp_path, down=False):
                         (CHAT, t.id))
         await c.execute("INSERT INTO chat_messages (tenant_id, channel, role, content) VALUES (%s, 'telegram', 'owner', 'hello')", (t.id,))
         await c.execute("INSERT INTO shop_facts (tenant_id, slot, topic, text) VALUES (%s, 'shop:rule', 'rule', 'always Hindi')", (t.id,))
+        await c.execute("INSERT INTO pc_reports (tenant_id, key, channel) VALUES (%s, 'crm-report:2026-12-28', 'telegram')", (t.id,))
         await c.execute("INSERT INTO continuum_outbox (user_id, source_id, text, trusted) VALUES (%s, 's1', 'x', true)",
                         (f"{t.id}_shop",))
     owner_files.save(str(tmp_path), t.id, "bills.xlsx", b"x" * 1000)
