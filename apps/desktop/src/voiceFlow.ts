@@ -35,20 +35,8 @@ export function voiceHint(stage: VoiceStage, seconds: number): string {
   return "";
 }
 
-/**
- * Voice mode (Desktop 0.2.58): talk, it sends; Smara answers out loud. Turning it on is the consent for both the clip and the
- * spoken reply, so nothing asks again while it is on. It is remembered on this PC and is off until the person turns it on.
- */
-const MODE_KEY = "smara.voiceMode";
+/** Talk with Smara (NativeTalk) says the start of each answer; the full reply stays on screen. */
 export const SPOKEN_LIMIT = 320;
-
-export function loadVoiceMode(storage: Pick<Storage, "getItem"> | undefined): boolean {
-  try { return storage?.getItem(MODE_KEY) === "1"; } catch { return false; }
-}
-
-export function saveVoiceMode(storage: Pick<Storage, "setItem" | "removeItem"> | undefined, on: boolean): void {
-  try { if (on) storage?.setItem(MODE_KEY, "1"); else storage?.removeItem(MODE_KEY); } catch { /* still applies to this window */ }
-}
 
 /** Hindi voice when the reply is written in Devanagari; otherwise the Indian English voice, which also reads Hinglish. */
 export function speechLanguage(text: string): "hi-IN" | "en-IN" {

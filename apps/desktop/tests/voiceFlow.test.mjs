@@ -9,7 +9,7 @@ const code = ts.transpileModule(readFileSync(new URL("../src/voiceFlow.ts", impo
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 vm.runInNewContext(code, { module, exports: module.exports });
-const { VOICE_LIMIT_S, formatClock, loadVoiceAuto, saveVoiceAuto, afterStop, voiceHint, loadVoiceMode, saveVoiceMode, speechLanguage, spokenSummary, lastReply, SPOKEN_LIMIT } = module.exports;
+const { VOICE_LIMIT_S, formatClock, loadVoiceAuto, saveVoiceAuto, afterStop, voiceHint, speechLanguage, spokenSummary, lastReply, SPOKEN_LIMIT } = module.exports;
 const memory = () => { const data = new Map(); return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k), data }; };
 
 test("the recording clock reads like 0:07 and never goes negative or breaks on junk", () => {
@@ -49,14 +49,6 @@ test("the 'don't ask again' choice is remembered, can be turned back off, and bl
   assert.doesNotThrow(() => saveVoiceAuto(broken, true));
   storage.setItem("smara.voiceAutoTranscribe", "yes");
   assert.equal(loadVoiceAuto(storage), false, "only an exact saved choice counts");
-});
-
-test("voice mode is off until turned on, and is remembered", () => {
-  const store = memory();
-  assert.equal(loadVoiceMode(store), false);
-  saveVoiceMode(store, true); assert.equal(loadVoiceMode(store), true);
-  saveVoiceMode(store, false); assert.equal(loadVoiceMode(store), false);
-  assert.equal(loadVoiceMode({ getItem() { throw new Error("blocked"); } }), false);
 });
 
 test("the spoken answer is the start of the reply, without code, links or Markdown marks", () => {

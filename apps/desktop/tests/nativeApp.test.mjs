@@ -213,6 +213,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name === "./learning") return learningModule;
     if (name === "./plainError") return plainErrorModule;
     if (name.endsWith("NativeVoice")) return { default: () => null, ReadAloud: () => null, __esModule: true };
+    if (name.endsWith("NativeTalk")) return { default: () => null, __esModule: true };
     if (name.endsWith("goalApi")) return { ...goal, goalRequest: async (action, values = {}) => {
       goalCalls.push({ action, values: JSON.parse(JSON.stringify(values)) });
       if (action === "list") return { goals: goalRecord ? [goalRecord] : [], current_goal: goalRecord, service: { running: !!goalRecord } };
