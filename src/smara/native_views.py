@@ -188,10 +188,13 @@ def _client_desk(tool: str, args: dict) -> str:
             return (f"There is no client {_words(args.get('client'), 60)} in the client book, so nothing can be sent or changed. "
                     "Saying yes does nothing.")
         if tool == "crm_send":
-            from .crm_desk import compose
+            from .crm_desk import chat_send, compose, once_note
             message = compose(store, str(args.get("template") or ""), str(args.get("client") or ""), channel=str(args.get("channel") or ""))
             if message is None:
                 return "Nothing to send to this client with that message today, or the client has no address. Saying yes sends nothing."
+            earlier = chat_send(store, message, str(args.get("template") or ""))[1]
+            if earlier:
+                return once_note(earlier, message["client"]["name"]) + " Saying yes sends nothing."
             how = "Email from your Gmail" if message["channel"] == "email" else "WhatsApp (you get a link and press send yourself)"
             trust = "" if message["contact"]["verified"] else ("\nThis address came from a message, not from your own list. Saying yes also "
                                                               "trusts it for later messages.")

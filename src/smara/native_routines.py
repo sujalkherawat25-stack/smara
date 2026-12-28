@@ -566,6 +566,8 @@ def clean_scope(scope: dict) -> dict:
             if type(value) is not int or not 0 <= value <= MAX_LIMIT:
                 raise ValueError(f"Limits are whole numbers up to {MAX_LIMIT}")
             limits[key] = value
+    if "per_run" in limits and "per_day" in limits:
+        limits["per_run"] = min(limits["per_run"], limits["per_day"])      # one run never does more than a whole day allows
     if (scope.get("limits") or {}).get("amount_max") is not None:
         value = scope["limits"]["amount_max"]
         if not isinstance(value, (int, float)) or value < 0:

@@ -515,3 +515,67 @@ def test_learning_the_same_job_again_replaces_the_older_unapproved_card_only(des
     assert states[other["id"]] == "draft" and states[approved["id"]] == "active"
     with pytest.raises(ValueError):
         routines.approve(first["id"], first["card_hash"])                 # the replaced card can no longer be approved
+
+
+def test_the_same_message_asked_for_in_two_chats_goes_once(desk, monkeypatch):
+    # Team mode, real model: the manager handed the job out twice and the second job sent the same 12 fee reminders again.
+    from smara import native_crm, native_views
+    *_, tmp_path = desk
+    store, routines = CrmStore(), RoutineStore()                         # today's clock, as the card and the tool both see it
+    client = add(store, name="Kosi Traders", city="Patna", email="a@kosi.example")
+    store.upsert_invoice(client, "F-7", "2026-10-01", 6000, "2026-10-15")
+    args = {"client": client, "template": "fee_reminder", "channel": "email"}
+    monkeypatch.setattr(native_crm, "SESSION", "chat-first")
+    first = native_crm.call("crm_send", args, store=store, routines=routines)
+    assert first["state"] == "sent"
+    monkeypatch.setattr(native_crm, "SESSION", "job-second")
+    card = native_views.describe("smara_crm", "crm_send", args)
+    assert "already went today" in card and "Saying yes sends nothing" in card and "Kosi Traders" in card
+    second = native_crm.call("crm_send", args, store=store, routines=routines)
+    assert second["state"] == "already_sent" and second["went"] and second["message"] == first["message"]
+    assert len(sent(tmp_path)) == 1
+    learned = native_crm.call("routine_learn", {"name": "Fee reminders", "every": "week", "weekday": "monday", "at": "10:00"}, store=store, routines=routines)
+    assert routines.get(learned["routine_id"])["state"] == "draft"        # the second job may still learn what it asked for
+    store.upsert_invoice(client, "F-8", "2026-10-05", 2000, "2026-10-20")
+    native_crm.call("crm_payment", {"number": "F-7", "received": 6000}, store=store, routines=routines)   # paid: the reminder is now about F-8
+    assert native_crm.call("crm_send", args, store=store, routines=routines)["state"] == "sent" and len(sent(tmp_path)) == 2
+
+
+def test_a_failed_or_declined_message_can_be_asked_for_again_the_same_day(desk):
+    store, routines, *_ = desk
+    client = add(store, name="Mahi Exports", city="Anand", email="a@mahi.example")
+    store.upsert_invoice(client, "F-9", "2026-10-01", 3000, "2026-10-15")
+    message = crm_desk.compose(store, "fee_reminder", client)
+    key, earlier = crm_desk.chat_send(store, message, "fee_reminder")
+    assert earlier is None
+    for state in ("failed", "skipped"):
+        queued = store.queue_message({"key": key, "kind": "chat", "client_id": client, "channel": "email", "recipient": message["recipient"],
+                                      "subject": message["subject"], "text": message["text"], "template": "fee_reminder",
+                                      "fingerprint": message["fingerprint"], "state": "queued"})
+        store.set_message_state(queued["id"], state)
+        retry, earlier = crm_desk.chat_send(store, message, "fee_reminder")
+        assert earlier is None and retry != key
+        key = retry
+
+
+def test_a_routine_is_learned_from_todays_sends_in_another_job_without_sending_again(desk, monkeypatch):
+    # Team mode: job 1 sent the reminders, job 2 was asked to "make it a routine" and sent all of them again to have something to learn.
+    from smara import native_crm
+    store, routines, clock, tmp_path = desk
+    client = add(store, name="Tapti Foods", city="Surat", email="a@tapti.example")
+    store.upsert_invoice(client, "F-11", "2026-10-01", 4000, "2026-10-15")
+    monkeypatch.setattr(native_crm, "SESSION", "job-yesterday")
+    native_crm.call("crm_send", {"client": client, "template": "fee_reminder", "channel": "email"}, store=store, routines=routines)
+    clock.now += 86400
+    monkeypatch.setattr(native_crm, "SESSION", "job-learn")
+    with pytest.raises(ValueError, match="Nothing was sent today"):     # yesterday's job is not today's work
+        native_crm.call("routine_learn", {"name": "Fee reminders", "every": "week", "weekday": "monday", "at": "10:00"}, store=store, routines=routines)
+    monkeypatch.setattr(native_crm, "SESSION", "job-send")
+    native_crm.call("crm_send", {"client": client, "template": "fee_reminder", "channel": "email"}, store=store, routines=routines)
+    monkeypatch.setattr(native_crm, "SESSION", "job-learn")
+    learned = native_crm.call("routine_learn", {"name": "Fee reminders", "every": "week", "weekday": "monday", "at": "10:00",
+                                                "per_run": 100, "per_day": 18}, store=store, routines=routines)
+    routine = routines.get(learned["routine_id"])
+    assert learned["learned_from"].startswith("the messages sent earlier today") and routine["learned_from"] == "chat:job-send"
+    assert routine["scope"]["limits"]["per_run"] == 18                   # a run never allows more than the day does
+    assert len(sent(tmp_path)) == 2                                       # one yesterday, one today: learning sent nothing

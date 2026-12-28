@@ -14,6 +14,7 @@ chats with the employee, and its writes go through the same typed store.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -231,6 +232,29 @@ def after_sent(store: CrmStore, item: dict, message: dict) -> None:
         db.execute("UPDATE clients SET last_touch=?, updated=? WHERE id=?", (store.clock(), store.clock(), message["client_id"]))
         if item.get("kind") == "follow_up_due" and item.get("ref"):
             db.execute("UPDATE follow_ups SET state='done', done_at=? WHERE id=? AND state='open'", (store.clock(), item["ref"]))
+
+
+ONCE_STATES = {"sent": "already went", "handed_over": "is already waiting for you on WhatsApp", "unknown": "may already have gone",
+               "queued": "is already on its way", "sending": "is already on its way", "approved": "is already on its way",
+               "asked": "is already waiting for your answer", "held": "is already waiting to go"}
+
+
+def chat_send(store: CrmStore, message: dict, template: str) -> tuple[str, dict | None]:
+    """The key for a message the owner asks for in a chat or job, and the same message already there today, if any.
+    The same words to the same address on the same day are one message whichever chat or job asks, so two chats (or a job
+    handed out twice) never send it twice. Only one that failed or that the owner turned down may be asked for again."""
+    words = f"{message['channel']}|{message['recipient']}|{message['subject']}|{message['text']}"
+    key = f"chat:{message['client']['id']}:{template}:{hashlib.sha256(words.encode('utf-8')).hexdigest()[:16]}:{store.today().isoformat()}"
+    earlier = store.message_by_key(key)
+    while earlier and earlier["state"] not in ONCE_STATES:          # failed or declined: a new try gets its own key
+        key = f"{key}:{earlier['id']}"
+        earlier = store.message_by_key(key)
+    return key, earlier
+
+
+def once_note(earlier: dict, name: str) -> str:
+    at = dt.datetime.fromtimestamp(float(earlier.get("sent_at") or earlier.get("created") or time.time())).strftime("%H:%M")
+    return f"This exact message to {name} at {earlier['recipient']} {ONCE_STATES[earlier['state']]} today ({at}). It is not sent again."
 
 
 def deliver(store: CrmStore, message_id: str) -> dict:
@@ -694,6 +718,25 @@ def tick(store: CrmStore, routines: RoutineStore, now: float | None = None, empl
 
 
 # ------------------------------------------------------------------------------------------------ learning a routine
+def _went(entry: dict) -> bool:
+    """A crm_send in the journal whose message really went (or was handed to the owner for WhatsApp)."""
+    result = entry["result"]
+    return entry["tool"] == "crm_send" and (result.get("state") in ("sent", "handed_over") or (result.get("state") == "already_sent" and bool(result.get("went"))))
+
+
+def learning_source(store: CrmStore, session: str) -> str:
+    """The chat or job to learn a routine from: this one if it sent messages, else the latest one that sent messages today.
+    A manager often hands "send the reminders" and "make it a routine" to two jobs; the second must not send them all again just
+    to have something to learn from. Only this PC's client desk writes this journal, and the owner still approves the card."""
+    if any(_went(entry) for entry in store.journal_for(session)):
+        return session
+    since = dt.datetime.combine(store.today(), dt.time()).timestamp()
+    with store.connect() as db:
+        rows = db.execute("SELECT DISTINCT session FROM journal WHERE tool='crm_send' AND created>=? AND session<>? ORDER BY id DESC",
+                          (since, str(session))).fetchall()
+    return next((row["session"] for row in rows if any(_went(entry) for entry in store.journal_for(row["session"]))), session)
+
+
 def learn_from_journal(store: CrmStore, routines: RoutineStore, session: str, *, name: str, employee: str, employee_name: str,
                        trigger: dict, limits: dict | None = None) -> dict:
     """A routine draft from what really ran in one chat or job (its journal), not from what anyone says it did."""
@@ -706,13 +749,13 @@ def learn_from_journal(store: CrmStore, routines: RoutineStore, session: str, *,
                 steps.append({"tool": "crm_find", "segment": segment})
         elif tool == "crm_plan_filings" and not any(s["tool"] == "crm_plan_filings" for s in steps):
             steps.append({"tool": "crm_plan_filings"})
-        elif tool == "crm_send" and result.get("state") in ("sent", "handed_over"):
+        elif _went(entry):
             sends.append({"client": args.get("client"), "template": result.get("template") or args.get("template"),
                           "channel": result.get("channel") or args.get("channel") or "email", "fingerprint": result.get("fingerprint"),
                           "amount": result.get("amount", 0)})
     if not sends:
-        raise ValueError("Nothing was sent from this chat yet, so there is nothing to repeat. Messages waiting in the Client desk window do "
-                         "not count: send each one here with crm_send (the owner confirms each on a card), then learn it.")
+        raise ValueError("Nothing was sent today from this chat or another one, so there is nothing to repeat. Messages waiting in the "
+                         "Client desk window do not count: send each one with crm_send (the owner confirms each on a card), then learn it.")
     templates = sorted({s["template"] for s in sends})
     channels = sorted({s["channel"] for s in sends})
     if len(templates) > 1:

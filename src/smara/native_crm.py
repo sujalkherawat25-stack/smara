@@ -107,8 +107,9 @@ TOOLS = [
           {"firm_name": _S, "pay_line": _S, "watch_folder": _S, "lead_sheets": {"type": "array", "items": _S},
            "check_at": {"type": "string", "description": "HH:MM"}, "stale_lead_days": {"type": "integer"}, "fee_after_days": {"type": "integer"}},
           title="Desk settings"),
-    _tool("routine_learn", "Learn what was done in this chat as a routine, to do again and again without asking: from the messages that "
-          "really went in this chat (not from what you say). Give when it runs: every day, week or month (with at, weekday, day), or "
+    _tool("routine_learn", "Learn what was done as a routine, to do again and again without asking: from the messages that really went "
+          "in this chat, or if none did, earlier today in another chat or job (not from what you say; never send them again to learn). "
+          "Give when it runs: every day, week or month (with at, weekday, day), or "
           "'sweep' with item to do it whenever the daily check finds that item. Returns the card text and its card_hash; then call "
           "routine_approve with them so the owner can say yes once.",
           {"name": _S, "every": {"type": "string", "enum": ["day", "week", "month", "sweep"]}, "at": _S, "weekday": _S, "day": {"type": "integer"},
@@ -265,7 +266,11 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
         message = crm_desk.compose(store, template, str(args.get("client") or ""), channel=str(args.get("channel") or ""))
         if message is None:
             return {"state": "nothing_to_send", "detail": "Nothing to say to this client with that message today (no overdue fee, no open filing or deal), or no address."}
-        key = f"chat:{SESSION}:{message['client']['id']}:{template}:{store.today().isoformat()}"
+        key, earlier = crm_desk.chat_send(store, message, template)
+        if earlier:
+            return {"state": "already_sent", "detail": crm_desk.once_note(earlier, message["client"]["name"]), "to": earlier["recipient"],
+                    "channel": earlier["channel"], "subject": earlier["subject"], "template": template, "message": earlier["id"],
+                    "fingerprint": earlier["fingerprint"], "amount": earlier["amount"], "went": earlier["state"] in ("sent", "handed_over")}
         queued = store.queue_message({"key": key, "kind": "chat", "client_id": message["client"]["id"], "contact_id": message["contact"]["id"],
                                       "channel": message["channel"], "recipient": message["recipient"], "subject": message["subject"],
                                       "text": message["text"], "template": template, "fingerprint": message["fingerprint"],
@@ -305,9 +310,11 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
             if args.get(key) not in (None, ""):
                 trigger[key] = args[key]
         limits = {k: args[k] for k in ("per_run", "per_day", "amount_max") if args.get(k) is not None}
-        routine = crm_desk.learn_from_journal(store, routines, SESSION, name=str(args.get("name") or ""), employee=who["id"],
+        source = crm_desk.learning_source(store, SESSION)
+        routine = crm_desk.learn_from_journal(store, routines, source, name=str(args.get("name") or ""), employee=who["id"],
                                               employee_name=who["name"], trigger=trigger, limits=limits)
         return {"routine_id": routine["id"], "card": routine["card"], "card_hash": routine["card_hash"],
+                "learned_from": "this chat" if source == SESSION else "the messages sent earlier today in another chat or job",
                 "next": "Call routine_approve with routine_id, card_hash and this exact card. Nothing runs until the owner says yes."}
     if name == "routine_approve":
         routine = routines.get(str(args.get("routine_id") or ""))

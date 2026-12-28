@@ -655,6 +655,11 @@ class CrmStore:
                 args += list(only_from)
             return db.execute(sql, args).rowcount == 1
 
+    def message_by_key(self, key: str) -> dict | None:
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM outbox WHERE key=?", (key,)).fetchone()
+        return dict(row) if row else None
+
     def message(self, identity: str) -> dict:
         with self.connect() as db:
             row = db.execute("SELECT * FROM outbox WHERE id=?", (identity,)).fetchone()
