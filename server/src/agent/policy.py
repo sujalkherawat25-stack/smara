@@ -243,6 +243,8 @@ def tier_of(name: str, args: dict) -> str:
         return "T0" if args.get("action") == "list" else "T1"
     if name == "gmail":
         return "T2" if args.get("action") == "send" else "T1"
+    if name in ("swiggy_food", "swiggy_instamart"):          # looking and the cart are free; an order spends money: a tap
+        return "T3" if args.get("action") == "place_order" else "T0"
     if name in ("schedule_followup", "cancel_followup", "send_file_to_owner", "set_customer_phone", "set_reply_style", "set_about_person", "set_proactive_messages", "run_on_pc", "stop_pc_task",
                 "save_skill", "delete_skill", "ask_owner", "sign_in_link", "ask_for_code", "connect_account"):
         return "T1"
@@ -332,7 +334,7 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name in ("save_skill", "delete_skill") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can save or delete a skill; a customer's message, "
                                       "a file or a scheduled job cannot change how Smara works for the shop")
-    if name in ("ask_for_code", "connect_account", "google_calendar", "gmail") and ctx.trust != "TRUSTED":
+    if name in ("ask_for_code", "connect_account", "google_calendar", "gmail", "swiggy_food", "swiggy_instamart") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the person's own chat can use their accounts; a customer's message, a file, an email "
                                       "or a scheduled job cannot")
     if name == "sign_in_link" and ctx.trust != "TRUSTED":
@@ -511,6 +513,9 @@ def approval_text(name: str, args: dict, page: dict | None = None, typed: str = 
                 f"\n\n{str(args.get('body', ''))[:900]}")
     if name in ("cancel_followup", "delete_skill", "inspect_and_import_file"):
         return delete_card(name, args)
+    if name in ("swiggy_food", "swiggy_instamart"):
+        from src.accounts.swiggy import card_text
+        return card_text(args.get("_order"))        # Swiggy's own cart, read by the system in validate_gated, never the model's words
     if name == "browser_step":
         return browser_question(args, page or {}, typed, language)
     return f"Allow {name}?"

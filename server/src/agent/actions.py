@@ -238,6 +238,9 @@ async def validate_gated(app, ctx: SessionCtx, name: str, args: dict) -> str | N
             return "no open invoice is missing from this file, so nothing would be closed: import it without close_missing"
         args["_what"] = {"count": n, "sample": list(preview.get("not_in_file_sample") or [])[:5],
                          "file": str(args.get("file_ref", "")).split(":", 2)[-1]}
+    elif name in ("swiggy_food", "swiggy_instamart"):
+        from src.accounts import swiggy
+        return await swiggy.prepare_order(app, ctx, name, args)     # fills args["_order"]: the card and the order use only that
     elif name == "browser_step" and not app.state.browsers.alive(ctx.id):
         return "no open page: call browser_step with action=navigate first"
     elif name == "browser_step" and args.get("action") == "fill" and SECRET_FIELD.search(
@@ -297,6 +300,9 @@ async def execute_approved(app, ctx: SessionCtx, tenant, name: str, args: dict) 
         return await skills.delete_skill(app, ctx, args)
     if name == "inspect_and_import_file":
         return await inspect_and_import_file(app, ctx, args)
+    if name in ("swiggy_food", "swiggy_instamart"):
+        from src.accounts import swiggy
+        return await swiggy.place_approved(app, ctx, name, args)
     if name in ("record_sale", "record_payment"):
         plan = args.get("_plan")
         if not isinstance(plan, dict):
