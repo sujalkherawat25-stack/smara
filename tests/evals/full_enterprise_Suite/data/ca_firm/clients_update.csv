@@ -1,0 +1,7 @@
+Client Name,City,State,GSTIN,PAN,Contact Person,Mobile,Email,GST Type,TDS,ITR Type,Advance Tax,Entity,Monthly Fee,Language,Tags
+M/s MEWAR TRADERS,Ahmedabad,GJ,24WRSPR7811E1Z2,WRSPR7811E,Deepak Khandelwal,9000010001,accounts01@client01.example,Monthly,yes,Audit,Yes,Individual,3500,English,"gst,retainer"
+Vinayak Agro,Udaipur,RJ,,,Sanjay Maheshwari,+91 90000 10013,accounts13@client13.example,Monthly,no,Audit,Yes,Individual,3500,English,"gst,retainer"
+Gomti Enterprises Private Limited.,Delhi,DL,07NBWCN2999G1Z0,NBWCN2999G,Rajesh Khandelwal,9000010031,accounts31@client31.example,Monthly,yes,Company,Yes,Company,19000,English,"gst,company,retainer"
+Suresh Patel ,Kota,RJ,,APWPY5893H,Suresh Patel,09000010042,accounts42@client42.example,,no,Individual,,Individual,2000,Hindi,retainer
+Pinkcity Agro,Jodhpur,RJ,08NHBPP6629X1Z3,NHBPP6629X,Sanjay Patel,9000010007,newdesk@client07-other.example,Monthly,no,Individual,Yes,Individual,4500,English,"gst,retainer"
+Luni Agro Exports,Jaipur,RJ,08AFWFY6413Z1Z5,AFWFY6413Z,Usha Bansal,9000019999,accounts51@client51.example,Monthly,no,Individual,,Firm,4000,Hinglish,"gst,retainer"

@@ -30,6 +30,7 @@ from src.bridge.pc_send import router as pc_send_router
 from src.box.signin_link import router as signin_router
 from src.accounts.swiggy import router as swiggy_router
 from src.bridge.pc_tasks import router as pc_tasks_router
+from src.bridge.pc_reports import router as pc_reports_router
 from src.phone.api import router as phone_router
 from src.desktop_updates import router as desktop_updates_router
 from src.android_releases import router as android_releases_router
@@ -113,6 +114,7 @@ app.include_router(desktop_llm_router)
 app.include_router(desktop_stt_router)
 app.include_router(desktop_tts_router)
 app.include_router(pc_tasks_router)
+app.include_router(pc_reports_router)
 app.include_router(phone_router)
 app.include_router(pc_send_router)
 app.include_router(pc_files_router)

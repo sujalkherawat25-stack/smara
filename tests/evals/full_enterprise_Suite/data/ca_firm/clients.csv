@@ -1,0 +1,51 @@
+Client Name,City,State,GSTIN,PAN,Contact Person,Mobile,Email,GST Type,TDS,ITR Type,Advance Tax,Entity,Monthly Fee,Language,Tags
+Mewar Traders,Ahmedabad,GJ,24WRSPR7811E1Z2,WRSPR7811E,Deepak Khandelwal,9000010001,accounts01@client01.example,Monthly,yes,Audit,Yes,Individual,3500,English,"gst,retainer"
+Navkar Textiles,Delhi,DL,07WAJFX7074H1Z8,WAJFX7074H,Neelam Singh,9000010002,accounts02@client02.example,Monthly,no,Individual,,Firm,4000,Hinglish,"gst,retainer"
+Navkar Pharma,Jaipur,RJ,08FLAFQ3556C1Z2,FLAFQ3556C,Rajesh Joshi,9000010003,accounts03@client03.example,Monthly,no,Individual,,Firm,4500,Hindi,"gst,retainer"
+Shivam Jewellers,Pune,MH,27DGTPF5480U1Z0,DGTPF5480U,Rajesh Khandelwal,9000010004,accounts04@client04.example,Monthly,no,Individual,Yes,Individual,5000,English,"gst,retainer"
+Aravali Steel,Surat,GJ,24QJQFY4302H1Z2,QJQFY4302H,Arjun Jain,9000010005,accounts05@client05.example,Monthly,no,Audit,,Firm,3500,Hinglish,"gst,retainer"
+Sunrise Electricals,Udaipur,RJ,08HGQFN3375P1Z8,HGQFN3375P,Pooja Joshi,9000010006,,Monthly,yes,Individual,,Firm,4000,Hindi,"gst,retainer"
+Pinkcity Agro,Jodhpur,RJ,08NHBPP6629X1Z3,NHBPP6629X,Sanjay Patel,9000010007,accounts07@client07.example,Monthly,no,Individual,Yes,Individual,4500,English,"gst,retainer"
+Banas Jewellers,Kota,RJ,08AKVFF7842Y1Z5,AKVFF7842Y,Manoj Gupta,9000010008,accounts08@client08.example,Monthly,no,Individual,,Firm,5000,Hinglish,"gst,retainer"
+Gomti Electricals,Udaipur,RJ,08ZXZFB2761W1Z7,ZXZFB2761W,Meena Singh,9000010009,accounts09@client09.example,Monthly,no,Audit,,Firm,3500,Hindi,"gst,retainer"
+Pinkcity Plastics,Jodhpur,RJ,08SENPK8628M1Z9,SENPK8628M,Ashok Sharma,9000010010,accounts10@client10.example,Monthly,no,Individual,Yes,Individual,4000,English,"gst,retainer"
+Thar Builders,Jodhpur,RJ,08AZVFE6777Z1Z4,AZVFE6777Z,Lata Maheshwari,9000010011,accounts11@client11.example,Monthly,yes,Individual,,Firm,4500,Hinglish,"gst,retainer"
+Shivam Plastics,Jodhpur,RJ,08CWWFG1673C1Z4,CWWFG1673C,Rekha Mehta,9000010012,,Monthly,no,Individual,,Firm,5000,Hindi,"gst,retainer"
+Vinayak Agro,Udaipur,RJ,08YRDPR4391X1Z4,YRDPR4391X,Sanjay Maheshwari,9000010013,accounts13@client13.example,Monthly,no,Audit,Yes,Individual,3500,English,"gst,retainer"
+Kesar Traders,Jodhpur,RJ,08GQFFC4417S1Z6,GQFFC4417S,Suresh Joshi,9000010014,accounts14@client14.example,Monthly,no,Individual,,Firm,4000,Hinglish,"gst,retainer"
+Saffron Marbles,Udaipur,RJ,08JQPFD2775B1Z2,JQPFD2775B,Pooja Agarwal,9000010015,accounts15@client15.example,Monthly,no,Individual,,Firm,4500,Hindi,"gst,retainer"
+Pinkcity Pharma,Kota,RJ,08RDPPE1548G1Z1,RDPPE1548G,Sunita Sharma,9000010016,accounts16@client16.example,Monthly,yes,Individual,Yes,Individual,5000,English,"gst,retainer"
+Sunrise Marbles,Mumbai,MH,27KYAFH3769H1Z6,KYAFH3769H,Lata Singh,9000010017,accounts17@client17.example,Monthly,no,Audit,,Firm,3500,Hinglish,"gst,retainer"
+Banas Foods,Mumbai,MH,27TMFFZ2579C1Z4,TMFFZ2579C,Neelam Maheshwari,9000010018,accounts18@client18.example,Monthly,no,Individual,,Firm,4000,Hindi,"gst,retainer"
+Banas Agro,Kota,RJ,08QXHFS2909X1Z3,QXHFS2909X,Sanjay Verma,9000010019,accounts19@client19.example,QRMP,no,Individual,Yes,Firm,3500,English,"gst,retainer"
+Sambhar Handicrafts,Jaipur,RJ,08TDPFE6570M1Z5,TDPFE6570M,Vikram Jain,9000010020,,QRMP,no,Individual,,Firm,4000,Hinglish,"gst,retainer"
+Aravali Electricals,Kota,RJ,08CGVFH3397S1Z3,CGVFH3397S,Geeta Patel,9000010021,accounts21@client21.example,QRMP,yes,Individual,,Firm,2500,Hindi,"gst,retainer"
+Mewar Foods,Udaipur,RJ,08NBPFM1870A1Z1,NBPFM1870A,Usha Maheshwari,9000010022,accounts22@client22.example,QRMP,no,Individual,Yes,Firm,3000,English,"gst,retainer"
+Sambhar Plastics,Ahmedabad,GJ,24YHVFC7292T1Z0,YHVFC7292T,Kavita Singh,9000010023,accounts23@client23.example,QRMP,no,Individual,,Firm,3500,Hinglish,"gst,retainer"
+Gomti Motors,Surat,GJ,24RDDFJ6938P1Z0,RDDFJ6938P,Manoj Sharma,9000010024,accounts24@client24.example,QRMP,no,Individual,,Firm,4000,Hindi,"gst,retainer"
+Luni Handicrafts,Pune,MH,27LEQFN5629E1Z5,LEQFN5629E,Sunita Jain,9000010025,accounts25@client25.example,QRMP,no,Individual,Yes,Firm,2500,English,"gst,retainer"
+Narmada Agro,Mumbai,MH,27RPWFF3402V1Z8,RPWFF3402V,Anita Joshi,9000010026,accounts26@client26.example,QRMP,yes,Individual,,Firm,3000,Hinglish,"gst,retainer"
+Kalindi Foods,Surat,GJ,24BVJPB4218Q1Z5,BVJPB4218Q,Vikram Joshi,9000010027,accounts27@client27.example,Composition,no,Individual,,Individual,3500,Hindi,"gst,retainer"
+Luni Electricals,Jodhpur,RJ,08NKBPY3755M1Z3,NKBPY3755M,Meena Khandelwal,9000010028,,Composition,no,Individual,Yes,Individual,4000,English,"gst,retainer"
+Vinayak Handicrafts,Pune,MH,27EFHPG4348H1Z4,EFHPG4348H,Pooja Agarwal,9000010029,accounts29@client29.example,Composition,no,Individual,,Individual,2500,Hinglish,"gst,retainer"
+Navkar Traders,Ahmedabad,GJ,24PYRPD3813W1Z4,PYRPD3813W,Suresh Verma,9000010030,,Composition,no,Individual,,Individual,3000,Hindi,"gst,retainer"
+Gomti Enterprises Pvt Ltd,Delhi,DL,07NBWCN2999G1Z0,NBWCN2999G,Rajesh Khandelwal,9000010031,accounts31@client31.example,Monthly,yes,Company,Yes,Company,19000,English,"gst,company,retainer"
+Vinayak Foods Pvt Ltd,Delhi,DL,07AADCF4533S1Z1,AADCF4533S,Arjun Maheshwari,9000010032,accounts32@client32.example,Monthly,yes,Company,Yes,Company,19500,English,"gst,company,retainer"
+Saffron Logistics Pvt Ltd,Mumbai,MH,27LLECB8986G1Z0,LLECB8986G,Neelam Joshi,9000010033,accounts33@client33.example,Monthly,yes,Company,Yes,Company,18000,English,"gst,company,retainer"
+Sambhar Traders Pvt Ltd,Jodhpur,RJ,08XCVCG3490H1Z1,XCVCG3490H,Ramesh Agarwal,9000010034,accounts34@client34.example,Monthly,yes,Company,Yes,Company,18500,English,"gst,company,retainer"
+Thar Textiles Pvt Ltd,Pune,MH,27BWECD6091F1Z4,BWECD6091F,Ashok Joshi,9000010035,accounts35@client35.example,Monthly,yes,Company,Yes,Company,19000,English,"gst,company,retainer"
+Chambal Jewellers Pvt Ltd,Pune,MH,,JBQCG6407Z,Ramesh Mehta,9000010036,accounts36@client36.example,,yes,Company,Yes,Company,19500,English,"company,retainer"
+Mahalaxmi Traders Pvt Ltd,Jaipur,RJ,,NLPCR4545U,Usha Patel,9000010037,accounts37@client37.example,,yes,Company,Yes,Company,18000,English,"company,retainer"
+Pinkcity Foods Pvt Ltd,Ahmedabad,GJ,,MCHCK7305S,Pooja Khandelwal,9000010038,accounts38@client38.example,,yes,Company,Yes,Company,18500,English,"company,retainer"
+Sunrise Agro LLP,Jodhpur,RJ,08DGEFY4322U1Z8,DGEFY4322U,Arjun Patel,9000010039,accounts39@client39.example,QRMP,yes,Audit,,LLP,10000,English,"gst,retainer"
+Indus Motors LLP,Surat,GJ,24YLBFY2966P1Z2,YLBFY2966P,Neelam Bansal,9000010040,accounts40@client40.example,QRMP,yes,Audit,Yes,LLP,10500,English,"gst,retainer"
+Luni Marbles LLP,Mumbai,MH,27HUAFR2989Z1Z3,HUAFR2989Z,Sanjay Bansal,9000010041,accounts41@client41.example,QRMP,yes,Audit,,LLP,9000,English,"gst,retainer"
+Suresh Patel,Kota,RJ,,APWPY5893H,Suresh Patel,9000010042,accounts42@client42.example,,no,Individual,,Individual,2000,Hindi,retainer
+Sanjay Singh,Kota,RJ,,VFXPA6616Y,Sanjay Singh,9000010043,,,no,Individual,Yes,Individual,2500,English,retainer
+Sunita Joshi,Jaipur,RJ,,DYUPB3467W,Sunita Joshi,9000010044,accounts44@client44.example,,no,Individual,Presumptive,Individual,3000,Hinglish,retainer
+Deepak Gupta,Ahmedabad,GJ,,MPTPY9272Y,Deepak Gupta,9000010045,,,no,Individual,Presumptive,Individual,1500,Hindi,retainer
+Anita Mehta,Jodhpur,RJ,,GWFPA9828A,Anita Mehta,9000010046,accounts46@client46.example,,yes,Individual,Yes,Individual,2000,English,retainer
+Arjun Khandelwal,Jodhpur,RJ,,QZHPL2597Y,Arjun Khandelwal,9000010047,accounts47@client47.example,,no,Individual,Yes,Individual,2500,Hinglish,retainer
+Geeta Mehta,Jodhpur,RJ,,PCGPQ9601W,Geeta Mehta,9000010048,,,no,Individual,,Individual,3000,Hindi,retainer
+Kavita Sharma,Pune,MH,,ULYPJ2401X,Kavita Sharma,9000010049,,,no,Individual,Yes,Individual,1500,English,retainer
+Neelam Bansal,Jaipur,RJ,,YVLPD6856M,Neelam Bansal,9000010050,,,no,Individual,,Individual,2000,Hinglish,retainer

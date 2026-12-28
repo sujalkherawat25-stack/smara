@@ -298,6 +298,24 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         settings["mcp_servers.smara_team.env.SMARA_TASK_ID"] = task_id[:80]
     for entry in team_tools:
         settings[f'mcp_servers.smara_team.tools.{entry["name"]}.approval_mode'] = team_approval(entry["name"])
+    # The client desk (client book, filings, messages, learn-once routines): defined here but switched off, and switched on only in the
+    # chats and jobs of the client-relations employee (native_hire.engine_config), so nobody else carries its tools on every step.
+    from .native_crm import TOOLS as crm_tools, approval_mode as crm_approval
+    settings.update({"mcp_servers.smara_crm.enabled": False, "mcp_servers.smara_crm.command": sys.executable,
+        "mcp_servers.smara_crm.args": (["--native-crm"] if getattr(sys, "frozen", False) else ["-m", "smara.native_crm"]) + ["--workspace", str(workspace.resolve())],
+        "mcp_servers.smara_crm.env.SMARA_DESKTOP_STATE": str(state_path().resolve()),
+        "mcp_servers.smara_crm.env.PYTHONIOENCODING": "utf-8", "mcp_servers.smara_crm.env.PYTHONUTF8": "1",
+        "mcp_servers.smara_crm.required": False, "mcp_servers.smara_crm.startup_timeout_sec": 30, "mcp_servers.smara_crm.tool_timeout_sec": 120,
+        "mcp_servers.smara_crm.default_tools_approval_mode": "prompt"})
+    for name in ("SMARA_CRM_DIR", "SMARA_ROUTINES_DB", "SMARA_CRM_FAKE_SEND", "SMARA_CRM_FAKE_REPORT", "SMARA_AUDIT_DIR"):
+        if os.environ.get(name):      # tests and evals only: their own client book, routines, outbox and log
+            settings[f"mcp_servers.smara_crm.env.{name}"] = os.environ[name]
+    if not getattr(sys, "frozen", False):
+        settings["mcp_servers.smara_crm.env.PYTHONPATH"] = str((source_root() / "src").resolve())
+    if task_id:
+        settings["mcp_servers.smara_crm.env.SMARA_TASK_ID"] = task_id[:80]
+    for entry in crm_tools:
+        settings[f'mcp_servers.smara_crm.tools.{entry["name"]}.approval_mode'] = crm_approval(entry["name"])
     # Document tools (Word, Excel, PowerPoint, PDF, posters, and reading the owner's own files), built into Smara: no Office or
     # Python is needed on the PC. They write only new files inside the project folder, so they do not ask each time; file_replace, which puts one in place of the
     # owner's, does.

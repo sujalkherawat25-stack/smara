@@ -21,7 +21,7 @@
 .native-app .plan-actions { display: flex; justify-content: flex-end; }
 .native-app .plan-answer { border-top: 1px solid var(--smara-line); padding-top: 8px; }
 .native-app .plan-answer h4 { margin: 0 0 4px; font-size: 13px; }
-.native-app .learned-panel { padding: 16px 20px; overflow: auto; display: grid; gap: 12px; align-content: start; }
+.native-app .learned-panel { padding: 16px 20px; overflow: auto; display: grid; gap: 12px; align-content: start; grid-auto-rows: max-content; }
 .native-app .learned-panel > p { margin: 0; color: var(--smara-muted); font-size: 13px; max-width: 60ch; }
 .native-app .learned-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .native-app .learned-list > li { border: 1px solid var(--smara-line); border-radius: var(--smara-radius); background: var(--smara-surface); padding: 10px 12px; display: grid; gap: 4px; }
@@ -33,3 +33,9 @@
 .native-app .gallery-roles button[aria-pressed="true"] { background: var(--smara-accent); color: var(--smara-on-accent); border-color: var(--smara-accent); }
 .native-app .native-error .error-fix { margin-left: 8px; }
 .native-app .native-error details { font-size: 12px; margin-top: 4px; opacity: .8; }
+.native-app .learned-panel h3 { margin: 4px 0 0; font-size: 14px; }
+.native-app .desk-numbers { margin: 0; padding-left: 18px; font-size: 13px; display: grid; gap: 2px; }
+.native-app .desk-message { white-space: pre-wrap; font: inherit; font-size: 13px; margin: 4px 0; padding: 8px; border-radius: var(--smara-radius); background: var(--smara-bg, transparent); border: 1px solid var(--smara-line); max-height: 320px; overflow: auto; }
+.native-app .learned-list > li[data-state="draft"] { border-color: var(--smara-warn); }
+.native-app .learned-list > li[data-state="paused"], .native-app .learned-list > li[data-state="revoked"] { opacity: .75; }
+.native-app .learned-list > li > div:last-child { display: flex; gap: 8px; flex-wrap: wrap; }

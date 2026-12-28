@@ -22,7 +22,7 @@ APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
          "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "picturetext": "text", "option": "option", "document": "page"}
-DESCRIBED = {"smara_computer", "smara_browser", "smara_readers"}
+DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm"}
 CARRIES = "Smara put this address together itself after reading something on this PC, so it may hold your own text. The site will see all of it."
 
 
@@ -166,7 +166,72 @@ def describe(server: str, tool: str, arguments) -> str:
         return f"Open this web address? {_words(arguments.get('url'), 900)}\n{CARRIES}"
     if server == "smara_readers":
         return ""
+    if server == "smara_crm":
+        return _client_desk(tool, arguments)[:2400]
     return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
+
+
+def _client_desk(tool: str, args: dict) -> str:
+    """A client desk step in the owner's words, from the client book and the saved routine, never from the model's own text:
+    the exact message and the address it goes to, or the routine's card exactly as it will be kept."""
+    try:
+        if tool == "routine_approve":
+            from .native_routines import RoutineStore
+            routine = RoutineStore().get(str(args.get("routine_id") or ""))
+            if str(args.get("card_hash") or "") != routine["card_hash"]:
+                return "This routine changed after its card was made. Say No and ask to see the new card."
+            return routine["card"]
+        from .crm_store import CrmStore
+        store = CrmStore()
+        if tool in ("crm_send", "crm_contact") and not store.exists(str(args.get("client") or "")):
+            # A card is never blank: one for a client the book does not have says so (the step then fails and changes nothing).
+            return (f"There is no client {_words(args.get('client'), 60)} in the client book, so nothing can be sent or changed. "
+                    "Saying yes does nothing.")
+        if tool == "crm_send":
+            from .crm_desk import chat_send, compose, once_note
+            message = compose(store, str(args.get("template") or ""), str(args.get("client") or ""), channel=str(args.get("channel") or ""))
+            if message is None:
+                return "Nothing to send to this client with that message today, or the client has no address. Saying yes sends nothing."
+            earlier = chat_send(store, message, str(args.get("template") or ""))[1]
+            if earlier:
+                return once_note(earlier, message["client"]["name"]) + " Saying yes sends nothing."
+            how = "Email from your Gmail" if message["channel"] == "email" else "WhatsApp (you get a link and press send yourself)"
+            trust = "" if message["contact"]["verified"] else ("\nThis address came from a message, not from your own list. Saying yes also "
+                                                              "trusts it for later messages.")
+            subject = f"Subject: {message['subject']}\n" if message["channel"] == "email" else ""
+            return f"{how} to {message['client']['name']} at {message['recipient']}:{trust}\n\n{subject}{message['text']}"
+        if tool == "crm_payment":
+            bill = store.invoice(str(args.get("number") or ""))
+            if bill is None:
+                return "There is no such bill in the client book. Saying yes records nothing."
+            from .crm_templates import rupees
+            client = store.client(bill["client_id"])
+            left = max(0.0, bill["amount"] - bill["paid"])
+            received = args.get("received")
+            figure = rupees(float(received)) if isinstance(received, (int, float)) and not isinstance(received, bool) else _words(received, 20)
+            how = f"\nHow: {_words(args.get('note'), 200)}" if args.get("note") else ""
+            return (f"Record {figure} received from {client['name']} against bill {bill['number']} ({rupees(bill['amount'])}, "
+                    f"{rupees(left)} still due).{how}\nWhen a bill is fully paid, the client is not reminded about it any more. "
+                    "Say yes only if the money really came in.")
+        if tool == "crm_contact":
+            client = store.client(str(args.get("client") or ""))
+            return (f"Change {client['name']}'s {'mobile' if args.get('field') == 'phone' else 'email'} to {_words(args.get('value'), 120)}. "
+                    "Messages to this client then go there.")
+        if tool == "crm_import":
+            return (f"Read {'leads' if args.get('kind') == 'lead' else 'clients'} from {_words(args.get('path'), 200)} into the client book. "
+                    "Anyone already in the book is matched, not added twice; a detail that differs is kept for you to check, not written over.")
+        if tool == "crm_due_date":
+            return (f"Set the due date of {_words(args.get('form'), 40)} for {_words(args.get('period'), 40)} to {_words(args.get('due'), 20)} "
+                    f"for every client.{' Source: ' + _words(args.get('note'), 200) if args.get('note') else ''}")
+        if tool == "crm_settings":
+            names = {"firm_name": "Firm name", "pay_line": "Payment line in fee reminders", "watch_folder": "Folder to watch for client files",
+                     "lead_sheets": "Lead sheets to read", "check_at": "Time of the daily check", "stale_lead_days": "Days before a lead is followed up",
+                     "fee_after_days": "Days after the due date before a fee reminder"}
+            lines = [f"{names[k]}: {_words(', '.join(map(str, v)) if isinstance(v, list) else v, 200)}" for k, v in args.items() if k in names and v not in (None, "")]
+            return "Change the client desk's settings:\n" + "\n".join(lines) if lines else ""
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return ""
+    return ""
 
 
 def summarised(params: dict) -> dict:
