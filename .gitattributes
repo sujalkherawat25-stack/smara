@@ -16,3 +16,5 @@ apps/desktop/src-tauri/resources/browser/smara_bridge.py text eol=lf
 tests/test_h5_managed_browser.py text eol=lf
 tests/test_w2_browser_agent_integration.py text eol=lf
 tests/test_w5_windows_acceptance.py text eol=lf
+# The Odoo eval's supplier bill: a PDF that happens to be plain ASCII; line endings must not change.
+tests/evals/full_enterprise_Suite/data/odoo/** binary
