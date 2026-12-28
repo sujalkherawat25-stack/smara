@@ -10,6 +10,7 @@ import NativeAutomation from "./NativeAutomation";
 import NativeBrowser from "./NativeBrowser";
 import AccessNow from "./ui/AccessNow";
 import Connectors from "./ui/Connectors";
+import SignInCard from "./ui/SignInCard";
 import NativeAudit from "./NativeAudit";
 import NativeArchived, { type ArchivedActions } from "./NativeArchived";
 
@@ -42,8 +43,10 @@ type SettingsProps = {
   onToolsChange: (enabled: boolean) => void; onWorkersChange: (enabled: boolean) => void; onOriginsChange: (origins: string) => void;
   /** Runs one settings operation. The parent stops the chat runtime first only when the change needs it. */
   call?: (operation: string, args: Record<string, unknown>) => Promise<NativeSetup>;
+  /** After a sign-in from the Models page: the parent reloads the models so Smara's own one is ready. */
+  onSignedIn?: () => void;
 };
-export default function NativeSettings({ setup, locked, onUpdate, onClose, onPendingChange, version, runtimeBuilt, toolsEnabled, workersEnabled, browserOrigins, onToolsChange, onWorkersChange, onOriginsChange, initialTab = "models", call, archived, advanced = false, onAdvancedChange }: SettingsProps) {
+export default function NativeSettings({ setup, locked, onUpdate, onClose, onPendingChange, version, runtimeBuilt, toolsEnabled, workersEnabled, browserOrigins, onToolsChange, onWorkersChange, onOriginsChange, initialTab = "models", call, archived, advanced = false, onAdvancedChange, onSignedIn }: SettingsProps) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [model, setModel] = useState(emptyModel);
   const [editing, setEditing] = useState(false);
@@ -104,7 +107,7 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
         <div className="set-group">
           {smaraModel
             ? <div className="set-row"><div><strong>Smara (included){smaraModel.id === setup.preferences.active_model && <span className="set-badge">Active</span>}</strong><small>Ready · uses your Smara account</small></div></div>
-            : <div className="set-row"><div><strong>Smara (included)</strong><small>Sign in to Smara and it is ready, with no key to find.</small></div></div>}
+            : <SignInCard helperLabel="" locked={disabled} onChange={() => onSignedIn?.()} />}
         </div>
         <details className="set-group set-advanced" open={editing || undefined}><summary>Advanced <small>use your own API key (BYOK)</small></summary>
           <div className="set-row"><div><small>For people who already pay for a model. Only models that read at least 1,000,000 tokens are accepted (for example Gemini 2.5 Pro, GPT-4.1 or a 1M-context Claude), because Smara’s chats, files and tool results are long. Pick the model next to the message box (it shows when Advanced controls is on). Smara never swaps your model by itself.</small></div></div>
