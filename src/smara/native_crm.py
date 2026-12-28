@@ -135,7 +135,8 @@ TOOLS = [
           ["client", "template"], title="Send a message"),
     _tool("crm_outbox", "Messages: waiting for the owner, sent, handed to the owner for WhatsApp, or uncertain.",
           {"state": {"type": "string", "enum": ["", "asked", "sent", "handed_over", "unknown", "failed", "skipped"]}}, title="See messages"),
-    _tool("crm_settings", "The desk's settings: firm name, payment line for fee reminders, the folder to watch for client documents, lead "
+    _tool("crm_settings", "The desk's settings: firm_name (the business name clients see; until the owner gives it, messages and "
+          "quotations name none, so never guess one), payment line for fee reminders, the folder to watch for client documents, lead "
           "sheets to read, the time of the daily check, days before a lead is stale, read_email (read new Gmail for enquiries and replies), "
           "form_from (the address the owner's website form emails come from), auto_plans (follow-up plans start by themselves). "
           "The owner confirms in a card.",
