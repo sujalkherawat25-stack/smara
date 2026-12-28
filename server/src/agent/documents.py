@@ -215,6 +215,21 @@ async def owner_report(app, tenant, args: dict, today: date) -> tuple[dict, dict
                   "open_supplier_bills": len(pay), "past_deadline_supplier_bills": len(late)}
 
 
+def _type_of(b: dict) -> str:
+    """The type of a block written without one: its words under the type's own name ({"heading": "Top 10"}), rows (a table,
+    with or without columns), a list of lines (bullets) or of rows (a table); else a paragraph."""
+    if not any(str(b.get(k) or "").strip() for k in ("text", "content", "body")):
+        named = [k for k in ("heading", "paragraph", "note") if isinstance(b.get(k), str) and b[k].strip()]
+        if named:
+            return named[0]
+    items = b.get("items")
+    if b.get("rows") or (isinstance(items, list) and items and all(isinstance(x, (list, tuple)) for x in items)):
+        return "table"
+    if isinstance(items, list) and items and all(isinstance(x, str) for x in items):
+        return "bullets"
+    return "paragraph"
+
+
 def tidy_args(args: dict) -> dict:
     """Take the model's make_document call as it was meant. Seen on 10 Dec 2026: an empty call, then 'blocks' as a list of
     sentences cut at their commas out of one JSON text, each refused with an error the model could not act on. What can be read
@@ -238,8 +253,10 @@ def tidy_args(args: dict) -> dict:
         for b in blocks:
             if isinstance(b, str):
                 b = {"type": "paragraph", "text": b} if b.strip() else None
+            elif isinstance(b, dict) and b.get("type") == "text":
+                b = {**b, "type": "paragraph"}       # 'text' is what a paragraph is called: refused every morning 23-27 Dec
             elif isinstance(b, dict) and "type" not in b:
-                b = {**b, "type": "table" if b.get("columns") and b.get("rows") else "paragraph"}
+                b = {**b, "type": _type_of(b)}
             if b is not None:
                 fixed.append(b)
         args["blocks"] = fixed
@@ -264,19 +281,25 @@ def clean_custom(args: dict) -> list[dict]:
         if b["type"] in WORDS_BLOCKS:
             # The words belong in "text". Models also write them as "content" or "body"; before this they were dropped without a word
             # and the owner got a document with only a title.
-            words = next((str(b[k]) for k in ("text", "content", "body") if str(b.get(k) or "").strip()), "")
+            # Or under the block's own type: {"type": "heading", "heading": "Kal ka closing"} (refused on 20-26 Dec).
+            words = next((str(b[k]) for k in ("text", "content", "body", b["type"]) if isinstance(b.get(k), (str, int, float))
+                          and str(b.get(k)).strip()), "")
             if not words.strip():
                 raise ValueError(f"block {position} ({b['type']}) has no words: put them in its \"text\" field")
             c["text"] = words[:MAX_TEXT]
             if b["type"] == "paragraph" and str(b.get("heading") or "").strip():   # a heading written on the paragraph itself
                 out.append({"type": "heading", "text": str(b["heading"])[:MAX_TEXT]})
         if b["type"] == "table":
-            cols = [x if isinstance(x, dict) else {"label": str(x)} for x in (b.get("columns") or [])][:MAX_COLS]
+            given = b.get("rows") if isinstance(b.get("rows"), list) else b.get("items") if isinstance(b.get("items"), list) else []
+            given = [r for r in given if isinstance(r, (list, tuple))]
+            cols = [x if isinstance(x, dict) else {"label": str(x)} for x in (b.get("columns") or b.get("headers") or [])][:MAX_COLS]
+            if not cols and given:     # rows with no column names (21 Dec, a list of headlines): a table without a header row
+                cols = [{"label": ""} for _ in range(min(max(len(r) for r in given), MAX_COLS))]
             if not cols:
                 raise ValueError("a table needs columns")
             c["columns"] = [{"label": str(x.get("label", ""))[:80], "kind": "money" if x.get("kind") == "money" else "text",
                              **({"align": x["align"]} if x.get("align") in ("left", "right", "center") else {})} for x in cols]
-            c["rows"] = [list(r)[:len(cols)] for r in (b.get("rows") or [])[:MAX_ROWS] if isinstance(r, (list, tuple))]
+            c["rows"] = [list(r)[:len(cols)] for r in given[:MAX_ROWS]]
             if isinstance(b.get("total_row"), list):
                 c["total_row"] = b["total_row"][:len(cols)]
         elif b["type"] in ("stats", "keyvalues", "bar_chart"):

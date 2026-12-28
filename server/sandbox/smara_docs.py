@@ -15,7 +15,8 @@ Money is given in rupees and formatted here in Indian grouping (Rs 1,23,456.50 -
 from __future__ import annotations
 
 import html
-from decimal import ROUND_HALF_UP, Decimal
+import re
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 ACCENT = "#0b5d4b"
 TONES = {"bad": "#b42318", "good": "#067647", "warn": "#b54708", "neutral": "#1f2933"}
@@ -61,10 +62,16 @@ def _e(text) -> str:
 
 
 def _cell(value, kind: str) -> str:
+    """A money cell is shown in rupees when it holds a number (also written '1,395.10' or '₹ 413.90'); anything else as written.
+    A money column holding stock names, or figures with commas, stopped the whole document on 18-22 Dec."""
     if value is None or value == "":
         return "–" if kind == "money" else ""
     if kind == "money":
-        return inr(value)
+        plain = re.sub(r"^(?:₹|rs\.?|inr)\s*", "", str(value).strip(), flags=re.I).replace(",", "")
+        try:
+            return inr(Decimal(plain)) if re.fullmatch(r"-?\d+(?:\.\d+)?", plain) else str(value)
+        except InvalidOperation:
+            return str(value)
     return str(value)
 
 
@@ -186,7 +193,8 @@ def _blocks_html(blocks: list[dict]) -> str:
             foot = ("<tr class='total'>" + "".join(f"<td class='{_align(c)}'>{_e(_cell(v, c.get('kind', 'text')) if v not in (None, '') else '')}</td>"
                                                     for c, v in zip(cols, total)) + "</tr>") if total else ""
             cap = f"<caption>{_e(b.get('caption'))}</caption>" if b.get("caption") else ""
-            out.append(f"<table class='data'>{cap}<thead><tr>{head}</tr></thead><tbody>{body}{foot}</tbody></table>")
+            thead = f"<thead><tr>{head}</tr></thead>" if any(str(c.get("label") or "").strip() for c in cols) else ""
+            out.append(f"<table class='data'>{cap}{thead}<tbody>{body}{foot}</tbody></table>")
     return "\n".join(out)
 
 
@@ -574,7 +582,8 @@ def to_docx(spec: dict, path: str) -> dict:
             rows = [[_cell(v, c.get("kind", "text")) for c, v in zip(cols, r)] for r in b.get("rows", [])]
             tot = [_cell(v, c.get("kind", "text")) for c, v in zip(cols, b["total_row"])] if b.get("total_row") else None
             table(rows or [[b.get("empty") or "Nothing to show"] + [""] * (len(cols) - 1)], ["r" if _align(c) == "r" else "l" for c in cols],
-                  header=[c.get("label") for c in cols], total=tot, caption=b.get("caption"))
+                  header=[c.get("label") for c in cols] if any(str(c.get("label") or "").strip() for c in cols) else None,
+                  total=tot, caption=b.get("caption"))
     if spec.get("footer"):
         f = sec.footer.paragraphs[0]
         run(f, spec["footer"], size=8, color=RGBColor(0x7B, 0x87, 0x94))

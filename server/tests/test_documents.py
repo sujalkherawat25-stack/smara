@@ -240,3 +240,43 @@ async def test_a_failed_render_is_reported_not_hidden(world):
     app.state.sandbox = FakeSandbox(fail=True)
     out = await D.make_document(app, ctx(t), {"kind": "statement", "party_id": ravi})
     assert out["error"] == "the document could not be made" and "boom" in out["detail"] and "file_ref" not in out
+
+
+# ------------------------------------------------------------------------------------------ blocks as the model writes them
+def test_blocks_written_the_ways_that_were_refused_every_morning_are_read():
+    """18-27 Dec 2026: a daily news PDF was refused or crashed on most mornings, and every retry cost a model call. The model
+    wrote a paragraph as type 'text', a heading's words under 'heading', rows with no column names, and a list of rows as items."""
+    args = D.tidy_args({"title": "Market news", "blocks": [
+        {"type": "text", "text": "Sensex: 82,000 (-0.5%)"},
+        {"heading": "Top headlines"},
+        {"paragraph": "1. First headline.\n2. Second headline."},
+        {"type": "heading", "heading": "Yesterday's close"},
+        {"type": "note", "note": "Source: a news site, read at 9:00 AM."},
+        {"rows": [["Headline one", "Summary one"], ["Headline two", "Summary two"]]},
+        {"items": [["1", "Bus accident", "Six hurt."], ["2", "New bills", "Tabled today."]]},
+        {"items": ["Gold up", "Crude down"]}]})
+    out = D.clean_custom(args)
+    assert [b["type"] for b in out] == ["paragraph", "heading", "paragraph", "heading", "note", "table", "table", "bullets"]
+    assert [b.get("text") for b in out[:5]] == ["Sensex: 82,000 (-0.5%)", "Top headlines", "1. First headline.\n2. Second headline.",
+                                                "Yesterday's close", "Source: a news site, read at 9:00 AM."]
+    assert out[5]["columns"] == [{"label": "", "kind": "text"}] * 2 and out[5]["rows"][1] == ["Headline two", "Summary two"]
+    assert len(out[6]["columns"]) == 3 and out[6]["rows"][0] == ["1", "Bus accident", "Six hurt."]
+    assert out[7]["items"] == ["Gold up", "Crude down"]
+    html = smara_docs.build_html({**SPEC, "blocks": out})
+    assert "Bus accident" in html and "Top headlines" in html
+    assert html.count("<thead>") == 0          # rows with no column names: no empty header row
+    with pytest.raises(ValueError, match="no words"):   # still refused when there truly are no words
+        D.clean_custom(D.tidy_args({"blocks": [{"type": "heading", "heading": "  "}]}))
+
+
+def test_a_money_column_with_names_or_written_figures_does_not_stop_the_document(tmp_path):
+    """18, 20 and 22 Dec 2026: a 'money' column holding stock names, or figures written '1,395.10', crashed the whole render."""
+    spec = {**SPEC, "blocks": [{"type": "table", "columns": [{"label": "Stock", "kind": "money"}, {"label": "Close", "kind": "money"}],
+                                "rows": [["Tea", "1,395.10"], ["Sugar", "₹413.90 (-0.02%)"], ["Index", "Rs 2500"], ["Cash", 1000]]}]}
+    html = smara_docs.build_html(spec)
+    assert "Tea" in html and "₹1,395.10" in html and "₹413.90 (-0.02%)" in html and "₹2,500.00" in html and "₹1,000.00" in html
+    out = tmp_path / "x.docx"
+    smara_docs.render(spec, str(out), "docx")
+    from docx import Document
+    cells = [c.text for t in Document(str(out)).tables for r in t.rows for c in r.cells]
+    assert "Tea" in cells and "₹1,395.10" in cells
