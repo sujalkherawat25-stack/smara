@@ -195,6 +195,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       if (request.operation === "teach") return teachPreview(request) as T;
       if (request.operation === "hire" && request.action === "list") { await new Promise(done => setTimeout(done, 1500)); return { hire: hireCatalog } as T; }  // slow on purpose: the page must say it is loading
       if (request.operation === "hire") return { agents: setup.agents } as T;
+      if (request.operation === "client_desk") return clientDeskPreview(request) as T;
       if (request.operation === "hosted_login") return loginPreview(String(request.action)) as T;
       if (request.operation === "hosted_approvals") return hostedPreview(request) as T;
       return setup as T;
@@ -342,3 +343,35 @@ function teachPreview(request: Record<string, unknown>) {
 // The updater plugin imports these from @tauri-apps/api/core; the preview has no updater, so plain stand-ins are enough.
 export class Resource { constructor(public rid = 0) {} async close() {} }
 export class Channel<T = unknown> { id = 0; onmessage: (message: T) => void = () => undefined; }
+
+/** Client desk window, made-up firm: ?desk=empty shows it before anyone is hired. Buttons change the sample so the clicks can be seen. */
+const deskNames = ["Banas Agro", "Vinayak Foods", "Kaveri Textiles", "Nilgiri Traders", "Saraswati Pharma", "Ganga Steels", "Indus Prints", "Moti Dairy"];
+const deskCard = "Every morning after the check:\n1. Find clients whose fee bill is past due\n2. OUTWARD: email each one the fee reminder (fixed text below)\n\nAt most 10 a run, 10 a day, bills up to \u20b925,000.\nAnything new (a new address, a bigger bill) stops and asks you.\nNever covered: money, passwords or codes, banking, deleting your files.";
+const deskState = {
+  routines: [
+    { id: "r-fee", name: "Fee reminders", state: "draft", when: "Every morning after the check", card: deskCard, card_hash: "h1", system: false, runs: [] },
+    { id: "r-docs", name: "Document requests", state: "active", when: "Mondays at 10:00", card: deskCard.replace("fee bill is past due", "documents are still to come"), card_hash: "h2", system: false,
+      runs: [{ occurrence: "2026-12-21T10:00", state: "done", done: 6, asked: 1, failed: 0, summary: "6 sent, 1 asked you", skipped_occurrences: 0 }] },
+  ] as Array<Record<string, unknown>>,
+  waiting: [
+    ...deskNames.slice(0, 5).map((name, n) => ({ id: `w${n}`, kind: "fee_overdue", client: name, channel: "email", to: `accounts${n}@example.com`,
+      subject: `Fee reminder: bill FY-${101 + n}`, why: n === 1 ? "The bill is \u20b985,000, over the routine's \u20b925,000 limit" : "No routine covers this yet",
+      text: `Dear ${name},\n\nThis is a gentle reminder that bill FY-${101 + n} is past due. Please let us know if you need a copy.\n\nRegards` })),
+    ...deskNames.slice(5).map((name, n) => ({ id: `d${n}`, kind: "docs_missing", client: name, channel: n ? "email" : "whatsapp", to: n ? `office${n}@example.com` : "98xxxxxx12",
+      subject: "Documents for GSTR-3B", why: "No routine covers this yet", text: "Please send the purchase bills for this month." })),
+  ] as Array<Record<string, unknown>>,
+};
+function clientDeskPreview(request: Record<string, unknown>) {
+  if (new URLSearchParams(window.location.search).get("desk") === "empty") return { employee: null, today: null, routines: [], waiting: [] };
+  const routine = deskState.routines.find(r => r.id === request.routine_id);
+  if (request.action === "approve" && routine) routine.state = "active";
+  if (request.action === "pause" && routine) routine.state = "paused";
+  if (request.action === "resume" && routine) routine.state = "active";
+  if (request.action === "stop" && routine) routine.state = "revoked";
+  if (request.action === "answer") deskState.waiting = deskState.waiting.filter(item => item.id !== request.ask_id);
+  if (request.action === "check_now") return { report: "Checked 51 clients.\n35 filings due this week, 70 documents still to come.\n8 messages wait for you; 6 sent by your routines." };
+  return { employee: { id: "dev", name: "Dev" }, routines: deskState.routines, waiting: deskState.waiting,
+    today: { summary: { clients: 51, leads: 0, follow_ups_due: 1, filings_this_week: 35, filings_overdue: 2, documents_missing: 70, fees_overdue: 187875, conflicts: 1, unknown_sends: 0 },
+      messages: [{ id: "m1", kind: "docs_missing", recipient: "office1@example.com", subject: "Documents for GSTR-3B", state: "sent", detail: "", channel: "email" },
+        { id: "m2", kind: "fee_overdue", recipient: "98xxxxxx34", subject: "Fee reminder: bill FY-090", state: "handed_over", detail: "", channel: "whatsapp" }] } };
+}
