@@ -8,6 +8,9 @@ Every day (and whenever something arrives) it:
   5. sends it when an approved routine covers it; otherwise only that message waits for the owner (`decide`),
   6. tells the owner in a short report through their Smara chat on WhatsApp or Telegram (`report`).
 
+It also reads new enquiries and replies from Gmail when the owner switched that on (crm_inbox) and moves each lead along its
+follow-up plan (crm_plans) within minutes, under the same routines and asking the same way.
+
 No model is involved in any of this, so a client's email or document can only ever be data. The model is used when the owner
 chats with the employee, and its writes go through the same typed store.
 """
@@ -19,14 +22,19 @@ import json
 import os
 import re
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
-from . import crm_templates
-from .crm_store import CrmStore, day, phone10
+from . import crm_inbox, crm_pipeline, crm_plans, crm_quotes, crm_templates
+from .crm_store import LEAD_STAGES, CrmStore, day, phone10
 from .native_routines import RoutineStore, latest_occurrence, missed_between
 
 DESK_ROUTINE = "Daily client check"
+QUIET = (21, 8)                             # automatic messages wait from 9 pm to 8 am
+LIVE_ITEMS = crm_plans.PLAN_ITEMS           # acted on within minutes, not only at the daily check
+WAITING_ON_REPLY = (*LIVE_ITEMS, "lead_stale", "follow_up_due")   # what a reply from them makes pointless
+ONCE_ITEMS = (*LIVE_ITEMS, "follow_up_due", "meeting_soon")        # made once, not once a week
 FAKE_SEND = "SMARA_CRM_FAKE_SEND"          # tests and evals only: messages are written to this file and go nowhere
 REPORT_SINK = "SMARA_CRM_FAKE_REPORT"      # tests and evals only: the owner's reports are written here, not to the server
 DOC_WORDS = {
@@ -64,13 +72,14 @@ HEADERS = {
     "due": r"due\s*(date|on)|^due$",
     "deal": r"deal|opportunity|service|requirement|interest(ed)? in",
     "value": r"value|quote|quotation|expected",
+    "origin": r"source|how (did )?(you|they) (hear|know)|referred by|came from",
 }
 
 
 def map_headers(header: list[str]) -> dict:
     """Which of the owner's columns means what, by its name (not its position). The first good match wins."""
     taken, out = set(), {}
-    order = ["gstin", "pan", "email", "phone", "invoice", "invoice_date", "contact_name", "monthly_fee", "advance_tax", "gst", "tds", "itr",
+    order = ["origin", "gstin", "pan", "email", "phone", "invoice", "invoice_date", "contact_name", "monthly_fee", "advance_tax", "gst", "tds", "itr",
              "entity", "tags", "stage", "language", "city", "state", "amount", "paid", "due", "deal", "value", "name"]
     for field in order:
         pattern = re.compile(HEADERS[field], re.I)
@@ -116,8 +125,8 @@ def import_file(store: CrmStore, path: Path, kind: str = "client", source: str =
                 pass
         if values.get("deal") and kind == "lead":
             try:
-                store.set_deal(result["client"], str(values["deal"]), str(values.get("stage") or "new").lower() if str(values.get("stage") or "").lower() in
-                               ("new", "contacted", "proposal", "negotiation", "won", "lost") else "new", values.get("value"), source=source)
+                stage = str(values.get("stage") or "new").lower()
+                store.set_deal(result["client"], str(values["deal"]), stage if stage in LEAD_STAGES else "new", values.get("value"), source=source)
             except ValueError:
                 pass
     return {"file": Path(path).name, "rows": len(rows), "added": added, "already_known": merged, "skipped": skipped,
@@ -131,9 +140,10 @@ def findings(store: CrmStore) -> list[dict]:
     iso = today.isoformat()
     items: list[dict] = []
     with store.connect() as db:
-        for row in db.execute("""SELECT f.*, c.name, c.kind FROM follow_ups f JOIN clients c ON c.id=f.client_id
+        for row in db.execute("""SELECT f.*, f.kind AS activity, c.name, c.kind AS kind FROM follow_ups f JOIN clients c ON c.id=f.client_id
                                  WHERE f.state='open' AND f.due<=? AND c.active=1 ORDER BY f.due""", (iso,)):
-            outward = row["kind"] == "lead"
+            # a call, a visit or a task is for the owner; a plain follow-up on a lead with no plan running gets a message
+            outward = row["kind"] == "lead" and row["activity"] == "follow_up"
             items.append({"kind": "follow_up_due", "client": row["client_id"], "name": row["name"], "due": row["due"], "what": row["purpose"],
                           "ref": row["id"], **({"template": "lead_follow_up"} if outward else {})})
         filings = db.execute("""SELECT f.*, c.name FROM filings f JOIN clients c ON c.id=f.client_id WHERE f.state='pending' AND c.active=1
@@ -152,15 +162,21 @@ def findings(store: CrmStore) -> list[dict]:
             elif days_left <= firm["deadline_days"]:
                 items.append({"kind": "deadline_soon", "client": row["client_id"], "name": row["name"], "due": row["due"], "ref": row["id"],
                               "what": f"{row['form']} for {row['period']} is due {row['due']}; documents are in"})
+        tomorrow = (today + dt.timedelta(days=1)).isoformat()
+        for row in db.execute("""SELECT f.*, c.name FROM follow_ups f JOIN clients c ON c.id=f.client_id WHERE f.state='open' AND f.kind='meeting'
+                                 AND f.due=? AND c.active=1""", (tomorrow,)):
+            items.append({"kind": "meeting_soon", "client": row["client_id"], "name": row["name"], "due": row["due"], "ref": row["id"],
+                          "what": f"meeting tomorrow{' at ' + row['at_time'] if row['at_time'] else ''}: {row['purpose']}", "template": "meeting_reminder"})
         stale_before = store.clock() - firm["stale_lead_days"] * 86400
-        for row in db.execute("""SELECT c.* FROM clients c WHERE c.kind='lead' AND c.active=1 AND c.stage IN ('new','contacted','proposal','negotiation')
+        for row in db.execute("""SELECT c.* FROM clients c WHERE c.kind='lead' AND c.active=1 AND c.stage IN ('new','contacted','qualified','proposal','negotiation')
                                  AND COALESCE(c.last_touch, c.created) < ? AND NOT EXISTS (SELECT 1 FROM follow_ups f WHERE f.client_id=c.id
-                                 AND f.state='open')""", (stale_before,)):
+                                 AND f.state='open') AND NOT EXISTS (SELECT 1 FROM plan_runs p WHERE p.client_id=c.id AND p.state='running')""",
+                              (stale_before,)):
             deal = db.execute("SELECT title FROM deals WHERE client_id=? AND stage NOT IN ('won','lost') ORDER BY updated DESC LIMIT 1", (row["id"],)).fetchone()
             last = row["last_touch"] or row["created"]
             items.append({"kind": "lead_stale", "client": row["id"], "name": row["name"], "due": iso, "ref": f"stale:{int(last)}",
                           "what": f"no touch for {int((store.clock() - last) // 86400)} days", "template": "lead_follow_up",
-                          "topic": crm_templates.clean_free_text(deal["title"]) if deal else ""})
+                          "topic": topic_of(deal["title"]) if deal else ""})
         for row in db.execute("""SELECT i.*, c.name FROM invoices i JOIN clients c ON c.id=i.client_id WHERE i.amount-i.paid>0.5 AND c.active=1
                                  AND i.due<=? ORDER BY i.due""", ((today - dt.timedelta(days=firm["fee_after_days"])).isoformat(),)):
             late = (today - dt.date.fromisoformat(row["due"])).days
@@ -168,13 +184,33 @@ def findings(store: CrmStore) -> list[dict]:
                           "what": f"invoice {row['number']}: {crm_templates.rupees(row['amount'] - row['paid'])} unpaid, {late} days late",
                           "template": "fee_reminder", "amount": round(row["amount"] - row["paid"], 2), "late": late,
                           "invoice": row["number"], "invoice_date": row["date"]})
+    items += crm_plans.due(store)
     return sorted(items, key=lambda i: (i["due"], i["kind"], i["name"]))
 
 
 def item_key(item: dict, firm: dict, today: dt.date) -> str:
     """The outbox key of an item's message: the same reminder is made once per window, never twice."""
-    window = {"fee_overdue": firm["fee_every_days"], "docs_missing": 5, "lead_stale": 7, "follow_up_due": 3650}.get(item["kind"], 7)
+    window = 100_000 if item["kind"] in ONCE_ITEMS else {"fee_overdue": firm["fee_every_days"], "docs_missing": 5, "lead_stale": 7}.get(item["kind"], 7)
     return f"{item['kind']}:{item['client']}:{item['ref']}:{today.toordinal() // max(1, window)}"
+
+
+HONORIFICS = {"mr", "mrs", "ms", "miss", "dr", "shri", "smt", "ca", "adv", "er"}
+
+
+def first_name(name: str) -> str:
+    """The first name out of whatever a stranger typed as theirs: a single word of letters, else "Sir/Madam"."""
+    for word in str(name or "").split():
+        if word.rstrip(".").lower() in HONORIFICS:
+            continue
+        if 2 <= len(word) <= 20 and all(unicodedata.category(c)[0] in "LM" for c in word):
+            return word
+        break
+    return "Sir/Madam"
+
+
+def topic_of(title: str) -> str:
+    """What a follow-up is about, in words that read well to the client: the deal's name, or "your enquiry" for an unnamed one."""
+    return "your enquiry" if title == "Enquiry" else crm_templates.clean_free_text(title)
 
 
 # ------------------------------------------------------------------------------------------------ making a message
@@ -203,9 +239,33 @@ def compose(store: CrmStore, template: str, client_id: str, item: dict | None = 
         item.update(form=first["form"], period=first["period"], due=first["due"], missing=first["missing"], ref=first["filing"])
     if template == "lead_follow_up" and not item.get("topic"):
         deal = next((d for d in client["deals"] if d["stage"] not in ("won", "lost")), None)
-        item["topic"] = crm_templates.clean_free_text(deal["title"]) if deal else "our discussion"
+        item["topic"] = topic_of(deal["title"]) if deal else "our discussion"
     nice = lambda iso: dt.date.fromisoformat(iso).strftime("%d %b %Y")  # noqa: E731
-    fields = {"name": contact["name"] or client["name"], "firm": firm["name"]}
+    greeting = contact["name"] or client["name"]
+    if contact.get("wrote_first") and not contact["verified"]:
+        greeting = first_name(greeting)          # they chose that name: one plain word of it, never a sentence or a link
+    fields = {"name": greeting, "firm": firm["name"]}
+    attachment = ""
+    if template in ("quote_send", "quote_follow_up"):
+        quote_number = str(item.get("quote") or "")
+        quote_record = crm_quotes.get(store, quote_number) if quote_number else crm_quotes.latest(store, client_id)
+        if quote_record is None or quote_record["client_id"] != client_id or quote_record["state"] not in ("draft", "sent"):
+            return None
+        if template == "quote_follow_up" and quote_record["state"] != "sent":
+            return None
+        fields.update(number=quote_record["number"], total=crm_templates.rupees(quote_record["total"]), valid_until=nice(quote_record["valid_until"]),
+                      lines=crm_quotes.lines_text(quote_record))
+        item.update(amount=quote_record["total"], ref=quote_record["number"])
+        attachment = quote_record["file"] if template == "quote_send" else ""
+    elif template in ("meeting_invite", "meeting_reminder"):
+        meeting = next((f for f in client["open_follow_ups"] if f["kind"] == "meeting" and f["due"] >= today.isoformat()
+                        and (template == "meeting_invite" or f["id"] == item.get("ref", f["id"]))), None)
+        if meeting is None:
+            return None
+        fields.update(date=nice(meeting["due"]), time=meeting["at_time"] or "a time we will confirm")
+        item.update(ref=meeting["id"])
+        if template == "meeting_invite" and meeting["at_time"]:
+            attachment = str(_invite(store, meeting, client["name"]))
     if template in ("doc_request", "deadline_reminder"):
         due = dt.date.fromisoformat(item["due"])
         ask_by = max(today + dt.timedelta(days=1), due - dt.timedelta(days=3))
@@ -222,21 +282,108 @@ def compose(store: CrmStore, template: str, client_id: str, item: dict | None = 
     if not recipient:
         return None
     return {**message, "client": client, "contact": contact, "channel": channel, "recipient": recipient,
-            "amount": float(item.get("amount") or 0), "ref": item.get("ref", "")}
+            "amount": float(item.get("amount") or 0), "ref": item.get("ref", ""), "attachment": attachment}
+
+
+def _invite(store: CrmStore, meeting: dict, client_name: str) -> Path:
+    """A calendar file for one meeting, attached to the invite email (times are the PC's local time)."""
+    folder = store.path.parent / "invites"
+    folder.mkdir(parents=True, exist_ok=True)
+    begins = dt.datetime.fromisoformat(f"{meeting['due']}T{meeting['at_time']}:00")
+    stamp = lambda moment: moment.strftime("%Y%m%dT%H%M%S")  # noqa: E731
+    title = re.sub(r"[\r\n,;\\]+", " ", f"Meeting: {store.firm()['name']} and {client_name}")[:120]
+    path = folder / f"meeting-{meeting['id']}.ics"
+    path.write_text("\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Smara//Client desk//EN", "BEGIN:VEVENT",
+                                 f"UID:{meeting['id']}@smara.local", f"DTSTAMP:{stamp(dt.datetime.fromtimestamp(store.clock()))}",
+                                 f"DTSTART:{stamp(begins)}", f"DTEND:{stamp(begins + dt.timedelta(minutes=30))}", f"SUMMARY:{title}",
+                                 "END:VEVENT", "END:VCALENDAR", ""]), encoding="utf-8", newline="")
+    return path
 
 
 # ------------------------------------------------------------------------------------------------ sending
 def after_sent(store: CrmStore, item: dict, message: dict) -> None:
-    """A message went: the client was touched today, and a follow-up it answered is done."""
+    """A message went: the client was touched today, a follow-up it answered is done, the lead moves along and its plan too."""
     with store.connect() as db:
         db.execute("UPDATE clients SET last_touch=?, updated=? WHERE id=?", (store.clock(), store.clock(), message["client_id"]))
         if item.get("kind") == "follow_up_due" and item.get("ref"):
             db.execute("UPDATE follow_ups SET state='done', done_at=? WHERE id=? AND state='open'", (store.clock(), item["ref"]))
+    template = message.get("template") or ""
+    _plan_step_done(store, message["client_id"], template)
+    if template == "quote_send":
+        number = str(message.get("ref") or "")
+        if number:
+            crm_quotes.mark_sent(store, number)
+    elif template in ("lead_welcome", "lead_follow_up", "lead_last_call"):
+        client = store.client(message["client_id"])
+        if client["kind"] == "lead" and client["stage"] == "new":
+            crm_pipeline.move(store, client["id"], "contacted")
+
+
+def _plan_step_done(store: CrmStore, client_id: str, template: str) -> None:
+    """The running plan was waiting for this message (sent, or turned down by the owner): it goes to its next step."""
+    run = crm_plans.running(store, client_id)
+    step = crm_plans.step_of(run) if run else None
+    if step and step[1] == "send" and step[2] == template:
+        crm_plans.advance(store, run["id"], run["step"])
+
+
+ENQUIRY_CHASING = ("lead_new", "lead_step", "lead_stale", "follow_up_due")   # pointless once you deal with them yourself
+
+
+def engaged(store: CrmStore, routines: RoutineStore, client_id: str, why: str) -> None:
+    """The owner is dealing with them now (a meeting, a quotation): the first-enquiry steps and anything of them still waiting
+    stop. A new client's welcome and a sent quotation's follow-up are still wanted."""
+    run = crm_plans.running(store, client_id)
+    if run and run["plan"] == "new_enquiry":
+        crm_plans.stop(store, client_id, why)
+    drop_waiting(store, routines, client_id, why, ENQUIRY_CHASING)
+
+
+def wrote_yourself(store: CrmStore, routines: RoutineStore, client_id: str, template: str) -> None:
+    """You sent a quotation or an invite yourself: the enquiry chasing is pointless now, and so is an older quotation's."""
+    if template in ("quote_send", "meeting_invite"):
+        drop_waiting(store, routines, client_id, "You wrote to them", ENQUIRY_CHASING + (("quote_follow",) if template == "quote_send" else ()))
+
+
+def quote_answered(store: CrmStore, routines: RoutineStore, client_id: str, result: dict) -> None:
+    """The client said yes or no: nothing about that quotation may still be waiting to go. Another one still being
+    followed up on the same deal keeps its own."""
+    if not (result.get("deal_still_open") and crm_plans.running(store, client_id)):
+        drop_waiting(store, routines, client_id, "They answered the quotation")
+
+
+def drop_waiting(store: CrmStore, routines: RoutineStore, client_id: str, why: str, kinds: tuple = WAITING_ON_REPLY) -> int:
+    """Messages still waiting for the owner that no longer make sense (they replied, asked us to stop, or you took over).
+    A dropped question is never put again, so a plan that was waiting on one goes to its next step instead of stalling."""
+    run = crm_plans.running(store, client_id)
+    step = crm_plans.step_of(run) if run else None
+    waiting_on = f"{step[3]}:{client_id}:{run['id']}:{run['step']}:" if step and step[1] == "send" and step[3] in kinds else ""
+    stalled = bool(waiting_on) and any(ask["item"].startswith(waiting_on) for ask in routines.asks())
+    dropped = 0
+    for kind in kinds:
+        dropped += routines.replace_older(f"{kind}:{client_id}:%", "")
+        with store.connect() as db:
+            db.execute("UPDATE outbox SET state='skipped', detail=?, updated=? WHERE client_id=? AND kind=? AND state='asked'",
+                       (why, store.clock(), client_id, kind))
+    if stalled:
+        crm_plans.advance(store, run["id"], run["step"])
+    return dropped
 
 
 ONCE_STATES = {"sent": "already went", "handed_over": "is already waiting for you on WhatsApp", "unknown": "may already have gone",
                "queued": "is already on its way", "sending": "is already on its way", "approved": "is already on its way",
                "asked": "is already waiting for your answer", "held": "is already waiting to go"}
+
+
+def drop_asked(store: CrmStore, routines: RoutineStore, client_id: str, template: str, keep: str = "") -> int:
+    """The owner just sent this message themself: the same one still waiting for their OK is not asked any more."""
+    with store.connect() as db:
+        rows = db.execute("SELECT id,key FROM outbox WHERE client_id=? AND template=? AND state='asked' AND id!=?", (client_id, template, keep)).fetchall()
+        db.executemany("UPDATE outbox SET state='skipped', detail='You sent it yourself', updated=? WHERE id=?",
+                       [(store.clock(), row["id"]) for row in rows])
+    for row in rows:
+        routines.replace_older(row["key"], "")
+    return len(rows)
 
 
 def chat_send(store: CrmStore, message: dict, template: str) -> tuple[str, dict | None]:
@@ -270,12 +417,14 @@ def deliver(store: CrmStore, message_id: str) -> dict:
         with open(fake, "a", encoding="utf-8") as handle:
             handle.write(json.dumps({"id": message_id, "key": message["key"], "channel": message["channel"], "to": message["recipient"],
                                      "subject": message["subject"], "text": message["text"], "routine": message["routine_id"],
+                                     "attachment": Path(message["attachment"]).name if message["attachment"] else "",
                                      "at": store.clock()}, ensure_ascii=False) + "\n")
         store.set_message_state(message_id, "sent", "Delivered to the test outbox", only_from=("sending",))
         return store.message(message_id)
     if message["channel"] == "whatsapp":
         link = f"https://wa.me/91{phone10(message['recipient'])}?text={quote(message['text'])}"
-        store.set_message_state(message_id, "handed_over", "Ready for you to send on WhatsApp: " + link, only_from=("sending",))
+        also = f" (attach {message['attachment']} yourself)" if message["attachment"] else ""
+        store.set_message_state(message_id, "handed_over", "Ready for you to send on WhatsApp: " + link + also, only_from=("sending",))
         return store.message(message_id)
     try:
         sent = _gmail_send(message)
@@ -301,6 +450,12 @@ def _gmail_send(message: dict) -> bool:
         mail["From"], mail["To"], mail["Subject"] = credentials["email"], message["recipient"], message["subject"]
         mail["Message-ID"] = f"<smara-crm-{message['id']}@smara.local>"
         mail.set_content(message["text"])
+        file = Path(message["attachment"]) if message.get("attachment") else None
+        if file:
+            if not file.is_file() or file.stat().st_size > 5_000_000:
+                raise ValueError("The file to attach is missing or too big")
+            maintype, subtype = ("application", "pdf") if file.suffix.lower() == ".pdf" else ("text", "calendar")
+            mail.add_attachment(file.read_bytes(), maintype=maintype, subtype=subtype, filename=file.name)
         raw = base64.urlsafe_b64encode(mail.as_bytes()).decode()
         reply = client.post(API + "/messages/send", headers={"Authorization": "Bearer " + token}, json={"raw": raw})
     if reply.status_code == 200:
@@ -343,7 +498,8 @@ def decide(store: CrmStore, routines: RoutineStore, message: dict, item: dict, r
     queued = store.queue_message({"key": key, "kind": item["kind"], "client_id": message["client"]["id"], "contact_id": message["contact"]["id"],
                                   "channel": message["channel"], "recipient": message["recipient"], "subject": message["subject"],
                                   "text": message["text"], "template": message["template"], "fingerprint": message["fingerprint"],
-                                  "amount": message["amount"], "run_id": run["id"], "state": "queued"})
+                                  "amount": message["amount"], "run_id": run["id"], "state": "queued", "ref": message.get("ref", ""),
+                                  "attachment": message.get("attachment", "")})
     waiting = queued.get("repeat") and queued["state"] == "asked"      # asked before and not answered: a routine approved since may take it
     if queued.get("repeat") and queued["state"] not in ("queued", "asked"):
         return {"outcome": "already", "message": queued["id"], "state": queued["state"]}
@@ -410,7 +566,24 @@ def sweep(store: CrmStore, routines: RoutineStore, occurrence: str = "", employe
         return {"skipped": "already done", "run": run["id"]}
     store.interrupted_sends()
     planned = store.plan_filings()
+    expired = crm_quotes.expire(store)
     found = findings(store)
+    tally = act(store, routines, desk, run, found)
+    gone = routines.expire(desk["id"], {item["key"] for item in found})        # questions about things no longer due: not waiting any more
+    if gone:
+        with store.connect() as db:
+            db.executemany("UPDATE outbox SET state='skipped', detail='No longer needed', updated=? WHERE key=? AND state='asked'",
+                           [(store.clock(), key) for key in gone])
+    text = report_text(store, routines, found, tally, planned, expired)
+    finished = routines.finish_run(run["id"], text)
+    if to_phone:
+        report(store, f"crm-report:{occurrence}", text)
+    routines.log("run_finished", desk["id"], DESK_ROUTINE, detail=tally, outcome=f"{tally['done']} done, {tally['asked']} wait for you")
+    return {"run": finished["id"], "resumed": resumed, "found": len(found), **tally, "report": text}
+
+
+def act(store: CrmStore, routines: RoutineStore, desk: dict, run: dict, found: list[dict]) -> dict:
+    """Does each found item once: internal ones are noted, a message goes under a routine that covers it or waits for the owner."""
     firm, today = store.firm(), store.today()
     sweepers = [r for r in routines.active("sweep")]
     tally = {"done": 0, "asked": 0, "failed": 0, "already": 0, "noted": 0}
@@ -436,30 +609,49 @@ def sweep(store: CrmStore, routines: RoutineStore, occurrence: str = "", employe
         except ValueError as error:
             routines.set_item(run["id"], key, "failed", str(error))
             tally["failed"] += 1
+            if item.get("plan_run"):
+                store.add_follow_up(item["client"], today.isoformat(), f"Could not write to them: {error}"[:200], "plan", kind="call")
+                _plan_step_done(store, item["client"], item["template"])
             continue
         if message is None:
             routines.set_item(run["id"], key, "noted", "no address to write to: " + item["what"])
             tally["noted"] += 1
+            if item.get("plan_run"):          # nothing can be sent for this step: do not wait on it for ever
+                store.add_follow_up(item["client"], today.isoformat(), f"No way to write to them: {item['what']}", "plan", kind="call")
+                _plan_step_done(store, item["client"], item["template"])
             continue
         candidates = [r for r in sweepers if r["trigger"].get("item") == item["kind"]]
         result = decide(store, routines, message, item, {**run, "routine_id": desk["id"]}, candidates)
         state = {"done": "done", "asked": "asked", "already": "done"}.get(result["outcome"], "failed")
         routines.set_item(run["id"], key, state, result.get("why", ""))
         tally[{"done": "done", "asked": "asked", "already": "already"}.get(result["outcome"], "failed")] += 1
-    gone = routines.expire(desk["id"], {item["key"] for item in found})        # questions about things no longer due: not waiting any more
-    if gone:
-        with store.connect() as db:
-            db.executemany("UPDATE outbox SET state='skipped', detail='No longer needed', updated=? WHERE key=? AND state='asked'",
-                           [(store.clock(), key) for key in gone])
-    text = report_text(store, routines, found, tally, planned)
-    finished = routines.finish_run(run["id"], text)
-    if to_phone:
-        report(store, f"crm-report:{occurrence}", text)
-    routines.log("run_finished", desk["id"], DESK_ROUTINE, detail=tally, outcome=f"{tally['done']} done, {tally['asked']} wait for you")
-    return {"run": finished["id"], "resumed": resumed, "found": len(found), **tally, "report": text}
+    return tally
 
 
-def report_text(store: CrmStore, routines: RoutineStore, found: list[dict], tally: dict, planned: dict) -> str:
+def quiet_now(store: CrmStore) -> bool:
+    hour = dt.datetime.fromtimestamp(store.clock()).hour
+    return hour >= QUIET[0] or hour < QUIET[1]
+
+
+def live(store: CrmStore, routines: RoutineStore, employee: str = "") -> dict | None:
+    """The plan steps due now, within minutes of an enquiry arriving (not in the night). None when there is nothing new."""
+    desk = desk_routine(routines, employee)
+    if desk is None or desk["state"] != "active" or quiet_now(store):
+        return None
+    firm, today = store.firm(), store.today()
+    found = []
+    for item in crm_plans.due(store):
+        if store.message_by_key(item_key(item, firm, today)) is None:
+            found.append(item)
+    if not found:
+        return None
+    run = {"id": "live-" + dt.datetime.fromtimestamp(store.clock()).strftime("%Y%m%d-%H%M%S"), "routine_id": desk["id"]}
+    tally = act(store, routines, desk, run, found)
+    routines.log("live_pass", desk["id"], DESK_ROUTINE, detail=tally, outcome=f"{tally['done']} done, {tally['asked']} wait for you")
+    return tally
+
+
+def report_text(store: CrmStore, routines: RoutineStore, found: list[dict], tally: dict, planned: dict, expired: list | None = None) -> str:
     """The owner's short daily report: what is due, what was done under routines, what waits for them."""
     count = lambda kind: sum(1 for i in found if i["kind"] == kind)  # noqa: E731
     fees = sum(i.get("amount", 0) for i in found if i["kind"] == "fee_overdue")
@@ -471,8 +663,18 @@ def report_text(store: CrmStore, routines: RoutineStore, found: list[dict], tall
         lines.append(f"• {soon} filing(s) due soon, {count('docs_missing')} still waiting for documents")
     if count("fee_overdue"):
         lines.append(f"• {count('fee_overdue')} fee(s) overdue, {crm_templates.rupees(fees)} in all")
-    if count("lead_stale") + count("follow_up_due"):
-        lines.append(f"• {count('lead_stale') + count('follow_up_due')} follow-up(s) due")
+    follows = count("lead_stale") + count("follow_up_due") + count("lead_step") + count("quote_follow")
+    if follows:
+        lines.append(f"• {follows} follow-up(s) due")
+    if count("lead_new"):
+        lines.append(f"• {count('lead_new')} new enquiry(ies) waiting for a first reply")
+    if count("meeting_soon"):
+        lines.append("• Meetings tomorrow: " + ", ".join(i["name"] for i in found if i["kind"] == "meeting_soon")[:200])
+    if expired:
+        lines.append(f"• Quotation(s) past their date without an answer: " + ", ".join(f"{q['name']} ({q['number']})" for q in expired)[:200])
+    first = [i for i in crm_pipeline.today_list(store, 3)]
+    if first:
+        lines.append("• Deal with first: " + "; ".join(f"{i['name']} ({i['what']})" for i in first)[:300])
     sent = tally.get("done", 0)
     if sent:
         lines.append(f"• Done by your routines: {sent} message(s)")
@@ -484,6 +686,11 @@ def report_text(store: CrmStore, routines: RoutineStore, found: list[dict], tall
         lines.append(f"• {unknown} message(s) may not have gone (sending was cut off); check before sending again")
     if len(lines) == 1:
         lines.append("• Nothing needs you today.")
+    if store.today().weekday() == 0:                 # Monday: where the pipeline stands
+        pipe = crm_pipeline.report(store)
+        if pipe["open"]:
+            lines.append(f"Pipeline: {pipe['open']} open, {crm_templates.rupees(pipe['value'])} in all, {crm_templates.rupees(pipe['weighted'])} likely; "
+                         f"won {pipe['won_30_days']['count']} and lost {pipe['lost_30_days']['count']} in 30 days")
     return "\n".join(lines)
 
 
@@ -576,17 +783,26 @@ def watch(store: CrmStore, routines: RoutineStore) -> dict:
         try:
             result = import_file(store, path, kind="lead", source="lead sheet")
             leads += result["added"]
-            today = store.today().isoformat()
-            for client in store.find(kind="lead", stage="new", limit=500):
-                with store.connect() as db:
-                    fresh = db.execute("SELECT 1 FROM follow_ups WHERE client_id=?", (client["id"],)).fetchone() is None
-                if fresh:
-                    store.add_follow_up(client["id"], today, "First contact with this new lead", source="lead sheet")
+            _start_sheet_leads(store)
             outcome = f"read: {result['added']} new lead(s)"
         except (ValueError, OSError) as error:
             outcome = f"could not read: {error}"
         store.remember_file(str(path), stat.st_size, stat.st_mtime, outcome)
     return {"placed": placed, "unplaced": unplaced, "new_leads": leads}
+
+
+def _start_sheet_leads(store: CrmStore) -> None:
+    """New rows of a watched lead sheet get the enquiry plan (25 a day at most, so a long sheet does not flood the owner),
+    or a plain "first contact" follow-up when plans are off."""
+    with store.connect() as db:
+        rows = [r["id"] for r in db.execute("""SELECT id FROM clients c WHERE c.kind='lead' AND c.stage='new' AND c.active=1 AND c.source='lead sheet'
+                                               AND NOT EXISTS (SELECT 1 FROM follow_ups f WHERE f.client_id=c.id)
+                                               AND NOT EXISTS (SELECT 1 FROM plan_runs p WHERE p.client_id=c.id) ORDER BY c.created, c.name""")]
+    for index, client_id in enumerate(rows):
+        if crm_plans.auto(store):
+            crm_plans.start(store, client_id, "new_enquiry", delay_days=index // 25)
+        else:
+            store.add_follow_up(client_id, store.today().isoformat(), "First contact with this new lead", source="lead sheet")
 
 
 def place_file(store: CrmStore, path: Path, clients: list[dict]) -> str:
@@ -696,6 +912,49 @@ def report_events(store: CrmStore, events: dict, now: float) -> str:
     return where
 
 
+MAIL_NEWS_EVERY, MAIL_NEWS_A_DAY = 3600, 10      # the server takes 24 reports a day: mail must not crowd out the daily one
+
+
+def report_mail(store: CrmStore, routines: RoutineStore, mail: dict, now: float) -> str:
+    """Enquiries and replies matter soon: the first is told to the owner at once, later ones are gathered and told hourly."""
+    news = store.setting("mail_news", {}) or {}
+    for field, key in (("leads", "new_leads"), ("replies", "replies"), ("stopped", "opted_out")):
+        news[field] = [*news.get(field, []), *[who["name"] for who in mail.get(key, [])]][-60:]
+    store.set_setting("mail_news", news)
+    return flush_mail_news(store, routines, now)
+
+
+def flush_mail_news(store: CrmStore, routines: RoutineStore, now: float) -> str:
+    news = store.setting("mail_news", {}) or {}
+    leads, replies, stopped = ([crm_templates.clean_free_text(name, 60) or "someone" for name in news.get(k) or []]
+                               for k in ("leads", "replies", "stopped"))
+    today = dt.datetime.fromtimestamp(now).date().isoformat()
+    count = news.get("count", 0) if news.get("day") == today else 0
+    if not (leads or replies or stopped) or now - news.get("last", 0) < MAIL_NEWS_EVERY or count >= MAIL_NEWS_A_DAY:
+        return ""
+    lines = ["Client desk:"]
+    lines += [f"• New enquiry: {name}" for name in leads[:6]]
+    if len(leads) > 6:
+        lines.append(f"• and {len(leads) - 6} more enquiries")
+    lines += [f"• Reply from {name}" for name in replies[:6]]
+    if len(replies) > 6:
+        lines.append(f"• and {len(replies) - 6} more replies")
+    lines += [f"• {name} asked not to be messaged" for name in stopped[:3]]
+    waiting = len(routines.asks())
+    if waiting:
+        lines.append(f"• {waiting} message(s) wait for your OK in Smara on your PC")
+    store.set_setting("mail_news", {"last": now, "day": today, "count": count + 1})
+    return report(store, f"crm-mail:{int(now)}", "\n".join(lines))
+
+
+def take_mail(store: CrmStore, routines: RoutineStore, force: bool = False) -> dict:
+    """Reads new mail if the owner switched that on, and drops the questions that a reply has answered."""
+    mail = crm_inbox.check(store, force=force)
+    for who in mail["replies"] + mail["opted_out"]:
+        drop_waiting(store, routines, who["client"], "They wrote back" if who in mail["replies"] else "They asked not to be messaged")
+    return mail
+
+
 def tick(store: CrmStore, routines: RoutineStore, now: float | None = None, employee: str = "") -> list[dict]:
     """One beat of the client desk: watch for new files and leads, run what is due. Called about once a minute by the
     background worker; safe to call as often as wanted. With `employee`, only that employee's routines run (an employee who
@@ -707,6 +966,15 @@ def tick(store: CrmStore, routines: RoutineStore, now: float | None = None, empl
     if events["placed"] or events["unplaced"] or events["new_leads"]:
         done.append({"events": events})
     report_events(store, events, now)
+    mail = take_mail(store, routines)
+    acted = live(store, routines, employee)
+    if acted and (acted["done"] or acted["asked"] or acted["failed"]):
+        done.append({"live": acted})
+    if mail["new_leads"] or mail["replies"] or mail["opted_out"]:
+        done.append({"mail": mail})
+        report_mail(store, routines, mail, now)
+    else:
+        flush_mail_news(store, routines, now)
     for routine in routines.active():
         if routine["trigger"]["every"] == "sweep" or (employee and routine["employee"] != employee) or routine["kind"] == "odoo":
             continue            # Odoo routines run in odoo_routines
@@ -749,10 +1017,12 @@ def learn_from_journal(store: CrmStore, routines: RoutineStore, session: str, *,
                 steps.append({"tool": "crm_find", "segment": segment})
         elif tool == "crm_plan_filings" and not any(s["tool"] == "crm_plan_filings" for s in steps):
             steps.append({"tool": "crm_plan_filings"})
-        elif _went(entry):
+        elif _went(entry) and (result.get("template") or args.get("template")) not in crm_templates.ALWAYS_ASK:
             sends.append({"client": args.get("client"), "template": result.get("template") or args.get("template"),
                           "channel": result.get("channel") or args.get("channel") or "email", "fingerprint": result.get("fingerprint"),
                           "amount": result.get("amount", 0)})
+    if not sends and any(_went(entry) for entry in store.journal_for(session)):
+        raise ValueError("A quotation is a promise about price: it always asks you and cannot become a routine.")
     if not sends:
         raise ValueError("Nothing was sent today from this chat or another one, so there is nothing to repeat. Messages waiting in the "
                          "Client desk window do not count: send each one with crm_send (the owner confirms each on a card), then learn it.")
@@ -767,7 +1037,8 @@ def learn_from_journal(store: CrmStore, routines: RoutineStore, session: str, *,
     steps.append({"tool": "crm_report"})
     count = len(sends)
     biggest = max((s.get("amount") or 0) for s in sends)
-    chosen = {"per_run": max(count + 2, int(count * 1.5)), "per_day": max(count + 2, int(count * 1.5)), **(limits or {})}
+    room = max(count + 2, int(count * 1.5), 25 if trigger.get("item") == "lead_new" else 0)
+    chosen = {"per_run": room, "per_day": room, **(limits or {})}
     if biggest and "amount_max" not in (limits or {}):
         chosen["amount_max"] = float(max(25000, -(-biggest * 2 // 5000) * 5000))
     scope = {"tools": sorted({s["tool"] for s in steps}), "templates": {templates[0]: crm_templates.fingerprint(templates[0])},
@@ -776,6 +1047,15 @@ def learn_from_journal(store: CrmStore, routines: RoutineStore, session: str, *,
         steps = [{"tool": "crm_sweep"}, {"tool": "crm_send", "template": templates[0], "channel": channels[0]}]
         scope["tools"] = ["crm_send", "crm_sweep"]
         scope["segment"] = {"kind": segment.get("kind", "client")} if not segment.get("client_ids") else segment
+        item = trigger.get("item")
+        if item in ("lead_new", "lead_step", "lead_stale"):                    # about leads to come, not only the ones written to now
+            scope["segment"] = {"kind": "lead"}
+        elif item in ("quote_follow", "client_welcome", "meeting_soon"):
+            scope["segment"] = {}
+        if item == "lead_new" and templates == ["lead_welcome"]:
+            wrote = [next((c["wrote_first"] for c in store.client(s["client"])["contacts"]), 0) for s in sends if s["client"]]
+            if any(wrote):
+                scope["inbound"] = True
     return routines.draft(name=name, employee=employee, employee_name=employee_name, kind="sweep" if trigger.get("every") == "sweep" else "replay",
                           trigger=trigger, steps=steps, scope=scope, learned_from=f"chat:{session}")
 
@@ -784,18 +1064,23 @@ def learn_from_ask(store: CrmStore, routines: RoutineStore, ask: dict, *, employ
     """"Always do this": a routine draft for this kind of finding, from a message the owner just allowed."""
     what = ask["what"]
     kind = what.get("kind")
-    if kind not in ("fee_overdue", "docs_missing", "lead_stale", "follow_up_due"):
+    if kind not in ("fee_overdue", "docs_missing", "lead_stale", "follow_up_due", "meeting_soon", *LIVE_ITEMS):
         raise ValueError("Only reminders from the daily check can become a routine this way")
     message = store.message(what["message"])
     client = store.client(message["client_id"])
-    chosen = {"per_run": 10, "per_day": 10, **(limits or {})}
+    chosen = {"per_run": 25 if kind == "lead_new" else 10, "per_day": 25 if kind == "lead_new" else 10, **(limits or {})}
     if kind == "fee_overdue":
         chosen.setdefault("amount_max", float(max(25000, -(-message["amount"] * 3 // 5000) * 5000)))
-    names = {"fee_overdue": "Fee reminders", "docs_missing": "Document requests", "lead_stale": "Lead follow-ups", "follow_up_due": "Lead follow-ups"}
+    names = {"fee_overdue": "Fee reminders", "docs_missing": "Document requests", "lead_stale": "Lead follow-ups", "follow_up_due": "Lead follow-ups",
+             "lead_new": "First reply to new enquiries", "lead_step": "Enquiry follow-ups", "quote_follow": "Quotation follow-ups",
+             "client_welcome": "Welcome new clients", "meeting_soon": "Meeting reminders"}
+    contact = next((c for c in client["contacts"] if c["id"] == message["contact_id"]), {})
+    inbound = {"inbound": True} if kind == "lead_new" and contact.get("wrote_first") else {}
+    group = {"kind": client["kind"]} if kind not in ("client_welcome", "meeting_soon", "quote_follow") else {}
     return routines.draft(name=names[kind], employee=employee, employee_name=employee_name, kind="sweep", trigger={"every": "sweep", "item": kind},
                           steps=[{"tool": "crm_sweep"}, {"tool": "crm_send", "template": message["template"], "channel": message["channel"]}],
                           scope={"tools": ["crm_send", "crm_sweep"], "templates": {message["template"]: crm_templates.fingerprint(message["template"])},
-                                 "channels": [message["channel"]], "segment": {"kind": client["kind"]}, "limits": chosen},
+                                 "channels": [message["channel"]], "segment": group, "limits": chosen, **inbound},
                           learned_from=f"ask:{ask['id']}")
 
 
@@ -809,11 +1094,16 @@ def answer_ask(store: CrmStore, routines: RoutineStore, ask_id: str, allow: bool
         return {"ask": ask_id, "state": asked["state"]}
     if not allow:
         store.set_message_state(message_id, "skipped", "You said no", only_from=("asked", "held", "queued"))
+        refused = store.message(message_id)
+        _plan_step_done(store, refused["client_id"], refused["template"])          # "no" to this step: the plan moves on
         return {"ask": ask_id, "state": "denied", "message": store.message(message_id)["state"]}
     message = store.message(message_id)
     with store.connect() as db:
         db.execute("UPDATE contacts SET verified=1, updated=? WHERE id=?", (store.clock(), message["contact_id"]))
     sent = deliver(store, message_id)
+    if sent["state"] in ("sent", "handed_over"):
+        parts = sent["key"].split(":")
+        after_sent(store, {"kind": sent["kind"], "ref": parts[2] if sent["kind"] == "follow_up_due" and len(parts) > 2 else ""}, sent)
     routines.log("message_" + sent["state"], asked["routine_id"], f"<{sent['recipient']}>", detail={"subject": sent["subject"]},
                  outcome=sent["detail"], approval="owner")
     return {"ask": ask_id, "state": "allowed", "message": sent["state"], "detail": sent["detail"]}
@@ -823,6 +1113,135 @@ def owner_today(store: CrmStore) -> dict:
     """For the page and the chat: the numbers, what waits, and what was sent lately."""
     return {"summary": store.summary(), "outstanding": store.outstanding()[:20], "filings": store.filings(days_ahead=14)[:40],
             "messages": [{k: m[k] for k in ("id", "kind", "recipient", "subject", "state", "detail", "channel", "routine_id")} for m in store.messages(limit=40)]}
+
+
+def pipeline_view(store: CrmStore) -> dict:
+    """The window's Today and Pipeline tabs."""
+    deals = crm_pipeline.open_deals(store)
+    deals.sort(key=lambda d: (-d["value"] * d["chance"], -d["chance"], d["name"]))
+    report = crm_pipeline.report(store)
+    inbox = crm_inbox.settings(store)
+    return {"today": crm_pipeline.today_list(store, 20), "deals": deals[:200], "stages": report["stages"],
+            "totals": {k: report[k] for k in ("open", "value", "weighted", "won_30_days", "lost_30_days", "win_rate_30_days")},
+            "settings": {"read_email": inbox["on"], "inbox_error": inbox["error"], "auto_plans": crm_plans.auto(store)},
+            "duplicates": crm_pipeline.duplicates(store, 8)}
+
+
+def client_view(store: CrmStore, client_id: str) -> dict:
+    client = store.client(client_id)
+    client.pop("notes", None)
+    client.pop("conflicts", None)
+    deal = store.open_deal(client_id)
+    score = next((d for d in crm_pipeline.open_deals(store) if d["client"] == client_id), None)
+    return {**client, "deal": deal, "chance": score["chance"] if score else None, "why": score["why"] if score else [],
+            "timeline": crm_pipeline.timeline(store, client_id)}
+
+
+def preview(store: CrmStore, client_id: str, template: str) -> dict:
+    """The exact message the owner is about to send from the window, and a check of its words."""
+    message = compose(store, template, client_id)
+    if message is None:
+        raise ValueError("Nothing to send: no address, or nothing this message is about")
+    earlier = chat_send(store, message, template)[1]
+    words = f"{message['channel']}|{message['recipient']}|{message['subject']}|{message['text']}"
+    return {"client": client_id, "template": template, "to": message["recipient"], "channel": message["channel"], "subject": message["subject"],
+            "text": message["text"], "attachment": Path(message["attachment"]).name if message.get("attachment") else "",
+            "check": hashlib.sha256(words.encode("utf-8")).hexdigest()[:20],
+            "already": once_note(earlier, message["client"]["name"]) if earlier else ""}
+
+
+def send_from_window(store: CrmStore, routines: RoutineStore, client_id: str, template: str, check: str) -> dict:
+    """The owner read the message in the window and pressed Send: it goes only if the words are still the ones shown."""
+    shown = preview(store, client_id, template)
+    if shown["check"] != check:
+        return {"state": "changed", "preview": shown}
+    message = compose(store, template, client_id)
+    key, earlier = chat_send(store, message, template)
+    if earlier:
+        return {"state": "already_sent", "detail": shown["already"]}
+    queued = store.queue_message({"key": key, "kind": "chat", "client_id": client_id, "contact_id": message["contact"]["id"],
+                                  "channel": message["channel"], "recipient": message["recipient"], "subject": message["subject"],
+                                  "text": message["text"], "template": template, "fingerprint": message["fingerprint"],
+                                  "amount": message["amount"], "state": "queued", "ref": message.get("ref", ""),
+                                  "attachment": message.get("attachment", "")})
+    with store.connect() as db:
+        db.execute("UPDATE contacts SET verified=1 WHERE id=?", (message["contact"]["id"],))
+    sent = deliver(store, queued["id"])
+    if sent["state"] in ("sent", "handed_over"):
+        after_sent(store, {}, sent)
+        drop_asked(store, routines, client_id, template, sent["id"])
+        wrote_yourself(store, routines, client_id, template)
+    return {"state": sent["state"], "detail": sent["detail"]}
+
+
+def pipeline_action(store: CrmStore, routines: RoutineStore, action: str, request: dict) -> dict | None:
+    """The owner's own clicks on the pipeline and client pages. None when the action is not one of these."""
+    from .native_crm import move_deal
+    client_id = str(request.get("client") or "")
+    if action == "client":
+        return {"client": client_view(store, client_id)}
+    if action == "clients":
+        return {"clients": store.find(str(request.get("query") or ""), limit=60)}
+    if action == "move":
+        move_deal(store, client_id, request)
+        if str(request.get("stage")) in ("won", "lost", "qualified", "negotiation"):
+            drop_waiting(store, routines, client_id, "You moved them on")
+        return {"client": client_view(store, client_id)}
+    if action == "add_lead":
+        name = str(request.get("name") or "").strip()
+        if not name:
+            raise ValueError("Give the lead a name")
+        result = store.upsert_client({"kind": "lead", "name": name, "phone": request.get("phone"), "email": request.get("email"),
+                                      "city": request.get("city"), "origin": request.get("source")}, source="window", verified=True)
+        if result["created"]:
+            crm_pipeline.move(store, result["client"], "new", source="window")
+            if crm_plans.auto(store):
+                crm_plans.start(store, result["client"], "new_enquiry")
+        if str(request.get("note") or "").strip():
+            store.add_note(result["client"], str(request["note"]), source="window")
+        return {"client": client_view(store, result["client"]), "created": result["created"]}
+    if action == "activity":
+        store.add_follow_up(client_id, str(request.get("due") or ""), str(request.get("purpose") or ""), "window",
+                            str(request.get("kind") or "follow_up"), str(request.get("time") or ""))
+        if request.get("kind") in ("meeting", "visit"):
+            engaged(store, routines, client_id, "A meeting is planned")
+        return {"client": client_view(store, client_id)}
+    if action == "done":
+        store.close_follow_up(str(request.get("follow_up") or ""), str(request.get("outcome") or ""))
+        return {"client": client_view(store, client_id)} if client_id else {"ok": True}
+    if action == "note":
+        store.add_note(client_id, str(request.get("text") or ""), source="window")
+        return {"client": client_view(store, client_id)}
+    if action == "stop_plan":
+        crm_plans.stop(store, client_id, "you stopped it")
+        drop_waiting(store, routines, client_id, "You stopped the follow-ups")
+        return {"client": client_view(store, client_id)}
+    if action == "quote":
+        crm_quotes.create(store, client_id, request.get("items"), request.get("valid_days") or 15, str(request.get("note") or ""))
+        engaged(store, routines, client_id, "You are making a quotation")
+        return {"client": client_view(store, client_id)}
+    if action == "quote_answer":
+        result = crm_quotes.decide(store, str(request.get("number") or ""), bool(request.get("accepted")),
+                                   str(request.get("lost_reason") or ""), bool(request.get("bill")))
+        client_id = client_id or crm_quotes.get(store, result["number"])["client_id"]
+        quote_answered(store, routines, client_id, result)
+        return {"client": client_view(store, client_id)}
+    if action == "preview":
+        return {"preview": preview(store, client_id, str(request.get("template") or ""))}
+    if action == "send":
+        return send_from_window(store, routines, client_id, str(request.get("template") or ""), str(request.get("check") or ""))
+    if action == "merge":
+        return crm_pipeline.merge(store, str(request.get("keep") or ""), str(request.get("other") or ""))
+    if action == "settings":
+        if request.get("auto_plans") is not None:
+            store.set_setting("auto_plans", bool(request["auto_plans"]))
+        if request.get("read_email") is not None:
+            if request["read_email"] and not os.environ.get(crm_inbox.FAKE_INBOX):
+                from .native_outreach import account
+                account()                                   # "Connect Gmail ..." before anything says it is on
+            crm_inbox.configure(store, on=bool(request["read_email"]))
+        return {"ok": True}
+    return None
 
 
 # ------------------------------------------------------------------------------------------------ the Routines page
@@ -840,8 +1259,11 @@ def manage(request: dict) -> dict:
     store, routines = CrmStore(), RoutineStore()
     who = hired()
     identity = str(request.get("routine_id") or "")
+    done = pipeline_action(store, routines, action, request)
+    if done is not None:
+        return done
     if action == "view":
-        return {"employee": who, "today": owner_today(store) if who else None,
+        return {"employee": who, "today": owner_today(store) if who else None, "pipeline": pipeline_view(store) if who else None,
                 "routines": [_routine_view(r, routines) for r in routines.all(include_revoked=bool(request.get("all")))],
                 "waiting": [{"id": a["id"], "routine_id": a["routine_id"], "why": a["reason"], **{k: a["what"].get(k) for k in ("client", "to", "subject", "text", "kind", "channel")}}
                             for a in routines.asks()][:60]}
@@ -864,6 +1286,8 @@ def manage(request: dict) -> dict:
     if action == "check_now":
         if who is None:
             raise ValueError("Hire a client desk employee first")
+        take_mail(store, routines, force=True)              # "Check now" includes the email that has just arrived
+        live(store, routines, who["id"])
         stamp = dt.datetime.fromtimestamp(store.clock()).replace(microsecond=0).isoformat()
         return sweep(store, routines, occurrence=f"now:{stamp}", employee=who["id"], to_phone=False)
     raise ValueError("Unknown client desk action")

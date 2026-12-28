@@ -43,8 +43,59 @@ TEMPLATES: dict[str, dict] = {
         "hinglish": "Namaste {name} ji,\n\n{topic} ke baare mein follow-up kar rahe hain. Kya aap aage badhna chahenge, ya pehle kuch jaanna hai?\n\nDhanyavaad,\n{firm}",
         "hi": "नमस्ते {name} जी,\n\n{topic} के बारे में बात आगे बढ़ा रहे हैं। क्या आप आगे बढ़ना चाहेंगे, या पहले कुछ जानना है?\n\nधन्यवाद,\n{firm}",
     },
+    "lead_welcome": {
+        "title": "First reply to a new enquiry",
+        "subject": "Thank you for your enquiry",
+        "en": "Dear {name},\n\nThank you for your enquiry to {firm}. We will get back to you shortly. If you tell us a good time to call, we will ring you then.\n\nRegards,\n{firm}",
+        "hinglish": "Namaste {name} ji,\n\n{firm} se enquiry karne ke liye dhanyavaad. Hum jaldi aapse baat karenge. Call ka sahi time batayein to hum usi time call karenge.\n\nDhanyavaad,\n{firm}",
+        "hi": "नमस्ते {name} जी,\n\n{firm} से पूछताछ के लिए धन्यवाद। हम जल्द आपसे बात करेंगे। कॉल का सही समय बताइए तो हम उसी समय कॉल करेंगे।\n\nधन्यवाद,\n{firm}",
+    },
+    "lead_last_call": {
+        "title": "Last follow-up to a quiet lead",
+        "subject": "Shall we close your enquiry?",
+        "en": "Dear {name},\n\nWe have not heard from you, so we will not keep writing. If you would still like help, just reply to this message and we will pick it up from there.\n\nRegards,\n{firm}",
+        "hinglish": "Namaste {name} ji,\n\nAapka jawab nahi aaya, isliye hum baar-baar message nahi karenge. Agar abhi bhi madad chahiye to bas reply kar dijiye, hum wahin se shuru karenge.\n\nDhanyavaad,\n{firm}",
+        "hi": "नमस्ते {name} जी,\n\nआपका जवाब नहीं आया, इसलिए हम बार-बार संदेश नहीं भेजेंगे। अगर अब भी मदद चाहिए तो बस जवाब दीजिए, हम वहीं से शुरू करेंगे।\n\nधन्यवाद,\n{firm}",
+    },
+    "quote_send": {
+        "title": "Send a quotation",
+        "subject": "Quotation {number} from {firm}",
+        "en": "Dear {name},\n\nHere is our quotation {number} for {total}, valid until {valid_until}.\n{lines}\n\nReply to this message to go ahead, or with any question.\n\nRegards,\n{firm}",
+        "hinglish": "Namaste {name} ji,\n\nHamari quotation {number}: {total}, {valid_until} tak valid.\n{lines}\n\nAage badhne ke liye ya koi sawaal ho to reply karein.\n\nDhanyavaad,\n{firm}",
+        "hi": "नमस्ते {name} जी,\n\nहमारा कोटेशन {number}: {total}, {valid_until} तक मान्य।\n{lines}\n\nआगे बढ़ने के लिए या कोई सवाल हो तो जवाब दीजिए।\n\nधन्यवाद,\n{firm}",
+    },
+    "quote_follow_up": {
+        "title": "Follow up a quotation",
+        "subject": "Your quotation {number}",
+        "en": "Dear {name},\n\nDid you get a chance to look at our quotation {number} for {total}? It is valid until {valid_until}. We are happy to answer any question.\n\nRegards,\n{firm}",
+        "hinglish": "Namaste {name} ji,\n\nHamari quotation {number} ({total}) dekhne ka time mila? Ye {valid_until} tak valid hai. Koi sawaal ho to zaroor poochhiye.\n\nDhanyavaad,\n{firm}",
+        "hi": "नमस्ते {name} जी,\n\nक्या आप हमारा कोटेशन {number} ({total}) देख पाए? यह {valid_until} तक मान्य है। कोई सवाल हो तो ज़रूर पूछिए।\n\nधन्यवाद,\n{firm}",
+    },
+    "welcome_client": {
+        "title": "Welcome a new client",
+        "subject": "Welcome to {firm}",
+        "en": "Dear {name},\n\nWelcome, and thank you for choosing {firm}. We will write to you about the next steps and anything we need from you. Reply to this message any time.\n\nRegards,\n{firm}",
+        "hinglish": "Namaste {name} ji,\n\n{firm} chunne ke liye dhanyavaad aur swagat hai. Aage ke steps aur jo bhi humein chahiye, hum aapko batayenge. Kabhi bhi reply kar sakte hain.\n\nDhanyavaad,\n{firm}",
+        "hi": "नमस्ते {name} जी,\n\n{firm} को चुनने के लिए धन्यवाद, आपका स्वागत है। अगले कदम और हमें जो चाहिए वह हम आपको बताएँगे। कभी भी जवाब दीजिए।\n\nधन्यवाद,\n{firm}",
+    },
+    "meeting_invite": {
+        "title": "Invite to a meeting",
+        "subject": "Meeting on {date} at {time}",
+        "en": "Dear {name},\n\nWe have noted a meeting with you on {date} at {time}. Please reply if another time suits you better.\n\nRegards,\n{firm}",
+        "hinglish": "Namaste {name} ji,\n\nAapke saath {date} ko {time} baje meeting rakhi hai. Koi aur time theek ho to reply kar dijiye.\n\nDhanyavaad,\n{firm}",
+        "hi": "नमस्ते {name} जी,\n\nआपके साथ {date} को {time} बजे मीटिंग रखी है। कोई और समय ठीक हो तो जवाब दीजिए।\n\nधन्यवाद,\n{firm}",
+    },
+    "meeting_reminder": {
+        "title": "Remind about a meeting",
+        "subject": "Reminder: meeting on {date} at {time}",
+        "en": "Dear {name},\n\nA reminder about our meeting on {date} at {time}. Please reply if you need to change it.\n\nRegards,\n{firm}",
+        "hinglish": "Namaste {name} ji,\n\n{date} ko {time} baje hamari meeting hai, yaad dila rahe hain. Badalna ho to reply karein.\n\nDhanyavaad,\n{firm}",
+        "hi": "नमस्ते {name} जी,\n\n{date} को {time} बजे हमारी मीटिंग है, याद दिला रहे हैं। बदलना हो तो जवाब दीजिए।\n\nधन्यवाद,\n{firm}",
+    },
 }
 LANGUAGES = ("en", "hinglish", "hi")
+# Never covered by a routine: each one asks. A quotation is a promise about price.
+ALWAYS_ASK = ("quote_send",)
 _FIELD = re.compile(r"\{([a-z_]+)\}")
 
 

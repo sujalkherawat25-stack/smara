@@ -54,7 +54,8 @@ EVERY = ("day", "week", "month", "sweep")
 MAX_LIMIT = 200
 # Kinds of step that no routine ever covers: each asks the owner every time.
 NEVER_LABELS = {"money": "moving money (a payment, refund or transfer)", "originals": "deleting or overwriting your own files",
-                "credentials": "a credential or key store", "codes": "a password, OTP or PIN", "banking": "banking"}
+                "credentials": "a credential or key store", "codes": "a password, OTP or PIN", "banking": "banking",
+                "price": "sending a quotation (a promise about price)"}
 MONEY = re.compile(r"\b(pay|payment|payout|refund|transfer|remit|upi|neft|rtgs|imps|razorpay|paytm|phonepe|gpay|settle|disburse|withdraw)\w*", re.I)
 BANKING = re.compile(r"\b(bank|netbanking|net banking|onlinesbi|hdfcbank|icicibank|axisbank|kotak|yesbank|pnb|canara|ifsc|account number|cheque)\b", re.I)
 CODES = re.compile(r"\b(password|passwd|otp|one[- ]time|pin|cvv|passcode|2fa|verification code)\b", re.I)
@@ -75,7 +76,9 @@ STEP_TOOLS = {
 }
 SWEEP_ITEMS = {"fee_overdue": "a client's fee is overdue", "docs_missing": "documents for a coming filing are missing",
                "lead_stale": "a lead has had no follow-up", "follow_up_due": "a follow-up is due",
-               "deadline_soon": "a filing is due soon"}
+               "deadline_soon": "a filing is due soon", "lead_new": "a new enquiry is waiting for its first reply",
+               "lead_step": "a lead's follow-up is due in its plan", "quote_follow": "a quotation has had no answer",
+               "client_welcome": "a lead has become a client", "meeting_soon": "a meeting is tomorrow"}
 
 
 def store_path() -> Path:
@@ -93,6 +96,8 @@ def _hash(*parts) -> str:
 def never_reason(action: dict) -> str:
     """The kind of step no routine covers ("" when it is not one): it asks the owner every time."""
     tool = str(action.get("tool") or "")
+    if tool == "crm_send" and action.get("template") in ("quote_send",):
+        return "price"
     words = " ".join(str(action.get(k) or "") for k in ("tool", "kind", "template", "url", "path", "command", "what"))
     if tool in ("crm_send",) and action.get("template") in ("fee_reminder",):
         words = words.replace("fee_reminder", "")       # asking for a fee is a message, not moving money; paying it would be
@@ -153,6 +158,9 @@ def make_card(routine: dict, employee_name: str) -> str:
         lines.append(f"  {index}. {label}{extra}{'  (OUTWARD: reaches the client)' if outward else ''}")
     if any(step["tool"] == "crm_send" for step in routine["steps"]):
         lines.append(f"Who: {describe_segment(scope.get('segment') or {})}, at the address you gave (verified). Anyone else asks you first.")
+        if scope.get("inbound"):
+            lines.append("Also: people who email you or fill your website form for the first time, at the address they used. Only the fixed "
+                         "first reply goes to them, greeting them by first name; nothing else they wrote is in it.")
         if scope.get("templates"):
             from . import crm_templates as t
             lines.append("Message: " + "; ".join(f"\"{t.TEMPLATES[k]['title']}\"" for k in scope["templates"] if k in t.TEMPLATES)
@@ -379,7 +387,8 @@ class RoutineStore:
                 return "ask", "the message's words changed since you approved it"
             if action.get("channel") not in (scope.get("channels") or []):
                 return "ask", f"a new way of sending ({action.get('channel')})"
-            reason = recipient_problem(scope.get("segment") or {}, action)
+            reason = recipient_problem(scope.get("segment") or {}, action,
+                                       first_reply=bool(scope.get("inbound")) and action.get("template") == "lead_welcome")
             if reason:
                 return "ask", reason
             if action.get("replied"):
@@ -596,8 +605,11 @@ def clean_scope(scope: dict) -> dict:
     channels = sorted({c for c in scope.get("channels") or [] if c in ("email", "whatsapp")})
     folders = [str(f)[:400] for f in scope.get("folders") or []][:10]
     tools = sorted({t for t in scope.get("tools") or [] if t in STEP_TOOLS})
-    return {"tools": tools, "templates": dict(sorted(templates.items())), "channels": channels, "segment": clean_segment(scope.get("segment") or {}),
-            "folders": folders, "limits": limits}
+    out = {"tools": tools, "templates": dict(sorted(templates.items())), "channels": channels, "segment": clean_segment(scope.get("segment") or {}),
+           "folders": folders, "limits": limits}
+    if scope.get("inbound") is True and set(templates) == {"lead_welcome"}:        # only ever the fixed first reply
+        out["inbound"] = True
+    return out
 
 
 def in_segment(segment: dict, client: dict) -> bool:
@@ -611,11 +623,11 @@ def in_segment(segment: dict, client: dict) -> bool:
     return all(tag in tags for tag in segment.get("tags") or [])
 
 
-def recipient_problem(segment: dict, action: dict) -> str:
+def recipient_problem(segment: dict, action: dict, first_reply: bool = False) -> str:
     client, contact = action.get("client") or {}, action.get("contact") or {}
     if not client or not in_segment(segment, client):
         return "a recipient outside the approved group"
-    if not contact or not contact.get("verified"):
+    if not contact or not (contact.get("verified") or (first_reply and contact.get("wrote_first"))):
         return "an address you never gave (read from a message or document)"
     if contact.get("opted_out"):
         return "the client asked not to be messaged"

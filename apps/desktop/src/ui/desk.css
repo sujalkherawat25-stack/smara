@@ -80,7 +80,7 @@
 .native-app .desk-item-line { display: flex; align-items: center; gap: 12px; }
 .native-app .desk-item-main { flex: 1; min-width: 0; display: grid; gap: 1px; text-align: left; border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .native-app .desk-item-main.static { cursor: default; }
-.native-app .desk-item-main:hover strong { color: var(--smara-accent); }
+.native-app .desk-item-main:not(.static):hover strong { color: var(--smara-accent); }
 .native-app .desk-item-main strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .native-app .desk-item-main small { color: var(--smara-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .native-app .desk-item-more { display: grid; gap: 8px; padding: 10px 0 4px; }
@@ -101,3 +101,66 @@
 .native-app .desk-switch[aria-checked="true"] span { transform: translateX(18px); }
 .native-app .desk-switch:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .native-app .desk-switch, .native-app .desk-switch span, .native-app .desk-group > summary::after { transition: none; } }
+
+/* Tabs: one rounded track with the chosen page raised, like a phone's segmented control. */
+.native-app .desk-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--smara-hover); }
+.native-app .desk-page .desk-tab { flex: 1; display: flex; justify-content: center; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 7px 10px;
+  background: none; color: var(--smara-muted); font: 600 13px/1.2 var(--smara-font); cursor: pointer; }
+.native-app .desk-page .desk-tab:hover:not(:disabled) { background: none; color: var(--smara-ink); }
+.native-app .desk-page .desk-tab[aria-selected="true"], .native-app .desk-page .desk-tab[aria-selected="true"]:hover {
+  background: var(--desk-raised); color: var(--smara-ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+/* The chosen tab is lighter than its track in both themes. */
+.native-app .desk-page { --desk-raised: #ffffff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .native-app .desk-page { --desk-raised: #3d3d37; } }
+:root[data-theme="dark"] .native-app .desk-page { --desk-raised: #3d3d37; }
+.native-app .desk-tab .desk-count { background: var(--smara-accent); color: var(--smara-on-accent); }
+
+/* A whole row that opens a person. */
+.native-app .desk-page .desk-row { width: 100%; display: flex; align-items: center; gap: 12px; border: 0; border-radius: 0; padding: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.native-app .desk-page .desk-row:hover:not(:disabled) { background: none; }
+.native-app .desk-row:hover strong { color: var(--smara-accent); }
+.native-app .desk-row:focus-visible, .native-app .desk-back:focus-visible, .native-app .desk-step:focus-visible, .native-app .desk-tab:focus-visible {
+  outline: 2px solid var(--smara-accent); outline-offset: 2px; }
+.native-app .desk-item-main small.wrap { white-space: normal; }
+.native-app .desk-item-main small[data-tone="warn"], .native-app .desk-warn-text { color: var(--smara-warn); }
+.native-app p.desk-warn-text { margin: 2px 0 0; font-size: 13px; }
+.native-app .desk-money { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 13px; }
+.native-app .desk-chance { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; font: 600 11px/1.6 var(--smara-font); font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--smara-ok) 14%, transparent); color: var(--smara-ok); }
+.native-app .desk-chevron { flex: 0 0 auto; color: var(--smara-muted); font-size: 18px; line-height: 1; }
+
+/* One person's page. */
+.native-app .desk-page .desk-back { align-self: flex-start; border: 0; background: none; padding: 0; color: var(--smara-accent); font: 600 14px var(--smara-font); cursor: pointer; }
+.native-app .desk-page .desk-back:hover:not(:disabled) { background: none; text-decoration: underline; }
+.native-app .desk-person { display: flex; gap: 14px; align-items: center; }
+.native-app .desk-avatar.large { width: 56px; height: 56px; font-size: 23px; }
+.native-app .desk-avatar.small { width: 30px; height: 30px; font-size: 13px; }
+.native-app .desk-said { margin: 0; color: var(--smara-ok); font-weight: 600; font-size: 13px; }
+.native-app .desk-steps { display: flex; flex-wrap: wrap; gap: 6px; }
+.native-app .desk-page .desk-step { border: 0; border-radius: 999px; padding: 6px 12px; font: 600 12px/1.3 var(--smara-font); cursor: pointer;
+  background: var(--smara-hover); color: var(--smara-muted); }
+.native-app .desk-page .desk-step:hover:not(:disabled) { background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .desk-page .desk-step[aria-checked="true"] { background: var(--smara-accent); color: var(--smara-on-accent); }
+.native-app .desk-page .desk-step[data-stage="lost"][aria-checked="true"] { background: var(--smara-error); color: #fff; }
+.native-app .desk-inline { display: grid; gap: 6px; }
+.native-app .desk-plan { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.native-app .desk-plan small { display: block; }
+
+/* Forms: soft rounded fields. */
+.native-app .desk-form label { display: grid; gap: 3px; font-size: 12px; font-weight: 600; color: var(--smara-muted); min-width: 0; }
+.native-app .desk-page .desk-form input, .native-app .desk-page .desk-form select, .native-app .desk-page .desk-form textarea, .native-app .desk-page .desk-search {
+  box-sizing: border-box; width: 100%; border: 1px solid var(--smara-line); border-radius: 10px; padding: 8px 10px; background: var(--smara-bg);
+  color: var(--smara-ink); font: 400 13px/1.3 var(--smara-font); }
+.native-app .desk-page .desk-search { border-radius: 999px; padding: 10px 16px; background: var(--smara-surface); }
+.native-app .desk-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.native-app .desk-fields.quote { grid-template-columns: minmax(140px, 3fr) minmax(52px, 1fr) minmax(76px, 1.4fr) minmax(52px, 1fr); }
+.native-app .desk-total { font-size: 18px; font-variant-numeric: tabular-nums; }
+
+/* History: a thin line down the dates. */
+.native-app .desk-timeline { list-style: none; margin: 0; padding: 4px 16px; background: var(--smara-surface); border-radius: 16px; box-shadow: inset 0 0 0 1px var(--smara-line); }
+.native-app .desk-timeline li { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--smara-line); font-size: 13px; }
+.native-app .desk-timeline li:first-child { border-top: 0; }
+.native-app .desk-timeline time { color: var(--smara-muted); font-size: 12px; }
+.native-app .desk-timeline span { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 520px) { .native-app .desk-fields.quote { grid-template-columns: 1fr 1fr; } .native-app .desk-tab { font-size: 12px; padding: 7px 4px; } }
