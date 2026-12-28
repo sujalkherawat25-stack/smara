@@ -875,6 +875,30 @@ def service_control(store, request):
             "options": {k: options.get(k) for k in ("workspace", "profile_id", "sandbox")}}
 
 
+CLIENT_DESK_BEAT = 60          # seconds between two looks at the client desk (new files, leads, routines that are due)
+
+
+def run_client_desk(stop: threading.Event, beat: float = CLIENT_DESK_BEAT) -> None:
+    """The client desk's own beat, while a client-relations employee is on the team: the daily check, approved routines, the
+    watched folder and lead sheets. All in code on this PC (crm_desk.tick); a message goes only under a routine the owner approved
+    on its card, everything else waits for the owner. A failure here is logged and the next beat tries again; it never stops jobs."""
+    while not stop.is_set():
+        try:
+            from .native_crm import hired
+            who = hired()
+            if who is not None:
+                from .crm_desk import tick
+                from .crm_store import CrmStore
+                from .native_routines import RoutineStore
+                tick(CrmStore(), RoutineStore(), employee=who["id"])
+        except Exception as exc:  # noqa: BLE001 - one bad beat must not end the background worker
+            try:                # the packaged worker may have no console, or a codepage without ₹: logging must not end the beat
+                print(f"client desk: {type(exc).__name__}: {ascii(str(exc)[:200])}", file=sys.stderr, flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+        stop.wait(beat)
+
+
 def run(store):
     from .native_schedule import supervisor_lock
     stop = threading.Event()
@@ -897,6 +921,8 @@ def run(store):
         from .native_hosted import run_connector as run_hosted   # tasks the owner sends from WhatsApp/Telegram via hosted Smara
         hosted = threading.Thread(target=run_hosted, args=(store, stop), daemon=True)
         hosted.start()
+        desk = threading.Thread(target=run_client_desk, args=(stop,), daemon=True, name="smara-client-desk")
+        desk.start()
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_GOALS, thread_name_prefix="smara-goal") as workers:
             futures = {}
             next_schedule_check, online = 0., True
@@ -941,6 +967,7 @@ def run(store):
                 pulse.join(timeout=3)
                 telegram.join(timeout=3)
                 hosted.join(timeout=3)
+                desk.join(timeout=3)
                 with store.connect() as db:
                     store.set_meta(db, "service", {"pid": os.getpid(), "heartbeat": 0})
     return 0

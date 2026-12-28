@@ -11,6 +11,7 @@ import WelcomeSignIn from "./ui/WelcomeSignIn";
 import { MODES, engineModeRequest, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
 import UpdateBanner from "./ui/UpdateBanner";
 import LearnedPanel from "./ui/LearnedPanel";
+import RoutinesPanel from "./ui/RoutinesPanel";
 import "./ui/learning.css";
 import { SKILL_OFFER_MESSAGE, skillOffer } from "./learning";
 import { plainError, type FixKind } from "./plainError";
@@ -105,7 +106,7 @@ function readStored<T>(key: string, fallback: T): T {
 function writeStored(key: string, value: unknown) {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be blocked */ }
 }
-type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned" | "hire";
+type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned" | "hire" | "routines";
 const PANE_KEY = "smara.lastPane";
 /** Work that is not needed to show the first screen or send the first message (saving the mode, checking the sign-in, the first
  * task-list read) waits this long. Each of those starts a whole Python program on this PC, and starting them together with the
@@ -1641,6 +1642,7 @@ export default function NativeApp() {
               <button role="menuitem" disabled={navigationLocked} onClick={() => { setMorePanesOpen(false); openPane("hire"); }}>Hire an employee</button>
               <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach an employee</button>
               <button role="menuitem" aria-pressed={panel === "learned"} onClick={() => { setMorePanesOpen(false); openPane("learned"); }}>What Smara has learned</button>
+              <button role="menuitem" aria-pressed={panel === "routines"} onClick={() => { setMorePanesOpen(false); openPane("routines"); }}>Client desk &amp; routines</button>
               <button role="menuitem" onClick={() => { setMorePanesOpen(false); openPane("hosted"); }}>{hosted.label}</button>
               {voiceAuto && <button role="menuitem" onClick={() => { saveVoiceAuto(window.localStorage, false); setVoiceAuto(false); setMorePanesOpen(false); }}>Ask before sending voice notes</button>}
               {currentThread && <>
@@ -1668,7 +1670,7 @@ export default function NativeApp() {
         </div>;
       })()}
       {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
-      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" || panel === "hire" ? "with-board" : ""}`}>
+      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" || panel === "hire" || panel === "routines" ? "with-board" : ""}`}>
       <div className="native-chat-area">
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
@@ -1738,6 +1740,7 @@ export default function NativeApp() {
       {panel === "board" && <NativeTaskBoard projects={setup?.preferences.projects ?? []} workspace={workspace} profile={profile} roster={roster} locked={workLocked} onOpen={openTask} onClose={() => setPanel(null)} />}
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
       {panel === "learned" && <LearnedPanel onClose={() => setPanel(null)} />}
+      {panel === "routines" && <RoutinesPanel onClose={() => setPanel(null)} onHire={() => setPanel("hire")} />}
       {panel === "hire" && <HirePanel roster={roster} locked={workLocked} onRoster={setRoster} onHired={(id, firstJob) => { setPanel(null); teachInChat(id, firstJob); }} onCustom={() => { setPanel(null); hireInChat(); }} onOpen={id => { setPanel(null); openAgent(id); }} onClose={() => setPanel(null)} />}
       {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
       {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}

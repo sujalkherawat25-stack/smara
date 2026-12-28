@@ -1,0 +1,5 @@
+From: accounts01@client01.example
+To: office@aryamehta.example
+Subject: November purchase register
+
+Namaste, sending our November purchase register and expense bills for GSTR-3B. Regards, Deepak Khandelwal
