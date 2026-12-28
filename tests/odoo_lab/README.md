@@ -11,4 +11,8 @@ python -m pytest tests/test_odoo_lab_integration.py -q
 ```
 
 Apps installed: CRM, Sales, Purchase, Inventory, Invoicing, and the India localization (`l10n_in`, `l10n_in_sale`,
-`l10n_in_purchase_stock`). GST taxes switch on in Odoo only once the company has a valid GSTIN, which the seed sets (made up).
+`l10n_in_purchase_stock`). GST taxes switch on in Odoo only once the company has a valid GSTIN; the seed sets one (made up)
+after India's chart of accounts is loaded, because set before it the switch finds no taxes and they stay off.
+
+The test makes drafts and posts in the lab, so it runs once per fresh database: run `make_lab.ps1` again before the next run
+(it skips itself, and says so, when it finds Smara's drafts from an earlier run).

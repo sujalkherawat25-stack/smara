@@ -51,7 +51,8 @@ def run_step(desk, routine: dict, occurrence: str, tool: str) -> str:
         made = desk.call("odoo_dues_drafts", {}, routine=True)
         if not made["count"]:
             return "Dues: no invoice is overdue"
-        return f"Dues: {made['count']} payment reminder draft(s), Rs {made['total_due']} overdue in all, saved in {made['file']} (nothing sent)"
+        credit = f", Rs {made['total_to_pay']} after open credit notes" if made["open_credit"] != "0.00" else ""
+        return f"Dues: {made['count']} payment reminder draft(s), Rs {made['total_overdue']} overdue in all{credit}, saved in {made['file']} (nothing sent)"
     if tool == "odoo_gst":
         made = desk.call("odoo_report", {"report": "gst_summary"}, routine=True)
         totals = made["totals"]

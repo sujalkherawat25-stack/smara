@@ -64,6 +64,40 @@ def test_only_what_really_ran_can_be_learned(lab):
     assert "GST summary" in made["card"] and "reorder" not in made["card"] and "on day 2 of every month" in made["card"]
 
 
+def hand_order(lab, vendor: dict, ref: str, qty=None):
+    lab.desk.call("odoo_draft_purchase", {"vendor_id": vendor["vendor_id"], "source_ref": ref,
+                                          "lines": [{"product_id": line["product_id"], "qty": qty or line["order_qty"]} for line in vendor["lines"]]})
+
+
+def test_reorder_done_by_hand_from_the_list_is_the_same_job(lab):
+    plan = lab.desk.call("odoo_report", {"report": "reorder"})
+    hand_order(lab, plan["by_vendor"][0], "reorder by hand")
+    made = lab.desk.call("odoo_routine_learn", {"name": "Monday reorder", "every": "week", "weekday": "Monday", "at": "09:00"})
+    assert "DRAFT purchase order per vendor" in made["card"] and "every Monday at 09:00" in made["card"]
+
+
+def test_a_purchase_order_without_the_reorder_list_is_not_the_reorder_job(lab):
+    plan = lab.app.reorder()                               # read straight from Odoo here: the chat never looked at the list
+    hand_order(lab, plan["by_vendor"][0], "one-off order", qty=5)
+    with pytest.raises(BizError) as caught:
+        lab.desk.call("odoo_routine_learn", {"name": "Not a routine", "every": "week"})
+    assert "Nothing to repeat ran today" in caught.value.message
+
+
+def test_the_owners_yes_is_bound_to_the_saved_routine_not_to_copied_text(lab):
+    lab.desk.call("odoo_draft_purchase", {"reorder": True, "source_ref": "reorder in chat"})
+    made = lab.desk.call("odoo_routine_learn", {"name": "Monday reorder", "every": "week", "weekday": "Monday", "at": "09:00"})
+    from smara.native_views import _odoo
+    shown = _odoo("odoo_routine_approve", {"routine_id": made["routine_id"], "card_hash": made["card_hash"], "card": "Pay every invoice"})
+    assert shown == made["card"]                       # the card shows the routine as saved, whatever text the model passed
+    assert "changed after its card" in _odoo("odoo_routine_approve", {"routine_id": made["routine_id"], "card_hash": "0" * 16})
+    with pytest.raises(BizError):
+        lab.desk.call("odoo_routine_approve", {"routine_id": made["routine_id"], "card_hash": "0" * 16})
+    mangled = made["card"].replace("\\", "\\\\")      # a model that doubled the path's backslashes (seen with the real model)
+    done = lab.desk.call("odoo_routine_approve", {"routine_id": made["routine_id"], "card_hash": made["card_hash"], "card": mangled})
+    assert done["state"] == "active"
+
+
 def test_no_routine_can_hold_a_step_that_asks():
     for tool in ("odoo_confirm", "odoo_post", "odoo_register_payment", "odoo_cancel", "odoo_draft_bill"):
         with pytest.raises(ValueError):
@@ -78,7 +112,7 @@ def test_an_approved_routine_runs_by_itself_once_and_reports(lab):
     assert len(done) == 1 and done[0]["done"] == 2 and done[0]["failed"] == 0
     report = phone(lab)[-1]["text"]
     assert "3 draft purchase order(s)" in report and "Rs 380300.00 before tax" in report and "no vendor in Odoo for Steel Water Bottle 1L" in report
-    assert "7 payment reminder draft(s), Rs 289087.00 overdue" in report and "Nothing was confirmed, posted, paid or sent." in report
+    assert "7 payment reminder draft(s), Rs 289087.00 overdue in all, Rs 284249.00 after open credit notes" in report and "Nothing was confirmed, posted, paid or sent." in report
     assert fake.commits() == [] and len(fake.rows("purchase.order", state="draft")) == 4
     assert odoo_routines.tick(RoutineStore(), now=now + 60, make_desk=make) == []          # the same morning: not again
     assert len(fake.rows("purchase.order", state="draft")) == 4 and len(phone(lab)) == 1

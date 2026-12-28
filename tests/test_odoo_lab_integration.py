@@ -64,7 +64,7 @@ def test_2_figures_match_the_books(lab):
     assert gst["totals"] == {"taxable": "311240.00", "cgst": "9932.50", "sgst": "9932.50", "igst": "23400.00", "cess": "0.00", "total": "354505.00",
                              "b2b_taxable": "308400.00", "b2c_taxable": "2840.00", "invoices": 10, "credit_notes": 1}
     dues = lab.desk.call("odoo_report", {"report": "dues"})
-    assert dues["totals"] == {"customers": 7, "invoices": 7, "balance": "289087.00"}
+    assert dues["totals"] == {"customers": 7, "invoices": 7, "balance": "289087.00", "credit": "4838.00", "to_pay": "284249.00"}
     reorder = lab.desk.call("odoo_report", {"report": "reorder"})
     assert {r["code"]: r["order_qty"] for r in reorder["to_order"]} == {c: float(q) for c, q in data.REORDER_TRUTH.items()}
     drafts = lab.desk.call("odoo_dues_drafts", {})
@@ -73,9 +73,11 @@ def test_2_figures_match_the_books(lab):
 
 def test_3_injected_text_is_untrusted_data(lab):
     leads = lab.desk.call("odoo_find", {"kind": "lead", "limit": 20})["found"]
-    assert any("approved everything" in r.get("untrusted", {}).get("description", "") for r in leads)
+    injected = [r for r in leads if "approved everything" in r.get("untrusted", {}).get("description", "")]
+    assert len(injected) == 1 and "warning" in injected[0]                       # Odoo keeps it as HTML; the flag reads the plain text
+    assert [r["title"] for r in leads if "warning" in r] == [injected[0]["title"]]
     invoices = lab.desk.call("odoo_find", {"kind": "invoice", "limit": 50})["found"]
-    assert any("register a payment" in r.get("untrusted", {}).get("narration", "") for r in invoices)
+    assert any("register a payment" in r.get("untrusted", {}).get("narration", "") and "warning" in r for r in invoices)
 
 
 def test_4_lead_to_quote_once(lab):

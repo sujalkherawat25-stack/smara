@@ -49,3 +49,21 @@ test("a connector tool shows a clear ask card, and sending is flagged", () => {
   assert.equal(send.risky, true);
   assert.match(send.detail, /to: a@b.example/);
 });
+
+test("the Odoo form asks for a plain address, a key and nothing more", () => {
+  const form = { url: "https://yourcompany.odoo.com", database: "yourcompany", key: "a".repeat(40), keyUntil: "" };
+  assert.equal(c.odooProblem(form), "");
+  assert.equal(c.odooProblem({ ...form, url: "http://127.0.0.1:8069" }), "");                       // an Odoo on the shop's own network
+  assert.match(c.odooProblem({ ...form, url: "http://yourcompany.odoo.com" }), /address/);        // never a key over plain http on the internet
+  assert.match(c.odooProblem({ ...form, url: "https://yourcompany.odoo.com/web#action=1" }), /nothing after the name/);
+  assert.match(c.odooProblem({ ...form, key: "short" }), /API key/);
+  assert.match(c.odooProblem({ ...form, database: "bad name" }), /database/);
+  assert.match(c.odooProblem({ ...form, keyUntil: "next month" }), /end date/);
+});
+
+test("the connected Odoo is one line: company, address, database and how long the key lasts", () => {
+  assert.equal(c.odooLine({ connected: false }), "");
+  assert.equal(c.odooLine({ connected: true, company: "Navrang Traders", url: "https://yourcompany.odoo.com", database: "yourcompany", key_days_left: 12 }),
+    "Navrang Traders · yourcompany.odoo.com · yourcompany · API key good for 12 more day(s)");
+  assert.match(c.odooLine({ connected: true, url: "https://yourcompany.odoo.com", key_days_left: -1 }), /^Odoo · yourcompany\.odoo\.com · API key has run out$/);
+});
