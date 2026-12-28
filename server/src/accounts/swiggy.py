@@ -403,7 +403,8 @@ async def _rpc(app, server: str, method: str, params: dict | None, token: str, n
 async def _ready(app, tenant_id: str, server: str, token: str) -> None:
     """The MCP handshake, once an hour per person and server, never per call."""
     key = (tenant_id, server)
-    if _READY.get(key, 0) > time.monotonic() - 3600:
+    done = _READY.get(key)
+    if done is not None and time.monotonic() - done < 3600:      # (a missing entry is never "ready": the clock may be young)
         return
     await _rpc(app, server, "initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
                                           "clientInfo": {"name": "Smara", "version": "1"}}, token)
@@ -1218,12 +1219,12 @@ async def forget_conversations(app, tenant_id: str | None = None, quiet_hours: f
     return done
 
 
-_LAST_PASS = [0.0]
+_LAST_PASS: list[float | None] = [None]       # when the last pass ran (None: not yet)
 
 
 async def clean_up(app, now=None) -> None:
     """The scheduler's pass, every 10 minutes: quiet conversations' Swiggy answers, and order fingerprints past KEEP_HOURS."""
-    if time.monotonic() - _LAST_PASS[0] < 600:
+    if _LAST_PASS[0] is not None and time.monotonic() - _LAST_PASS[0] < 600:
         return
     _LAST_PASS[0] = time.monotonic()
     await forget_conversations(app)

@@ -37,7 +37,7 @@ def sw(env, monkeypatch):
     monkeypatch.setattr(swiggy, "_sleep", no_wait)
     for cache in (swiggy._META, swiggy._READY, swiggy._TRACKED, swiggy._SCHEMAS, swiggy._LOCKS):
         cache.clear()
-    swiggy._LAST_PASS[0] = 0.0
+    swiggy._LAST_PASS[0] = None
     env.app.state.settings = dataclasses.replace(env.app.state.settings, swiggy_base_url=BASE,
                                                  public_base_url="https://smara.test/smara")
     ctx = SimpleNamespace(trust="TRUSTED", id="chat-1", tenant_id=str(env.t.id))
@@ -343,6 +343,17 @@ async def test_an_error_answer_for_an_order_that_went_through_is_found_in_the_or
     assert await actions.validate_gated(sw.app, sw.ctx, "swiggy_food", args) is None
     out = await actions.execute_approved(sw.app, sw.ctx, tenant, "swiggy_food", args)
     assert out["ordered"] is True and sw.fake.placed() == 1                      # found, never placed twice
+
+
+async def test_the_handshake_and_clean_up_also_run_on_a_machine_that_just_started(sw, monkeypatch):
+    await linked(sw)
+    monkeypatch.setattr(swiggy.time, "monotonic", lambda: 120.0)           # up for two minutes: a fresh runner, a rebooted server
+    await swiggy.food(sw.app, sw.ctx, {"action": "addresses"})
+    assert any(c[1] == "get_addresses" for c in sw.fake.calls) and (sw.tid, "food") in swiggy._READY
+    swiggy._READY.clear()
+    assert swiggy._LAST_PASS[0] is None
+    await swiggy.clean_up(sw.app)
+    assert swiggy._LAST_PASS[0] == 120.0                                       # the first pass is not skipped
 
 
 async def test_an_order_that_never_reached_swiggy_is_plainly_not_ordered(sw, monkeypatch):
