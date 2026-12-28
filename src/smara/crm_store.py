@@ -78,10 +78,35 @@ CREATE TABLE IF NOT EXISTS journal (
   created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS seen_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL, outcome TEXT NOT NULL,
   created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS stage_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, deal_id TEXT NOT NULL, from_stage TEXT NOT NULL, to_stage TEXT NOT NULL,
+  at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS plan_runs (
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, plan TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, next_on TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'running', reason TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', started REAL NOT NULL, updated REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS plan_runs_state ON plan_runs(state, next_on);
+CREATE TABLE IF NOT EXISTS quotes (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, client_id TEXT NOT NULL, deal_id TEXT NOT NULL DEFAULT '', date TEXT NOT NULL,
+  valid_until TEXT NOT NULL, items TEXT NOT NULL, subtotal REAL NOT NULL, tax REAL NOT NULL, total REAL NOT NULL,
+  state TEXT NOT NULL DEFAULT 'draft', note TEXT NOT NULL DEFAULT '', file TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL,
+  created REAL NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS mail_seen (message_id TEXT PRIMARY KEY, outcome TEXT NOT NULL, created REAL NOT NULL);
 """
 
+# Columns added after the first release (0.2.76). An existing book gets them; nothing already there is changed.
+ADDED_COLUMNS = {
+    "clients": {"origin": "TEXT NOT NULL DEFAULT ''"},
+    "contacts": {"wrote_first": "INTEGER NOT NULL DEFAULT 0"},
+    "deals": {"probability": "REAL NOT NULL DEFAULT -1", "expected_close": "TEXT NOT NULL DEFAULT ''", "lost_reason": "TEXT NOT NULL DEFAULT ''",
+              "priority": "INTEGER NOT NULL DEFAULT 0", "stage_since": "REAL NOT NULL DEFAULT 0", "created": "REAL NOT NULL DEFAULT 0",
+              "closed_at": "REAL"},
+    "follow_ups": {"kind": "TEXT NOT NULL DEFAULT 'follow_up'", "at_time": "TEXT NOT NULL DEFAULT ''", "outcome": "TEXT NOT NULL DEFAULT ''"},
+    "outbox": {"ref": "TEXT NOT NULL DEFAULT ''", "attachment": "TEXT NOT NULL DEFAULT ''"},
+}
+
 KINDS = ("client", "lead")
-LEAD_STAGES = ("new", "contacted", "proposal", "negotiation", "won", "lost")
+LEAD_STAGES = ("new", "contacted", "qualified", "proposal", "negotiation", "won", "lost")
+ACTIVITY_KINDS = ("follow_up", "call", "meeting", "task", "visit")
 LANGUAGES = ("en", "hinglish", "hi")
 GST_KINDS = ("", "monthly", "qrmp", "composition")
 OPEN_OUT = ("queued", "asked", "held", "sending")          # messages still on their way
@@ -158,6 +183,15 @@ class CrmStore:
         self.clock = clock
         with self.connect() as db:
             db.executescript(SCHEMA)
+            for table, columns in ADDED_COLUMNS.items():
+                have = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+                for column, kind in columns.items():
+                    if column not in have:
+                        try:
+                            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                        except sqlite3.OperationalError as error:
+                            if "duplicate column" not in str(error):      # the worker and a chat opened the book at the same moment
+                                raise
 
     @contextlib.contextmanager
     def connect(self):
@@ -246,12 +280,12 @@ class CrmStore:
             if row is None:
                 client_id = _id("c")
                 db.execute("""INSERT INTO clients(id,kind,name,name_key,city,gstin,pan,tags,stage,language,gst,state,tds,itr,advance_tax,
-                              entity,monthly_fee,last_touch,created,updated,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              entity,monthly_fee,last_touch,created,updated,source,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (client_id, record["kind"], record["name"], record["name_key"], record.get("city", ""), record.get("gstin", ""),
                             record.get("pan", ""), record.get("tags", ""), record.get("stage", "") or ("new" if record["kind"] == "lead" else "active"),
                             record.get("language", "en") or "en", record.get("gst", ""), record.get("state", ""), int(bool(record.get("tds"))),
                             record.get("itr", ""), record.get("advance_tax", ""), record.get("entity", ""), record.get("monthly_fee") or 0,
-                            record.get("last_touch"), now, now, source))
+                            record.get("last_touch"), now, now, source, record.get("origin", "")))
                 created = True
             else:
                 client_id, created = row["id"], False
@@ -267,6 +301,8 @@ class CrmStore:
                         conflicts.append(self._conflict(db, client_id, field, old, new, source))
                 if record.get("tds") and not row["tds"]:
                     updates["tds"] = 1
+                if record.get("origin") and not row["origin"]:
+                    updates["origin"] = record["origin"]
                 if record.get("monthly_fee") and not row["monthly_fee"]:
                     updates["monthly_fee"] = record["monthly_fee"]
                 if record.get("tags"):
@@ -318,7 +354,8 @@ class CrmStore:
                 "tds": str(data.get("tds") or "").strip().lower() in ("1", "yes", "y", "true"), "itr": str(data.get("itr") or "").strip().lower(),
                 "advance_tax": advance, "entity": str(data.get("entity") or "").strip().lower(), "monthly_fee": fee or 0,
                 "phone": phone10(data.get("phone")), "email": email_of(data.get("email")), "contact_name": str(data.get("contact_name") or "").strip()[:80],
-                "channel": str(data.get("channel") or "").strip().lower(), "last_touch": data.get("last_touch")}
+                "channel": str(data.get("channel") or "").strip().lower(), "last_touch": data.get("last_touch"),
+                "origin": re.sub(r"\s+", " ", str(data.get("origin") or "")).strip().lower()[:40]}
 
     def _conflict(self, db, client_id: str, field: str, kept, offered, source: str) -> dict:
         db.execute("INSERT OR IGNORE INTO conflicts(id,client_id,field,kept,offered,source,created) VALUES(?,?,?,?,?,?,?)",
@@ -409,7 +446,7 @@ class CrmStore:
         contact = db.execute("SELECT * FROM contacts WHERE client_id=? AND opted_out=0 ORDER BY verified DESC, created LIMIT 1", (row["id"],)).fetchone()
         return {"id": row["id"], "kind": row["kind"], "name": row["name"], "city": row["city"], "gstin": row["gstin"], "pan": row["pan"],
                 "tags": [t for t in row["tags"].split(",") if t], "stage": row["stage"], "language": row["language"], "gst": row["gst"],
-                "tds": bool(row["tds"]), "itr": row["itr"], "entity": row["entity"],
+                "tds": bool(row["tds"]), "itr": row["itr"], "entity": row["entity"], "origin": row["origin"],
                 "contact": ({"id": contact["id"], "name": contact["name"], "phone": contact["phone"], "email": contact["email"],
                              "verified": bool(contact["verified"])} if contact else None)}
 
@@ -421,57 +458,102 @@ class CrmStore:
         with self.connect() as db:
             row = self._client_row(db, client_id)
             view = self._view(db, row)
-            view["contacts"] = [dict(r) for r in db.execute("SELECT id,name,phone,email,verified,opted_out FROM contacts WHERE client_id=?", (client_id,))]
-            view["deals"] = [dict(r) for r in db.execute("SELECT id,title,stage,value,next_follow_up FROM deals WHERE client_id=?", (client_id,))]
-            view["open_follow_ups"] = [dict(r) for r in db.execute("SELECT id,due,purpose FROM follow_ups WHERE client_id=? AND state='open' ORDER BY due", (client_id,))]
+            view["contacts"] = [dict(r) for r in db.execute("SELECT id,name,phone,email,verified,opted_out,wrote_first FROM contacts WHERE client_id=?", (client_id,))]
+            view["deals"] = [dict(r) for r in db.execute("SELECT id,title,stage,value,next_follow_up,probability,expected_close,lost_reason,priority FROM deals WHERE client_id=? ORDER BY updated DESC", (client_id,))]
+            view["open_follow_ups"] = [dict(r) for r in db.execute("SELECT id,due,purpose,kind,at_time FROM follow_ups WHERE client_id=? AND state='open' ORDER BY due, at_time", (client_id,))]
+            view["plan"] = next((dict(r) for r in db.execute("SELECT id,plan,step,next_on FROM plan_runs WHERE client_id=? AND state='running' ORDER BY started DESC LIMIT 1", (client_id,))), None)
+            view["quotes"] = [dict(r) for r in db.execute("SELECT number,date,valid_until,total,state FROM quotes WHERE client_id=? ORDER BY created DESC LIMIT 10", (client_id,))]
             view["notes"] = [dict(r) for r in db.execute("SELECT kind,text,created,flagged FROM notes WHERE client_id=? ORDER BY created DESC LIMIT 10", (client_id,))]
             view["invoices"] = [dict(r) for r in db.execute("SELECT number,date,amount,paid,due FROM invoices WHERE client_id=? ORDER BY date", (client_id,))]
             view["conflicts"] = [dict(r) for r in db.execute("SELECT field,kept,offered FROM conflicts WHERE client_id=? AND state='open'", (client_id,))]
         return view
 
     # ------------------------------------------------------------------ deals, follow-ups, notes, fees
-    def set_deal(self, client_id: str, title: str, stage: str, value=None, next_follow_up: str = "", source: str = "") -> dict:
+    def set_deal(self, client_id: str, title: str, stage: str, value=None, next_follow_up: str = "", source: str = "",
+                 probability=None, expected_close: str = "", lost_reason: str = "", priority=None) -> dict:
         title = re.sub(r"\s+", " ", str(title or "")).strip()[:120]
         stage = str(stage or "new").lower()
         if not title or stage not in LEAD_STAGES:
             raise ValueError(f"A deal needs a title and a stage ({', '.join(LEAD_STAGES)})")
         when = day(next_follow_up) if next_follow_up else ""
+        closing = day(expected_close) if expected_close else ""
+        reason = re.sub(r"\s+", " ", str(lost_reason or "")).strip()[:120]
+        chance = None
+        if probability not in (None, ""):
+            chance = amount(probability)
+            if chance is None or not (chance == -1 or 0 <= chance <= 100):
+                raise ValueError("The chance of winning is 0 to 100")
+        rank = None if priority in (None, "") else max(0, min(3, int(priority)))
         now = self.clock()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._client_row(db, client_id)
             row = db.execute("SELECT * FROM deals WHERE client_id=? AND title=?", (client_id, title)).fetchone()
             figure = amount(value) if value not in (None, "") else None
+            before = row["stage"] if row else ""
+            closed = now if stage in ("won", "lost") else None
             if row:
-                db.execute("UPDATE deals SET stage=?, value=?, next_follow_up=?, updated=? WHERE id=?",
-                           (stage, figure if figure is not None else row["value"], when or row["next_follow_up"], now, row["id"]))
                 identity = row["id"]
+                db.execute("""UPDATE deals SET stage=?, value=?, next_follow_up=?, updated=?, probability=?, expected_close=?, lost_reason=?,
+                              priority=?, stage_since=?, closed_at=? WHERE id=?""",
+                           (stage, figure if figure is not None else row["value"], when or row["next_follow_up"], now,
+                            chance if chance is not None else (row["probability"] if stage == before else -1),
+                            closing or row["expected_close"], (reason or row["lost_reason"]) if stage == "lost" else "",
+                            rank if rank is not None else row["priority"], row["stage_since"] if stage == before else now,
+                            (row["closed_at"] or closed) if stage == before else closed, identity))
             else:
                 identity = _id("d")
-                db.execute("INSERT INTO deals(id,client_id,title,stage,value,next_follow_up,updated,source) VALUES(?,?,?,?,?,?,?,?)",
-                           (identity, client_id, title, stage, figure or 0, when, now, source))
+                db.execute("""INSERT INTO deals(id,client_id,title,stage,value,next_follow_up,updated,source,probability,expected_close,
+                              lost_reason,priority,stage_since,created,closed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           (identity, client_id, title, stage, figure or 0, when, now, source, -1 if chance is None else chance, closing,
+                            reason if stage == "lost" else "", rank or 0, now, now, closed))
+            if stage != before:
+                db.execute("INSERT INTO stage_log(client_id,deal_id,from_stage,to_stage,at) VALUES(?,?,?,?,?)", (client_id, identity, before, stage, now))
             db.execute("UPDATE clients SET last_touch=?, updated=?, stage=CASE WHEN kind='lead' THEN ? ELSE stage END WHERE id=?", (now, now, stage, client_id))
-        return {"deal": identity, "stage": stage}
+            if stage == "won":
+                db.execute("UPDATE clients SET kind='client', stage='active' WHERE id=? AND kind='lead'", (client_id,))
+        return {"deal": identity, "stage": stage, "was": before, "changed": stage != before}
 
-    def add_follow_up(self, client_id: str, due: str, purpose: str, source: str = "") -> dict:
+    def open_deal(self, client_id: str) -> dict | None:
+        """The deal being worked on: the newest one that is neither won nor lost."""
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM deals WHERE client_id=? AND stage NOT IN ('won','lost') ORDER BY updated DESC LIMIT 1", (client_id,)).fetchone()
+        return dict(row) if row else None
+
+    def add_follow_up(self, client_id: str, due: str, purpose: str, source: str = "", kind: str = "follow_up", at_time: str = "") -> dict:
         when = day(due)
         purpose = re.sub(r"\s+", " ", str(purpose or "")).strip()[:200]
         if not when or not purpose:
             raise ValueError("A follow-up needs a date and what it is about")
+        kind = str(kind or "follow_up").lower()
+        if kind not in ACTIVITY_KINDS:
+            raise ValueError("An activity is one of: " + ", ".join(ACTIVITY_KINDS))
+        clock = str(at_time or "").strip()
+        if clock:
+            found = re.fullmatch(r"(\d{1,2}):(\d{2})", clock)
+            if not found or int(found[1]) > 23 or int(found[2]) > 59:
+                raise ValueError("Give the time as HH:MM")
+            clock = f"{int(found[1]):02d}:{found[2]}"
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._client_row(db, client_id)
             row = db.execute("SELECT id FROM follow_ups WHERE client_id=? AND due=? AND purpose=?", (client_id, when, purpose)).fetchone()
             if row:
+                if clock:
+                    db.execute("UPDATE follow_ups SET at_time=?, state='open' WHERE id=?", (clock, row["id"]))
                 return {"follow_up": row["id"], "created": False}
             identity = _id("f")
-            db.execute("INSERT INTO follow_ups(id,client_id,due,purpose,created,source) VALUES(?,?,?,?,?,?)",
-                       (identity, client_id, when, purpose, self.clock(), source))
+            db.execute("INSERT INTO follow_ups(id,client_id,due,purpose,created,source,kind,at_time) VALUES(?,?,?,?,?,?,?,?)",
+                       (identity, client_id, when, purpose, self.clock(), source, kind, clock))
         return {"follow_up": identity, "created": True}
 
-    def close_follow_up(self, follow_up_id: str) -> dict:
+    def close_follow_up(self, follow_up_id: str, outcome: str = "") -> dict:
         with self.connect() as db:
-            changed = db.execute("UPDATE follow_ups SET state='done', done_at=? WHERE id=? AND state='open'", (self.clock(), follow_up_id)).rowcount
+            row = db.execute("SELECT * FROM follow_ups WHERE id=?", (follow_up_id,)).fetchone()
+            changed = db.execute("UPDATE follow_ups SET state='done', done_at=?, outcome=? WHERE id=? AND state='open'",
+                                 (self.clock(), str(outcome or "")[:300], follow_up_id)).rowcount
+            if changed:
+                db.execute("UPDATE clients SET last_touch=?, updated=? WHERE id=?", (self.clock(), self.clock(), row["client_id"]))
         return {"follow_up": follow_up_id, "closed": bool(changed)}
 
     def add_note(self, client_id: str, text: str, kind: str = "note", source: str = "") -> dict:
@@ -637,11 +719,12 @@ class CrmStore:
                 return {**dict(row), "repeat": True}
             identity = _id("m")
             db.execute("""INSERT INTO outbox(id,key,kind,client_id,contact_id,channel,recipient,subject,text,template,fingerprint,amount,
-                          routine_id,run_id,state,detail,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                          routine_id,run_id,state,detail,created,updated,ref,attachment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (identity, message["key"], message["kind"], message["client_id"], message.get("contact_id", ""), message["channel"],
                         message["recipient"], message["subject"], message["text"], message["template"], message["fingerprint"],
                         float(message.get("amount") or 0), message.get("routine_id", ""), message.get("run_id", ""),
-                        message.get("state", "queued"), message.get("detail", ""), now, now))
+                        message.get("state", "queued"), message.get("detail", ""), now, now, str(message.get("ref") or ""),
+                        str(message.get("attachment") or "")))
             return dict(db.execute("SELECT * FROM outbox WHERE id=?", (identity,)).fetchone())
 
     def set_message_state(self, identity: str, state: str, detail: str = "", only_from: tuple = (), routine_id: str | None = None) -> bool:

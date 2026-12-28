@@ -42,7 +42,7 @@ export const READY_MADE: Record<string, { name: string; role: string; does: stri
   ravi: { name: "Ravi", role: "Customer support", does: "Sorts customer messages, drafts replies from your own policies and checks refund claims." },
   isha: { name: "Isha", role: "Stock and purchase", does: "Watches stock against reorder levels and drafts purchase orders for each supplier." },
   neha: { name: "Neha", role: "Attendance and salary", does: "Turns the attendance register into a salary sheet with every deduction shown." },
-  crm: { name: "Tara", role: "Client relations", does: "Keeps one client book, checks it every morning, sends follow-ups and payment reminders, and learns a routine job once to do it every time." },
+  crm: { name: "Tara", role: "Client relations", does: "Picks up enquiries, follows them up until they say yes or no, sends quotations and keeps your client book, every day." },
   cadesk: { name: "Dev", role: "CA firm client desk", does: "Tracks every client's GST, TDS, ITR, advance tax and ROC dates, collects their documents and follows up on fees, every day." },
 };
 /** Ready-made employees who keep the client book (native_hire.CLIENT_DESK). */

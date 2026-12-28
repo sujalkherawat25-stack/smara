@@ -199,7 +199,12 @@ def _client_desk(tool: str, args: dict) -> str:
             trust = "" if message["contact"]["verified"] else ("\nThis address came from a message, not from your own list. Saying yes also "
                                                               "trusts it for later messages.")
             subject = f"Subject: {message['subject']}\n" if message["channel"] == "email" else ""
-            return f"{how} to {message['client']['name']} at {message['recipient']}:{trust}\n\n{subject}{message['text']}"
+            attached = ""
+            if message.get("attachment"):
+                name = _words(re.split(r"[\\/]", message["attachment"])[-1], 80)
+                attached = (f"\nAttached: {name}" if message["channel"] == "email"
+                            else f"\nA WhatsApp link cannot carry {name}: attach it yourself.")
+            return f"{how} to {message['client']['name']} at {message['recipient']}:{trust}\n\n{subject}{message['text']}{attached}"
         if tool == "crm_payment":
             bill = store.invoice(str(args.get("number") or ""))
             if bill is None:
@@ -220,14 +225,27 @@ def _client_desk(tool: str, args: dict) -> str:
         if tool == "crm_import":
             return (f"Read {'leads' if args.get('kind') == 'lead' else 'clients'} from {_words(args.get('path'), 200)} into the client book. "
                     "Anyone already in the book is matched, not added twice; a detail that differs is kept for you to check, not written over.")
+        if tool == "crm_merge":
+            keep, other = (store.client(str(args.get(k) or "")) for k in ("keep", "other"))
+            show = lambda c: ", ".join(filter(None, [c["name"], c["city"], *[x["phone"] or x["email"] for x in c["contacts"][:2]]]))  # noqa: E731
+            return (f"Merge two records into one:\nKeep: {show(keep)}\nMerge into it: {show(other)}\nContacts, deals, bills and history "
+                    "move to the kept record and the other is closed. Nothing is deleted.")
         if tool == "crm_due_date":
             return (f"Set the due date of {_words(args.get('form'), 40)} for {_words(args.get('period'), 40)} to {_words(args.get('due'), 20)} "
                     f"for every client.{' Source: ' + _words(args.get('note'), 200) if args.get('note') else ''}")
         if tool == "crm_settings":
             names = {"firm_name": "Firm name", "pay_line": "Payment line in fee reminders", "watch_folder": "Folder to watch for client files",
                      "lead_sheets": "Lead sheets to read", "check_at": "Time of the daily check", "stale_lead_days": "Days before a lead is followed up",
-                     "fee_after_days": "Days after the due date before a fee reminder"}
+                     "fee_after_days": "Days after the due date before a fee reminder", "form_from": "Your website form's emails come from"}
             lines = [f"{names[k]}: {_words(', '.join(map(str, v)) if isinstance(v, list) else v, 200)}" for k, v in args.items() if k in names and v not in (None, "")]
+            if args.get("read_email") is True:
+                lines.append("Read new email: Smara reads the mail that reaches your Gmail from now on, to find enquiries and replies. Old mail "
+                             "is not read. Messages from leads and clients are saved on this PC.")
+            elif args.get("read_email") is False:
+                lines.append("Stop reading new email.")
+            if args.get("auto_plans") is not None:
+                lines.append("Follow-up plans start by themselves: " + ("yes. Each message still needs your OK or a routine you approved."
+                                                                          if args["auto_plans"] else "no."))
             return "Change the client desk's settings:\n" + "\n".join(lines) if lines else ""
     except (OSError, ValueError, KeyError, RuntimeError):
         return ""

@@ -359,8 +359,10 @@ def simulate(base: Path) -> dict:
     os.utime(live_sheet, (time.time() + 5, time.time() + 5))
     tick("2026-12-24T11:00:00")
     lead = store.find("Kalindi Sweets")
-    follow = store.client(lead[0]["id"])["open_follow_ups"] if lead else []
-    check.add("lead sheet: the new lead is in the book with a first follow-up", bool(lead) and bool(follow), follow, day)
+    plan = store.client(lead[0]["id"])["plan"] if lead else None
+    waiting = [m["state"] for m in store.messages(limit=200) if lead and m["client_id"] == lead[0]["id"] and m["template"] == "lead_welcome"]
+    check.add("lead sheet: the new lead gets a follow-up plan and its first reply waits for the owner", bool(lead) and bool(plan) and waiting == ["asked"],
+              {"plan": plan, "first_reply": waiting}, day)
 
     # Never covered, whatever a routine says.
     from smara.native_routines import clean_steps, never_reason
