@@ -147,3 +147,12 @@ def test_what_a_report_tool_said_is_a_source_for_the_citation_check():
     msgs = [SYSTEM, *_gst_turn()[:3]]
     assert al.citation_check(msgs, "5 invoices look like blocked credit under section 17(5).") == ""
     assert al.ungrounded_specifics(msgs, "5 invoices look like blocked credit under section 17(5).") == ""
+
+
+def test_a_due_reminder_is_paced_by_what_it_says_not_by_the_words_around_it():
+    from src.agent import due_run
+    short = owner(due_run.build("5 min baad 12:30 ki lecture: subject aur faculty batao", "", "Monday 12:25"))
+    assert len(short["content"]) >= 350 and al.effort_for([SYSTEM, short]) is None
+    long_job = owner(due_run.build("Please do these:\n1. reconcile GST\n2. make the BRS\n3. check TDS on the payments\n"
+                                   "4. send me one summary", "", "Monday 09:00"))
+    assert al.effort_for([SYSTEM, long_job]) == "medium"

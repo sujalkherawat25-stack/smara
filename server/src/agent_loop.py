@@ -540,6 +540,11 @@ def effort_for(messages: list[dict]) -> str | None:
         return CAREFUL_EFFORT
     start = _turn_start(messages)
     owner = str(messages[start].get("content") or "") if start >= 0 else ""
+    # A due reminder is judged by what it says, not by our 1,500-character wrapper around it. The wrapper alone made every reminder
+    # plan at medium and drop back on the next step, and that change of effort lost the provider's cache for the step: 29% of its
+    # input cached against 76% when the effort stayed (measured 21-28 Dec 2026).
+    if due := due_run.parse(owner):
+        owner = due["instruction"]
     t = trouble(messages)
     answered_before = any(m["role"] == "assistant" and m.get("content") for m in messages[:max(start, 0)])
     if t >= 2 or (answered_before and _CORRECTION.search(owner) and len(owner) < 600):    # 'that is wrong' is about an answer
