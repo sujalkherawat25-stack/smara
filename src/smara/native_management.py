@@ -193,6 +193,9 @@ def manage(request):
     if operation == "hire" and request.get("action") == "list":
         from .native_hire import view as hire_view
         return {"hire": hire_view(read_object(settings_path()))}
+    if operation == "client_desk":
+        from .crm_desk import manage as client_desk
+        return client_desk(request)
     if operation == "background":
         from .native_background import manage as background
         return background(request)
@@ -476,6 +479,9 @@ def main(argv=None):
     if args[:1] == ["--native-team"]:
         from .native_team import main as team_main
         return team_main(args[1:])
+    if args[:1] == ["--native-crm"]:
+        from .native_crm import main as crm_main
+        return crm_main(args[1:])
     if args[:1] == ["--native-computer"]:
         from .native_computer import main as computer_main
         return computer_main(args[1:])

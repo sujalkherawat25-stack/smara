@@ -42,7 +42,11 @@ export const READY_MADE: Record<string, { name: string; role: string; does: stri
   ravi: { name: "Ravi", role: "Customer support", does: "Sorts customer messages, drafts replies from your own policies and checks refund claims." },
   isha: { name: "Isha", role: "Stock and purchase", does: "Watches stock against reorder levels and drafts purchase orders for each supplier." },
   neha: { name: "Neha", role: "Attendance and salary", does: "Turns the attendance register into a salary sheet with every deduction shown." },
+  crm: { name: "Tara", role: "Client relations", does: "Keeps one client book, checks it every morning, sends follow-ups and payment reminders, and learns a routine job once to do it every time." },
+  cadesk: { name: "Dev", role: "CA firm client desk", does: "Tracks every client's GST, TDS, ITR, advance tax and ROC dates, collects their documents and follows up on fees, every day." },
 };
+/** Ready-made employees who keep the client book (native_hire.CLIENT_DESK). */
+const CLIENT_DESK = ["crm", "cadesk"];
 
 /** Team changes (hire, change, remember) in the owner's words: who, what, and the job text to check. */
 function teamView(server: string, tool: string, params: Record<string, unknown>): AskView | null {
@@ -52,8 +56,11 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
     // The tool uses the ready-made job, whatever role or job the call also carries, so the card shows that one.
     const ready = READY_MADE[str(params.template).toLowerCase()];
     if (!ready) return { kind: "team", title: `Hire ${str(params.name) || "a ready-made employee"}?`, summary: `Ready-made employee "${str(params.template)}" from the Hire page.`, detail: "", risky: false };
+    const desk = CLIENT_DESK.includes(str(params.template).toLowerCase())
+      ? " Gets the client desk: one client book, a check every morning at 9:00 that reports to you, and messages only when you say yes or under a routine you approved."
+      : "";
     return { kind: "team", title: `Hire ${str(params.name) || ready.name} (${ready.role.toLowerCase()})?`,
-      summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. No browser, screen or connected apps. Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
+      summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. No browser, screen or connected apps.${desk} Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
   }
   if (tool === "team_hire") return { kind: "team", title: `Hire ${who || "a new employee"}${str(params.role) ? ` as ${str(params.role)}` : ""}?`,
     summary: str(params.job), detail: "", risky: false };
@@ -117,6 +124,25 @@ function skillView(tool: string, who: string, params: Record<string, unknown>): 
   if (tool === "skill_forget") return { kind: "team", title: `Should ${who || "this employee"} forget “${str(params.name)}”?`,
     summary: "They will stop following this workflow. You can teach it again any time.", detail: "", risky: true };
   return null;
+}
+
+/** A client desk step. The words come from the PC (native_views): the exact message and address from the client book, or a
+ * routine's card exactly as it will be kept; never the model's own text. Without them the card says what kind of step it is. */
+export function clientDeskView(tool: string, plain: string, params: Record<string, unknown>): AskView {
+  if (tool === "routine_approve") {
+    const who = /^(.{1,40}?) will do this by itself/.exec(plain)?.[1] ?? "your employee";
+    return { kind: "team", title: `Let ${who} do this by itself from now on?`,
+      summary: plain || "The routine's card could not be read. Say Not now and ask to see the card again.",
+      detail: "", risky: false, allow: plain ? "Yes, every time" : "Allow", deny: "Not now" };
+  }
+  if (tool === "crm_send") return { kind: "tool", title: "Send this message to a client?",
+    summary: plain || `A "${str(params.template).replace(/_/g, " ")}" message to a client in your book. The PC could not show the words; if unsure, say Don't send.`,
+    detail: "", risky: true, allow: "Send", deny: "Don't send" };
+  if (tool === "crm_payment") return { kind: "tool", title: "Record a payment?", summary: plain || "A payment against a fee bill. The PC could not show which; if unsure, say Don't record.",
+    detail: "", risky: true, allow: "Record it", deny: "Don't record" };
+  const titles: Record<string, string> = { crm_import: "Add these to your client book?", crm_contact: "Change a client's address?",
+    crm_due_date: "Change a due date for every client?", crm_settings: "Change the client desk's settings?" };
+  return { kind: "tool", title: titles[tool] ?? "Allow this client desk step?", summary: plain || toolWords(tool), detail: "", risky: tool === "crm_contact" };
 }
 
 /** The agent asking for permission to use the owner's apps, in chat, with the time and apps spelled out. */
@@ -218,6 +244,7 @@ export function askView(request: { method: string; params: Record<string, unknow
     return { kind: server === "smara_computer" ? "computer" : "browser", title: server === "smara_computer" ? "Let Smara do this on your PC?" : "Let Smara do this in the browser?",
       summary: plain, detail: message, risky: sends || RISKY.test(plain) };
   }
+  if (server === "smara_crm") return clientDeskView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain, params);
   if (plain && server === "smara_readers") {
     return { kind: "browser", title: "Open this web address?", summary: plain.replace(/^Open this web address\? /, ""), detail: message, risky: false };
   }

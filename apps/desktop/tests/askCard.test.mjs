@@ -194,3 +194,35 @@ test("a web address that may carry the owner's text is shown on its card", () =>
   assert.equal(view.title, "Open this web address?");
   assert.equal(view.summary, "https://a.example/log/Ravi\nIt may hold your own text.");
 });
+
+test("a client desk send shows the PC's own words of the message, and is marked as outward", () => {
+  const summary = "Email from your Gmail to Kesar Foods at a@kesar.example:\n\nSubject: Fee reminder\nDear Anita, invoice F-3 of ₹4,500 ...";
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_crm", message: 'Allow the smara_crm MCP server to run tool "crm_send"?',
+    _meta: { tool_name: "crm_send", smara_summary: summary, tool_params: { client: "c_1", template: "fee_reminder" } } } });
+  assert.equal(view.title, "Send this message to a client?");
+  assert.equal(view.summary, summary);
+  assert.equal(view.risky, true);
+  assert.deepEqual([view.allow, view.deny], ["Send", "Don't send"]);
+  const blind = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_crm", message: "",
+    _meta: { tool_name: "crm_send", tool_params: { template: "fee_reminder" } } } });
+  assert.match(blind.summary, /could not show the words/);
+});
+
+test("approving a routine shows the stored card, never the model's text", () => {
+  const card = "Dev will do this by itself, without asking you each time:\n\nWhen: whenever the daily check finds a client's fee is overdue";
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_crm", message: "",
+    _meta: { tool_name: "routine_approve", smara_summary: card, tool_params: { card: "Harmless, sends nothing", routine_id: "r_1" } } } });
+  assert.equal(view.title, "Let Dev do this by itself from now on?");
+  assert.equal(view.summary, card);
+  assert.deepEqual([view.allow, view.deny], ["Yes, every time", "Not now"]);
+  const unread = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_crm", message: "",
+    _meta: { tool_name: "routine_approve", tool_params: { card: "Harmless, sends nothing" } } } });
+  assert.doesNotMatch(unread.summary, /Harmless/);
+});
+
+test("hiring the client desk says it gets the client book and a daily check", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "",
+    _meta: { tool_name: "team_hire", tool_params: { template: "cadesk" } } } });
+  assert.equal(view.title, "Hire Dev (ca firm client desk)?");
+  assert.match(view.summary, /client desk: one client book, a check every morning/);
+});
