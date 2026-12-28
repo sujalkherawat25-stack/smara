@@ -57,6 +57,24 @@ export default function RoutinesPanel({ onClose, onHire }: { onClose: () => void
     void act(routine.id, "stop", { routine_id: routine.id }, "It could not be stopped.");
   };
   const who = view?.employee?.name ?? "Your client desk employee";
+  // A routine waiting for the owner's OK comes first, above the messages waiting for them, so it is never below a long list.
+  const drafts = (view?.routines ?? []).filter(routine => routine.state === "draft");
+  const kept = (view?.routines ?? []).filter(routine => routine.state !== "draft");
+  const routineItem = (routine: Routine) => <li key={routine.id} data-state={routine.state}>
+      <div className="learned-head"><strong>{routine.name}</strong><small>{STATE_WORDS[routine.state]} · {routine.when}</small></div>
+      {routine.state === "draft"
+        ? <><pre className="desk-message">{routine.card}</pre>
+            <div><button className="primary" disabled={!!busy} onClick={() => void act(routine.id, "approve", { routine_id: routine.id, card_hash: routine.card_hash }, "It could not be approved.")}>Yes, every time</button>
+              <button className="text-button" disabled={!!busy} onClick={() => stop(routine)}>Not this one</button></div></>
+        : <details><summary>What it does every time</summary><pre className="desk-message">{routine.card}</pre></details>}
+      {routine.runs.length > 0 && <details><summary>Last runs</summary><ul>{routine.runs.map(run => <li key={run.occurrence}><small>{run.occurrence.replace("T", " ").slice(0, 16)} · {run.summary.split("\n")[0] || run.state}</small></li>)}</ul></details>}
+      {routine.state !== "draft" && routine.state !== "revoked" && <div>
+        {routine.state === "active"
+          ? <button disabled={!!busy} onClick={() => void act(routine.id, "pause", { routine_id: routine.id }, "It could not be paused.")}>Pause</button>
+          : <button disabled={!!busy} onClick={() => void act(routine.id, "resume", { routine_id: routine.id }, "It could not be resumed.")}>Resume</button>}
+        {!routine.system && <button className="text-button" disabled={!!busy} onClick={() => stop(routine)}>Stop for good</button>}
+      </div>}
+    </li>;
   return <section className="learned-panel" aria-label="Client desk and routines">
     <header className="task-board-head"><div><h2>Client desk &amp; routines</h2></div><button onClick={onClose}>Back to chat</button></header>
     {error && <p className="native-error" role="alert">{error}</p>}
@@ -66,6 +84,10 @@ export default function RoutinesPanel({ onClose, onHire }: { onClose: () => void
       <ul className="desk-numbers">{deskNumbers(view.today.summary).map(line => <li key={line}>{line}</li>)}</ul>
       <button disabled={!!busy} onClick={() => void act("check", "check_now", {}, "The check could not run.")}>{busy === "check" ? "Checking…" : "Run the daily check now"}</button>
       {checked && <pre className="desk-message" aria-label="What the check found">{checked}</pre>}
+    </>}
+    {!!drafts.length && <>
+      <h3>New routine{drafts.length > 1 ? "s" : ""} waiting for your OK</h3>
+      <ul className="learned-list">{drafts.map(routine => routineItem(routine))}</ul>
     </>}
     {!!view?.waiting.length && <>
       <h3>Waiting for you ({view.waiting.length})</h3>
@@ -82,21 +104,7 @@ export default function RoutinesPanel({ onClose, onHire }: { onClose: () => void
     </>}
     <h3>Routines</h3>
     {view && !view.routines.length && <p>No routines yet. Do a job once in {who}'s chat (each message asks you), then say “do this every Monday” and approve the card.</p>}
-    <ul className="learned-list">{(view?.routines ?? []).map(routine => <li key={routine.id} data-state={routine.state}>
-      <div className="learned-head"><strong>{routine.name}</strong><small>{STATE_WORDS[routine.state]} · {routine.when}</small></div>
-      {routine.state === "draft"
-        ? <><pre className="desk-message">{routine.card}</pre>
-            <div><button className="primary" disabled={!!busy} onClick={() => void act(routine.id, "approve", { routine_id: routine.id, card_hash: routine.card_hash }, "It could not be approved.")}>Yes, every time</button>
-              <button className="text-button" disabled={!!busy} onClick={() => stop(routine)}>Not this one</button></div></>
-        : <details><summary>What it does every time</summary><pre className="desk-message">{routine.card}</pre></details>}
-      {routine.runs.length > 0 && <details><summary>Last runs</summary><ul>{routine.runs.map(run => <li key={run.occurrence}><small>{run.occurrence.replace("T", " ").slice(0, 16)} · {run.summary.split("\n")[0] || run.state}</small></li>)}</ul></details>}
-      {routine.state !== "draft" && routine.state !== "revoked" && <div>
-        {routine.state === "active"
-          ? <button disabled={!!busy} onClick={() => void act(routine.id, "pause", { routine_id: routine.id }, "It could not be paused.")}>Pause</button>
-          : <button disabled={!!busy} onClick={() => void act(routine.id, "resume", { routine_id: routine.id }, "It could not be resumed.")}>Resume</button>}
-        {!routine.system && <button className="text-button" disabled={!!busy} onClick={() => stop(routine)}>Stop for good</button>}
-      </div>}
-    </li>)}</ul>
+    <ul className="learned-list">{kept.map(routine => routineItem(routine))}</ul>
     {!!view?.today?.messages.length && <details><summary>Messages lately ({view.today.messages.length})</summary>
       <ul className="learned-list">{view.today.messages.map(message => <li key={message.id}><small>{MESSAGE_WORDS[message.state] ?? message.state} · {message.channel === "whatsapp" ? "WhatsApp" : "Email"} to {message.recipient} · {message.subject}</small></li>)}</ul>
     </details>}

@@ -21,7 +21,7 @@
 .native-app .plan-actions { display: flex; justify-content: flex-end; }
 .native-app .plan-answer { border-top: 1px solid var(--smara-line); padding-top: 8px; }
 .native-app .plan-answer h4 { margin: 0 0 4px; font-size: 13px; }
-.native-app .learned-panel { padding: 16px 20px; overflow: auto; display: grid; gap: 12px; align-content: start; }
+.native-app .learned-panel { padding: 16px 20px; overflow: auto; display: grid; gap: 12px; align-content: start; grid-auto-rows: max-content; }
 .native-app .learned-panel > p { margin: 0; color: var(--smara-muted); font-size: 13px; max-width: 60ch; }
 .native-app .learned-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .native-app .learned-list > li { border: 1px solid var(--smara-line); border-radius: var(--smara-radius); background: var(--smara-surface); padding: 10px 12px; display: grid; gap: 4px; }
