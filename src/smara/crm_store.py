@@ -307,7 +307,8 @@ class CrmStore:
         gst = str(data.get("gst") or "").strip().lower()
         gst = "qrmp" if "qrmp" in gst or "quarter" in gst else "composition" if "compos" in gst else "monthly" if "month" in gst or gst == "regular" else ""
         language = str(data.get("language") or "").strip().lower()
-        language = "hi" if language in ("hindi", "hi", "हिंदी") else "hinglish" if "hinglish" in language else "en"
+        # No language given is not "English": a sheet without the column must not clash with a language already saved.
+        language = "" if not language else "hi" if language in ("hindi", "hi", "हिंदी") else "hinglish" if "hinglish" in language else "en"
         fee = amount(data.get("monthly_fee")) if data.get("monthly_fee") not in (None, "") else 0
         advance = data.get("advance_tax")
         advance = "presumptive" if str(advance).strip().lower() in ("presumptive", "44ad", "44ada") else ("yes" if str(advance).strip().lower() in ("1", "yes", "y", "true") else "")

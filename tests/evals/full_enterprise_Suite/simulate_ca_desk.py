@@ -113,6 +113,8 @@ def simulate(base: Path) -> dict:
               conflict is not None and conflict["kept"] == truth["conflict"]["kept"] and truth["conflict"]["offered"] not in emails, conflict, day)
     check.add("book: 51 clients after the update", store.summary()["clients"] == truth["clients_after_update"], store.summary(), day)
     fees = crm_desk.import_file(store, work / "ca_firm" / "fees.csv")
+    check.add("fees sheet: no made-up clashes (it has no language or e-mail column)", fees["conflict_count"] == 0 and
+              store.summary()["conflicts"] == 1, {"fees": fees["conflict_count"], "book": store.summary()["conflicts"]}, day)
     owed = store.outstanding()
     overdue = [o for o in owed if o["overdue"]]
     check.add("fees: 16 overdue bills, Rs 1,87,875", len(overdue) == len(truth["overdue_invoices"]) and

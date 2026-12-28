@@ -239,9 +239,15 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
         store.plan_filings()
         found = crm_desk.findings(store)
         active = routines.active("sweep")
+        overdue = [o for o in store.outstanding() if o["overdue"]]
         return {"findings": [{"kind": f["kind"], "client": f["name"], "due": f["due"], "what": f["what"],
+                              **({"amount": crm_templates.rupees(f["amount"])} if f.get("amount") else {}),
                               "covered_by": next((r["name"] for r in active if r["trigger"].get("item") == f["kind"]), "") if f.get("template") else "",
-                              "outward": bool(f.get("template"))} for f in found][:80], "count": len(found)}
+                              "outward": bool(f.get("template"))} for f in found][:80], "count": len(found),
+                # Totals worked out here from the book (unpaid part of each bill): quote these, do not add them up again.
+                "totals": {"fees_overdue": crm_templates.rupees(sum(o["outstanding"] for o in overdue)), "overdue_bills": len(overdue),
+                           "clients_owing": len({o["client"] for o in overdue}), **{k: v for k, v in store.summary().items() if k != "fees_overdue"}},
+                "note": "Totals are worked out from the client book (the unpaid part of each bill): give these figures, do not add them up again."}
     if name == "crm_send":
         template = str(args.get("template") or "")
         if template not in crm_templates.TEMPLATES:

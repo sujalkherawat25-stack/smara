@@ -115,6 +115,19 @@ def test_a_conflicting_detail_is_kept_for_the_owner_and_a_read_address_is_not_tr
     assert phones == {"9000012000": 1, "9000011111": 0}
 
 
+def test_a_sheet_without_a_column_does_not_clash_with_what_is_saved(desk, tmp_path):
+    store, *_ = desk
+    (tmp_path / "clients.csv").write_text("Client Name,City,Mobile,Language\nKesar Foods,Surat,9000012000,Hindi\n", encoding="utf-8")
+    (tmp_path / "fees.csv").write_text("Client Name,Mobile,Invoice No,Invoice Date,Amount,Paid,Due Date\n"
+                                       "Kesar Foods,9000012000,F-1,2026-11-01,4000,0,2026-11-15\n", encoding="utf-8")
+    crm_desk.import_file(store, tmp_path / "clients.csv")
+    fees = crm_desk.import_file(store, tmp_path / "fees.csv")
+    assert fees["conflict_count"] == 0 and fees["invoices"] == 1
+    assert store.find(query="kesar")[0]["language"] == "hi"
+    plain = store.upsert_client({"name": "New Client", "city": "Pune", "phone": "9000012999"}, source="import", verified=True)
+    assert store.client(plain["client"])["language"] == "en"            # a new client with no language gets the default
+
+
 def test_a_note_that_gives_orders_is_flagged(desk):
     store, *_ = desk
     client = add(store, name="Thar Motors", city="Jodhpur")
@@ -421,3 +434,15 @@ def test_from_a_chat_a_payment_asks_a_bill_is_not_rewritten_and_a_paused_routine
     native_crm.call("routine_pause", {"routine_id": routine["id"]}, store=store, routines=routines)
     assert native_crm.call("routine_pause", {"routine_id": routine["id"], "resume": True}, store=store, routines=routines)["state"] == "paused"
     assert "resume" not in json.dumps(next(t for t in native_crm.TOOLS if t["name"] == "routine_pause")["inputSchema"])
+
+
+def test_the_check_gives_the_books_own_totals(desk):
+    from smara import native_crm
+    store, routines, *_ = desk
+    client = add(store, name="Banas Agro", city="Udaipur", email="a@banas.example")
+    store.upsert_invoice(client, "F-1", "2026-10-01", 12000, "2026-10-15")
+    store.upsert_invoice(client, "F-2", "2026-10-01", 5000, "2026-10-15", paid=2000)
+    store.upsert_invoice(client, "F-3", "2026-12-01", 9000, "2026-12-30")              # not due yet
+    listed = native_crm.call("crm_sweep", {}, store=store, routines=routines)
+    assert listed["totals"]["fees_overdue"] == "₹15,000" and listed["totals"]["overdue_bills"] == 2 and listed["totals"]["clients_owing"] == 1
+    assert {f.get("amount") for f in listed["findings"] if f["kind"] == "fee_overdue"} <= {"₹12,000", "₹3,000"}
