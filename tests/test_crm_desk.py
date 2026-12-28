@@ -80,7 +80,8 @@ def test_presumptive_advance_tax_is_one_instalment_and_an_unregistered_person_ha
 def test_every_fixed_message_renders_in_every_language_and_free_text_is_cleaned():
     fields = {"name": "Anita", "firm": "Made-up & Co", "form": "GSTR-1", "period": "Nov 2026", "due": "11 Dec 2026", "ask_by": "08 Dec",
               "items": "- Sales register", "invoice": "F-1", "invoice_date": "01 Nov 2026", "amount": "₹12,000", "days": 9, "pay_line": "Pay by UPI.",
-              "topic": "GST returns"}
+              "topic": "GST returns", "number": "Q-2611-001", "total": "₹11,800", "valid_until": "15 Nov 2026",
+              "lines": "- Website: ₹10,000", "date": "05 Nov 2026", "time": "11:00"}
     for template in crm_templates.TEMPLATES:
         for language in ("en", "hinglish", "hi"):
             message = crm_templates.render(template, language, fields)

@@ -361,8 +361,62 @@ const deskState = {
       subject: "Documents for GSTR-3B", why: "No routine covers this yet", text: "Please send the purchase bills for this month." })),
   ] as Array<Record<string, unknown>>,
 };
+// Made-up sales data for the preview's Pipeline and client pages.
+const isoIn = (days: number) => new Date(Date.now() + days * 86400000).toLocaleDateString("en-CA");
+const step = (kind: string, days: number, purpose: string, at_time = "") => ({ kind, due: isoIn(days), purpose, at_time });
+const dealRow = (client: string, name: string, stage: string, value: number, chance: number, extra: Record<string, unknown> = {}) =>
+  ({ client, name, title: "Enquiry", stage, value, chance, why: [`at "${stage}"`], quiet_days: 0, stale: false, overdue: false, origin: "website", next: null, plan: null, ...extra });
+const sampleDeals = [
+  dealRow("c1", "Asha Traders", "negotiation", 180000, 85, { next: step("meeting", 1, "Agree the price", "11:00") }),
+  dealRow("c2", "Nimbus Studio", "proposal", 95000, 65, { plan: { plan: "quote", next_on: isoIn(2) } }),
+  dealRow("c3", "Ravi Kumar", "qualified", 40000, 55, { next: step("call", 0, "Call about their enquiry") }),
+  dealRow("c4", "Lotus Clinic", "contacted", 60000, 20, { stale: true, quiet_days: 9 }),
+  dealRow("c5", "Meera Shah", "new", 0, 10, { origin: "email", plan: { plan: "new_enquiry", next_on: isoIn(0) } }),
+];
+let sampleStage = "proposal";
+const sampleClient = () => ({
+  id: "c2", kind: "lead", name: "Nimbus Studio", city: "Pune", stage: sampleStage, origin: "website", chance: 65, why: ['at "Quotation sent"', "replied this week"],
+  contacts: [{ id: "k1", name: "Nimbus Studio", phone: "9000012345", email: "hello@nimbus.example", opted_out: 0 }],
+  deal: { title: "Enquiry", stage: sampleStage, value: 95000 },
+  open_follow_ups: [{ id: "f1", ...step("meeting", 3, "Walk through the design", "16:00") }],
+  plan: { plan: "quote", step: 0, next_on: isoIn(2) },
+  quotes: [{ number: "Q-2612-004", date: isoIn(-1), valid_until: isoIn(14), total: 95000, state: "sent" }], invoices: [],
+  timeline: [{ at: Date.now() / 1000 - 3600, kind: "reply", text: "Looks good, can we meet this week?" },
+    { at: Date.now() / 1000 - 86400, kind: "message", text: "Quotation Q-2612-004 from Demo Firm (email)" },
+    { at: Date.now() / 1000 - 86400, kind: "stage", text: "Stage: Quotation sent" },
+    { at: Date.now() / 1000 - 3 * 86400, kind: "note", text: "Website enquiry: we need a new website with a booking page." }],
+});
+let sampleSettings = { read_email: false, inbox_error: "", auto_plans: true };
+const samplePipeline = () => ({
+  today: [
+    { client: "c3", name: "Ravi Kumar", follow_up: "f3", kind: "call", what: "Call about their enquiry", due: isoIn(0), at: "", late: false, worth: 22000, chance: 55 },
+    { client: "c4", name: "Lotus Clinic", follow_up: "", kind: "stale", what: 'Quiet for 9 days at "Contacted"', due: isoIn(0), at: "", late: false, worth: 12000, chance: 20 },
+    { client: "c1", name: "Asha Traders", follow_up: "f4", kind: "task", what: "Answer their email: Re: our price", due: isoIn(-1), at: "", late: true, worth: 153000, chance: 85 },
+  ],
+  deals: sampleDeals,
+  stages: ["new", "contacted", "qualified", "proposal", "negotiation"].map(stage => {
+    const here = sampleDeals.filter(d => d.stage === stage);
+    return { stage, title: stage, count: here.length, value: here.reduce((n, d) => n + d.value, 0), weighted: 0 };
+  }),
+  totals: { open: 5, value: 375000, weighted: 241000, won_30_days: { count: 3, value: 210000 }, lost_30_days: { count: 1, value: 25000 }, win_rate_30_days: 75 },
+  settings: sampleSettings,
+  duplicates: [{ keep: { id: "c4", name: "Lotus Clinic", city: "Pune", kind: "lead" }, other: { id: "c9", name: "Lotus Clinic and Care", city: "Pune", kind: "lead" }, why: "same mobile number" }],
+});
+
 function clientDeskPreview(request: Record<string, unknown>) {
-  if (new URLSearchParams(window.location.search).get("desk") === "empty") return { employee: null, today: null, routines: [], waiting: [] };
+  if (new URLSearchParams(window.location.search).get("desk") === "empty") return { employee: null, today: null, pipeline: null, routines: [], waiting: [] };
+  if (request.action === "clients") {
+    const query = String(request.query ?? "").toLowerCase();
+    return { clients: sampleDeals.filter(d => d.name.toLowerCase().includes(query)).map(d => ({ id: d.client, kind: "lead", name: d.name, city: "Pune", stage: d.stage,
+      contact: { phone: "9000012345", email: "" } })) };
+  }
+  if (request.action === "move") sampleStage = String(request.stage);
+  if (request.action === "preview") return { preview: { client: "c2", template: request.template, to: "hello@nimbus.example", channel: "email",
+    subject: "Your quotation Q-2612-004", check: "x", attachment: "", already: "",
+    text: "Dear Nimbus Studio,\n\nDid you get a chance to look at our quotation Q-2612-004 for ₹95,000? We are happy to answer any question.\n\nRegards,\nDemo Firm" } };
+  if (request.action === "send") return { state: "sent", detail: "" };
+  if (request.action === "settings") { sampleSettings = { ...sampleSettings, ...(request as Partial<typeof sampleSettings>) }; return { ok: true }; }
+  if (["client", "move", "add_lead", "activity", "done", "note", "stop_plan", "quote", "quote_answer"].includes(String(request.action))) return { client: sampleClient() };
   const routine = deskState.routines.find(r => r.id === request.routine_id);
   if (request.action === "approve" && routine) routine.state = "active";
   if (request.action === "pause" && routine) routine.state = "paused";
@@ -370,7 +424,7 @@ function clientDeskPreview(request: Record<string, unknown>) {
   if (request.action === "stop" && routine) routine.state = "revoked";
   if (request.action === "answer") deskState.waiting = deskState.waiting.filter(item => item.id !== request.ask_id);
   if (request.action === "check_now") return { report: "Checked 51 clients.\n35 filings due this week, 70 documents still to come.\n8 messages wait for you; 6 sent by your routines." };
-  return { employee: { id: "dev", name: "Dev" }, routines: deskState.routines, waiting: deskState.waiting,
+  return { employee: { id: "dev", name: "Dev" }, routines: deskState.routines, waiting: deskState.waiting, pipeline: samplePipeline(),
     today: { summary: { clients: 51, leads: 0, follow_ups_due: 1, filings_this_week: 35, filings_overdue: 2, documents_missing: 70, fees_overdue: 187875, conflicts: 1, unknown_sends: 0 },
       messages: [{ id: "m1", kind: "docs_missing", recipient: "office1@example.com", subject: "Documents for GSTR-3B", state: "sent", detail: "", channel: "email" },
         { id: "m2", kind: "fee_overdue", recipient: "98xxxxxx34", subject: "Fee reminder: bill FY-090", state: "handed_over", detail: "", channel: "whatsapp" }] } };

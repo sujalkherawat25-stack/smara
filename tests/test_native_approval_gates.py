@@ -37,7 +37,8 @@ AUTO_APPROVED = {
     "smara_team": {"team_list", "team_delegate", "team_result", "team_routines", "team_routine_pause", "skill_list", "skill_read", "team_tasks"},
     "smara_computer": {"computer_windows", "computer_launch", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read"},
     "smara_crm": {"crm_find", "crm_client", "crm_add", "crm_note", "crm_deal", "crm_follow_up", "crm_invoice", "crm_filings", "crm_filed",
-                  "crm_sweep", "crm_outbox", "routine_learn", "routine_list", "routine_pause"},
+                  "crm_sweep", "crm_outbox", "crm_pipeline", "crm_plan", "crm_quote", "crm_duplicates", "crm_inbox",
+                  "routine_learn", "routine_list", "routine_pause"},
 }
 ASKS = {
     "smara_docs": {"file_replace"},
@@ -45,7 +46,7 @@ ASKS = {
     "smara_team": {"team_hire", "team_update", "team_remove", "team_remember", "team_routine", "skill_save", "skill_forget"},
     "smara_computer": {"computer_open_url", "computer_request_access", "computer_act_confirmed", "excel_save"},
     "smara_video": {"video_voice"},
-    "smara_crm": {"crm_send", "crm_import", "crm_contact", "crm_payment", "crm_due_date", "crm_settings", "routine_approve"},
+    "smara_crm": {"crm_send", "crm_import", "crm_contact", "crm_payment", "crm_due_date", "crm_settings", "crm_merge", "routine_approve"},
 }
 
 

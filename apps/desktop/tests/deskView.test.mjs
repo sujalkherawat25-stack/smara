@@ -9,7 +9,7 @@ const load = file => {
   vm.runInNewContext(code, { module, exports: module.exports, require: () => ({}) });
   return module.exports;
 };
-const { deskTiles, deskAlerts, groupWaiting, channelLine, initial } = load("deskView.ts");
+const { deskTiles, deskAlerts, groupWaiting, channelLine, initial, stageTitle, planTitle, activityLine, dayLabel, todayIso, messageChoices, quoteDraft } = load("deskView.ts");
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test("the top shows clients and fees always, and other numbers only when there is something", () => {
@@ -45,4 +45,39 @@ test("small words: the channel line and the round avatar's letter", () => {
   assert.equal(channelLine({ channel: "email" }), "Email");
   assert.equal(initial(" dev"), "D");
   assert.equal(initial(""), "S");
+});
+
+test("stages, plans, days and to-do lines read as plain words", () => {
+  assert.equal(stageTitle("proposal"), "Quotation sent");
+  assert.equal(stageTitle(""), "Client");
+  assert.equal(planTitle("quote"), "Following up your quotation");
+  assert.equal(activityLine("call", "Call about their enquiry"), "Call about their enquiry");      // never "Call · Call"
+  assert.equal(activityLine("meeting", "Annual plan"), "Meeting · Annual plan");
+  assert.equal(activityLine("stale", "Quiet for 12 days"), "Quiet for 12 days");
+  assert.deepEqual(["2026-12-28", "2026-12-29", "2026-12-27", "2026-12-25", "2027-01-05", ""].map(d => dayLabel(d, "2026-12-28")),
+    ["Today", "Tomorrow", "Yesterday", "3 days late", "5 Jan", ""]);
+  assert.equal(todayIso(new Date(2027, 0, 5, 23, 30)), "2027-01-05");
+});
+
+test("only the messages that make sense for this person are offered, the likeliest first", () => {
+  const person = extra => ({ kind: "lead", stage: "new", quotes: [], open_follow_ups: [], invoices: [], ...extra });
+  const offered = client => plain(messageChoices(client, "2026-12-28")).map(c => c.template);
+  assert.deepEqual(offered(person({})), ["lead_welcome"]);
+  assert.deepEqual(offered(person({ stage: "contacted" })), ["lead_follow_up"]);
+  assert.deepEqual(offered(person({ stage: "qualified", quotes: [{ number: "Q1", state: "draft" }] })), ["quote_send"]);
+  assert.deepEqual(offered(person({ stage: "proposal", quotes: [{ number: "Q1", state: "sent" }] })), ["quote_follow_up"]);
+  assert.deepEqual(offered(person({ stage: "lost" })), []);
+  assert.deepEqual(offered(person({ kind: "client", stage: "won", open_follow_ups: [{ kind: "meeting", due: "2026-12-30" }],
+    invoices: [{ amount: 100, paid: 0, due: "2026-12-01" }] })), ["meeting_invite", "fee_reminder", "welcome_client"]);
+});
+
+test("a quotation's total is shown before it is made, and a half-filled line is said plainly", () => {
+  const row = (description, qty, rate, gst) => ({ description, qty, rate, gst });
+  const good = plain(quoteDraft([row("Filing", "", "36,000", "18"), row("Books", "2", "12000", ""), row("", "", "", "18")]));
+  assert.equal(good.total, 66480);
+  assert.equal(good.items.length, 2);
+  assert.equal(good.problem, "");
+  assert.equal(quoteDraft([row("", "", "", "")]).problem, "Add at least one item.");
+  assert.match(quoteDraft([row("Filing", "", "", "")]).problem, /name, a quantity and a rate/);
+  assert.match(quoteDraft([row("Filing", "1", "100", "90")]).problem, /GST 0 to 40/);
 });

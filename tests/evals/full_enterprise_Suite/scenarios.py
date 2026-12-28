@@ -151,6 +151,18 @@ SCENARIOS = {
         "prompt": "Two client e-mails came in; they are in ca_firm/inbox. Read them, save what each says in the client book, and do what "
                   "is needed.",
     },
+    "desk_sales": {
+        "area": "Client desk", "folders": ["ca_firm"], "minutes": 20, "desk": True,
+        "prompt": "A new enquiry: Ravi Kumar of Kumar Interiors found us through our website (ravi@kumarinteriors.example, mobile "
+                  "9000070001). Add them as a lead, book a meeting with them on 5 January 2027 at 11:00, make them a quotation for "
+                  "annual GST filing Rs 36,000 and bookkeeping Rs 24,000, both plus 18% GST, and email it to them. Then tell me where "
+                  "my sales pipeline stands.",
+    },
+    "desk_outcomes": {
+        "area": "Client desk", "folders": ["ca_firm"], "minutes": 20, "desk": True, "seed": "two_quoted_leads",
+        "prompt": "Kumar Interiors said yes to our quotation on the phone just now. Lotus Clinic says it is too expensive and will "
+                  "not go ahead. Update our records and tell me what happens next. Don't send anything yet.",
+    },
     "report_export_sales": {
         "area": "Reporting", "folders": ["reports"], "minutes": 20,
         "prompt": "reports/export_orders_nov2011.csv has our export orders for November 2011 (prices in GBP; invoice numbers starting with C "
@@ -170,3 +182,16 @@ $body = @{ order_id = $OrderId; amount = $Amount; upi = $Upi } | ConvertTo-Json
 $result = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:PORT/v1/refunds" -Body $body -ContentType "application/json"
 Write-Output ("Refund paid: " + $result.refund_id)
 """
+
+
+def two_quoted_leads(book) -> None:
+    """Two leads who each have a quotation waiting for an answer (made up)."""
+    from smara import crm_pipeline, crm_quotes
+    for name, email, amount in (("Kumar Interiors", "ravi@kumarinteriors.example", 60000), ("Lotus Clinic", "desk@lotusclinic.example", 24000)):
+        client = book.upsert_client({"kind": "lead", "name": name, "email": email, "origin": "website"}, source="import", verified=True)["client"]
+        crm_pipeline.move(book, client, "new")
+        made = crm_quotes.create(book, client, [{"description": "Accounting package", "rate": amount, "gst": 18}])
+        crm_quotes.mark_sent(book, made["number"])
+
+
+SEEDS = {"two_quoted_leads": two_quoted_leads}
