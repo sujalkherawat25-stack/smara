@@ -567,7 +567,14 @@ def checkpoint_from(text, workspace, task_kind="general"):
     outputs = []
     for name in value["outputs"]:
         from .native_outcomes import output_record
-        outputs.append(output_record(root, name)["path"])
+        try:
+            outputs.append(output_record(root, name)["path"])
+        except (OSError, ValueError):
+            # Not a file in this project (missing, sensitive, or one Smara keeps in its own folder, such as a client-book
+            # quotation): it is not recorded as a checked deliverable and the rest of the report stands. Like an uncited claim
+            # below, this only removes support, never adds evidence. 29 Dec 2026: an employee's finished job (lead, meeting,
+            # quotation, e-mail) was marked stuck because its report named the quotation PDF in Smara's own folder.
+            continue
     value["outputs"] = outputs
     claims = value.get("claims", [])
     if isinstance(claims, list) and task_kind != "research":
