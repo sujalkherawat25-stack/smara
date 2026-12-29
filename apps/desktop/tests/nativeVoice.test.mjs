@@ -110,3 +110,35 @@ test("read aloud picks the Hindi voice for Devanagari and the Indian English voi
   assert.deepEqual(await play("नमस्ते, आपका काम हो गया।"), ["hi-IN"]);
   assert.deepEqual(await play("Done, bhej diya. Kuch aur?"), ["en-IN"]);
 });
+
+const tick = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+
+test("Talk's speaker takes more words while it speaks and fetches the next clip before this one ends", async () => {
+  const f = fixture({ readAloud: true });
+  let release = null; const states = [];
+  const speaker = f.module.exports.createSpeaker(() => true, done => { release = done; }, on => states.push(on));
+  let settled = false; speaker.done.then(() => { settled = true; });
+  speaker.add("First made-up sentence."); await tick();
+  assert.equal(f.calls.length, 1); assert.equal(states.at(-1), true);
+  speaker.add("Second made-up sentence."); await tick();
+  assert.equal(f.calls.length, 2, "the next clip is fetched while the first plays");
+  release(); await tick();
+  assert.equal(f.calls.length, 2); assert.equal(typeof release, "function", "the second clip plays at once");
+  release(); await tick();
+  assert.equal(settled, false, "it waits for more words until told the answer is over");
+  assert.equal(states.at(-1), false);
+  speaker.end(); await tick();
+  assert.equal(settled, true);
+  assert.deepEqual(f.calls.map(c => c.voice.text), ["First made-up sentence.", "Second made-up sentence."]);
+  assert.deepEqual(f.calls.map(c => c.voice.language), ["en-IN", "en-IN"]);
+});
+
+test("stopping the speaker silences it, drops what is queued and takes no more words", async () => {
+  const f = fixture({ readAloud: true });
+  const speaker = f.module.exports.createSpeaker(() => true, () => undefined);
+  speaker.add("One made-up line."); speaker.add("Two made-up line."); speaker.add("Three made-up line."); await tick();
+  assert.equal(f.calls.length, 2);
+  speaker.stop(); await speaker.done;
+  speaker.add("Four made-up line."); await tick();
+  assert.equal(f.calls.length, 2);
+});

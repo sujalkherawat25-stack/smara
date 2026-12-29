@@ -23,41 +23,96 @@ export function speechChunks(text: string): string[] {
   return chunks;
 }
 
+export type Speaker = {
+  /** Queues more words; each piece is spoken in its own language. Ignored once ended or stopped. */
+  add(text: string, language?: string): void;
+  /** No more words are coming: `done` settles once the queue has been said. */
+  end(): void;
+  /** Silence now, and drop whatever is queued. */
+  stop(): void;
+  /** Settles when everything queued has been said, or on stop; rejects when a clip cannot be fetched or played. */
+  readonly done: Promise<void>;
+};
+
 /**
- * Plays text out loud, one Sarvam clip per chunk. `live()` turning false stops it between and during clips; `hold` receives a
- * function that ends the clip now playing. Shared by "Read aloud" and voice mode.
+ * Says text out loud, one Sarvam clip per piece, while more text may still be arriving (Talk speaks an answer sentence by
+ * sentence as it is written). The next clip is fetched as soon as one starts playing, so there is no silent gap between
+ * sentences, and a clip that cannot play stops all further speech requests. `live()` turning false stops it between and
+ * during clips; `hold` receives a function that ends the clip now playing; `playing` says when sound starts and when the
+ * queue runs dry.
  */
-export async function playSpeech(text: string, live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void): Promise<void> {
-  const language = speechLanguage(text);
-  const chunks = speechChunks(text);
-  // The next clip is fetched once this one is playing, so a long answer has no silent gap between sentences, and a clip
-  // that cannot play stops all further speech requests.
-  const fetchClip = (chunk: string) => voiceRequest<{ audio: string }>("synthesize", { text: chunk, language });
-  let pending: Promise<{ audio: string }> | null = chunks.length ? fetchClip(chunks[0]) : null;
-  const drop = () => { pending?.catch(() => undefined); pending = null; };
-  try {
-    for (let index = 0; index < chunks.length; index++) {
-      if (!live() || !pending) { drop(); return; }
-      const response = await pending;
-      pending = null;
-      if (!live()) return;
-      const raw = Uint8Array.from(atob(response.audio), char => char.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([raw], { type: "audio/wav" }));
-      const audio = new Audio(url);
-      await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        const finish = (reason?: unknown) => {
-          if (settled) return;
-          settled = true; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
-          if (reason) reject(reason); else resolve();
-        };
-        hold(() => { audio.pause(); finish(); }, audio); audio.onended = () => finish();
-        audio.onerror = () => finish(new Error("Audio playback is unavailable"));
-        void audio.play().then(() => { if (!settled && live() && index + 1 < chunks.length) pending = fetchClip(chunks[index + 1]); }).catch(reason => finish(reason));
-      });
-      hold(null, null);
+export function createSpeaker(live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void, playing?: (on: boolean) => void): Speaker {
+  const queue: { text: string; language: string }[] = [];
+  let ended = false, stopped = false, sounding = false;
+  let next: Promise<{ audio: string }> | null = null, wake: (() => void) | null = null, release: (() => void) | null = null;
+  const alive = () => !stopped && live();
+  const nudge = () => { const resume = wake; wake = null; resume?.(); };
+  const fetchNext = () => {
+    const piece = queue.shift()!;
+    next = voiceRequest<{ audio: string }>("synthesize", { text: piece.text, language: piece.language });
+    next.catch(() => undefined);                          // a clip dropped by stop() is not an error
+  };
+  const done = (async () => {
+    try {
+      for (;;) {
+        if (!alive()) return;
+        if (!next) {
+          if (!queue.length) {
+            if (ended) return;
+            playing?.(false);
+            await new Promise<void>(resolve => { wake = resolve; });
+            continue;
+          }
+          fetchNext();
+        }
+        const response = await next!;
+        next = null;
+        if (!alive()) return;
+        const raw = Uint8Array.from(atob(response.audio), char => char.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([raw], { type: "audio/wav" }));
+        const audio = new Audio(url);
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const finish = (reason?: unknown) => {
+            if (settled) return;
+            settled = true; sounding = false; release = null; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
+            if (reason) reject(reason); else resolve();
+          };
+          release = () => { audio.pause(); finish(); };
+          hold(release, audio); audio.onended = () => finish();
+          audio.onerror = () => finish(new Error("Audio playback is unavailable"));
+          void audio.play().then(() => {
+            if (settled) return;
+            sounding = true; playing?.(true);
+            if (alive() && !next && queue.length) fetchNext();
+          }).catch(reason => finish(reason));
+        });
+        hold(null, null);
+      }
+    } finally {
+      sounding = false; next = null; playing?.(false);
     }
-  } catch (reason) { drop(); throw reason; }
+  })();
+  return {
+    add(text, language) {
+      if (ended || stopped) return;
+      const lang = language ?? speechLanguage(text);
+      for (const chunk of speechChunks(text)) if (chunk) queue.push({ text: chunk, language: lang });
+      if (sounding && !next && queue.length) fetchNext();  // the next sentence is ready before this one ends
+      nudge();
+    },
+    end() { ended = true; nudge(); },
+    stop() { stopped = true; queue.length = 0; release?.(); nudge(); },
+    done,
+  };
+}
+
+/** Plays a whole text out loud (Read aloud, the mic button's answers). See createSpeaker. */
+export async function playSpeech(text: string, live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void): Promise<void> {
+  const speaker = createSpeaker(live, hold);
+  speaker.add(text, speechLanguage(text));
+  speaker.end();
+  await speaker.done;
 }
 
 export function ReadAloud({ text, disabled = false }: { text: string; disabled?: boolean }) {

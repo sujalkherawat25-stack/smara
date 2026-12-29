@@ -156,3 +156,86 @@ def test_speaking_without_a_key_or_sign_in_sends_nothing(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail("Unexpected upload"))) as client:
         with pytest.raises(VoiceError, match="Sign in to Smara"):
             operate({"action": "synthesize", "text": "hello", "language": "en-IN"}, http=client)
+
+
+def _serve(monkeypatch, transport, lines, idle=5):
+    from smara import native_voice
+    real = httpx.Client
+    made = []
+    def client(**options):
+        made.append(options)
+        return real(transport=httpx.MockTransport(transport), **options)
+    monkeypatch.setattr(native_voice.httpx, "Client", client)
+    out = io.StringIO()
+    assert native_voice.serve(io.StringIO("".join(line + "\n" for line in lines)), out, idle=idle) == 0
+    return [json.loads(line) for line in out.getvalue().splitlines()], made
+
+
+def test_the_kept_voice_helper_answers_in_order_on_one_connection(key, monkeypatch):
+    seen = []
+    def transport(request):
+        seen.append(request.url.path)
+        if request.url.path == "/text-to-speech":
+            return httpx.Response(200, json={"audios": [wav()]})
+        return httpx.Response(200, json={"transcript": "Synthetic speech", "language_code": "en-IN"})
+    replies, made = _serve(monkeypatch, transport, [
+        json.dumps({"action": "synthesize", "text": "Synthetic speech"}),
+        "",
+        json.dumps({"action": "transcribe", "audio": wav(), "mime": "audio/wav", "language": "unknown"}),
+        json.dumps({"action": "status"}),
+    ])
+    assert [list(reply) for reply in replies] == [["result"], ["result"], ["result"]]
+    assert replies[0]["result"]["mime"] == "audio/wav" and replies[1]["result"]["transcript"] == "Synthetic speech"
+    assert seen == ["/text-to-speech", "/speech-to-text"] and len(made) == 1
+
+
+def test_a_bad_request_gets_a_plain_error_and_the_helper_keeps_going(key, monkeypatch):
+    def transport(request):
+        if request.url.path == "/text-to-speech":
+            return httpx.Response(500, text="provider stack trace with secrets")
+        return httpx.Response(200, json={"transcript": "ok", "language_code": "en-IN"})
+    replies, _ = _serve(monkeypatch, transport, [
+        "{not json",
+        json.dumps({"action": "record_everything"}),
+        json.dumps({"action": "synthesize", "text": "x"}),
+        json.dumps({"action": "transcribe", "audio": wav(), "mime": "audio/wav", "language": "unknown"}),
+    ])
+    assert "error" in replies[0] and replies[1] == {"error": "Unsupported voice action"}
+    assert "HTTP 500" in replies[2]["error"] and "secrets" not in replies[2]["error"]
+    assert replies[3]["result"]["transcript"] == "ok"
+
+
+def test_an_unexpected_failure_is_plain_and_does_not_end_the_helper(key, monkeypatch):
+    from smara import native_voice
+    calls = []
+    def boom(value, *, http=None):
+        calls.append(value)
+        if len(calls) == 1:
+            raise KeyError("C:\\Users\\someone\\secret path")
+        return {"ok": True}
+    monkeypatch.setattr(native_voice, "operate", boom)
+    replies, _ = _serve(monkeypatch, lambda request: httpx.Response(200), ['{"action": "status"}', '{"action": "status"}'])
+    assert replies == [{"error": "Voice is unavailable on this PC right now. Try again."}, {"result": {"ok": True}}]
+
+
+def test_the_kept_voice_helper_ends_when_idle(monkeypatch):
+    import os
+    import time
+    from smara import native_voice
+    read, write = os.pipe()
+    stdin = os.fdopen(read, "r", closefd=False)     # never closed while the helper's reader thread may be waiting on it
+    started = time.monotonic()
+    assert native_voice.serve(stdin, io.StringIO(), idle=0.2) == 0
+    assert time.monotonic() - started < 5
+    os.close(write)                                 # the reader thread now sees the end and stops
+    time.sleep(0.2)
+    os.close(read)
+
+
+def test_the_packaged_engine_routes_the_voice_helper():
+    from pathlib import Path
+    entry = (Path(__file__).resolve().parents[1] / "scripts" / "native_cli_entry.py").read_text(encoding="utf-8")
+    assert '["--native-voice"]' in entry
+    import inspect
+    from smara import native_management
+    assert '["--native-voice"]' in inspect.getsource(native_management.main)

@@ -444,6 +444,13 @@ def main(argv=None):
     # page, where a dash in a tool's reply is unreadable to the app, a rupee sign stops the tool and Hindi arrives broken.
     from .native_runtime import configure_protocol_stdio
     configure_protocol_stdio(sys.stdin, sys.stdout)
+    if args == ["--native-voice"]:
+        from .native_voice import serve
+        code = serve(sys.stdin, sys.stdout)
+        # Leave at once: the thread reading the window's input may still be waiting on it, and Python's normal shutdown
+        # would wait on that read (or abort). Every reply has already been written and flushed.
+        sys.stdout.flush()
+        os._exit(code)
     if args[:1] == ["--native-pdf"]:
         from .native_pdf import main as pdf_main
         return pdf_main(args[1:])

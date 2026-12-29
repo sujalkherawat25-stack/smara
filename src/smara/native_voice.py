@@ -216,6 +216,51 @@ def operate(value, *, http=None):
             http.close()
 
 
+IDLE_SECONDS = 600
+MAX_REQUEST = 4_194_304
+
+
+def answer(line, http):
+    """One voice request from the window, as the one-off settings helper would answer it: {"result": ...} or {"error": ...}."""
+    try:
+        if len(line) > MAX_REQUEST:
+            raise VoiceError("Voice request exceeds 4 MB; record a shorter clip")
+        return {"result": operate(json.loads(line), http=http)}
+    except ValueError as exc:                       # VoiceError and unreadable requests: fixed messages only
+        return {"error": str(exc)}
+    except Exception:                               # never raw OS or provider text, and the helper stays up for the next one
+        return {"error": "Voice is unavailable on this PC right now. Try again."}
+
+
+def serve(stdin, stdout, *, idle=IDLE_SECONDS):
+    """The window keeps this one helper running for voice, instead of starting the packaged engine (about half a second)
+    and a new connection to the speech service for every clip. One JSON request per line in, one reply per line out, in
+    order. It ends when the window closes its input, or after `idle` seconds with no request."""
+    import queue
+    import threading
+    lines = queue.Queue()
+
+    def pump():
+        try:
+            for line in stdin:
+                lines.put(line)
+        finally:
+            lines.put(None)
+    threading.Thread(target=pump, daemon=True).start()
+    with httpx.Client(timeout=45, follow_redirects=False, trust_env=False) as http:
+        while True:
+            try:
+                line = lines.get(timeout=idle)
+            except queue.Empty:
+                return 0
+            if line is None:
+                return 0
+            if not line.strip():
+                continue
+            stdout.write(json.dumps(answer(line, http), ensure_ascii=True) + "\n")
+            stdout.flush()
+
+
 def main(argv=None):
     from .native_runtime import configure_protocol_stdio
     import sys
