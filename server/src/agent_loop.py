@@ -25,7 +25,7 @@ from src import chatlog, clock, health_watch, limits, prefs, proactive, tenants
 from src.accounts import google as google_account
 from src.accounts import swiggy as swiggy_account
 from src.box import browser_codes, signin_link
-from src.agent import actions, bookkeeping, calc, doc_formats, doc_tools, documents, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
+from src.agent import actions, bookkeeping, calc, doc_formats, doc_tools, documents, export_desk, extras, ageing, bank, gst, law_checks, memory_pass, reader, register_audit, sheet_tools, skills, statutes, tds_check, tools, web
 from src.agent import answers, browse, claim_check, context, due_run, estimate, prompt, triage
 from src.agent.context import compact
 from src.bridge import pc_tasks
@@ -164,7 +164,7 @@ EXECUTORS = {"query_ledger_sql": tools.query_ledger_sql, "resolve_continuum_memo
              "open_spreadsheet": sheet_tools.open_spreadsheet,
              "edit_spreadsheet": sheet_tools.edit_spreadsheet, "query_spreadsheet": sheet_tools.query_spreadsheet,
              "edit_document": doc_tools.edit_document, "pdf_tool": doc_tools.pdf_tool, "doc_format": doc_formats.doc_format,
-             "ask_owner": extras.ask_owner, "law_lookup": statutes.law_lookup}
+             "ask_owner": extras.ask_owner, "law_lookup": statutes.law_lookup, "export_desk": export_desk.export_desk}
 
 
 def _spawn(app, coro) -> None:
@@ -487,6 +487,10 @@ def careful(messages: list[dict]) -> bool:
 
 
 _FILE_ASK = re.compile(r"\b(pdf|excel|xlsx)\b", re.I)
+# A file the owner attached, as their message carries it (ingest/owner_flow.py): 'file_ref=whatsapp:...:northwind_mail.pdf'. Seen 29 Dec
+# 2026 in the regression run: 'Northwind sent this mail. What should I do?' with the mail as a PDF read as asking for a PDF, and the note
+# to make one replaced the right answer (don't change the bank details) with 'No file was needed for this one'.
+_ATTACHED_REF = re.compile(r"file_ref=[^;\]\s]*")
 # A file named as where to read from, in a saved reminder: 'notes.pdf', 'timetable PDF (name.pdf) se padh ke', 'from the excel'.
 _FILE_READ = re.compile(r"[\w-]+\.(?:pdf|xlsx)\b|\b(?:pdf|excel|xlsx)\b(?:\s*\([^)]*\))?(?:\s+files?)?\s+(?:se\b(?!\s+bhej)|से)"
                         r"|\b(?:from|read)\s+(?:(?:the|my|your|this)\s+)?(?:\w+\s+)?(?:pdf|excel|xlsx)\b", re.I)
@@ -647,7 +651,7 @@ def owes_file(messages: list[dict]) -> bool:
     last = max((i for i, m in enumerate(messages) if m["role"] == "user" and not m["content"].startswith("[system note]")), default=-1)
     if last < 0:
         return False
-    asked = messages[last]["content"]
+    asked = _ATTACHED_REF.sub(" ", messages[last]["content"])     # the name of a file they sent ('mail.pdf') is not a file asked for
     if due := due_run.parse(asked):     # a due reminder: only what it says to do, and a file it only reads from is not one to make
         asked = _FILE_READ.sub(" ", due["instruction"])
     if not (_FILE_ASK.search(asked) and _SEND_ASK.search(asked)):

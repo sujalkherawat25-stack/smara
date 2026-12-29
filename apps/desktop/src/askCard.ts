@@ -46,6 +46,7 @@ export const READY_MADE: Record<string, { name: string; role: string; does: stri
   neha: { name: "Neha", role: "Attendance and salary", does: "Turns the attendance register into a salary sheet with every deduction shown." },
   crm: { name: "Tara", role: "Client relations", does: "Picks up enquiries, follows them up until they say yes or no, sends quotations and keeps your client book, every day." },
   cadesk: { name: "Dev", role: "CA firm client desk", does: "Tracks every client's GST, TDS, ITR, advance tax and ROC dates, collects their documents and follows up on fees, every day." },
+  export: { name: "Anya", role: "Export desk", does: "For freelancers and agencies paid from abroad: export invoices under your LUT, payments matched to invoices, the GSTR-1 file, the bank's EDF and your tax set-aside." },
   odoo: { name: "Arjun", role: "Odoo back office", does: "Works in your Odoo: quotations from leads, vendor bills from PDFs, reorder drafts, payment reminders and the GST summary. Drafts only; you confirm and post." },
 };
 /** What a ready-made employee may use beyond files, said on the hire card (native_hire.CATALOG can_use; tests/test_native_hire.py). */
@@ -65,7 +66,9 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
     if (!ready) return { kind: "team", title: `Hire ${str(params.name) || "a ready-made employee"}?`, summary: `Ready-made employee "${str(params.template)}" from the Hire page.`, detail: "", risky: false };
     const desk = CLIENT_DESK.includes(str(params.template).toLowerCase())
       ? " Gets the client desk: one client book, a check every morning at 9:00 that reports to you, and messages only when you say yes or under a routine you approved."
-      : "";
+      : str(params.template).toLowerCase() === "export"
+        ? " Gets the export desk on this PC: your bank details, a payment with no bank document, matching a payment by hand and cancelling an invoice wait for your yes. Nothing is filed or sent."
+        : "";
     return { kind: "team", title: `Hire ${str(params.name) || ready.name} (${ready.role.toLowerCase()})?`,
       summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. ${READY_USES[str(params.template).toLowerCase()] ?? "No browser, screen or connected apps."}${desk} Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
   }

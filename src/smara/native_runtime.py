@@ -316,6 +316,24 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         settings["mcp_servers.smara_crm.env.SMARA_TASK_ID"] = task_id[:80]
     for entry in crm_tools:
         settings[f'mcp_servers.smara_crm.tools.{entry["name"]}.approval_mode'] = crm_approval(entry["name"])
+    # The export desk (export invoices under the LUT, foreign payments, GSTR-1 file, EDF, tax set-aside): switched off here and on
+    # only for the export desk employee and the CA firm's client desk (native_hire.engine_config, native_export.TEMPLATES).
+    from .native_export import TOOLS as export_tools, approval_mode as export_approval
+    settings.update({"mcp_servers.smara_export.enabled": False, "mcp_servers.smara_export.command": sys.executable,
+        "mcp_servers.smara_export.args": (["--native-export"] if getattr(sys, "frozen", False) else ["-m", "smara.native_export"]) + ["--workspace", str(workspace.resolve())],
+        "mcp_servers.smara_export.env.SMARA_DESKTOP_STATE": str(state_path().resolve()),
+        "mcp_servers.smara_export.env.PYTHONIOENCODING": "utf-8", "mcp_servers.smara_export.env.PYTHONUTF8": "1",
+        "mcp_servers.smara_export.required": False, "mcp_servers.smara_export.startup_timeout_sec": 30, "mcp_servers.smara_export.tool_timeout_sec": 90,
+        "mcp_servers.smara_export.default_tools_approval_mode": "prompt"})
+    for name in ("SMARA_EXPORT_DIR", "SMARA_EXPORT_TODAY", "SMARA_AUDIT_DIR"):
+        if os.environ.get(name):      # tests and evals only: their own desk and date
+            settings[f"mcp_servers.smara_export.env.{name}"] = os.environ[name]
+    if not getattr(sys, "frozen", False):
+        settings["mcp_servers.smara_export.env.PYTHONPATH"] = str((source_root() / "src").resolve())
+    if task_id:
+        settings["mcp_servers.smara_export.env.SMARA_TASK_ID"] = task_id[:80]
+    for entry in export_tools:
+        settings[f'mcp_servers.smara_export.tools.{entry["name"]}.approval_mode'] = export_approval(entry["name"])
     # The owner's Odoo, only once they connected one in Settings > Connectors: reading runs, drafts follow the owner's mode, and
     # confirming, posting, payments and cancelling ask on a card every time (native_odoo). Nothing is added while none is connected.
     from .native_odoo import runtime_settings as odoo_settings

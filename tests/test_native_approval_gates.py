@@ -28,6 +28,11 @@ from smara.native_runtime import launch_options
 #             routine (it runs only after its card); pause or stop one; the daily check (sends only what an approved routine covers).
 #             Never without a card: any message to a client, imports, address changes, payments, due-date changes, settings,
 #             switching a routine on. Only switched on in the client desk employee's own chats and jobs.
+#   export    the export desk's own local book: read it; number a new export invoice (its PDF is a new file in the project); record a
+#             payment from the bank's own document in the project (FIRA, credit advice); the review, tax estimate, GSTR-1 upload file
+#             and EDF draft (new files; nothing is filed or sent); note that the owner filed an EDF. Never without a card: the owner's
+#             details (the bank account clients pay into), a payment no bank document shows, which invoice a payment settles, and
+#             cancelling an invoice. Only switched on in the export desk and client desk employees' own chats and jobs.
 AUTO_APPROVED = {
     "smara_readers": {"current_time", "web_search", "academic_search", "source_page", "memory_read", "pdf_inspect"},
     "smara_docs": {"doc_make_docx", "doc_make_pdf", "doc_make_xlsx", "doc_make_pptx", "doc_make_poster", "doc_read", "table_calc",
@@ -39,6 +44,8 @@ AUTO_APPROVED = {
     "smara_crm": {"crm_find", "crm_client", "crm_add", "crm_note", "crm_deal", "crm_follow_up", "crm_invoice", "crm_filings", "crm_filed",
                   "crm_sweep", "crm_outbox", "crm_pipeline", "crm_plan", "crm_quote", "crm_duplicates", "crm_inbox",
                   "routine_learn", "routine_list", "routine_pause"},
+    "smara_export": {"export_invoice", "export_payment", "export_review", "export_tax", "export_gstr1", "export_edf", "export_edf_filed",
+                     "export_list"},
 }
 ASKS = {
     "smara_docs": {"file_replace"},
@@ -47,6 +54,7 @@ ASKS = {
     "smara_computer": {"computer_open_url", "computer_request_access", "computer_act_confirmed", "excel_save"},
     "smara_video": {"video_voice"},
     "smara_crm": {"crm_send", "crm_import", "crm_contact", "crm_payment", "crm_due_date", "crm_settings", "crm_merge", "routine_approve"},
+    "smara_export": {"export_setup", "export_cancel", "export_payment_no_document", "export_match"},
 }
 
 
@@ -85,12 +93,13 @@ def approval_map(argv):
 
 
 def test_only_the_reviewed_tools_run_without_a_card(flags):
-    from smara import native_computer, native_crm, native_docs, native_team, native_tools, native_video
+    from smara import native_computer, native_crm, native_docs, native_export, native_team, native_tools, native_video
     tools = {"smara_crm": {t["name"]: t for t in native_crm.TOOLS},"smara_readers": {t["name"]: t for t in native_tools.TOOLS},
              "smara_docs": {t["name"]: t for t in native_docs.TOOLS},
              "smara_video": {t["name"]: t for t in native_video.TOOLS},
              "smara_team": {t["name"]: t for t in native_team.TOOLS},
-             "smara_computer": {t["name"]: t for t in native_computer.TOOLS}}
+             "smara_computer": {t["name"]: t for t in native_computer.TOOLS},
+             "smara_export": {t["name"]: t for t in native_export.TOOLS}}
     found = approval_map(flags)
     assert set(found) == set(AUTO_APPROVED)
     for server, (default, per_tool) in found.items():

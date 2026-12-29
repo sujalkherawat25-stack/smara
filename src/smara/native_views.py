@@ -22,7 +22,7 @@ APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
          "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "picturetext": "text", "option": "option", "document": "page"}
-DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm", "smara_odoo"}
+DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm", "smara_odoo", "smara_export"}
 CARRIES = "Smara put this address together itself after reading something on this PC, so it may hold your own text. The site will see all of it."
 
 
@@ -170,6 +170,8 @@ def describe(server: str, tool: str, arguments) -> str:
         return _client_desk(tool, arguments)[:2400]
     if server == "smara_odoo":
         return _odoo(tool, arguments)[:2400]
+    if server == "smara_export":
+        return _export_desk(tool, arguments)[:1600]
     return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
 
 
@@ -255,6 +257,39 @@ def _client_desk(tool: str, args: dict) -> str:
 
 
 ODOO_KIND = {"quote": "quotation", "purchase_order": "purchase order", "invoice": "invoice", "bill": "vendor bill", "credit_note": "credit note"}
+
+
+EXPORT_LABELS = {"legal_name": "Name", "address": "Address", "gstin": "GSTIN", "sac": "SAC", "gst_rate": "GST rate", "lut_arn": "LUT ARN",
+                 "lut_fy": "LUT year", "invoice_prefix": "Invoice numbers start", "purpose_code": "Purpose code", "bank_details": "Bank details on invoices",
+                 "iec": "IEC", "ad_bank": "AD bank", "advance_tax_paid": "Advance tax paid this year"}
+
+
+def _export_desk(tool: str, args: dict) -> str:
+    """Saving the owner's details, a payment no bank document shows, a match or cancelling an invoice, in their words, from the
+    arguments exactly as they will be kept (a match also from the desk: what the payment is and what it settles now)."""
+    if tool == "export_setup":
+        lines = [f"{label}: {_words(args.get(key), 200)}" for key, label in EXPORT_LABELS.items() if args.get(key) not in (None, "")]
+        return ("Save these details on your export desk? They go on every export invoice from now on.\n" + "\n".join(lines)) if lines else ""
+    if tool == "export_payment_no_document":
+        from .export_core import no_document_card
+        return no_document_card(args)
+    if tool == "export_match":
+        from .export_core import match_card
+        from .native_export import Desk
+        invoices = [str(n) for n in args.get("invoices") or []] if isinstance(args.get("invoices"), list) else []
+        key = str(args.get("payment_id") or "").strip().lower()
+        try:
+            desk = Desk()
+            with desk.connect() as db:
+                receipts = desk.load(db)[2]
+        except Exception:  # noqa: BLE001  no desk yet: the card stays general
+            receipts = []
+        payment = next((r for r in receipts if key and (r["id"] == key or key in (r.get("fira_no", "").lower(), r.get("bank_ref", "").lower()))), None)
+        return match_card(invoices, payment, key)
+    if tool == "export_cancel":
+        return (f"Cancel export invoice {_words(args.get('number'), 20)}? Its number stays used and shows as cancelled in GSTR-1. "
+                "Make a new invoice if the work is to be billed again.")
+    return ""
 
 
 def _odoo(tool: str, args: dict) -> str:

@@ -35,7 +35,7 @@ SCHEMA = tables.Schema(what="GST register", key=("invoice",), need_any=(("cgst",
                          "gstin uin"), label="the customer GSTIN"),
     F("type", "flag", ("type", "supply type", "invoice type", "b2b b2c", "category", "gst treatment"), label="the B2B/B2C type"),
     F("place", "text", ("place of supply", "pos", "state", "place", "state of supply", "destination"), label="the place of supply"),
-    F("taxable", "money", ("taxable", "taxable value", "taxable amount", "basic amount", "basic value", "assessable value", "sub total"),
+    F("taxable", "money", ("taxable", "taxable value", "taxable amount", "basic amount", "basic value", "basic", "assessable value", "sub total"),
       required=True, avoid=NO_RATE, label="the taxable value"),
     F("cgst", "money", ("cgst", "central tax", "central"), avoid=NO_RATE, label="CGST"),
     F("sgst", "money", ("sgst", "utgst", "state tax", "state ut tax"), avoid=NO_RATE, label="SGST"),
@@ -43,6 +43,7 @@ SCHEMA = tables.Schema(what="GST register", key=("invoice",), need_any=(("cgst",
     F("total", "money", ("invoice value", "total", "invoice amount", "total amount", "gross total", "bill amount", "bill value", "net amount|0.9"),
       avoid=NO_RATE + ("tax", "taxable"), label="the invoice value"),
     F("rate", "rate", ("gst rate", "rate", "tax rate", "gst percent", "tax percent", "percent", "rate percent"), label="the GST rate"),
+    F("hsn", "id", ("hsn", "hsn code", "hsn sac", "sac", "sac code", "hsn sac code"), label="the HSN/SAC code"),
 ))
 
 
@@ -67,7 +68,8 @@ def parse_file(filename: str, data: bytes, columns: dict | None = None) -> dict:
         out.append({"row": x["_row"], "invoice": x["invoice"], "date": x["date"].isoformat() if x["date"] else "", "party": x["party"],
                     "gstin": x["gstin"], "type": x["type"].upper(), "place": _state_code(x["place"]), "place_text": x["place"],
                     "taxable": x["taxable"] or 0, "cgst": x["cgst"] or 0, "sgst": x["sgst"] or 0, "igst": x["igst"] or 0,
-                    "total": (x["total"] or 0) if t.has("total") else None, "rate": x["rate"] if t.has("rate") else None})
+                    "total": (x["total"] or 0) if t.has("total") else None, "rate": x["rate"] if t.has("rate") else None,
+                    "hsn": x["hsn"] if t.has("hsn") else ""})
     return {"rows": out, "cols": set(t.cols), "sheet": t.sheet, "filename": filename, "read": t.describe(), "brief": t.brief(), "notes": list(t.notes)}
 
 
