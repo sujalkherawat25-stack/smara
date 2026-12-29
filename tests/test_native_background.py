@@ -25,14 +25,13 @@ def test_paused_by_default_and_atomic_occurrence(tmp_path):
     assert not enqueue_due(store, time.time() + 20000)  # No backlog or duplicate.
 
 
-def test_next_wake_requires_prior_acceptance_and_keeps_its_budget(tmp_path):
+def test_next_wake_waits_for_the_last_run_to_end_not_for_acceptance_and_keeps_its_budget(tmp_path):
     store, identity = setup(tmp_path); enable(store, identity, True)
     first = enqueue_due(store, time.time() + 10000)[0]
     goal = store.claim(first)
     store.reserve(goal, 5000)
+    assert not enqueue_due(store, time.time() + 20000)          # still working: never two at once
     store.finish(goal, {"decision": "ready_for_review", "summary": "Evidence"}, "ready_for_review", "Review")
-    assert not enqueue_due(store, time.time() + 20000)
-    store.action({"action": "accept", "id": first})
     second = enqueue_due(store, time.time() + 20000)[0]
     assert first != second and store.get(first)["requests"] == 1
     assert schedules(store)[0]["runs"] == 2
@@ -139,7 +138,7 @@ def test_an_ordinary_routine_never_closes_itself_even_if_it_says_nothing_new(tmp
     t = time.time() + 10000
     first = enqueue_due(store, t)[0]
     _finish(store, first, "NOTHING_NEW")
-    assert enqueue_due(store, t + 61) == [] and store.get(first)["state"] == "ready_for_review"
+    assert len(enqueue_due(store, t + 61)) == 1 and store.get(first)["state"] == "ready_for_review"
 
 
 def test_an_old_ledger_gains_the_watch_column(tmp_path):

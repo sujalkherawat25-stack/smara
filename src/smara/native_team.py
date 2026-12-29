@@ -386,7 +386,7 @@ def _routine(args: dict, workspace: str) -> dict:
     return {"routine_id": identity, "employee": agent["name"], "first_run": starts.strftime("%a %d %b %H:%M"),
             "tell_the_owner": (f"{agent['name']} will check every {interval // 60} minutes for {watch[:80]} and stay quiet unless there is something. It stops after {times} checks (about {times * interval // 3600} hours); ask me to renew it. Smara must be running on this PC."
                                if watch else f"{agent['name']} will do this {when}. "
-            "Each run reports back to the task board; accept it there and the next run goes ahead. Smara must be running on this PC.")}
+            "Each run reports back to the task board and the next one goes ahead by itself. Smara must be running on this PC.")}
 
 
 MAX_PARTS = 8

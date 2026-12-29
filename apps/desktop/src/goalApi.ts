@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type GoalState = "queued" | "running" | "awaiting_approval" | "paused" | "blocked" | "ready_for_review" | "completed" | "stopped";
 export type Goal = {
+  holding?: boolean;
   id: string; state: GoalState; session_id: string | null; lease: string | null; updated: number;
   cycles: number; requests: number; token_estimate: number; detail: string; needs_more?: boolean;
   spec: { objective: string; success_criteria: string; workspace: string; profile_id: string; sandbox: string; origin_thread_id?: string; task_kind?: string; from_phone?: boolean; parent?: string; agent_id?: string; use_apps?: boolean; plan?: string; plan_title?: string; part_title?: string; answer?: boolean; after?: string[]; max_cycles: number; max_requests: number; max_token_estimate: number };

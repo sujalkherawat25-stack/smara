@@ -34,6 +34,11 @@ MORE_REQUESTS, MORE_CYCLES, MORE_BYTES = 25, 2, 6_000_000     # 25 more steps at
 CEILING_BYTES, MIN_ROOM_BYTES = 20_000_000, 2_000_000
 ALLOWANCE_DETAIL = "Taking a break: it has used up what it was given for this round and has saved what it found. Tap Keep going to carry on from there."
 LOW_ROOM = 3.5      # write up when less than this many typical steps are left: room for the write-up AND a retry or a format repair of it
+# A job must never sit stopped with nobody told. 29 Dec 2026, one PC: jobs had paused 34 times for this allowance, each waiting
+# for a tap. It now takes the next step by itself this many times, then asks. Only a pause or restart from the last few
+# minutes or days is picked up: old jobs stay as the owner left them.
+AUTO_MORE, FRESH_PAUSE_S, FRESH_RESTART_S = 2, 600, 3 * 86400
+INTERRUPTED = ("Interrupted supervisor", "Supervisor stopped")
 
 
 def default_path():
@@ -728,6 +733,61 @@ class GoalStore:
             elif previous.get("owner") == owner:
                 self.set_meta(db, key, {"owner": owner, "busy": False, "heartbeat": time.time()})
 
+    def carry_on(self, now=None):
+        """Jobs just paused for their work allowance take the next step by themselves, AUTO_MORE times each. A phone task has
+        its own rule (it asks on the phone, native_hosted)."""
+        now = time.time() if now is None else now
+        moved = []
+        with self.connect() as db:
+            rows = db.execute("SELECT * FROM goals WHERE state='paused' AND lease IS NULL AND updated>?", (now - FRESH_PAUSE_S,)).fetchall()
+            if not rows:
+                return moved
+            db.execute("BEGIN IMMEDIATE")
+            phone = self.meta(db, "hosted_tasks", {})
+            for row in rows:
+                goal = self.decode(db.execute("SELECT * FROM goals WHERE id=?", (row["id"],)).fetchone())
+                # A pause the owner pressed is theirs, even when the job happens to be at its limit too.
+                if (str(goal["detail"] or "").startswith("Paused by user") or not needs_more(goal)
+                        or any(item in phone for item in self.lineage(goal["id"], db))):
+                    continue
+                used = self.meta(db, "auto_more:" + goal["id"], 0)
+                if used >= AUTO_MORE:
+                    continue
+                self.action({"action": "keep_going", "id": goal["id"]}, db)
+                self.set_meta(db, "auto_more:" + goal["id"], used + 1)
+                self.event(db, goal["id"], "limits", {"summary": f"It needed more steps, so it carried on by itself ({used + 1} of {AUTO_MORE})"})
+                moved.append(goal["id"])
+        return moved
+
+    def resume_interrupted(self, now=None):
+        """Jobs cut off by a restart or an update carry on from their saved work, once. A second cut waits for the owner."""
+        now = time.time() if now is None else now
+        resumed = []
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for row in db.execute("SELECT * FROM goals WHERE state='paused' AND lease IS NULL AND updated>?", (now - FRESH_RESTART_S,)).fetchall():
+                goal = self.decode(row)
+                if not str(goal["detail"] or "").startswith(INTERRUPTED) or self.meta(db, "restarted:" + goal["id"]):
+                    continue
+                self.set_meta(db, "restarted:" + goal["id"], True)
+                # The next cycle is told it was cut off, so nothing that went out is done a second time (runtime prompt).
+                db.execute("UPDATE goals SET checkpoint=? WHERE id=?", (json.dumps({**goal["checkpoint"], "restarted": True}), goal["id"]))
+                try:
+                    self.action({"action": "resume", "id": goal["id"]}, db)
+                except ValueError:
+                    continue
+                self.event(db, goal["id"], "resumed", {"summary": "Smara was restarted while this was working, so it is carrying on from its saved work"})
+                resumed.append(goal["id"])
+        return resumed
+
+    def watches_holding(self):
+        """Watch runs that found something: the watch waits for the owner to look, so they have to be told."""
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='goal_schedules'").fetchone():
+                return set()
+            return {row[0] for row in db.execute("SELECT g.id FROM goal_schedules s JOIN goals g ON g.id=s.goal_id "
+                                                 "WHERE s.enabled=1 AND s.watch=1 AND g.state='ready_for_review'")}
+
     def recover(self):
         # Only the process holding supervisor_lock may recover abandoned leases.
         with self.connect() as db:
@@ -735,7 +795,7 @@ class GoalStore:
             rows = db.execute("SELECT id,state FROM goals WHERE lease IS NOT NULL").fetchall()
             for row in rows:
                 self.event(db, row["id"], "recovery", {"summary": "Supervisor interrupted; saved session retained. Resume explicitly."})
-            db.execute("UPDATE goals SET state=CASE WHEN state='stopped' THEN state ELSE 'paused' END,lease=NULL,turn_id=NULL,detail='Interrupted supervisor; inspect the saved session before resuming' WHERE lease IS NOT NULL")
+            db.execute("UPDATE goals SET state=CASE WHEN state='stopped' THEN state ELSE 'paused' END,lease=NULL,turn_id=NULL,detail='Interrupted supervisor; inspect the saved session before resuming',updated=? WHERE lease IS NOT NULL", (time.time(),))
             db.execute("UPDATE goal_requests SET state='expired' WHERE state IN ('pending','answered')")
             # Telegram sends accepted before a crash have uncertain delivery.
             db.execute("UPDATE telegram_outbox SET state='unknown' WHERE state='sending'")
@@ -809,6 +869,8 @@ def operate(request, *, store=None):
                  and g["created"] > time.time() - 7 * 86400 and g["id"] not in {r["id"] for r in raw_goals}] if request.get("workspace") else []
         goals = [{**g, "spec": {**g["spec"], "objective": g["spec"]["objective"][:500], "success_criteria": g["spec"]["success_criteria"][:500]},
             "checkpoint": {k: str(g["checkpoint"].get(k, ""))[:2000] for k in ("summary", "next_step")}} for g in raw_goals + phone]
+        holding = store.watches_holding()
+        goals = [{**g, "holding": True} if g["id"] in holding else g for g in goals]
         selected = next((goal for goal in raw_goals if goal["lease"]),
             next((goal for goal in raw_goals if goal["state"] not in TERMINAL), None))
         current = store.get(selected["id"]) if selected else None

@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 import time
 import uuid
-from .native_goals import GoalStore, goal_spec, workspace_key
+from .native_goals import INTERRUPTED, GoalStore, goal_spec, workspace_key
 
 
 def initialize(store):
@@ -176,16 +176,25 @@ def enqueue_due(store, now=None):
             if row["runs"] >= row["max_runs"]:
                 db.execute("UPDATE goal_schedules SET enabled=0,detail='Wake allowance exhausted' WHERE id=?", (row["id"],)); continue
             if row["goal_id"]:
-                prior = db.execute("SELECT state,checkpoint,detail FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
+                prior = db.execute("SELECT state,checkpoint,detail,lease FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
                 if row["watch"] and prior and quiet_watch_leftover(prior):
                     # A watch that found nothing closes itself, so a quiet inbox never piles up reviews. A report with
                     # anything in it still waits for the owner, and nothing here changes anything outside the PC.
                     db.execute("UPDATE goals SET state='completed',updated=?,detail='Nothing new; closed automatically' WHERE id=? AND state=? AND lease IS NULL",
                                (now, row["goal_id"], prior["state"]))
                     store.event(db, row["goal_id"], "completed", {"summary": "Nothing new; closed automatically"})
-                    prior = db.execute("SELECT state,checkpoint FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
-                if not prior or prior["state"] != "completed":
-                    db.execute("UPDATE goal_schedules SET detail='Waiting for prior goal acceptance; no automatic replay' WHERE id=?", (row["id"],)); continue
+                    prior = db.execute("SELECT state,checkpoint,detail,lease FROM goals WHERE id=?", (row["goal_id"],)).fetchone()
+                # A repeat waits only while the last run is still at work (or about to carry on after a restart), waits for an
+                # answer, or the owner paused it; a watch also waits while something it found has not been looked at, so it does
+                # not report the same thing again. The owner is shown and told about both. Anything else never ends a repeat
+                # silently: a report not accepted, a run that got stuck or was stopped, or one since removed.
+                if prior:
+                    state, detail = prior["state"], str(prior["detail"] or "")
+                    cut_off = state == "paused" and detail.startswith(INTERRUPTED) and not store.meta(db, "restarted:" + row["goal_id"])
+                    if (prior["lease"] or state in ("queued", "running", "awaiting_approval") or cut_off
+                            or (state == "paused" and detail.startswith("Paused by user"))
+                            or (row["watch"] and state == "ready_for_review")):
+                        db.execute("UPDATE goal_schedules SET detail='Waiting for the last run to finish' WHERE id=?", (row["id"],)); continue
             spec = json.loads(row["spec"])
             if row["watch"]:
                 spec["objective"] = watch_objective(spec["objective"], now - row["interval"])

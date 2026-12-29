@@ -49,6 +49,44 @@ export function jobNotices(previous: Record<string, string> | null, goals: Goal[
   return { states, notices };
 }
 
+export type Waiting = { key: string; goalId: string; action: "keep_going" | "resume" | "open"; label: string; text: string };
+const WAITING_SECONDS = 3 * 86_400;
+
+/** Why a stuck job stopped, in words: the runner's own wording means nothing to the owner. */
+function problem(detail: string, next: string): string {
+  if (detail.startsWith("Two cycles produced no new")) return "it was going round without getting further and needs a hint";
+  if (detail && !detail.startsWith("Cycle interrupted")) return clip((next || detail).replace(/[A-Za-z]:\\(?:[^\\\s]+\\)+/g, ""), 160);
+  if (/429|RateLimit/i.test(detail)) return "the AI service was busy";
+  return /Timeout/i.test(detail) ? "it ran out of time" : "it hit a problem and stopped";
+}
+
+/** What is waiting for the owner right now, read from the jobs' states rather than their changes, so it is still shown after a
+ *  restart: an OK they owe, more steps a job needs, or a problem it could not get past. Phone tasks ask on the phone. */
+export function needsYou(goals: Goal[], now: number, hidden: Set<string>, nameOf: (agentId: string | undefined) => string): Waiting[] {
+  const found: Waiting[] = [];
+  for (const goal of goals) {
+    if (fromPhone(goal)) continue;
+    const asks = goal.state === "awaiting_approval";
+    // The background worker carries these on by itself, so each is shown only when it is still there a little later. A pause
+    // the owner pressed is theirs and is never listed.
+    const paused = goal.state === "paused" && !goal.lease && !String(goal.detail || "").startsWith("Paused by user");
+    const more = paused && !!goal.needs_more && now - goal.updated > 5;
+    const cut = paused && !more && /^(Interrupted supervisor|Supervisor stopped)/.test(String(goal.detail || "")) && now - goal.updated > 60;
+    const stuck = goal.state === "blocked" && !goal.lease;
+    const found_ = goal.state === "ready_for_review" && !!goal.holding;
+    if (!(asks || more || cut || stuck || found_) || (!asks && now - goal.updated > WAITING_SECONDS)) continue;
+    const key = `${goal.id}:${goal.state}:${Math.floor(goal.updated)}`;
+    if (hidden.has(key)) continue;
+    const who = nameOf(goal.spec.agent_id), task = clip(taskWords(goal), 80);
+    found.push(asks ? { key, goalId: goal.id, action: "open", label: "Answer", text: `${who} is waiting for your OK: ${task}` }
+      : found_ ? { key, goalId: goal.id, action: "open", label: "Look", text: `${who}'s watch found something. It carries on once you have looked: ${task}` }
+      : cut ? { key, goalId: goal.id, action: "resume", label: "Keep going", text: `${who} was cut off again when Smara restarted: ${task}` }
+      : more ? { key, goalId: goal.id, action: "keep_going", label: "Keep going", text: `${who} isn't finished and needs your OK to carry on: ${task}` }
+      : { key, goalId: goal.id, action: "keep_going", label: "Try again", text: `${who} is stuck on “${task}”: ${problem(String(goal.detail || ""), String(goal.checkpoint?.next_step || ""))}` });
+  }
+  return found;
+}
+
 /** Jobs handed out with team_delegate: task id -> the chat that handed it out and when it was seen (seconds). Kept across restarts. */
 export type Handed = Record<string, { thread: string; at: number }>;
 const TASK_ID = /"task_id"\s*:\s*"([A-Za-z0-9_-]{1,64})"/;

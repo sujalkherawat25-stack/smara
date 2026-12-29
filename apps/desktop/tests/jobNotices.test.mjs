@@ -101,3 +101,25 @@ test("a task from the phone is announced when it arrives and when it is done, in
   const done = jobNotices(arrived.states, [phone("ready_for_review", { checkpoint: { summary: "Draft saved, not sent" } })], name);
   assert.deepEqual(plain(done.notices.map(n => n.text)), ["Your phone task is done: Draft saved, not sent"]);
 });
+
+test("what waits for the owner is read from the jobs' states, with one tap each, and survives a restart", () => {
+  const { needsYou } = load("jobNotices.ts");
+  const now = 1_000_000;
+  const jobs = [
+    goal("ask", "awaiting_approval", { updated: now - 900_000, lease: "x" }),            // an asked OK never goes stale
+    goal("more", "paused", { updated: now - 60, needs_more: true }),
+    goal("just", "paused", { updated: now - 1, needs_more: true }),                        // about to be carried on by itself
+    goal("mine", "paused", { updated: now - 60, detail: "Paused by user" }),               // the owner's own pause
+    goal("dead", "blocked", { updated: now - 60, detail: "Cycle interrupted while waiting for the model turn (TimeoutError)." }),
+    goal("said", "blocked", { updated: now - 60, detail: "Zepto shows a bot check; please clear it." }),
+    goal("old", "blocked", { updated: now - 20 * 86_400, detail: "Old problem" }),
+    goal("phone", "blocked", { updated: now - 60, spec: { from_phone: true } }),
+    goal("done", "ready_for_review", { updated: now - 60 }),
+  ];
+  const found = plain(needsYou(jobs, now, new Set(), name));
+  assert.deepEqual(found.map(item => [item.goalId, item.action, item.label]),
+    [["ask", "open", "Answer"], ["more", "keep_going", "Keep going"], ["dead", "keep_going", "Try again"], ["said", "keep_going", "Try again"]]);
+  assert.match(found[2].text, /it ran out of time/);
+  assert.match(found[3].text, /Zepto shows a bot check/);
+  assert.equal(needsYou(jobs, now, new Set(found.map(item => item.key)), name).length, 0);   // dismissed stays dismissed
+});

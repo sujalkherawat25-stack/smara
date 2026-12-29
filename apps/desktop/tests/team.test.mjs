@@ -67,7 +67,8 @@ test("routines are listed under their own employee, with a plain status line", (
   assert.deepEqual(t.routinesFor([mine, other, manager], "smara").map(r => r.id), ["c"]);
   assert.match(t.routineLine(mine), /^Check Tally for unpaid invoices · every day · next .* · 2\/30 runs$/);
   assert.match(t.routineLine({ ...mine, enabled: 0 }), /paused/);
-  assert.match(t.routineLine({ ...mine, goal_state: "awaiting_acceptance" }), /waiting for you to accept the last report/);
+  assert.match(t.routineLine({ ...mine, goal_state: "awaiting_approval" }), /waiting for your OK/);
+  assert.match(t.routineLine({ ...mine, goal_state: "ready_for_review" }), /next /);
 });
 
 test("a weekly routine on a set day shows the day and time; an older weekly one still says every week", () => {
