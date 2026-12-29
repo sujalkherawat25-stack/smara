@@ -218,7 +218,7 @@ def test_a_new_job_cannot_wait_for_one_that_has_stopped(setup, monkeypatch):
     monkeypatch.setattr(management, "preferences", lambda: {"workspace": str(setup), "active_model": "glm"})
     for state in ("blocked", "paused", "stopped"):
         monkeypatch.setattr(team, "_tasks", lambda employee="", state=state: [{"id": "g1", "employee": "kiran", "state": state}])
-        with pytest.raises(ValueError, match="Kiran's job g1 has stopped.*tap Keep going on it.*without 'after'"):
+        with pytest.raises(ValueError, match="Kiran's job g1 has stopped.*button to carry it on.*without 'after'"):
             team.call("team_delegate", {"employee": "Kiran", "task": "Resume g1 from its saved state", "after": ["g1"]}, str(setup))
     assert created == []
     monkeypatch.setattr(team, "_tasks", lambda employee="": [{"id": "g1", "employee": "kiran", "state": "running"}])

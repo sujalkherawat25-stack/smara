@@ -606,8 +606,8 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
                 names = {a["id"]: a["name"] for a in native_agents.roster(_settings())}
                 who = ", ".join(dict.fromkeys(f"{names.get(t['employee'], t['employee'])}'s job {t['id']}" for t in stopped))
                 raise ValueError(f"{who} has stopped and is not working, so a job waiting for it would never start. Smara cannot "
-                                 "restart it: tell the owner what it was doing and that they can tap Keep going on it. If this new "
-                                 "job can do the work on its own, hand it over without 'after'.")
+                                 "restart it: tell the owner what it was doing; the chat lists it with a button to carry it on. If "
+                                 "this new job can do the work on its own, hand it over without 'after'.")
         caller = _caller()
         if caller:
             from .native_goals import GoalStore

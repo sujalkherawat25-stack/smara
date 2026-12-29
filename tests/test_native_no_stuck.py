@@ -80,7 +80,8 @@ def test_the_phone_hears_once_about_each_job_that_waits(tmp_path, monkeypatch):
     monkeypatch.setenv(crm_desk.REPORT_SINK, str(sink))
     store = GoalStore(tmp_path / "goals.sqlite")
     stuck = create(store, tmp_path, objective="Renew the licence on the portal")
-    store.finish(store.claim(stuck), checkpoint(decision="blocked"), "blocked", "The portal asks for a CAPTCHA")
+    store.finish(store.claim(stuck), checkpoint(decision="blocked", next_step="Clear the CAPTCHA on the portal"), "blocked",
+                 "The form could not be opened")
     paused = create(store, tmp_path, objective="Paused by me")
     store.action({"action": "pause", "id": paused})
     phone = create(store, tmp_path, objective="Phone one")

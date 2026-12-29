@@ -609,7 +609,7 @@ def test_a_job_whose_predecessor_was_stopped_or_removed_pauses_instead_of_runnin
     assert resumed["id"] == b and resumed["spec"]["objective"] == "B" and not resumed["spec"].get("after")
 
 
-def test_a_handed_over_job_that_hits_a_problem_is_tried_once_more_but_the_owners_own_task_waits_for_them(tmp_path):
+def test_any_job_that_hits_a_problem_is_tried_once_more_and_then_waits_for_the_owner(tmp_path):
     store = GoalStore(tmp_path / "goals.sqlite")
     failure = {"stage": "wait_for_model_turn", "error_type": "RuntimeError", "context": None}
     job = create(store, tmp_path, objective="Add the lead and send the quotation", agent_id="kiran")
@@ -619,7 +619,8 @@ def test_a_handed_over_job_that_hits_a_problem_is_tried_once_more_but_the_owners
         store.finish(goal, checkpoint(), "blocked", "Cycle interrupted", failure=failure)
     retried = store.get(job)
     assert retried["state"] == "queued" and "Kiran's job hit a problem, so it is being tried once more" == retried["detail"]
-    assert store.get(own)["state"] == "blocked"                      # the owner sees their own task stop and decides
+    assert store.get(own)["state"] == "queued" and store.get(own)["detail"] == "It hit a problem, so it is being tried once more"
+    store.action({"action": "stop", "id": own})
     again = store.claim(job)
     store.finish(again, checkpoint(summary="Still failing"), "blocked", "Cycle interrupted", failure=failure)
     assert store.get(job)["state"] == "blocked"                      # once only: then the owner is told
@@ -629,6 +630,10 @@ def test_a_handed_over_job_that_hits_a_problem_is_tried_once_more_but_the_owners
     plain = create(store, tmp_path, objective="Employee decided it is blocked", agent_id="kiran")
     store.finish(store.claim(plain), checkpoint(decision="blocked"), "blocked", "Needs the owner's GSTIN")
     assert store.get(plain)["state"] == "blocked"                    # its own decision, not a failure: never retried
+    busy = create(store, tmp_path, objective="Asked while the service was busy")
+    store.finish(store.claim(busy), checkpoint(), "blocked", "Cycle interrupted",
+                 failure={**failure, "context": "provider_rate_limited"})
+    assert store.get(busy)["state"] == "queued" and store.claim(busy) is None        # tried again a little later, not at once
 
 
 def test_a_job_waiting_for_a_stopped_job_says_so_and_runs_once_it_has_reported(tmp_path):
@@ -637,7 +642,7 @@ def test_a_job_waiting_for_a_stopped_job_says_so_and_runs_once_it_has_reported(t
     b = create(store, tmp_path, objective="B", agent_id="kiran", after=[a])
     store.finish(store.claim(), checkpoint(decision="blocked"), "blocked", "Needs the owner")
     assert store.claim() is None
-    assert store.get(b)["detail"].startswith("Waiting for Scout's job, which has stopped: tap Keep going on it")
+    assert store.get(b)["detail"].startswith("Waiting for Scout's job, which has stopped and needs you")
     store.action({"action": "keep_going", "id": a})
     store.finish(store.claim(), checkpoint(summary="found it"), "completed", "ok")
     assert store.claim()["id"] == b
