@@ -82,6 +82,14 @@ test("a routine asks in plain words with the schedule", () => {
   assert.equal(view.summary, "Check unpaid invoices");
 });
 
+test("a weekly routine on a set day names that day on the card", () => {
+  const ask = params => askView({ method: "mcpServer/elicitation/request", params: { message: "Allow the smara_team MCP server to run tool \"team_routine\"?", _meta: { tool_name: "team_routine", tool_params: { employee: "Kiran", task: "Send last week's sales summary", every: "week", at: "09:00", ...params } } } });
+  assert.equal(ask({ weekday: "Monday" }).title, "Let Kiran do this every Monday at 09:00?");
+  assert.equal(ask({ weekday: "friday", at: "18:30" }).title, "Let Kiran do this every Friday at 18:30?");
+  assert.equal(ask({ weekday: "Sun" }).title, "Let Kiran do this every Sunday at 09:00?");
+  assert.equal(ask({}).title, "Let Kiran do this every week at 09:00?");
+});
+
 test("removing an employee is a risky ask with the name", () => {
   const view = askView({ method: "mcpServer/elicitation/request", params: { message: "Allow the smara_team MCP server to run tool \"team_remove\"?", _meta: { tool_name: "team_remove", tool_params: { employee: "Zoya" } } } });
   assert.equal(view.title, "Remove Zoya from the team?");

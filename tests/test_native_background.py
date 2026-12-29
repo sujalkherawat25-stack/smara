@@ -151,3 +151,35 @@ def test_an_old_ledger_gains_the_watch_column(tmp_path):
     assert schedules(store) == []
     with store.connect() as db:
         assert "watch" in {row["name"] for row in db.execute("PRAGMA table_info(goal_schedules)")}
+
+
+def test_a_weekday_schedule_needs_a_weekly_interval_and_a_time(tmp_path):
+    import datetime
+    store = GoalStore(tmp_path / "goals.sqlite")
+    base = {"name": "Weekly fixture", "max_runs": 2, "spec": {"workspace": str(tmp_path), "profile_id": "synthetic",
+            "objective": "Inspect public facts", "success_criteria": "Evidence", "max_requests": 2}}
+    with pytest.raises(ValueError, match="only for a schedule that runs every week"):
+        add(store, {**base, "interval_seconds": 86400, "weekday": 0, "at": "09:00"})
+    for day in (7, -1, True, "Monday"):
+        with pytest.raises(ValueError, match="only for a schedule that runs every week"):
+            add(store, {**base, "interval_seconds": 7 * 86400, "weekday": day, "at": "09:00"})
+    for clock in (None, "9:00", "24:00", "09:60"):
+        with pytest.raises(ValueError, match="HH:MM"):
+            add(store, {**base, "interval_seconds": 7 * 86400, "weekday": 0, "at": clock})
+    assert schedules(store) == []
+    add(store, {**base, "interval_seconds": 7 * 86400, "weekday": 2, "at": "07:30"})
+    row = schedules(store)[0]
+    when = datetime.datetime.fromtimestamp(row["due"])
+    assert (row["weekday"], row["clock"], when.weekday(), when.hour, when.minute) == (2, "07:30", 2, 7, 30)
+    assert 0 < row["due"] - time.time() <= 7 * 86400
+
+
+def test_an_old_ledger_gains_the_weekday_columns(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    with store.connect() as db:
+        db.execute("""CREATE TABLE goal_schedules (id TEXT PRIMARY KEY, name TEXT NOT NULL, spec TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL, interval INTEGER NOT NULL, max_runs INTEGER NOT NULL,
+            runs INTEGER NOT NULL DEFAULT 0, goal_id TEXT, detail TEXT NOT NULL DEFAULT 'Paused until explicitly enabled')""")
+    assert schedules(store) == []
+    with store.connect() as db:
+        assert {"watch", "weekday", "clock"} <= {row["name"] for row in db.execute("PRAGMA table_info(goal_schedules)")}

@@ -70,6 +70,13 @@ test("routines are listed under their own employee, with a plain status line", (
   assert.match(t.routineLine({ ...mine, goal_state: "awaiting_acceptance" }), /waiting for you to accept the last report/);
 });
 
+test("a weekly routine on a set day shows the day and time; an older weekly one still says every week", () => {
+  const weekly = { id: "w", name: "Kiran: Send last week's sales summary", enabled: 1, runs: 0, max_runs: 30, due: 0, interval: 7 * 86400, spec: { agent_id: "kiran" } };
+  assert.match(t.routineLine({ ...weekly, weekday: 0, clock: "09:00" }), /^Send last week's sales summary · every Monday at 09:00 · next /);
+  assert.match(t.routineLine({ ...weekly, weekday: null, clock: null }), / · every week · next /);
+  assert.match(t.routineLine(weekly), / · every week · next /);
+});
+
 test("a one-time reminder says once and its date, never every day", () => {
   const once = { id: "o", name: "Kiran: Remind me to call the supplier", enabled: 1, runs: 0, max_runs: 1, due: new Date(2026, 11, 18, 9, 0).getTime() / 1000, interval: 86400 };
   assert.match(t.routineLine(once), /^Remind me to call the supplier · once · on .*18.*$/);
