@@ -167,6 +167,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
     case "native_manage": {
       const request = (args.request ?? {}) as Record<string, unknown>;
       if (request.operation === "audit") return auditPreview(request) as T;
+      if (request.operation === "voice") return voicePreview((request.voice ?? {}) as Record<string, unknown>) as T;
       if (request.operation === "computer_control") return { selected: computerOn ? { expires: nowSeconds() + 24 * 60, scope: "apps", target: { title: "Chrome, TallyPrime" } } : null,
         targets: [], detail: "", control: { paused: false }, apps: [], known_apps: {}, hotkey: "Ctrl+Alt+Esc" } as T;
       if (request.operation === "agents" && (request.action === "skills" || request.action === "forget_skill")) return { skills: request.agent_id === "meera" && request.action === "skills" ? [
@@ -428,4 +429,39 @@ function clientDeskPreview(request: Record<string, unknown>) {
     today: { summary: { clients: 51, leads: 0, follow_ups_due: 1, filings_this_week: 35, filings_overdue: 2, documents_missing: 70, fees_overdue: 187875, conflicts: 1, unknown_sends: 0 },
       messages: [{ id: "m1", kind: "docs_missing", recipient: "office1@example.com", subject: "Documents for GSTR-3B", state: "sent", detail: "", channel: "email" },
         { id: "m2", kind: "fee_overdue", recipient: "98xxxxxx34", subject: "Fee reminder: bill FY-090", state: "handed_over", detail: "", channel: "whatsapp" }] } };
+}
+
+/** Voice in the preview: a fixed sentence comes back as "what you said", and speech is a short soft tone per clip. */
+async function voicePreview(voice: Record<string, unknown>): Promise<unknown> {
+  await new Promise(done => setTimeout(done, 600));
+  if (voice.action === "transcribe") return { transcript: "Is mahine sabse zyada paisa kis customer ka baaki hai?", language: "hi-IN" };
+  if (voice.action === "synthesize") return { audio: toneWav(Math.min(2.5, 0.4 + String(voice.text ?? "").length / 120)), mime: "audio/wav" };
+  return { configured: true };
+}
+
+function toneWav(seconds: number): string {
+  const rate = 16000, frames = Math.floor(rate * seconds), bytes = new Uint8Array(44 + frames * 2), view = new DataView(bytes.buffer);
+  const text = (at: number, word: string) => [...word].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + frames * 2, true); text(8, "WAVE"); text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, frames * 2, true);
+  for (let frame = 0; frame < frames; frame++) {
+    const fade = Math.min(1, frame / 800, (frames - frame) / 800);
+    view.setInt16(44 + frame * 2, Math.round(Math.sin(2 * Math.PI * 330 * frame / rate) * 1800 * fade), true);
+  }
+  let binary = ""; for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+// Preview only: a pretend microphone that "speaks" for a moment and then goes quiet, so the talk loop can run without a real mic.
+if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("fakemic") && navigator.mediaDevices) {
+  navigator.mediaDevices.getUserMedia = async () => {
+    const audio = new AudioContext(), tone = audio.createOscillator(), gain = audio.createGain(), out = audio.createMediaStreamDestination();
+    tone.frequency.value = 220; gain.gain.value = 0;
+    const now = audio.currentTime;
+    gain.gain.setValueAtTime(0, now); gain.gain.setValueAtTime(0.4, now + 0.7); gain.gain.setValueAtTime(0.05, now + 1.3);
+    gain.gain.setValueAtTime(0.4, now + 1.45); gain.gain.setValueAtTime(0, now + 2.3);
+    tone.connect(gain).connect(out); tone.start();
+    return out.stream;
+  };
 }

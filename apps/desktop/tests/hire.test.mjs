@@ -65,5 +65,5 @@ test("a kept list is reused only for the same team", () => {
 
 test("the Voice button is as wide as its word, not a round icon button", () => {
   const css = readFileSync(new URL("../src/ui/simple.css", import.meta.url), "utf8");
-  assert.match(css, /\.composer-toolbar \.voice-mode-toggle \{ width: auto;/);
+  assert.match(css, /\.composer-toolbar \.talk-button \{ width: auto;/);
 });

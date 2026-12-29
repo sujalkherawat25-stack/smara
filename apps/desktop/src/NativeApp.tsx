@@ -32,8 +32,10 @@ import { hostedStatus, type HelperSnapshot } from "./hostedStatus";
 import { invoke } from "@tauri-apps/api/core";
 import NativeSettings from "./NativeSettings";
 import { memoryShouldBeOn } from "./NativeMemorySettings";
-import NativeVoice, { playSpeech } from "./NativeVoice";
-import { lastReply, loadVoiceAuto, loadVoiceMode, saveVoiceAuto, saveVoiceMode, spokenSummary } from "./voiceFlow";
+import NativeVoice from "./NativeVoice";
+import NativeTalk from "./NativeTalk";
+import { askView } from "./askCard";
+import { loadVoiceAuto, saveVoiceAuto } from "./voiceFlow";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
 import NativeFilePreview from "./NativeFilePreview";
 import NativeContextPicker from "./NativeContextPicker";
@@ -213,28 +215,8 @@ export default function NativeApp() {
   const [plusOpen, setPlusOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 860);
   const [voiceAuto, setVoiceAuto] = useState(() => loadVoiceAuto(typeof window === "undefined" ? undefined : window.localStorage));
-  // Voice mode: talk, it sends when you stop, and the reply to what you said is read out (the start of it; the rest stays on screen).
-  const [voiceMode, setVoiceMode] = useState(() => loadVoiceMode(typeof window === "undefined" ? undefined : window.localStorage));
-  const [speaking, setSpeaking] = useState(false);
-  const speakNext = useRef(false), speakRun = useRef(0), speakStop = useRef<(() => void) | null>(null);
-  const stopSpeaking = () => { speakRun.current++; speakStop.current?.(); speakStop.current = null; setSpeaking(false); };
-  const toggleVoiceMode = () => {
-    if (voiceMode) { stopSpeaking(); speakNext.current = false; saveVoiceMode(window.localStorage, false); setVoiceMode(false); return; }
-    if (!window.confirm("Voice mode: tap the mic (or press Ctrl+Space), talk, and your message is sent when you stop. Smara then says the start of its answer out loud.\n\nYour recording and the spoken answer go through Smara's speech service (Sarvam) and are not kept. Turn it on?")) return;
-    saveVoiceMode(window.localStorage, true); setVoiceMode(true);
-  };
-  useEffect(() => {
-    if (busy || !speakNext.current) return;
-    if (items[items.length - 1]?.kind === "user") return;              // the answer has not started yet
-    speakNext.current = false;
-    const text = voiceMode ? spokenSummary(lastReply(items)) : "";
-    if (!text) return;
-    const run = ++speakRun.current; setSpeaking(true);
-    void playSpeech(text, () => speakRun.current === run, done => { speakStop.current = done; })
-      .catch(() => undefined)
-      .finally(() => { if (speakRun.current === run) { setSpeaking(false); speakStop.current = null; } });
-  }, [busy, items]);
-  useEffect(() => () => { speakRun.current++; speakStop.current?.(); }, []);
+  // Talk with Smara: a hands-free view over this chat (NativeTalk). Everything said and answered stays in the chat.
+  const [talkOpen, setTalkOpen] = useState(false);
   useEffect(() => {
     if (!morePanesOpen && !plusOpen) return;
     const close = (event: MouseEvent) => { if (!(event.target as Element | null)?.closest?.(".tools-menu, .plus-menu")) { setMorePanesOpen(false); setPlusOpen(false); } };
@@ -1394,6 +1376,9 @@ export default function NativeApp() {
   const offer = !mineApprovals.length && !goalWorking && !goalPending && !uncertain ? skillOffer(transcriptItems, busy) : null;
   const agentThreads = chatsForAgent(threads, roster, selectedAgent || roster.default);
   const currentAgent = agentById(roster, selectedAgent || roster.default);
+  const askCard = mineApprovals[0] ? <NativeAskCard key={String(mineApprovals[0].id)} request={mineApprovals[0]} waiting={mineApprovals.length} relevant={approvalRelevant(mineApprovals[0])} agentName={currentAgent?.name ?? "Smara"}
+          onDecide={allow => void decide(mineApprovals[0], allow)} onAnswer={given => void answerQuestions(mineApprovals[0], given)}
+          onOpenOwner={typeof mineApprovals[0].params.threadId === "string" && threads.some(thread => thread.id === mineApprovals[0].params.threadId) && mineApprovals[0].params.threadId !== threadId ? () => void selectThread(String(mineApprovals[0].params.threadId)) : undefined} /> : null;
   const avatarInitial = currentAgent?.id === MANAGER_ID ? "S" : currentAgent ? initials(currentAgent.name) : "S";
   const avatarTone = !currentAgent || currentAgent.id === MANAGER_ID ? "manager" : agentTone(currentAgent);
   const agentSearch = agentQuery.trim().toLowerCase();
@@ -1617,6 +1602,8 @@ export default function NativeApp() {
         <button className={`settings-button${settingsOpen ? " selected" : ""}`} disabled={navigationLocked} onClick={() => void toggleSettings()}>Settings</button>
       </div>
     </aside>{railOpen && <div className="rail-scrim" aria-hidden="true" onClick={() => setRailOpen(false)} />}<main>
+      {talkOpen && <NativeTalk key={workspace} agentName={currentAgent?.name ?? "Smara"} items={items} busy={busy} approval={askCard} approvalTitle={mineApprovals[0] ? askView(mineApprovals[0]).title : ""}
+        onSend={text => void send(text)} onStop={() => void stopTurn()} onClose={() => setTalkOpen(false)} />}
       <UpdateBanner busy={workLocked || workingElsewhere(runs, threadId).length > 0} />
       <header className="native-topbar">
         {!settingsOpen && <button className="rail-toggle" aria-label={railOpen ? "Hide the team list" : "Show the team list"} aria-expanded={railOpen} title={railOpen ? "Hide the team list" : "Show the team list"} onClick={() => setRailOpen(value => !value)}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg></button>}
@@ -1669,7 +1656,7 @@ export default function NativeApp() {
           {!!plain.details && plain.details !== plain.text && <details><summary>Details</summary>{plain.details}</details>}
         </div>;
       })()}
-      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} /> : <>
+      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} onSignedIn={() => void afterSignIn()} /> : <>
       <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" || panel === "hire" || panel === "routines" ? "with-board" : ""}`}>
       <div className="native-chat-area">
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
@@ -1701,9 +1688,7 @@ export default function NativeApp() {
       </div>
       <footer>{foreignApprovals[0] && typeof foreignApprovals[0].params.threadId === "string" && <button type="button" className="elsewhere-ask" onClick={() => void selectThread(String(foreignApprovals[0].params.threadId))}>
           {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}{teamGoals.filter(goal => goal.state === "awaiting_approval" && goal.id !== shownTask?.id).slice(0, 1).map(goal => <button type="button" key={goal.id} className="elsewhere-ask" onClick={() => openTask(goal)}>
-          {agentById(roster, goal.spec.agent_id || roster.default)?.name ?? "A task"} needs your OK<span>Open it</span></button>)}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? <NativeAskCard key={String(mineApprovals[0].id)} request={mineApprovals[0]} waiting={mineApprovals.length} relevant={approvalRelevant(mineApprovals[0])} agentName={currentAgent?.name ?? "Smara"}
-          onDecide={allow => void decide(mineApprovals[0], allow)} onAnswer={given => void answerQuestions(mineApprovals[0], given)}
-          onOpenOwner={typeof mineApprovals[0].params.threadId === "string" && threads.some(thread => thread.id === mineApprovals[0].params.threadId) && mineApprovals[0].params.threadId !== threadId ? () => void selectThread(String(mineApprovals[0].params.threadId)) : undefined} />
+          {agentById(roster, goal.spec.agent_id || roster.default)?.name ?? "A task"} needs your OK<span>Open it</span></button>)}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? (talkOpen ? null : askCard)
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
@@ -1728,11 +1713,11 @@ export default function NativeApp() {
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
           {busy && <button className="stop-button" type="button" aria-label="Stop response" title="Stop response" disabled={reviewBusy || connecting || loadingThread || goalPending || !turnId} onClick={() => void stopTurn()}>Stop</button>}
           {(draft.trim() || pictures.length > 0) && <button className="primary" aria-label={busy ? "Send to the running task" : "Send message"} title={busy ? "Send now; the agent reads it at its next step" : "Send message"} type="submit" disabled={reviewBusy || waitingToSend || (loadingThread && !connecting) || goalPending || (guiding ? !draft.trim() : busy ? !turnId || uncertain || mineApprovals.length > 0 : workers.some(workerOutstanding) || (goalWorking && !/^\/goal(?:\s|$)/i.test(draft.trim())) || !profile || built !== true || (!draft.trim() && !pictures.length) || mineApprovals.length > 0)}>Send</button>}
-          <button type="button" className="voice-mode-toggle" aria-pressed={voiceMode} title={voiceMode ? "Voice mode is on: talk and Smara answers out loud. Tap to turn off." : "Voice mode: talk to Smara and hear the answer"} onClick={toggleVoiceMode}>{voiceMode ? "Voice on" : "Voice"}</button>
-          <NativeVoice key={workspace + threadId} instant={voiceMode} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || mineApprovals.length > 0} onStart={stopSpeaking}
-            onTranscript={text => { if (!voiceMode) { setDraft(current => current ? current + "\n" + text : text); return; } if (!text.trim()) return; speakNext.current = true; void send(text); }} onAuto={setVoiceAuto} />
+          <button type="button" className="talk-button" title={profile ? "Talk with Smara: speak, and hear the answer. Hands-free." : "Talk needs an AI service first: sign in, or add one in Settings > Models."} disabled={navigationLocked || !profile || built !== true} onClick={() => setTalkOpen(true)}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" /></svg>Talk</button>
+          <NativeVoice key={workspace + threadId} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || mineApprovals.length > 0}
+            onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} onAuto={setVoiceAuto} />
         </div></div>
-      </form>}<div className="composer-status">{speaking && <span className="voice-speaking" role="status">Speaking… <button type="button" className="text-button" onClick={stopSpeaking}>Stop</button></span>}{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
+      </form>}<div className="composer-status">{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
       {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={workLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
       {panel === "browser" && <NativeBrowser locked={workLocked} />}

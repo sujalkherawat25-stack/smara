@@ -49,3 +49,12 @@ test("the sign-in check keeps running while the window redraws (it must not rest
   assert.match(source, /changed\.current = onChange/);
   assert.match(source, /\}, POLL_MS\);\s*return \(\) => window\.clearInterval\(timer\);\s*\}, \[state\.waiting\]\);/);
 });
+
+test("someone who skipped sign-in can still sign in from Settings > Models, where every hint points", () => {
+  const settings = readFileSync(new URL("../src/NativeSettings.tsx", import.meta.url), "utf8");
+  assert.match(settings, /: <SignInCard helperLabel="" locked=\{disabled\} onChange=\{\(\) => onSignedIn\?\.\(\)\} \/>\}/);
+  const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /<NativeSettings [^\n]*onSignedIn=\{\(\) => void afterSignIn\(\)\}/);
+  const empty = readFileSync(new URL("../src/ui/EmptyChat.tsx", import.meta.url), "utf8");
+  assert.match(empty, /Sign in to Smara, or add your own AI service, in Settings > Models to get started\./);
+});

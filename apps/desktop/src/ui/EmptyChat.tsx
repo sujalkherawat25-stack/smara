@@ -40,7 +40,7 @@ export function EmptyChat({ agent, projectLabel, hasModel, modelsSaved, connecti
     <div className="empty-chat">
       <h1>{agent && agent.id !== "smara" ? `What should ${agent.name} work on?` : "What should we work on?"}</h1>
       <div className="empty-role">{agent?.role && agent.id !== "smara" ? `${agent.role} · ${projectLabel}` : projectLabel}</div>
-      {!hasModel && <p className="empty-hint">{modelsSaved ? "Pick your model in the box next to the message field to get started." : "Add an AI service in Settings to get started."}</p>}
+      {!hasModel && <p className="empty-hint">{modelsSaved ? "Pick your model in the box next to the message field to get started." : "Sign in to Smara, or add your own AI service, in Settings > Models to get started."}</p>}
       {hasModel && connecting && <p className="empty-hint">Getting things ready…</p>}
       {gallery && <>
         <p className="empty-hint">Pick the kind of work you do, then tap a job to start. You can change the words before you send.</p>

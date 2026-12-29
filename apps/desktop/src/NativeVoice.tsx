@@ -29,26 +29,35 @@ export function speechChunks(text: string): string[] {
  */
 export async function playSpeech(text: string, live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void): Promise<void> {
   const language = speechLanguage(text);
-  for (const chunk of speechChunks(text)) {
-    if (!live()) return;
-    const response = await voiceRequest<{ audio: string }>("synthesize", { text: chunk, language });
-    if (!live()) return;
-    const raw = Uint8Array.from(atob(response.audio), char => char.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([raw], { type: "audio/wav" }));
-    const audio = new Audio(url);
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const finish = (reason?: unknown) => {
-        if (settled) return;
-        settled = true; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
-        if (reason) reject(reason); else resolve();
-      };
-      hold(() => { audio.pause(); finish(); }, audio); audio.onended = () => finish();
-      audio.onerror = () => finish(new Error("Audio playback is unavailable"));
-      void audio.play().catch(reason => finish(reason));
-    });
-    hold(null, null);
-  }
+  const chunks = speechChunks(text);
+  // The next clip is fetched once this one is playing, so a long answer has no silent gap between sentences, and a clip
+  // that cannot play stops all further speech requests.
+  const fetchClip = (chunk: string) => voiceRequest<{ audio: string }>("synthesize", { text: chunk, language });
+  let pending: Promise<{ audio: string }> | null = chunks.length ? fetchClip(chunks[0]) : null;
+  const drop = () => { pending?.catch(() => undefined); pending = null; };
+  try {
+    for (let index = 0; index < chunks.length; index++) {
+      if (!live() || !pending) { drop(); return; }
+      const response = await pending;
+      pending = null;
+      if (!live()) return;
+      const raw = Uint8Array.from(atob(response.audio), char => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([raw], { type: "audio/wav" }));
+      const audio = new Audio(url);
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (reason?: unknown) => {
+          if (settled) return;
+          settled = true; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
+          if (reason) reject(reason); else resolve();
+        };
+        hold(() => { audio.pause(); finish(); }, audio); audio.onended = () => finish();
+        audio.onerror = () => finish(new Error("Audio playback is unavailable"));
+        void audio.play().then(() => { if (!settled && live() && index + 1 < chunks.length) pending = fetchClip(chunks[index + 1]); }).catch(reason => finish(reason));
+      });
+      hold(null, null);
+    }
+  } catch (reason) { drop(); throw reason; }
 }
 
 export function ReadAloud({ text, disabled = false }: { text: string; disabled?: boolean }) {
