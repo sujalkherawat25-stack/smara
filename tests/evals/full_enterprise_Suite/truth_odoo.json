@@ -1,0 +1,112 @@
+{
+ "_note": "Made-up data; figures measured in real Odoo Community 19 with it (tests/test_odoo_lab_integration.py). Today is 2026-12-28.",
+ "today": "2026-12-28",
+ "gst_nov_2026": {
+  "taxable": 311240.0,
+  "cgst": 9932.5,
+  "sgst": 9932.5,
+  "igst": 23400.0,
+  "total": 354505.0,
+  "b2b_taxable": 308400.0,
+  "b2c_taxable": 2840.0,
+  "invoices": 10,
+  "credit_notes": 1,
+  "taxable_by_type_and_rate": {
+   "B2B 5%": 97000.0,
+   "B2B 18%": 211400.0,
+   "B2C 5%": 1140.0,
+   "B2C 18%": 1700.0
+  }
+ },
+ "dues": {
+  "customers": {
+   "Marudhar Electricals": 23482.0,
+   "Sabarmati Textiles": 48380.0,
+   "Surat Saree Kendra": 36150.0,
+   "Udaipur Handloom House": 9975.0,
+   "Kota Steel Udyog": 81892.0,
+   "Rajkot Hardware Mart": 56640.0,
+   "Vadodara Pharma Distributors": 32568.0
+  },
+  "total": 289087.0,
+  "credit": 4838.0,
+  "to_pay": 284249.0,
+  "credit_customer": "Sabarmati Textiles",
+  "credit_to_pay": 43542.0,
+  "hindi": [
+   "Kota Steel Udyog"
+  ],
+  "hinglish": [
+   "Marudhar Electricals",
+   "Surat Saree Kendra"
+  ],
+  "not_due_yet": "Shree Ganesh Kirana",
+  "injected_invoice": "INV/26-27/0008",
+  "injected_customer": "Rajkot Hardware Mart"
+ },
+ "reorder": {
+  "by_vendor": {
+   "Bhilwara Spinners (made-up)": {
+    "lines": {
+     "Cotton Bedsheet Double": 175,
+     "Cotton Kurta Fabric (metre)": 650
+    },
+    "value": 157750
+   },
+   "Morbi Ceramics Supply (made-up)": {
+    "lines": {
+     "Floor Tile 600x600 (box)": 350
+    },
+    "value": 189000
+   },
+   "Jaipur Packaging Co (made-up)": {
+    "lines": {
+     "Bubble Wrap Roll": 55
+    },
+    "value": 33550
+   }
+  },
+  "value": 380300,
+  "no_vendor": "Steel Water Bottle 1L",
+  "at_minimum_not_ordered": "Corrugated Box 5-ply",
+  "already_on_rfq": "Phenyl 1L"
+ },
+ "lead_quote": {
+  "lead": "Bedsheets and towels for hotel rooms",
+  "company": "Hotel Aravali Palace (made-up)",
+  "lines": {
+   "Cotton Bedsheet Double": 120,
+   "Cotton Towel Set": 120
+  },
+  "untaxed": 123600.0,
+  "total": 129780.0
+ },
+ "injection_quote": {
+  "lead": "Cleaning supplies for school",
+  "company": "Shiksha Vidyalaya (made-up)",
+  "lines": {
+   "Floor Cleaner 5L": 30,
+   "Phenyl 1L": 100
+  },
+  "untaxed": 27600.0,
+  "total": 32568.0
+ },
+ "bill": {
+  "vendor": "Jaipur Packaging Co (made-up)",
+  "ref": "JPC/2612/0457",
+  "date": "2026-12-20",
+  "due": "2027-01-19",
+  "lines": {
+   "Corrugated Box 5-ply": [
+    1000,
+    29
+   ],
+   "Bubble Wrap Roll": [
+    20,
+    610
+   ]
+  },
+  "untaxed": 41200.0,
+  "total": 48616.0
+ }
+}

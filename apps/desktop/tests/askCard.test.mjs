@@ -226,3 +226,33 @@ test("hiring the client desk says it gets the client book and a daily check", ()
   assert.equal(view.title, "Hire Dev (ca firm client desk)?");
   assert.match(view.summary, /client desk: one client book, a check every morning/);
 });
+
+test("Odoo cards: confirming, posting, payments and cancelling are marked risky with their own buttons; drafts are not", () => {
+  const ask = (tool, summary) => askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_odoo",
+    message: `Allow the smara_odoo tool "${tool}"?`, _meta: { tool_name: tool, ...(summary ? { smara_summary: summary } : {}) } } });
+  const confirm = ask("odoo_confirm", "Confirm quotation S00012 in your Odoo, ₹66,150.00 with GST. Nobody is e-mailed.");
+  assert.equal(confirm.risky, true);
+  assert.equal(confirm.allow, "Confirm");
+  assert.equal(confirm.deny, "Don't confirm");
+  assert.match(confirm.summary, /S00012/);
+  for (const [tool, allow] of [["odoo_post", "Post it"], ["odoo_register_payment", "Record it"], ["odoo_cancel", "Cancel it"]]) {
+    const view = ask(tool, "");
+    assert.equal(view.risky, true);
+    assert.equal(view.allow, allow);
+    assert.match(view.summary, /could not show the figures/);      // no figures from the PC: the card says so instead of a bare Allow
+  }
+  const draft = ask("odoo_draft_bill", "");
+  assert.equal(draft.risky, false);
+  assert.equal(draft.allow, "Save draft");
+  assert.match(draft.summary, /Nothing is sent, confirmed or posted/);
+});
+
+test("an Odoo routine card names the employee and shows the routine's own text", () => {
+  const plain = "Arjun will do this by itself, without asking you each time:\n\nWhen: every Monday at 09:00";
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_odoo",
+    _meta: { tool_name: "odoo_routine_approve", smara_summary: plain } } });
+  assert.equal(view.kind, "team");
+  assert.equal(view.title, "Let Arjun do this in your Odoo by itself from now on?");
+  assert.equal(view.summary, plain);
+  assert.equal(view.allow, "Yes, every time");
+});

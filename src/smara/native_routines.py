@@ -68,6 +68,11 @@ STEP_TOOLS = {
     "crm_import": ("Read new client and lead rows from your sheet", False),
     "crm_send": ("Send a message", True),
     "crm_report": ("Send you a short report", False),
+    # Odoo (native_odoo, odoo_routines): reading and DRAFTS only. Confirming, posting, payments and cancelling are no step here.
+    "odoo_reorder": ("Find products below their reorder level in your Odoo and save one DRAFT purchase order per vendor", False),
+    "odoo_dues": ("Write payment reminder drafts for overdue invoices in your Odoo, saved as a file (nothing is sent)", False),
+    "odoo_gst": ("Work out last month's GST summary from the posted invoices in your Odoo, saved as a file", False),
+    "odoo_routine_report": ("Send you a short report", False),
 }
 SWEEP_ITEMS = {"fee_overdue": "a client's fee is overdue", "docs_missing": "documents for a coming filing are missing",
                "lead_stale": "a lead has had no follow-up", "follow_up_due": "a follow-up is due",
@@ -136,6 +141,8 @@ def describe_segment(segment: dict) -> str:
 
 def make_card(routine: dict, employee_name: str) -> str:
     """The one card the owner approves: exactly what the routine will do every time, outward steps marked."""
+    if routine["steps"] and all(step["tool"].startswith("odoo_") for step in routine["steps"]):
+        return _odoo_card(routine, employee_name)
     scope = routine["scope"]
     lines = [f"{employee_name} will do this by itself, without asking you each time:", "",
              f"When: {describe_trigger(routine['trigger'])}", "Steps:"]
@@ -180,6 +187,18 @@ def make_card(routine: dict, employee_name: str) -> str:
     lines += ["", "It stops and asks you only for that item when: a new recipient, a new step or folder, an amount or count over the limit, "
               "changed message words, a reply from the client, or an error. The other items carry on.",
               "Never covered (asks every time): " + ", ".join(NEVER_LABELS.values()) + ".",
+              "You can pause, change or stop it any time in Routines."]
+    return "\n".join(lines)
+
+
+def _odoo_card(routine: dict, employee_name: str) -> str:
+    lines = [f"{employee_name} will do this by itself, without asking you each time:", "", f"When: {describe_trigger(routine['trigger'])}", "Steps:"]
+    lines += [f"  {index}. {STEP_TOOLS[step['tool']][0]}" for index, step in enumerate(routine["steps"], 1)]
+    if routine["scope"].get("folders"):
+        lines.append("Files: " + "; ".join(routine["scope"]["folders"]))
+    lines += ["Uses: your Odoo (reading and drafts only), and a short report to you on your Smara chat", "",
+              "It only reads and saves drafts in Odoo. Confirming an order, posting an invoice or bill, recording a payment, cancelling, "
+              "deleting, and sending anything to a customer or vendor are never covered: each asks you every time.",
               "You can pause, change or stop it any time in Routines."]
     return "\n".join(lines)
 

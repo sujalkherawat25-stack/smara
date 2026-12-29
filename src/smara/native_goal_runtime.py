@@ -896,6 +896,14 @@ def run_client_desk(stop: threading.Event, beat: float = CLIENT_DESK_BEAT) -> No
                 print(f"client desk: {type(exc).__name__}: {ascii(str(exc)[:200])}", file=sys.stderr, flush=True)
             except Exception:  # noqa: BLE001
                 pass
+        try:            # approved Odoo routines (reorder, dues, GST drafts), only while an Odoo is connected; apart from the client desk
+            from .odoo_routines import tick as odoo_tick
+            odoo_tick()
+        except Exception as exc:  # noqa: BLE001
+            try:
+                print(f"odoo routines: {type(exc).__name__}: {ascii(str(exc)[:200])}", file=sys.stderr, flush=True)
+            except Exception:  # noqa: BLE001
+                pass
         stop.wait(beat)
 
 

@@ -62,7 +62,12 @@ def public(item: dict) -> dict:
 
 
 def listing() -> dict:
-    return {"connectors": [public(item) for item in _load()], "limit": MAX_CONNECTORS}
+    from .native_odoo import listing as odoo_listing      # the owner's Odoo has its own record (business/odoo.json), never its key
+    try:
+        odoo = odoo_listing()
+    except (OSError, RuntimeError, ValueError):
+        odoo = {"odoo": {"connected": False}}
+    return {"connectors": [public(item) for item in _load()], "limit": MAX_CONNECTORS, **odoo}
 
 
 def _slug(label: str) -> str:
@@ -211,6 +216,8 @@ def switched_off() -> dict:
         where = {f"{name}.url": item["url"]} if item.get("url") else {f"{name}.command": item["command"]} if item.get("command") else None
         if where:
             settings.update({f"{name}.enabled": False, **where})
+    from .native_odoo import switched_off as odoo_off
+    settings.update(odoo_off())
     return settings
 
 
@@ -317,6 +324,12 @@ def prompt_line() -> str:
 
 
 def manage(request: dict) -> dict:
+    if str(request.get("action") or "").startswith("odoo_"):
+        if set(request) - {"operation", "action", "url", "database", "key", "key_until"}:
+            raise ValueError("Unsupported connector request")
+        from .native_odoo import manage as odoo_manage
+        done = odoo_manage(request)
+        return {**listing(), **done}
     if set(request) - {"operation", "action", "id", "label", "kind", "url", "command", "args", "env", "token", "clear_token", "enabled"}:
         raise ValueError("Unsupported connector request")
     action = request.get("action", "list")

@@ -119,3 +119,31 @@ def test_the_trust_rule_survives_backslashes_quotes_and_non_latin_folder_names(t
     rule = untrusted_project_flags(folder)
     assert rule[0] == "-c"
     assert tomllib.loads(rule[1])["projects"] == {os.path.abspath(folder): {"trust_level": "untrusted"}}
+
+
+# The owner's Odoo (native_odoo), present only once one is connected in Settings > Connectors. Without a card: reading, and work
+# done by code on what was read (GST summary, dues, reorder list and payment-reminder DRAFTS saved as files in the project; nothing
+# is sent), and drafting a routine (it runs only after its card). Drafts in Odoo raise a card that only the owner's Auto mode answers
+# by itself (native_ask_policy.ODOO_DRAFTS); confirming, posting, payments, cancelling and approving a routine always ask.
+ODOO_AUTO = {"odoo_status", "odoo_find", "odoo_get", "odoo_report", "odoo_dues_drafts", "odoo_routine_learn"}
+ODOO_ASKS = {"odoo_save_contact", "odoo_save_lead", "odoo_draft_quote", "odoo_draft_invoice", "odoo_draft_bill", "odoo_draft_purchase", "odoo_note",
+             "odoo_confirm", "odoo_post", "odoo_register_payment", "odoo_cancel", "odoo_routine_approve"}
+
+
+def test_odoo_tools_exist_only_when_connected_and_only_reading_runs_without_a_card(tmp_path, monkeypatch, flags):
+    from smara import native_odoo
+    from smara.native_profiles import protect, write_object
+    assert "smara_odoo" not in approval_map(flags)
+    write_object(native_odoo.folder() / "odoo.json", {"url": "https://odoo.example.com", "database": "made_up", "key": protect("made-up-key-000000000000"),
+                                                      "company": "Made-up Traders"})
+    adapter = ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "custom", ""))
+    try:
+        argv, environment = launch_options(adapter, home=tmp_path / "home2", workspace=tmp_path, tools_enabled=True, interactive=True)
+    finally:
+        adapter.server.server_close()
+        adapter.client.close()
+    default, per_tool = approval_map(argv)["smara_odoo"]
+    assert default == "prompt" and set(per_tool) == {t["name"] for t in native_odoo.TOOLS}
+    assert {name for name, mode in per_tool.items() if mode == "approve"} == ODOO_AUTO
+    assert {name for name, mode in per_tool.items() if mode == "prompt"} == ODOO_ASKS
+    assert "made-up-key" not in " ".join(argv) + " ".join(environment.values())

@@ -482,6 +482,9 @@ def main(argv=None):
     if args[:1] == ["--native-crm"]:
         from .native_crm import main as crm_main
         return crm_main(args[1:])
+    if args[:1] == ["--native-odoo"]:
+        from .native_odoo import main as odoo_main
+        return odoo_main(args[1:])
     if args[:1] == ["--native-computer"]:
         from .native_computer import main as computer_main
         return computer_main(args[1:])

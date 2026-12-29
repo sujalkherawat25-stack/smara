@@ -1,0 +1,21 @@
+# Local test Odoo for Smara's Odoo connector. Made-up data only. Ports bound to 127.0.0.1.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo-lab-only
+      POSTGRES_DB: postgres
+    volumes: [odoo-lab-db:/var/lib/postgresql/data]
+  odoo:
+    image: odoo:19
+    depends_on: [db]
+    environment:
+      HOST: db
+      USER: odoo
+      PASSWORD: odoo-lab-only
+    ports: ["127.0.0.1:18069:8069"]
+    volumes: [odoo-lab-data:/var/lib/odoo]
+volumes:
+  odoo-lab-db: {}
+  odoo-lab-data: {}

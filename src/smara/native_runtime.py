@@ -316,6 +316,13 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         settings["mcp_servers.smara_crm.env.SMARA_TASK_ID"] = task_id[:80]
     for entry in crm_tools:
         settings[f'mcp_servers.smara_crm.tools.{entry["name"]}.approval_mode'] = crm_approval(entry["name"])
+    # The owner's Odoo, only once they connected one in Settings > Connectors: reading runs, drafts follow the owner's mode, and
+    # confirming, posting, payments and cancelling ask on a card every time (native_odoo). Nothing is added while none is connected.
+    from .native_odoo import runtime_settings as odoo_settings
+    odoo_config = odoo_settings(workspace, agent_label)
+    if odoo_config and task_id:
+        odoo_config["mcp_servers.smara_odoo.env.SMARA_TASK_ID"] = task_id[:80]
+    settings.update(odoo_config)
     # Document tools (Word, Excel, PowerPoint, PDF, posters, and reading the owner's own files), built into Smara: no Office or
     # Python is needed on the PC. They write only new files inside the project folder, so they do not ask each time; file_replace, which puts one in place of the
     # owner's, does.

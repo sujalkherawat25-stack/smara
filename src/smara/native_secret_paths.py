@@ -32,7 +32,7 @@ ROAMING_ENTRIES = ("gh", "Microsoft/Credentials", "Microsoft/Protect", "Microsof
 LOCAL_ENTRIES = ("Microsoft/Credentials", "Microsoft/Vault", "Google/Chrome/User Data", "BraveSoftware/Brave-Browser/User Data",
                  "Microsoft/Edge/User Data", "Vivaldi/User Data", "Smara/connector-browser")
 # Smara's own secrets, next to its settings file.
-SMARA_STATE_ENTRIES = ("credentials.json", "hosted-approvals.json", "connectors.json", "browser-sessions", "browser-relays")
+SMARA_STATE_ENTRIES = ("credentials.json", "hosted-approvals.json", "connectors.json", "browser-sessions", "browser-relays", "business")
 
 # Smara's own folders under %LOCALAPPDATA%: scheduled jobs and logs, the installed app, the app window's data.
 SMARA_LOCAL_ENTRIES = ("Smara", "Smara Desktop", "com.syntarus.smara.desktop")

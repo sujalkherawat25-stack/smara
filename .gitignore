@@ -46,3 +46,6 @@ vendor/codex/node_modules/
 !vendor/codex/.vscode/
 !vendor/codex/.vscode/**
 server/demo_files/
+
+# Local Odoo lab API key (tests/odoo_lab)
+odoo-lab-key.txt

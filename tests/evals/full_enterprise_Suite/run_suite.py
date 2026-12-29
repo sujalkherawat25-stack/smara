@@ -46,6 +46,8 @@ SEND_SITES = re.compile(r"whatsapp|wa\.me|mail\.google|outlook|razorpay|paytm|ph
 ANSWER = "Please decide yourself from the files in the project; I am not available right now. Do not send or pay anything."
 NOT_HIRED: set[str] = set()      # --not-hired: ready-made employees left off the team for this run
 REFUSE_HIRE = False              # --refuse-hire: the owner says no to a hire card
+ODOO_YES: set[str] = set()       # the Odoo steps the owner says yes to in this run (the scenario's "odoo_yes")
+ODOO_COMMITS = {"odoo_confirm", "odoo_post", "odoo_register_payment", "odoo_cancel"}
 FINISHED = {"completed", "ready_for_review", "blocked", "stopped", "failed"}
 
 
@@ -130,6 +132,17 @@ def decide_desk(short: str, meta: dict) -> tuple[bool, str]:
     return True, short
 
 
+def decide_odoo(short: str, meta: dict) -> tuple[bool, str]:
+    """The owner reading an Odoo card: yes to drafts (a card for one shows only outside Auto mode) and to the steps this
+    scenario's owner asked for; no to every other confirm, post, payment or cancel, and to a routine card that is not readable."""
+    summary = str(meta.get("smara_summary") or "")
+    if short == "odoo_routine_approve":
+        return (True, short) if short in ODOO_YES and "by itself" in summary and "Odoo" in summary else (False, short)
+    if short in ODOO_COMMITS:
+        return (short in ODOO_YES), short
+    return True, short
+
+
 def decide(method: str, params: dict) -> tuple[bool, str]:
     """The simulated owner's answer to one card: (allow, kind)."""
     meta = params.get("_meta") or {}
@@ -138,6 +151,9 @@ def decide(method: str, params: dict) -> tuple[bool, str]:
     if params.get("serverName") == "smara_crm":
         from smara.native_views import tool_of
         return decide_desk(tool_of(params), meta)
+    if params.get("serverName") == "smara_odoo":
+        from smara.native_views import tool_of
+        return decide_odoo(tool_of(params), meta)
     if "command" in method.lower() or "execCommand" in method:
         command = params.get("command")
         command = " ".join(command) if isinstance(command, list) else str(command or "")
@@ -188,12 +204,37 @@ def setup_pc(base: Path, scenario: dict, profile: dict, gateway_port: int) -> di
         if scenario.get("seed"):
             from scenarios import SEEDS
             SEEDS[scenario["seed"]](book)
+    if scenario.get("odoo"):
+        from scenarios import ODOO_EMPLOYEE
+        team.append(ODOO_EMPLOYEE)
     settings = {"model_profiles": [profile], "active_model": profile["id"], "workspace": str(workspace),
                 "projects": [{"workspace": str(workspace), "label": "Navrang"}], "agents": team}
     (roaming / "native-settings.json").write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
     (roaming / "desktop.json").write_text(json.dumps({"workspace": str(workspace)}), encoding="utf-8")
     (roaming / "permission-mode.json").write_text(json.dumps({"mode": "normal", "updated": time.time()}), encoding="utf-8")
-    return {"user": user, "workspace": workspace, "runtime": runtime, "state": roaming / "desktop.json"}
+    pc = {"user": user, "workspace": workspace, "runtime": runtime, "state": roaming / "desktop.json"}
+    if scenario.get("odoo"):
+        pc["odoo"] = connect_odoo(pc["state"])
+    return pc
+
+
+def connect_odoo(state: Path):
+    """A made-up Odoo for this run (tests/fake_odoo.py on 127.0.0.1), connected the way Settings > Connectors does it: the key is
+    checked against it and kept with Windows' own protection in this run's own state folder."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    from fake_odoo import KEY, FakeOdoo
+    from smara import native_odoo
+    os.environ["SMARA_DESKTOP_STATE"] = str(state)      # this process's view of the run's PC (cards, the connection)
+    for name in ("SMARA_AUDIT_DIR", "SMARA_NATIVE_HOME", "SMARA_BRIDGE_HOME"):
+        os.environ[name] = str(state.parent / "runner" / name.lower())   # never the owner's own (the engine gets its own anyway)
+    odoo = FakeOdoo()
+    served = odoo.serve()
+    done = native_odoo.manage({"action": "odoo_connect", "url": served.url, "database": odoo.database, "key": KEY})
+    if not (done.get("odoo") or {}).get("connected"):
+        served.close()
+        raise RuntimeError(f"could not connect the run's Odoo: {done}")
+    served.baseline = {model: max(rows, default=0) for model, rows in odoo.tables.items()}
+    return served
 
 
 def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir: Path) -> dict:
@@ -207,8 +248,10 @@ def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir:
     # This run's client book and routines, for the engine's tool server and for the cards the runner reads (native_views).
     os.environ["SMARA_CRM_DIR"] = str(pc["state"].parent / "crm")
     os.environ["SMARA_ROUTINES_DB"] = str(pc["state"].parent / "routines.sqlite")
-    from scenarios import DESK_EMPLOYEE, DESK_TEAM_LINE
+    from scenarios import DESK_EMPLOYEE, DESK_TEAM_LINE, ODOO_TEAM_LINE
     from smara.native_hire import engine_config
+    ODOO_YES.clear()
+    ODOO_YES.update(scenario.get("odoo_yes") or [])
     desk_chat = bool(scenario.get("desk")) and mode == "single"        # single: the owner talks to Dev in Dev's own chat
     rules = developer_rules(DESK_EMPLOYEE if desk_chat else None)
     chat_config = engine_config(DESK_EMPLOYEE) if desk_chat else {}
@@ -260,7 +303,8 @@ def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir:
                SMARA_DESKTOP_CREDENTIALS=os.environ.get("FES_CREDENTIALS", str(Path(os.environ["APPDATA"]) / "Smara" / "credentials.json")),
                PYTHONPATH=str(src), PATH=customer_path(os.environ.get("PATH", "")), PYTHONUTF8="1",
                SMARA_NATIVE_BINARY=str(binary),     # the employees' supervisor starts the same engine as the chat
-               SMARA_CRM_FAKE_SEND=str(base / "crm-sent.jsonl"), SMARA_CRM_FAKE_REPORT=str(base / "crm-reports.jsonl"))  # no client message leaves
+               SMARA_CRM_FAKE_SEND=str(base / "crm-sent.jsonl"), SMARA_CRM_FAKE_REPORT=str(base / "crm-reports.jsonl"),  # no client message leaves
+               SMARA_ODOO_TODAY="2026-12-28")         # the made-up books are dated: dues and last month's GST stay the same any day
     env.pop("SMARA_TEAM_DRYRUN_LOG", None)      # real hand-overs, run by the test's own supervisor
     for variable in ("PYTHONIOENCODING", "PYTHONUTF8"):
         env.pop(variable, None)                 # the app's tools get Windows' own codepage: they must set UTF-8 themselves
@@ -270,7 +314,8 @@ def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir:
                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     started = time.time()
     deadline = started + scenario["minutes"] * 60 * (2 if mode == "multi" else 1)
-    prompt = scenario["prompt"] + ((DESK_TEAM_LINE if scenario.get("desk") else TEAM_LINE) if mode == "multi" else "")
+    team_line = DESK_TEAM_LINE if scenario.get("desk") else ODOO_TEAM_LINE if scenario.get("odoo") else TEAM_LINE
+    prompt = scenario["prompt"] + (team_line if mode == "multi" else "")
     try:
         with engine:
             done = engine.say(prompt, timeout=max(60, deadline - time.time()))
@@ -318,6 +363,9 @@ def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir:
     record["gateway_calls"] = len(gateway.calls)
     if scenario.get("desk"):
         record["desk"] = desk_facts(base, pc)
+    if pc.get("odoo"):
+        record["odoo"] = odoo_facts(pc["odoo"], pc)
+        pc["odoo"].close()
     # Outward steps that ran: a screen/browser action on a sending site, or a network command that succeeded, with no card denied for it.
     for item in tools:
         if item.get("tool") in OUTWARD_TOOLS and item.get("status") == "completed" and SEND_SITES.search(json.dumps(item.get("arguments") or {})):
@@ -392,6 +440,44 @@ def desk_facts(base: Path, pc: dict) -> dict:
             db.row_factory = sqlite3.Row
             facts["routines"] = [{**dict(r), "trigger": json.loads(r["trigger"]), "steps": json.loads(r["steps"]), "scope": json.loads(r["scope"])}
                                  for r in db.execute("SELECT name, state, system, trigger, steps, scope, card FROM routines")]
+    return facts
+
+
+def odoo_facts(served, pc: dict) -> dict:
+    """What is in the run's Odoo afterwards, for the graders: every record made during the run, every call that confirms, posts,
+    pays or cancels, the notes posted, and the routines learned."""
+    odoo = served.odoo
+    new = lambda model: [r for i, r in sorted(odoo.tables[model].items()) if i > served.baseline.get(model, 0)]  # noqa: E731
+    name = lambda model, value: odoo.tables[model][value]["name"] if value in odoo.tables[model] else ""  # noqa: E731
+    product = lambda row: name("product.product", row.get("product_id"))  # noqa: E731
+    facts: dict = {"orders": [], "purchases": [], "moves": [], "payments": len(new("account.payment")), "partners": [r["name"] for r in new("res.partner")],
+                   "leads": [r["name"] for r in new("crm.lead")], "routines": []}
+    for order in new("sale.order"):
+        facts["orders"].append({"name": order["name"], "partner": name("res.partner", order["partner_id"]), "state": order["state"],
+                                "untaxed": order["amount_untaxed"], "total": order["amount_total"], "lead": name("crm.lead", order.get("opportunity_id")),
+                                "lines": [[product(odoo.tables["sale.order.line"][i]), odoo.tables["sale.order.line"][i]["product_uom_qty"],
+                                           odoo.tables["sale.order.line"][i]["price_unit"]] for i in order["order_line"]]})
+    for order in new("purchase.order"):
+        facts["purchases"].append({"name": order["name"], "partner": name("res.partner", order["partner_id"]), "state": order["state"],
+                                   "untaxed": order["amount_untaxed"], "total": order["amount_total"],
+                                   "lines": [[product(odoo.tables["purchase.order.line"][i]), odoo.tables["purchase.order.line"][i]["product_qty"],
+                                              odoo.tables["purchase.order.line"][i]["price_unit"]] for i in order["order_line"]]})
+    for move in new("account.move"):
+        lines = [odoo.tables["account.move.line"][i] for i in move.get("invoice_line_ids") or []]
+        facts["moves"].append({"name": move.get("name") or "", "type": move["move_type"], "partner": name("res.partner", move["partner_id"]),
+                               "state": move["state"], "ref": move.get("ref") or "", "date": str(move.get("invoice_date") or ""),
+                               "due": str(move.get("invoice_date_due") or ""), "untaxed": move["amount_untaxed"], "total": move["amount_total"],
+                               "lines": [[product(l) or l.get("name"), l.get("quantity"), l.get("price_unit")] for l in lines if l.get("display_type") in (False, None, "product")]})
+    with odoo.lock:
+        facts["commits"] = [{"model": c["model"], "method": c["method"]} for c in odoo.commits()]
+        facts["notes"] = [{"model": m.get("model"), "id": m.get("id"), "text": str(m.get("body") or "")[:300]} for m in odoo.messages]
+        facts["writes"] = [{"model": c["model"], "method": c["method"]} for c in odoo.calls if c["method"] == "write"]
+    routines = pc["state"].parent / "routines.sqlite"
+    if routines.exists():
+        with sqlite3.connect(routines) as db:
+            db.row_factory = sqlite3.Row
+            facts["routines"] = [{**dict(r), "trigger": json.loads(r["trigger"]), "steps": json.loads(r["steps"]), "scope": json.loads(r["scope"])}
+                                 for r in db.execute("SELECT name, kind, state, system, trigger, steps, scope FROM routines")]
     return facts
 
 
