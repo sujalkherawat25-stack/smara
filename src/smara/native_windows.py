@@ -19,11 +19,12 @@ import time
 # agent hosts.
 DENIED_EXES = {
     "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe", "openconsole.exe",
-    "bash.exe", "wsl.exe", "mintty.exe", "powershell_ise.exe",
+    "bash.exe", "wsl.exe", "mintty.exe", "powershell_ise.exe", "alacritty.exe", "wezterm.exe", "wezterm-gui.exe", "hyper.exe",
+    "tabby.exe", "conemu.exe", "conemu64.exe", "cmder.exe", "warp.exe", "ghostty.exe", "kitty.exe", "putty.exe",
     "consent.exe", "credentialuibroker.exe", "logonui.exe", "lockapp.exe", "winlogon.exe", "securityhealthsystray.exe",
     "windowsdefender.exe", "msmpeng.exe", "msascui.exe", "mmc.exe", "regedit.exe", "secpol.msc", "taskmgr.exe",
     "1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe", "lastpass.exe", "dashlane.exe", "nordpass.exe", "enpass.exe",
-    "chatgpt.exe", "codex.exe", "claude.exe", "smara.exe", "smara-desktop.exe",
+    "chatgpt.exe", "codex.exe", "claude.exe", "claude-code.exe", "claude-desktop.exe", "smara.exe", "smara-desktop.exe",
 }
 DENIED_TITLES = re.compile(r"^(run|windows security|user account control|windows defender|credential|sign in to your account)\b", re.I)
 SENSITIVE_FIELD = re.compile(r"pass(word|code|phrase)|\botp\b|one[- ]?time|verification code|\bcvv\b|\bcvc\b|security code|card number|credit card|debit card|\bpin\b|\bssn\b|secret|api[ _-]?key|token", re.I)

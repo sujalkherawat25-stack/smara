@@ -254,13 +254,23 @@ def renewable_access(params: dict, workspace) -> str:
     if not workspace or not isinstance(names, list) or not names or len(names) > 12:
         return ""
     from . import computer_control as control
-    wanted, ignored = control.app_names(names)
+    wanted, _never, ignored = control.grantable(names)          # what is never controlled is not part of the access being renewed
     last = read_object(grant_path(workspace))
     apps = set(last.get("apps") or [])
     if (ignored or not wanted or last.get("scope") != "apps" or not last.get("enabled") or not apps or not set(wanted) <= apps
             or control.halted(last) is not None or time.time() - float(last.get("created") or 0) > RENEW_SECONDS):
         return ""
     return "renewed"
+
+
+def refused_access(params: dict) -> bool:
+    """A request for apps none of which can be granted: the tool refuses it whatever the owner taps, so there is nothing to ask."""
+    if params.get("serverName") != "smara_computer" or not _plain_tool_request(params) or asked_tool(params) != "computer_request_access":
+        return False
+    args = (params.get("_meta") or {}).get("tool_params") or {}
+    names = args.get("apps") if isinstance(args, dict) else None
+    from . import computer_control as control
+    return isinstance(names, list) and 0 < len(names) <= 12 and not control.grantable(names)[0]
 
 
 RENEW_SECONDS = 8 * 3600
@@ -348,6 +358,8 @@ def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=
             return None
         if page == "free":
             return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "page_opened"
+    if message.get("method") == "mcpServer/elicitation/request" and refused_access(message.get("params") or {}):
+        return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "access_that_cannot_be_given"
     if mode != "normal":
         return None
     method, params = message.get("method"), message.get("params") or {}

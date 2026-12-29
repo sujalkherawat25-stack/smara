@@ -209,7 +209,9 @@ def describe(method: str, params: dict) -> str:
         return full if len(full) <= ASK_CHARS else full[:ASK_CHARS - 30] + "... (cut; see it on the PC)"
     if method == "item/fileChange/requestApproval":
         reason = str(params.get("reason") or "").strip()
-        return "change files in your project" + (f": {reason[:400]}" if reason else "")
+        from .native_views import files_line
+        files = files_line(params.get("smara_files"))
+        return ("save these file changes: " + files if files else "change files in your project") + (f" ({reason[:400]})" if reason else "")
     if method == "item/permissions/requestApproval":
         wanted = ", ".join(sorted((params.get("permissions") or {}).keys())) or "more access"
         return f"use {wanted} for this task" + (f" ({str(params.get('reason'))[:300]})" if params.get("reason") else "")

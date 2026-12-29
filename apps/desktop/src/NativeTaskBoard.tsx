@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
 import type { AgentRoster } from "./agents";
 import { supportsApproval } from "./nativeView";
-import { commandWarning, uploadWarning, askView } from "./askCard";
+import { commandWarning, uploadWarning, askView, changedFiles, filesText } from "./askCard";
 import { approvalText, byColumn, canDismiss, canKeepGoing, canPause, canResume, canStop, inputLine, title, type Column } from "./taskBoardView";
 
 type Props = {
@@ -21,6 +21,7 @@ const DONE_SHOWN = 5;
 /** Every background task in one short list: what needs you first. Opening a task shows it as a chat. */
 /** A tool request in the same plain words as the chat's card ("Let Smara click Download in the browser?"), not the engine's raw question. */
 function boardAsk(request: { method: string; params: Record<string, unknown> }): string {
+  if (request.method === "item/fileChange/requestApproval") return filesText(changedFiles(request.params.smara_files)) || approvalText(request);
   if (request.method !== "mcpServer/elicitation/request") return approvalText(request);
   const view = askView(request);
   return [view.title, view.summary !== view.title ? view.summary : ""].filter(Boolean).join("\n").slice(0, 400) || approvalText(request);

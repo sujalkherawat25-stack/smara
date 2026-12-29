@@ -63,7 +63,9 @@ TOOLS = [
     tool("computer_request_access", "Ask the owner, right here in the chat, to let you use their Windows apps (Tally, Excel, File Explorer) for a "
          "while, including their own browser (brave, chrome, edge) when they ask you to use it. Call this when a computer tool says control is off, stopped or expired, or "
          "before you need to look at or work inside an app (just starting Notepad, Excel, Calc, Tally or Paint is computer_launch and needs no request). The owner sees an Allow / Don't allow card; on Allow "
-         "the access starts at once (no Settings, no restart). Name the apps you need and why. Never ask the owner to open Settings for this.",
+         "the access starts at once (no Settings, no restart). Name the apps you need and why. Never ask the owner to open Settings for this. "
+         "Terminals, AI assistants (Claude, ChatGPT, Codex), password managers and Windows security screens are never controlled: do not "
+         "ask for them, tell the owner that step cannot be done on the screen.",
          {"apps": {"type": "array", "items": {"type": "string"}, "description": "Apps needed, by everyday name (chrome, excel, tally, telegram, whatsapp, word) or program name (photoshop.exe)"},
           "minutes": {"type": "integer", "minimum": 5, "maximum": 120, "description": "How long, default 30"},
           "reason": {"type": "string", "description": "Why, in one plain sentence for the owner"}}),
@@ -457,7 +459,12 @@ class Computer:
         if not isinstance(names, list) or len(names) > 12: raise ValueError("Give up to 12 apps")
         from .native_windows import WindowsBackend
         WindowsBackend()          # fails here, plainly, where there is no interactive desktop
-        wanted, ignored = control.app_names(names) if names else ([], [])
+        wanted, never, ignored = control.grantable(names) if names else ([], [], [])
+        # 29 Dec 2026: asked to type into Claude Code, Smara asked the owner to allow terminals and Claude thirteen times.
+        if never and not wanted:
+            raise ValueError("No access was given. Smara never controls " + ", ".join(never)[:200] + ": terminals, AI assistants "
+                             "such as Claude or ChatGPT, password managers and Windows security screens are off limits under any "
+                             "name. Do not ask again. Tell the owner this step cannot be done by controlling the screen.")
         # The owner allowed the apps named on the card: grant just those, never others in their place (19 Dec 2026: "telegram" was
         # not known here, and the Allow for it opened Excel, Tally and Notepad instead). No names at all: those ticked in Settings.
         if names and not wanted:
@@ -471,6 +478,7 @@ class Computer:
         from .native_management import management_lock
         with management_lock(): write_object(grant_path(self.workspace), grant)
         note = {"ignored_app_names": ignored, "why": "Not recognised, so not added. Use an everyday name (chrome, excel, telegram) or the program name like photoshop.exe."} if ignored else {}
+        if never: note["never_controlled"] = never
         return {"granted": True, "minutes": minutes, "apps": [control.KNOWN_APPS.get(a, a) for a in apps], **note,
                 "next": "Call computer_windows to see the windows, or computer_open_url / computer_launch to open one. Critical steps still ask the owner."}
 
@@ -478,7 +486,14 @@ class Computer:
     def list_windows(self):
         grant = self.grant()
         rows = [{k: w[k] for k in ("id", "app", "title", "foreground", "minimized") if k in w} for w in self.eligible(grant)]
-        return {"windows": rows, "untrusted_titles": True, "expires": grant["expires"]}
+        out = {"windows": rows, "untrusted_titles": True, "expires": grant["expires"]}
+        if not rows and grant.get("scope") == "apps":
+            # An empty list with no reason was read as "the screen is locked", and the owner was asked to unlock the PC.
+            allowed = dict.fromkeys(control.KNOWN_APPS.get(app, app) for app in grant.get("apps") or [])
+            out["why_empty"] = ("No window of the apps you were allowed (" + ", ".join(allowed) + ") is open. Windows of other apps "
+                                "are left out of this list, so this does not mean the screen is locked or the PC is off. Start one "
+                                "with computer_launch, or ask for the app you need with computer_request_access.")
+        return out
 
     def launch(self, name):
         if selected(self.workspace) is None:

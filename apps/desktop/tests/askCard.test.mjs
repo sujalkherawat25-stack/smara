@@ -7,7 +7,7 @@ const module = { exports: {} };
 const code = ts.transpileModule(readFileSync(new URL("../src/askCard.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 vm.runInNewContext(code, { module, exports: module.exports });
-const { askView, uploadWarning, commandWarning } = module.exports;
+const { askView, uploadWarning, commandWarning, changedFiles, filesText } = module.exports;
 
 test("a browser step reads as a plain question, and outward steps are marked", () => {
   const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "playwright",
@@ -263,4 +263,19 @@ test("an Odoo routine card names the employee and shows the routine's own text",
   assert.equal(view.title, "Let Arjun do this in your Odoo by itself from now on?");
   assert.equal(view.summary, plain);
   assert.equal(view.allow, "Yes, every time");
+});
+
+test("a file-change card names the files, and a deletion comes first and is marked risky", () => {
+  const request = { method: "item/fileChange/requestApproval", params: { smara_files: [
+    { path: "C:\\Users\\a\\video\\reel.html", kind: "update" }, { path: "C:/Users/a/old.txt", kind: "delete" }, { path: "C:\\Users\\a\\plan.md", kind: "add" }] } };
+  const view = askView(request);
+  assert.equal(view.title, "Save changes to 3 files?");
+  assert.equal(view.summary, "Delete old.txt\nChange reel.html\nCreate plan.md");
+  assert.ok(view.detail.includes("C:\\Users\\a\\video\\reel.html"));
+  assert.equal(view.risky, true);
+  assert.equal(filesText(changedFiles(request.params.smara_files)), "Delete 1 and change 2 files: old.txt, reel.html and 1 more");
+  const one = askView({ method: "item/fileChange/requestApproval", params: { smara_files: [{ path: "a/b/notes.md", kind: "add" }] } });
+  assert.equal(one.title, "Create notes.md?");
+  assert.equal(one.risky, false);
+  assert.equal(askView({ method: "item/fileChange/requestApproval", params: {} }).title, "Change files in this project?");
 });
