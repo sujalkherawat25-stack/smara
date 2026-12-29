@@ -193,7 +193,7 @@ def enqueue_due(store, now=None):
                     cut_off = state == "paused" and detail.startswith(INTERRUPTED) and not store.meta(db, "restarted:" + row["goal_id"])
                     if (prior["lease"] or state in ("queued", "running", "awaiting_approval") or cut_off
                             or (state == "paused" and detail.startswith("Paused by user"))
-                            or (row["watch"] and state == "ready_for_review")):
+                            or (row["watch"] and state in ("ready_for_review", "paused"))):   # quiet ones were closed above
                         db.execute("UPDATE goal_schedules SET detail='Waiting for the last run to finish' WHERE id=?", (row["id"],)); continue
             spec = json.loads(row["spec"])
             if row["watch"]:
