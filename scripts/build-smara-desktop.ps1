@@ -86,6 +86,8 @@ try {
         '--hidden-import', 'smara.crm_templates'
         '--hidden-import', 'smara.native_routines'
         '--hidden-import', 'smara.native_odoo'
+        '--hidden-import', 'smara.native_export'
+        '--hidden-import', 'smara.export_core'
         '--hidden-import', 'smara.odoo_routines'
         '--hidden-import', 'smara.business.core'
         '--hidden-import', 'smara.business.odoo'

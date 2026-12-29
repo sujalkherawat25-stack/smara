@@ -33,7 +33,7 @@ async def _retries_used(conn, ctx: SessionCtx) -> int:
               AND t.created_at > now() - interval '12 hours' AND t.run_at < t.created_at + interval '6 hours'""",
         (ctx.tenant_id,))).fetchone()
     return row["n"]
-SENDABLE = {".pdf": "application/pdf", ".csv": "text/csv", ".txt": "text/plain",
+SENDABLE = {".pdf": "application/pdf", ".csv": "text/csv", ".txt": "text/plain", ".json": "text/plain",
             ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}

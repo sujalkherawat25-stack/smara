@@ -67,6 +67,16 @@ def test_a_file_a_reminder_asks_for_is_owed(instruction):
     assert owes_file(_due(instruction))
 
 
+@pytest.mark.parametrize("caption, owed", [
+    ("Northwind sent this mail. What should I do?", False),          # the attachment's own name is not a file asked for
+    ("", False),
+    ("Make this into an excel and send it", True),                    # a file asked for in the caption still is
+])
+def test_a_file_the_owner_attached_is_not_a_file_they_asked_for(caption, owed):
+    content = f"{caption}\n[The owner attached a file: file_ref=whatsapp:919000000001:northwind_mail.pdf; caption: {caption or '-'}]".strip()
+    assert owes_file([{"role": "user", "content": content}, {"role": "assistant", "content": "Done."}]) is owed
+
+
 def test_the_saved_words_are_the_persons_not_a_check_of_ours():
     messages = [{"role": "user", "content": "remind me 5 minutes before every class"},
                 {"role": "assistant", "content": "All set."},

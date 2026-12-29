@@ -226,6 +226,8 @@ def deletes(name: str, args: dict) -> bool:
     """Tool calls that remove or close something of the owner's. Each one needs the owner's tap first."""
     if name in ("cancel_followup", "delete_skill"):
         return True
+    if name == "export_desk" and args.get("action") == "cancel_invoice":
+        return True
     if name == "google_calendar" and args.get("action") == "delete":
         return True
     return name == "inspect_and_import_file" and args.get("mode") == "import" and args.get("close_missing") is True
@@ -239,6 +241,12 @@ def tier_of(name: str, args: dict) -> str:
         return "T0"
     if name == "doc_format":
         return "T0" if args.get("action") == "list" else "T1"
+    if name == "export_desk":
+        if args.get("action") == "setup" and args.get("bank_details"):
+            return "T2"          # where clients are told to pay: the owner sees the account on a card, whoever asked for the change
+        if args.get("action") == "match" or (args.get("action") == "receipt" and not args.get("file_ref")):
+            return "T2"          # marks invoices paid on someone's word, not the bank's document: the owner says yes (exporter.py)
+        return "T1" if args.get("action") in ("setup", "invoice", "receipt", "match", "edf_filed", "cancel_invoice") else "T0"
     if name == "google_calendar":
         return "T0" if args.get("action") == "list" else "T1"
     if name == "gmail":
@@ -334,7 +342,17 @@ def pre_tool_use(ctx: SessionCtx, name: str, args: dict, known_tools: frozenset[
     if name in ("save_skill", "delete_skill") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only a conversation with the owner can save or delete a skill; a customer's message, "
                                       "a file or a scheduled job cannot change how Smara works for the shop")
-    if name in ("ask_for_code", "connect_account", "google_calendar", "gmail", "swiggy_food", "swiggy_instamart") and ctx.trust != "TRUSTED":
+    if name == "export_desk":
+        refs = [args.get(k) for k in ("file_ref", "sales_file_ref") if args.get(k)]
+        if any(not can_open(r, ctx) for r in refs):
+            return Decision("deny", tier, "only files attached to this conversation, or the owner's kept files, can be used")
+        # A check the owner scheduled may record a payment it found (marked for them to see); every other change is theirs alone.
+        if tier != "T0" and ctx.trust != "TRUSTED" and not (args.get("action") == "receipt" and ctx.asked_by_owner and args.get("file_ref")):
+            return Decision("deny", tier, "only the person's own chat can change their export desk; a scheduled check may only read it "
+                                          "and record a payment it found")
+    if name == "gmail" and ctx.trust != "TRUSTED" and ctx.asked_by_owner and args.get("action") in ("search", "read", "save_attachment"):
+        pass                                   # a check the owner scheduled ('look for my FIRAs every night') may read their mail
+    elif name in ("ask_for_code", "connect_account", "google_calendar", "gmail", "swiggy_food", "swiggy_instamart") and ctx.trust != "TRUSTED":
         return Decision("deny", tier, "only the person's own chat can use their accounts; a customer's message, a file, an email "
                                       "or a scheduled job cannot")
     if name == "sign_in_link" and ctx.trust != "TRUSTED":
@@ -504,6 +522,16 @@ def approval_text(name: str, args: dict, page: dict | None = None, typed: str = 
         from src.agent.bookkeeping import card_text
         plan = args.get("_plan")                 # worked out by the system in validate_gated, never by the model
         return card_text(plan) if isinstance(plan, dict) else "Change the ledger?"
+    if name == "export_desk" and args.get("action") in ("receipt", "match"):
+        from src.agent import exporter
+        if args["action"] == "receipt":
+            return exporter.no_document_card(args)
+        return exporter.match_card([str(n) for n in args.get("invoices") or []], payment_id=str(args.get("receipt_id") or ""))
+    if name == "export_desk" and args.get("action") == "setup":
+        return ("Print these bank details on your export invoices from now on? Clients will pay into this account.\n\n"
+                + str(args.get("bank_details", ""))[:600])
+    if name == "export_desk" and args.get("action") == "cancel_invoice":
+        return f"Cancel export invoice {str(args.get('number', ''))[:20]}? Its number stays used and shows as cancelled in GSTR-1."
     if name == "google_calendar" and args.get("action") == "delete":
         return "Delete this event from your Google Calendar?" + (f"\n\n{args['title']}" if args.get("title") else "")
     if name == "gmail" and args.get("action") == "send":
