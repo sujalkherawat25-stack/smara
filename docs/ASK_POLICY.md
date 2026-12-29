@@ -51,6 +51,8 @@ service, not to a site that a page can name.
 8. **Looking at Swiggy's coupons.** Applying one still asks.
 9. **A draft in the owner's Odoo** (`native_odoo.py`, `ODOO_DRAFTS`): a contact, a lead, an internal note, or a DRAFT quotation, invoice, vendor bill or purchase order. None of these reaches anyone outside. Confirming an order, posting an invoice or bill, recording a payment, cancelling and approving a routine are not on the list: they ask in every mode, and the Odoo server checks the number, party and total on the card against Odoo before it acts. Deleting, e-mailing and e-invoices cannot be done from Smara at all.
 
+10. **A job changing a file it made itself** (29 Dec 2026, `OwnFiles`; a reel job asked six times, four of them about two files it had just made). A file counts only when the job added it where nothing was before, and only while it still holds what the job last wrote. Creating, deleting and moving a file still ask, and so do a file the job did not make or that has changed since, anything outside the project, a settings (`.` folders, `AppData`) or key place, and an edit that touches any other file as well.
+
 Rules 3 and 4 had never applied on a real PC until 19 Dec 2026: they looked for the tool's name in a field the engine does not send (the tests had added it).
 
 Every one of these is recorded in the activity log with `approval: auto` and the command or step, so the owner can see exactly what ran without a card.

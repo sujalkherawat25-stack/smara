@@ -466,6 +466,7 @@ class GoalStore:
             db.execute("DELETE FROM goal_feedback WHERE goal_id=?", (identity,))
             db.execute("DELETE FROM goal_events WHERE goal_id=?", (identity,))
             db.execute("DELETE FROM goals WHERE id=?", (identity,))
+            db.execute("DELETE FROM goal_meta WHERE key=?", ("own_files:" + identity,))
             return identity
         else:
             raise ValueError("Unsupported goal action")
