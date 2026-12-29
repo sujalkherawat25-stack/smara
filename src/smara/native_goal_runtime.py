@@ -297,6 +297,8 @@ class NativeGoalSession:
         self.addresses = KnownAddresses()
         from .native_views import ChangedFiles
         self.changed_files = ChangedFiles()
+        from .native_ask_policy import OwnFiles
+        self.own_files = OwnFiles(store, goal["id"], workspace)
         try:
             self.process = subprocess.Popen([str(executable), *options, "app-server", "--listen", "stdio://"],
                 cwd=workspace, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -357,6 +359,15 @@ class NativeGoalSession:
         self.send(response)
         return True
 
+    def answer_own_edit(self, message):
+        """A change to files this job made itself needs no card in Auto mode (docs/ASK_POLICY.md). True when it was answered here."""
+        from .native_browser_control import current_mode
+        if current_mode() != "normal" or not self.own_files.covers(message.get("params") or {}):
+            return False
+        self.auditor.auto_approved(message, "own_file_edit")
+        self.send({"id": message["id"], "result": approval_response(message["method"], message.get("params") or {}, True)})
+        return True
+
     def next(self):
         while True:
             current = self.store.control(self.goal["id"])
@@ -387,11 +398,14 @@ class NativeGoalSession:
                 raise RuntimeError("Native goal transport exited")
             self.addresses.observe(message)
             self.changed_files.add(message)
+            self.own_files.observe(message)
             method = message.get("method")
             if method == "turn/completed":
                 self.events.append(message)
                 self.events = self.events[-10:]
             if message.get("id") is not None and message.get("method") in {"item/commandExecution/requestApproval", "mcpServer/elicitation/request"} and self.answer_routine(message):
+                continue
+            if message.get("id") is not None and method == "item/fileChange/requestApproval" and self.answer_own_edit(message):
                 continue
             if message.get("id") is not None and message.get("method"):
                 # Human decisions are returned verbatim to this native request.

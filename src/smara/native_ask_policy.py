@@ -14,6 +14,7 @@ or delete something, start a program, or use the internet.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -271,6 +272,110 @@ def refused_access(params: dict) -> bool:
     names = args.get("apps") if isinstance(args, dict) else None
     from . import computer_control as control
     return isinstance(names, list) and 0 < len(names) <= 12 and not control.grantable(names)[0]
+
+
+OWN_FILE_LIMIT, OWN_FILE_BYTES = 200, 5_000_000
+
+
+class OwnFiles:
+    """The files a job made itself. Changing one of them again needs no card (the owner's choice, 29 Dec 2026: a reel job asked
+    six times, four of them about two files it had just made).
+
+    Code decides, from what the engine reports and what is on disk. A file is the job's own when the job added it where nothing
+    was before, and only while it still holds what the job last wrote. Creating a file, deleting or moving one, a file someone else
+    made or has changed since, and anything outside the project or in a settings or key folder still ask."""
+
+    def __init__(self, store, goal_id: str, workspace):
+        self.store, self.key = store, "own_files:" + goal_id
+        self.workspace = os.path.realpath(workspace)
+        self.edits: dict[tuple, tuple[list, set]] = {}          # (thread, item) -> (its changes, the files that were not there yet)
+
+    def observe(self, message: dict) -> None:
+        """Call for every message from the engine: remembers what an edit is about to do, and what it did."""
+        method, params = message.get("method"), message.get("params")
+        if method not in {"item/started", "item/completed"} or not isinstance(params, dict):
+            return
+        item = params.get("item")
+        if not isinstance(item, dict) or item.get("type") != "fileChange":
+            return
+        key = (str(params.get("threadId")), str(item.get("id")))
+        changes = [change for change in item.get("changes") or [] if isinstance(change, dict)]
+        try:
+            if method == "item/started":
+                new = {place for change in changes if _change_kind(change) == "add"
+                       and (place := self.place(change.get("path"))) and not os.path.lexists(place)}
+                self.edits[key] = (changes, new)
+                while len(self.edits) > 50:
+                    self.edits.pop(next(iter(self.edits)))
+                return
+            before, new = self.edits.pop(key, ([], set()))
+            if item.get("status") != "completed":
+                return
+            own = self.read()
+            for change in before or changes:
+                place = self.place(change.get("path"))
+                if not place or not (place in new or place in own):
+                    continue
+                own.pop(place, None)
+                if _change_kind(change) == "delete":
+                    continue
+                moved = (change.get("kind") or {}).get("move_path")
+                target = self.place(moved) if moved else place
+                digest = _digest(target) if target else ""
+                if digest:
+                    own[target] = digest
+            with self.store.connect() as db:
+                self.store.set_meta(db, self.key, dict(list(own.items())[-OWN_FILE_LIMIT:]))
+        except Exception:  # noqa: BLE001 - without the record, the next edit of that file simply asks
+            return
+
+    def covers(self, params: dict) -> bool:
+        """True when every change in this edit is to a file the job made and nothing else has touched since."""
+        if params.get("grantRoot"):                             # asking for the right to write a whole folder
+            return False
+        try:
+            changes, _new = self.edits.get((str(params.get("threadId")), str(params.get("itemId"))), ([], set()))
+            own = self.read()
+            for change in changes:
+                place = self.place(change.get("path"))
+                if (_change_kind(change) not in {"add", "update"} or (change.get("kind") or {}).get("move_path")
+                        or not place or place not in own or own[place] != _digest(place)):
+                    return False
+            return bool(changes)
+        except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
+            return False
+
+    def read(self) -> dict:
+        with self.store.connect() as db:
+            return dict(self.store.meta(db, self.key, {}))
+
+    def place(self, path) -> str:
+        """The real location of a file a job may own: inside its project and not in a settings, key or program-data folder."""
+        if not isinstance(path, str) or not path:
+            return ""
+        real = os.path.realpath(os.path.join(self.workspace, path))
+        try:
+            parts = Path(os.path.relpath(real, self.workspace)).parts
+        except ValueError:                                      # another drive
+            return ""
+        if not parts or any(part.startswith(".") or part.lower() == "appdata" for part in parts) or secret_hit(real):
+            return ""
+        return os.path.normcase(real)
+
+
+def _change_kind(change: dict) -> str:
+    return str((change.get("kind") or {}).get("type") or "")
+
+
+def _digest(path: str) -> str:
+    """What a file holds now, or "" when it cannot be vouched for (missing, not a file, too big)."""
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > OWN_FILE_BYTES:
+            return ""
+        with open(path, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return ""
 
 
 RENEW_SECONDS = 8 * 3600

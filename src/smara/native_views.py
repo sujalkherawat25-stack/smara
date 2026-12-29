@@ -7,6 +7,7 @@ button or box, the app or site, and why it asks. The words come from what was on
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import PureWindowsPath
@@ -388,7 +389,9 @@ class ChangedFiles:
         params.pop("smara_files", None)                        # only ever written here
         rows = self.items.get(str(params.get("itemId")))
         if rows:
-            params["smara_files"] = rows
+            # The engine's "add" also replaces a file that is already there; the card must not call that one new.
+            params["smara_files"] = [{**row, "kind": "update"} if row["kind"] == "add" and os.path.isabs(row["path"])
+                                     and os.path.exists(row["path"]) else row for row in rows]
         return bool(rows)
 
 
