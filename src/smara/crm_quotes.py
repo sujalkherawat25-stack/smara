@@ -112,7 +112,31 @@ def _pdf(store: CrmStore, quote: dict, client: dict) -> Path:
     if firm["pay_line"]:
         blocks.append({"type": "paragraph", "text": firm["pay_line"]})
     build_pdf_report(path, {"letterhead": firm["name"], "title": f"Quotation {quote['number']}", "blocks": blocks, "page": "A4"}, lambda _p: None)
+    store.set_setting("pdf_name:" + quote["number"], firm["name"])            # what this file is headed with
     return path
+
+
+def current_pdf(store: CrmStore, quote: dict) -> str:
+    """The quotation's PDF headed with the business name as it is saved now (no heading without one): made again when the file
+    on disk says something else, or was made before this was noted."""
+    if store.setting("pdf_name:" + quote["number"]) == store.firm()["name"] and Path(quote["file"]).is_file():
+        return quote["file"]
+    try:
+        return str(_pdf(store, quote, store.client(quote["client_id"])))
+    except OSError:
+        raise ValueError(f"Close {quote['number']}.pdf and try again: it could not be updated") from None
+
+
+def renew_old_pdfs(store: CrmStore) -> None:
+    """Open quotations whose PDF was made before 0.2.78 may be headed "Your CA firm": each is made again, once."""
+    with store.connect() as db:
+        rows = db.execute("SELECT * FROM quotes WHERE state IN ('draft','sent') AND file!=''").fetchall()
+    for row in rows:
+        if store.setting("pdf_name:" + row["number"]) is None:
+            try:
+                current_pdf(store, view(row))
+            except Exception:  # noqa: BLE001 - tidying must never stop the daily check or the window
+                pass                                        # open in a viewer, say: the next look tries again
 
 
 def lines_text(quote: dict) -> str:

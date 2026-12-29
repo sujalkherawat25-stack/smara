@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
-function fixture({ state = "draft", confirmed = false, allowed = true, locked = false } = {}) {
+function fixture({ state = "draft", confirmed = false, allowed = true, locked = false, connected = true } = {}) {
   const slots = [], effects = [], calls = [], confirmations = [];
   let cursor = 0, dirty = true, tree;
   const draft = { id: "synthetic-draft", content_hash: "exact-reviewed-content", state, detail: "No delivery claimed", draft: {
@@ -20,7 +20,7 @@ function fixture({ state = "draft", confirmed = false, allowed = true, locked = 
     if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
     if (name === "./nativeApi") return { nativeSettings: async () => ({}) };
     if (name === "@tauri-apps/api/core") return { invoke: async (_command, args) => {
-      calls.push(args.request); return { status: { enabled: true, client_id: "synthetic", allowlist: allowed ? [draft.draft.to] : [], daily_limit: 5, connected: true, sender: "sender@example.org" }, drafts: [draft] };
+      calls.push(args.request); return { status: { enabled: true, client_id: "synthetic", allowlist: allowed ? [draft.draft.to] : [], daily_limit: 5, connected, sender: connected ? "sender@example.org" : "" }, drafts: [draft] };
     } };
     assert.fail(name);
   }, window: { confirm(message) { confirmations.push(message); return confirmed; } } });
@@ -29,7 +29,8 @@ function fixture({ state = "draft", confirmed = false, allowed = true, locked = 
   const walk = node => Array.isArray(node) ? node.flatMap(walk) : !node || typeof node !== "object" ? [] : [node, ...(Array.isArray(node.props?.children) ? node.props.children : [node.props?.children]).flatMap(walk)];
   const text = node => Array.isArray(node) ? node.map(text).join("") : node && typeof node === "object" ? text(node.props?.children) : String(node ?? "");
   const button = label => walk(tree).find(node => node.type === "button" && text(node) === label);
-  return { calls, confirmations, flush, button, async select() { await flush(); button("Synthetic company · " + state).props.onClick(); await flush(); } };
+  const field = label => walk(tree).find(node => node.props?.["aria-label"] === label);
+  return { calls, confirmations, flush, button, field, async select() { await flush(); button("Synthetic company · " + state).props.onClick(); await flush(); } };
 }
 
 test("declining exact-content review sends no dispatch request", async () => {
@@ -55,4 +56,25 @@ test("unapproved cohort is disabled and unknown dispatch offers no resend", asyn
   const unknown = fixture({ state: "unknown" }); await unknown.select();
   assert.equal(unknown.button("Review & send one email…"), undefined);
   assert.ok(unknown.button("Check Gmail Sent"));
+});
+
+test("connecting with an app password sends it once and clears it from the window", async () => {
+  const ui = fixture({ connected: false }); await ui.flush();
+  assert.equal(ui.button("Connect").props.disabled, true);
+  ui.field("Gmail address").props.onChange({ target: { value: " owner@example.org " } });
+  ui.field("Gmail app password").props.onChange({ target: { value: "abcd efgh ijkl mnop" } });
+  await ui.flush();
+  assert.equal(ui.field("Gmail app password").props.type, "password");
+  ui.button("Connect").props.onClick(); await ui.flush();
+  const connect = ui.calls.filter(call => call.outreach.action === "connect_password");
+  assert.equal(connect.length, 1);
+  assert.equal(connect[0].outreach.email, "owner@example.org");
+  assert.equal(connect[0].outreach.password, "abcd efgh ijkl mnop");
+  assert.equal(ui.field("Gmail app password").props.value, "");
+});
+
+test("a connected mailbox shows no password box", async () => {
+  const ui = fixture(); await ui.flush();
+  assert.equal(ui.field("Gmail app password"), undefined);
+  assert.ok(ui.button("Disconnect Gmail"));
 });

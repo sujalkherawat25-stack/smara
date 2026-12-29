@@ -124,9 +124,11 @@ def test_synthetic_oauth_uses_loopback_pkce_and_protected_vault_not_model(setup,
         return True
     monkeypatch.setattr(oauth, "config", mail.config)
     monkeypatch.setattr(oauth, "resolve_credential", lambda *_args, **_kwargs: "synthetic-client-secret")
+    management.put_credential("SMARA_GMAIL_APP_PASSWORD", "synthetic-earlier-connection", "gmail")
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         assert oauth.authorize(timeout=5, client=client, opener=opener)["connected"]
     vault = read_object(management.vault_path())
+    assert "SMARA_GMAIL_APP_PASSWORD" not in vault, "the newest way of connecting is the one in use"
     assert vault[mail.TOKEN_ALIAS]["protected"].startswith("synthetic-protected:")
     assert len(requests) == 2 and not any("/send" in str(r.url) for r in requests)
 

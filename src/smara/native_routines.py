@@ -485,6 +485,11 @@ class RoutineStore:
         with self.connect() as db:
             db.execute("UPDATE asks SET reason=? WHERE item=? AND state='open'", (reason[:300], item))
 
+    def restate(self, ask_id: str, what: dict) -> None:
+        """The same open question with corrected words of the message it is about."""
+        with self.connect() as db:
+            db.execute("UPDATE asks SET what=? WHERE id=? AND state='open'", (json.dumps(what, ensure_ascii=False, default=str)[:4000], ask_id))
+
     def get_ask(self, ask_id: str) -> dict:
         with self.connect() as db:
             row = db.execute("SELECT * FROM asks WHERE id=?", (ask_id,)).fetchone()

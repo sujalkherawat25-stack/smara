@@ -41,6 +41,12 @@ def config():
 
 
 def account():
+    """The connected mailbox: an app password (has "password"), or else a Google sign-in (has "access_token")."""
+    from . import native_mail_password
+    by_password = native_mail_password.saved()
+    if by_password:
+        by_password["email"] = address(by_password["email"])
+        return by_password
     raw = resolve_credential(TOKEN_ALIAS, allow_environment=False)
     if not raw: raise ValueError("Connect Gmail before sending; drafts remain local")
     value = json.loads(raw)
@@ -53,12 +59,14 @@ def account():
 
 
 def status():
+    method = ""
     try:
         value = account()
         sender = address(value["email"])
+        method = value.get("method", "google")
     except (OSError, ValueError, KeyError, RuntimeError):
         sender = ""
-    return {**config(), "provider": "gmail", "connected": bool(sender), "sender": sender,
+    return {**config(), "provider": "gmail", "connected": bool(sender), "sender": sender, "method": method,
             "network_tested": False, "detail": "Local readiness only. Sending always requires exact-content review."}
 
 
@@ -189,18 +197,25 @@ class OutreachStore:
             changed = db.execute("UPDATE outreach SET state='sending',attempted=?,sender_hash=? WHERE id=? AND state='draft' AND content_hash=?",
                                  (time.time(), sender_hash, identity, content_hash))
             if changed.rowcount != 1: raise ValueError("This draft has already been attempted or suppressed; it will not be resent")
+        from . import native_mail_password
         owns = client is None
         client = client or httpx.Client(timeout=httpx.Timeout(10, connect=3), follow_redirects=False, trust_env=False)
         state, detail, message_id, thread_id = "unknown", "Dispatch outcome uncertain; reconcile, do not resend", None, None
         try:
-            token = access_token(credentials, client)
             message = EmailMessage()
             message["From"], message["To"], message["Subject"] = credentials["email"], recipient, row["draft"]["subject"]
             message["Message-ID"] = row["draft"]["message_id_header"]
             message.set_content(row["draft"]["text"])
-            raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
-            response = client.post(API + "/messages/send", headers={"Authorization": "Bearer " + token}, json={"raw": raw})
-            if response.status_code == 200:
+            if credentials.get("password"):
+                state, detail = _send_by_password(credentials, message, state, detail)
+                response = None
+            else:
+                token = access_token(credentials, client)
+                raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+                response = client.post(API + "/messages/send", headers={"Authorization": "Bearer " + token}, json={"raw": raw})
+            if response is None:
+                pass
+            elif response.status_code == 200:
                 result = response.json()
                 if not isinstance(result, dict): raise ValueError("Invalid Gmail dispatch response")
                 message_id, thread_id = result.get("id"), result.get("threadId")
@@ -209,6 +224,11 @@ class OutreachStore:
                     state, detail = "accepted", "Gmail accepted this message; recipient delivery is not verified"
             elif 400 <= response.status_code < 500:
                 state, detail = "failed", "Gmail rejected this dispatch; no automatic retry"
+        except native_mail_password.NotSent:
+            # Nothing left this PC, so the draft stays a draft: the owner can fix the connection and send it.
+            with self.connect() as db:
+                db.execute("UPDATE outreach SET state='draft',attempted=NULL,sender_hash=NULL WHERE id=? AND state='sending'", (identity,))
+            raise
         except (OSError, ValueError, httpx.HTTPError):
             pass  # Persist UNKNOWN below: never turn transport failure into success/retry.
         finally:
@@ -224,6 +244,8 @@ class OutreachStore:
             raise ValueError("Only accepted or uncertain dispatches can be reconciled")
         if row["sender_hash"] != hashlib.sha256(credentials["email"].lower().encode()).hexdigest():
             raise ValueError("Reconnect the original sending account before reconciliation")
+        if credentials.get("password"):
+            return self._reconcile_by_password(row, identity, workspace, credentials)
         owns = client is None
         client = client or httpx.Client(timeout=httpx.Timeout(10, connect=3), follow_redirects=False, trust_env=False)
         try:
@@ -236,15 +258,39 @@ class OutreachStore:
             response = client.get(API + "/messages/" + message_id, headers=headers, params={"format": "metadata"})
             response.raise_for_status(); result = response.json()
             metadata = {h["name"].lower(): h["value"] for h in result.get("payload", {}).get("headers", [])}
-            if ("SENT" in result.get("labelIds", []) and metadata.get("message-id") == row["draft"]["message_id_header"]
-                    and parseaddr(metadata.get("to", ""))[1].lower() == row["draft"]["to"]
-                    and parseaddr(metadata.get("from", ""))[1].lower() == credentials["email"].lower()):
-                with self.connect() as db:
-                    db.execute("UPDATE outreach SET state='sent_verified',message_id=?,thread_id=?,detail='Verified in Gmail Sent; recipient delivery/reply is not established' WHERE id=? AND state IN ('unknown','accepted','sent_verified')",
-                               (message_id, result.get("threadId"), identity))
+            if "SENT" in result.get("labelIds", []):
+                self._verified(row, identity, credentials, metadata, message_id, result.get("threadId"))
             return self.get(identity, workspace)
         finally:
             if owns: client.close()
+
+    def _reconcile_by_password(self, row, identity, workspace, credentials):
+        from . import native_mail_password
+        found = native_mail_password.find_sent(credentials, row["draft"]["message_id_header"])
+        if found:
+            self._verified(row, identity, credentials, found["headers"], found["id"], None)
+        return self.get(identity, workspace)
+
+    def _verified(self, row, identity, credentials, headers, message_id, thread_id):
+        """Marks a record verified when the message in Sent is this draft, to its recipient, from this account."""
+        if (headers.get("message-id") == row["draft"]["message_id_header"]
+                and parseaddr(headers.get("to", ""))[1].lower() == row["draft"]["to"]
+                and parseaddr(headers.get("from", ""))[1].lower() == credentials["email"].lower()):
+            with self.connect() as db:
+                db.execute("UPDATE outreach SET state='sent_verified',message_id=?,thread_id=?,detail='Verified in Gmail Sent; recipient delivery/reply is not established' WHERE id=? AND state IN ('unknown','accepted','sent_verified')",
+                           (message_id, thread_id, identity))
+
+
+def _send_by_password(credentials, message, state, detail):
+    """The app-password half of a reviewed dispatch: the (state, detail) to record. NotSent passes through."""
+    from . import native_mail_password
+    try:
+        accepted = native_mail_password.send(credentials, message)
+    except RuntimeError:
+        return state, detail
+    if accepted:
+        return "accepted", "Gmail accepted this message; recipient delivery is not verified"
+    return "failed", "Gmail rejected this dispatch; no automatic retry"
 
 
 def access_token(credentials, client):
@@ -263,14 +309,20 @@ def access_token(credentials, client):
 
 def operate(request):
     from .native_management import preferences
-    if not isinstance(request, dict) or set(request) - {"action", "workspace", "id", "content_hash", "subject", "text"}:
+    if not isinstance(request, dict) or set(request) - {"action", "workspace", "id", "content_hash", "subject", "text",
+                                                       "email", "password"}:
         raise ValueError("Invalid outreach management request")
-    workspace = request.get("workspace") or preferences()["workspace"]
-    if not isinstance(workspace, str) or not Path(workspace).is_absolute():
-        raise ValueError("Choose an absolute registered project folder")
-    if not any(workspace_key(p["workspace"]) == workspace_key(workspace) for p in preferences()["projects"]):
-        raise ValueError("Choose a registered project for outreach")
     action = request.get("action", "list")
+    workspace = request.get("workspace") or preferences()["workspace"]
+    # The email account belongs to this PC, not to one project: someone new connects it before adding any folder.
+    # Drafts belong to a project, so everything that touches one still needs it.
+    if action == "list" and not workspace:
+        return {"status": status(), "drafts": []}
+    if action not in ("connect", "connect_password", "disconnect"):
+        if not isinstance(workspace, str) or not Path(workspace).is_absolute():
+            raise ValueError("Choose an absolute registered project folder")
+        if not any(workspace_key(p["workspace"]) == workspace_key(workspace) for p in preferences()["projects"]):
+            raise ValueError("Choose a registered project for outreach")
     if action in {"send", "edit", "reconcile", "suppress"} and (not isinstance(request.get("id"), str) or not re.fullmatch(r"[0-9a-f]{32}", request["id"])):
         raise ValueError("Choose one existing local draft record")
     store = OutreachStore()
@@ -278,13 +330,18 @@ def operate(request):
     if action == "connect":
         from .native_mail_oauth import start
         return start()
+    if action == "connect_password":
+        from .native_mail_password import connect
+        return connect(request.get("email"), request.get("password"))
     if action == "disconnect":
         from .native_management import management_lock, vault_path
         from .native_profiles import write_object
         from .native_mail_oauth import health_path
+        from .native_mail_password import forget
         with management_lock():
             records = read_object(vault_path()); records.pop(TOKEN_ALIAS, None)
             write_object(vault_path(), records)
+            forget()
             write_object(health_path(), {"state": "disconnected", "generation": uuid.uuid4().hex, "updated": time.time()})
         return {"detail": "Disconnected locally; local drafts remain. Revoke Google account access separately if desired."}
     if action == "edit": return store.edit(request.get("id"), workspace, request.get("content_hash"), request.get("subject"), request.get("text"))

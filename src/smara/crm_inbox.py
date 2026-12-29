@@ -13,6 +13,9 @@ What a message says is only ever saved as information. No words from it go into 
 from __future__ import annotations
 
 import base64
+import datetime as dt
+import email
+import email.policy
 import email.utils
 import html
 import json
@@ -183,6 +186,11 @@ def _text_of(payload: dict) -> str:
             walk(child, depth + 1)
 
     walk(payload)
+    return _readable(plain, rich)
+
+
+def _readable(plain: list, rich: list) -> str:
+    """The text parts of a message as one string: the plain text, else the HTML without its tags."""
     if plain:
         return "\n".join(plain)[:20000]
     page = re.sub(r"(?is)<(script|style).*?</\1>", " ", "\n".join(rich))
@@ -196,6 +204,8 @@ def _gmail(after: float, seen: set) -> tuple[str, list, bool]:
 
     from .native_outreach import API, access_token, account
     credentials = account()                                   # "Connect Gmail ..." when the owner has not
+    if credentials.get("password"):
+        return _imap(credentials, after, seen)
     mails = []
     with httpx.Client(timeout=httpx.Timeout(20, connect=5), follow_redirects=False, trust_env=False) as client:
         headers = {"Authorization": "Bearer " + access_token(credentials, client)}
@@ -219,6 +229,80 @@ def _gmail(after: float, seen: set) -> tuple[str, list, bool]:
             mails.append({"id": identity, "from": lower.get("from", ""), "subject": lower.get("subject", ""), "headers": head,
                           "body": _text_of(payload)})
     return str(credentials.get("email") or "").lower(), mails, len(unread) > MAX_MAIL_A_CHECK
+
+
+PART_READ = 400_000                          # bytes of one message: the words come before the attachments
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _mail_of(identity: str, raw: bytes) -> dict:
+    """One message as it came over IMAP, in the shape `read` takes. A part that cannot be decoded is left out."""
+    message = email.message_from_bytes(raw, policy=email.policy.default)
+    head = {}
+    for name in message.keys():
+        try:
+            head[str(name)] = str(message[name])
+        except Exception:  # noqa: BLE001 - a header the parser chokes on must not lose the whole message
+            continue
+    plain, rich = [], []
+    for part in message.walk():
+        try:
+            kind = part.get_content_type()
+            if part.is_multipart() or kind not in ("text/plain", "text/html") or part.get_filename():
+                continue
+            data = part.get_payload(decode=True) or b""
+            try:
+                text = data.decode(part.get_content_charset() or "utf-8", "replace")
+            except LookupError:
+                text = data.decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - as above, for one part
+            continue
+        (plain if kind == "text/plain" else rich).append(text)
+    lower = {k.lower(): v for k, v in head.items()}
+    return {"id": identity, "from": lower.get("from", ""), "subject": lower.get("subject", ""), "headers": head,
+            "body": _readable(plain, rich)}
+
+
+def _imap(credentials: dict, after: float, seen: set) -> tuple[str, list, bool]:
+    """`_gmail` for an app password: the same messages, over IMAP. The inbox is opened read-only, so nothing is marked."""
+    from .native_mail_password import inbox_session
+
+    own = str(credentials.get("email") or "").lower()
+    day = dt.datetime.fromtimestamp(max(after - 86400, 0), dt.timezone.utc)       # SINCE counts whole days only
+    since = f"{day.day:02d}-{MONTHS[day.month - 1]}-{day.year}"
+    mails = []
+    with inbox_session(credentials) as connection:
+        if connection.select("INBOX", readonly=True)[0] != "OK":
+            raise ValueError("Gmail could not be read")
+        status, found = connection.uid("SEARCH", "SINCE", since, "X-GM-RAW",
+                                       '"-category:promotions -category:social -from:me"')
+        if status != "OK":
+            raise ValueError("Gmail could not be read")
+        numbers = [n.decode() for n in (found[0] or b"").split()]                  # oldest first
+        unread = []
+        for start in range(0, len(numbers), 200):
+            status, lines = connection.uid("FETCH", ",".join(numbers[start:start + 200]), "(X-GM-MSGID INTERNALDATE)")
+            if status != "OK":
+                raise ValueError("Gmail could not be read")
+            for line in lines:
+                line = line[0] if isinstance(line, tuple) else line or b""
+                uid, number = re.search(rb"\bUID (\d+)", line), re.search(rb"X-GM-MSGID (\d+)", line)
+                arrived = re.search(rb'INTERNALDATE "([^"]+)"', line)
+                if not (uid and number and arrived):
+                    continue
+                when = dt.datetime.strptime(arrived[1].decode().strip(), "%d-%b-%Y %H:%M:%S %z").timestamp()
+                identity = format(int(number[1]), "x")       # the id the Gmail API gives this message
+                if when > after and identity not in seen:
+                    unread.append((int(uid[1]), identity))
+        unread.sort()
+        for uid, identity in unread[:MAX_MAIL_A_CHECK]:
+            status, data = connection.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{PART_READ}>)")
+            if status != "OK":
+                raise ValueError("Gmail could not be read")
+            raw = next((item[1] for item in data if isinstance(item, tuple)), None)
+            if raw is not None:
+                mails.append(_mail_of(identity, raw))
+    return own, mails, len(unread) > MAX_MAIL_A_CHECK
 
 
 def check(store: CrmStore, force: bool = False) -> dict:

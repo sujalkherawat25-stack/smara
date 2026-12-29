@@ -110,6 +110,7 @@ try {
         '--hidden-import', 'smara.native_admission'
         '--hidden-import', 'smara.native_outreach'
         '--hidden-import', 'smara.native_mail_oauth'
+        '--hidden-import', 'smara.native_mail_password'
         '--hidden-import', 'smara.native_teach'
         '--hidden-import', 'smara.native_docs'
         '--hidden-import', 'smara.docs_build'
