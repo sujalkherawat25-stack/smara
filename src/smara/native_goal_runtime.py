@@ -460,6 +460,9 @@ class NativeGoalSession:
 
 
 FRESH_AFTER_NOTES = True
+RESTARTED_NOTE = ("Smara was restarted while you were working on this, so your last round was cut off. First check what is already "
+                  "done. Never repeat anything that sends, posts, pays, orders or deletes until you have confirmed it did not happen; if "
+                  "you cannot confirm it, ask the owner.")
 NOTES_NOTE = ("Your last round stopped to write up what it found, and that write-up is in saved_checkpoint: summary = what you "
               "found, evidence = the pages you already read, next_step = what is left. Start from it. Do not open the pages "
               "listed in evidence again; only look up what is still missing, and keep what you found in your next write-up.")
@@ -564,7 +567,14 @@ def checkpoint_from(text, workspace, task_kind="general"):
     outputs = []
     for name in value["outputs"]:
         from .native_outcomes import output_record
-        outputs.append(output_record(root, name)["path"])
+        try:
+            outputs.append(output_record(root, name)["path"])
+        except (OSError, ValueError):
+            # Not a file in this project (missing, sensitive, or one Smara keeps in its own folder, such as a client-book
+            # quotation): it is not recorded as a checked deliverable and the rest of the report stands. Like an uncited claim
+            # below, this only removes support, never adds evidence. 29 Dec 2026: an employee's finished job (lead, meeting,
+            # quotation, e-mail) was marked stuck because its report named the quotation PDF in Smara's own folder.
+            continue
     value["outputs"] = outputs
     claims = value.get("claims", [])
     if isinstance(claims, list) and task_kind != "research":
@@ -737,7 +747,8 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
                     from .native_outcomes import review
                     observed_prior = review(goal["spec"], goal["checkpoint"], prior, cycle_turn_ids=[], since=goal.get("created"))
                 prompt = json.dumps({"objective": goal["spec"]["objective"], "success_criteria": goal["spec"]["success_criteria"],
-                    "saved_checkpoint": goal["checkpoint"], **({"start_here": NOTES_NOTE} if goal["checkpoint"].get("notes") else {}), "feedback": [item["text"] for item in feedback],
+                    "saved_checkpoint": goal["checkpoint"], **({"start_here": NOTES_NOTE} if goal["checkpoint"].get("notes") else {}),
+                    **({"interrupted": RESTARTED_NOTE} if goal["checkpoint"].get("restarted") else {}), "feedback": [item["text"] for item in feedback],
                     "observed_prior_outcome": observed_prior,
                     "cycle": goal["cycles"], "max_cycles": goal["spec"]["max_cycles"],
                     "requests_remaining": goal["spec"]["max_requests"] - goal["requests"],
@@ -914,6 +925,7 @@ def run(store):
         store.recover()
         with store.connect() as db:
             store.set_meta(db, "service_stop", False)
+        store.resume_interrupted()
         def heartbeat():
             while not stop.is_set():
                 with store.connect() as db:
@@ -933,7 +945,7 @@ def run(store):
         desk.start()
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_GOALS, thread_name_prefix="smara-goal") as workers:
             futures = {}
-            next_schedule_check, online = 0., True
+            next_schedule_check, next_tell, online = 0., 0., True
             try:
                 while not stop.is_set():
                     for future in tuple(futures):
@@ -958,6 +970,11 @@ def run(store):
                         with store.connect() as db:
                             store.set_meta(db, "background_health", {"online": online, "updated": time.time()})
                         if online: enqueue_due(store)
+                    store.carry_on()           # nothing waits for a tap it does not need
+                    if online and time.monotonic() >= next_tell:
+                        next_tell = time.monotonic() + 60
+                        from .native_stuck import tell
+                        tell(store)            # a job that has waited for the owner is told to their phone, once
                     while online and len(futures) < min(store.max_parallel(), MAX_CONCURRENT_GOALS) and not stop.is_set():
                         goal = store.claim()
                         if goal is None:

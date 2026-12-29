@@ -766,14 +766,7 @@ def report(store: CrmStore, key: str, text: str) -> str:
     if record.get("next_try", 0) > time.time():
         return "kept"
     record["text"] = text
-    sink = os.environ.get(REPORT_SINK)
-    where = ""
-    if sink:
-        with open(sink, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"key": key, "text": text, "at": store.clock()}, ensure_ascii=False) + "\n")
-        where = "test"
-    else:
-        where = _send_to_phone(key, text)
+    where = send_to_owner(key, text, store.clock())
     if where:
         record["delivered"] = where
     else:
@@ -781,6 +774,16 @@ def report(store: CrmStore, key: str, text: str) -> str:
         record["next_try"] = time.time() + min(3600, 300 * record["tries"])      # the phone link is down: try again later, not every minute
     saved.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
     return where or "kept"
+
+
+def send_to_owner(key: str, text: str, at: float) -> str:
+    """One short message to the owner's own chat through Smara: "phone", "test", "refused", or "" (try again later)."""
+    sink = os.environ.get(REPORT_SINK)
+    if sink:
+        with open(sink, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"key": key, "text": text, "at": at}, ensure_ascii=False) + "\n")
+        return "test"
+    return _send_to_phone(key, text)
 
 
 def _send_to_phone(key: str, text: str) -> str:

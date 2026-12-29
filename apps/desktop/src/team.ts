@@ -72,7 +72,9 @@ export function routineLine(item: Routine): string {
   }
   const day = typeof item.weekday === "number" ? WEEKDAYS[item.weekday] : undefined;
   const every = day && item.clock ? `every ${day} at ${item.clock}` : hours >= 168 ? "every week" : hours >= 24 ? "every day" : hours >= 1 ? "every hour" : (item.interval ?? 0) >= 60 ? `every ${Math.round((item.interval ?? 0) / 60)} min` : "";
-  const state = !item.enabled ? "paused" : item.goal_state && item.goal_state !== "completed" ? "waiting for you to accept the last report" : `next ${new Date(item.due * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+  // A repeat waits only while its last run is still going or asking; a report you have not opened never holds the next one.
+  const busy = item.goal_state === "awaiting_approval" ? "waiting for your OK" : item.goal_state === "queued" || item.goal_state === "running" ? "working on it now" : "";
+  const state = !item.enabled ? "paused" : busy || `next ${new Date(item.due * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
   return `${item.watch ? "Watch: " : ""}${item.name.replace(/^[^:]+:\s*/, "")}${every ? ` · ${every}` : ""} · ${state} · ${item.runs}/${item.max_runs} runs`;
 }
 

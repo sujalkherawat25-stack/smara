@@ -386,7 +386,7 @@ def _routine(args: dict, workspace: str) -> dict:
     return {"routine_id": identity, "employee": agent["name"], "first_run": starts.strftime("%a %d %b %H:%M"),
             "tell_the_owner": (f"{agent['name']} will check every {interval // 60} minutes for {watch[:80]} and stay quiet unless there is something. It stops after {times} checks (about {times * interval // 3600} hours); ask me to renew it. Smara must be running on this PC."
                                if watch else f"{agent['name']} will do this {when}. "
-            "Each run reports back to the task board; accept it there and the next run goes ahead. Smara must be running on this PC.")}
+            "Each run reports back to the task board and the next one goes ahead by itself. Smara must be running on this PC.")}
 
 
 MAX_PARTS = 8
@@ -595,10 +595,19 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
         if isinstance(after, str):
             after = [after]
         if after:
-            known = {item["id"] for item in _tasks()}
+            known = {item["id"]: item for item in _tasks()}
             missing = [item for item in after if item not in known]
             if missing:
                 raise ValueError("No task with id " + ", ".join(str(m)[:40] for m in missing) + ". Use the task_id that team_delegate returned.")
+            # A job that has stopped (blocked, paused or stopped) reports only after the owner resumes it, so a job waiting for it
+            # would never start. 29 Dec 2026: Smara "resumed" a stuck job this way and the new job waited until the test ran out.
+            stopped = [known[item] for item in after if known[item].get("state") in {"blocked", "paused", "stopped"}]
+            if stopped:
+                names = {a["id"]: a["name"] for a in native_agents.roster(_settings())}
+                who = ", ".join(dict.fromkeys(f"{names.get(t['employee'], t['employee'])}'s job {t['id']}" for t in stopped))
+                raise ValueError(f"{who} has stopped and is not working, so a job waiting for it would never start. Smara cannot "
+                                 "restart it: tell the owner what it was doing; the chat lists it with a button to carry it on. If "
+                                 "this new job can do the work on its own, hand it over without 'after'.")
         caller = _caller()
         if caller:
             from .native_goals import GoalStore

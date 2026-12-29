@@ -22,7 +22,7 @@ import { applyRun, badgeFor, badgeText, opened, strongest, waitingChats, working
 import TeachPanel from "./ui/TeachPanel";
 import HirePanel from "./ui/HirePanel";
 import { EmptyChat } from "./ui/EmptyChat";
-import { handedIn, jobNotices, reportBackText, reportsDue, type Handed, type JobNotice } from "./jobNotices";
+import { handedIn, jobNotices, needsYou, reportBackText, reportsDue, type Handed, type JobNotice } from "./jobNotices";
 import NativeBrowser from "./NativeBrowser";
 import NativeTaskBoard from "./NativeTaskBoard";
 import NativeApprovals from "./NativeApprovals";
@@ -180,6 +180,8 @@ export default function NativeApp() {
   const [teamGoals, setTeamGoals] = useState<Goal[]>([]);
   /** The task the owner opened from the board or a note; its chat shows it even when a newer one exists. */
   const [openedTask, setOpenedTask] = useState("");
+  const [hiddenWaiting, setHiddenWaiting] = useState(() => new Set(readStored<string[]>("smara.waiting.hidden", [])));
+  const hideWaiting = (key: string) => setHiddenWaiting(current => { const next = new Set(current).add(key); writeStored("smara.waiting.hidden", [...next].slice(-200)); return next; });
   const [taskRevision, setTaskRevision] = useState(0);
   const [jobOpen, setJobOpen] = useState(false);
   const [threadMenu, setThreadMenu] = useState("");
@@ -1370,6 +1372,9 @@ export default function NativeApp() {
   /** The sidebar line of one employee: the strongest state among their chats. */
   const agentBadge = (agentId: string) => strongest(chatsForAgent(threads, roster, agentId).map(chat => badgeFor(chat.id, runs, waitingSet)));
   const shownTask = chatTask(teamGoals, { threadId, agentId: selectedAgent || roster.default, defaultAgent: roster.default, opened: openedTask, lastSent: lastSentRef.current[threadId] }, Date.now() / 1000);
+  const waitingOnYou = needsYou(teamGoals.filter(goal => goal.id !== shownTask?.id), Date.now() / 1000, hiddenWaiting, id => agentById(roster, id || "")?.name || "Smara");
+  // A job shown as waiting is not also shown as a passing "needs attention" note.
+  const finishedShown = finishedNotes.filter(note => note.tone !== "attention" || !waitingOnYou.some(item => item.goalId === note.goalId));
   const guiding = !!shownTask && !busy && takesGuidance(shownTask);
   const transcriptItems: Item[] = [...earlier, ...items].filter(item => !shownTask || (item.id !== `goal-user-${shownTask.id}` && item.id !== `goal-start-${shownTask.id}`));
   const windowed = visibleWindow(transcriptItems, visibleLimit);
@@ -1687,12 +1692,12 @@ export default function NativeApp() {
         <div ref={bottom} />
       </div>
       <footer>{foreignApprovals[0] && typeof foreignApprovals[0].params.threadId === "string" && <button type="button" className="elsewhere-ask" onClick={() => void selectThread(String(foreignApprovals[0].params.threadId))}>
-          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}{teamGoals.filter(goal => goal.state === "awaiting_approval" && goal.id !== shownTask?.id).slice(0, 1).map(goal => <button type="button" key={goal.id} className="elsewhere-ask" onClick={() => openTask(goal)}>
-          {agentById(roster, goal.spec.agent_id || roster.default)?.name ?? "A task"} needs your OK<span>Open it</span></button>)}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? (talkOpen ? null : askCard)
+          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? (talkOpen ? null : askCard)
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
-        {finishedNotes.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedNotes.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { const goal = teamGoals.find(item => item.id === note.goalId); if (goal) openTask(goal); else setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>{note.tone === "phone" ? "Open" : "View"}</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
+        {waitingOnYou.length > 0 && <div className="job-notes" role="status" aria-label="Waiting for you">{waitingOnYou.slice(0, 3).map(item => { const goal = teamGoals.find(entry => entry.id === item.goalId); return <div key={item.key} className="job-note" data-tone="attention"><span>{item.text}</span><button type="button" disabled={goalPending || !goal} onClick={() => { if (item.action === "open") openTask(goal!); else void goalAction(item.action, { id: item.goalId }); }}>{item.label}</button>{item.action !== "open" && goal && <button type="button" onClick={() => openTask(goal)}>View</button>}{goal?.state !== "awaiting_approval" && <button type="button" aria-label="Dismiss" onClick={() => hideWaiting(item.key)}>×</button>}</div>; })}{waitingOnYou.length > 3 && <button type="button" className="text-button" onClick={() => setPanel("board")}>{waitingOnYou.length - 3} more waiting for you</button>}</div>}
+        {finishedShown.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedShown.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { const goal = teamGoals.find(item => item.id === note.goalId); if (goal) openTask(goal); else setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>{note.tone === "phone" ? "Open" : "View"}</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
         {editingPrompt && <div className="composer-edit-notice">Sending this edited text adds a follow-up; the original stays in chat history. <button type="button" onClick={() => { setEditingPrompt(false); setDraft(""); }}>Cancel edit</button></div>}
         {slashOptions.length > 0 && <div className="slash-command-menu" role="listbox" aria-label="Smara commands">{slashOptions.map((option, index) => <button type="button" role="option" aria-selected={index === slashSelection} key={option.command} onMouseDown={event => event.preventDefault()} onMouseEnter={() => setSlashSelection(index)} onClick={() => chooseSlashCommand(option.command)}><code>{option.command}</code><span><strong>{option.label}</strong><small>{option.description}</small></span><kbd>↵</kbd></button>)}</div>}
         <textarea ref={composerRef} aria-label="Message Smara" rows={2} placeholder={guiding ? "Add to this task; it is read at the next step" : `Message ${currentAgent?.name ?? "Smara"} (/ for commands)`} value={draft} onChange={event => { setDraft(event.target.value); setSlashSelection(0); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 260)}px`; }} onPaste={event => { const found = pastedPictures(event.clipboardData); if (found.length) { event.preventDefault(); void addPictures(found); } }} onKeyDown={event => {

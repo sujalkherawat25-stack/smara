@@ -213,11 +213,21 @@ def test_feedback_is_retained_until_acknowledged_and_deduplicated(tmp_path):
     assert store.feedback(identity) == []
 
 
-def test_checkpoint_requires_real_workspace_outputs_and_evidence(tmp_path):
+def test_checkpoint_requires_evidence_and_keeps_only_real_project_files_as_outputs(tmp_path):
     with pytest.raises(ValueError):
         checkpoint_from(json.dumps(checkpoint(decision="ready_for_review", evidence=[])), tmp_path)
-    with pytest.raises((ValueError, OSError)):
-        checkpoint_from(json.dumps(checkpoint(outputs=["../outside.txt"])), tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "report.xlsx").write_bytes(b"made")
+    (project / ".env").write_text("KEY=x")
+    elsewhere = tmp_path / "Smara" / "crm" / "quotes"          # a quotation the client book keeps in Smara's own folder
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "Q-2612-001.pdf").write_bytes(b"%PDF")
+    named = ["report.xlsx", str(elsewhere / "Q-2612-001.pdf"), "../outside.txt", "missing.pdf", ".env"]
+    value = checkpoint_from(json.dumps(checkpoint(decision="ready_for_review", outputs=named)), project)
+    # The report stands (29 Dec 2026: a finished employee job was marked stuck over the quotation's path), but only the
+    # project file counts as a checked deliverable: nothing outside, missing or sensitive is recorded.
+    assert value["decision"] == "ready_for_review" and value["outputs"] == ["report.xlsx"]
     assert checkpoint_from(json.dumps(checkpoint()), tmp_path)["decision"] == "continue"
 
 
@@ -597,6 +607,45 @@ def test_a_job_whose_predecessor_was_stopped_or_removed_pauses_instead_of_runnin
     store.action({"action": "resume", "id": b})                      # the owner says: run it anyway
     resumed = store.claim()
     assert resumed["id"] == b and resumed["spec"]["objective"] == "B" and not resumed["spec"].get("after")
+
+
+def test_any_job_that_hits_a_problem_is_tried_once_more_and_then_waits_for_the_owner(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    failure = {"stage": "wait_for_model_turn", "error_type": "RuntimeError", "context": None}
+    job = create(store, tmp_path, objective="Add the lead and send the quotation", agent_id="kiran")
+    own = create(store, tmp_path, objective="The owner's own task")
+    for identity in (job, own):
+        goal = store.claim(identity)
+        store.finish(goal, checkpoint(), "blocked", "Cycle interrupted", failure=failure)
+    retried = store.get(job)
+    assert retried["state"] == "queued" and "Kiran's job hit a problem, so it is being tried once more" == retried["detail"]
+    assert store.get(own)["state"] == "queued" and store.get(own)["detail"] == "It hit a problem, so it is being tried once more"
+    store.action({"action": "stop", "id": own})
+    again = store.claim(job)
+    store.finish(again, checkpoint(summary="Still failing"), "blocked", "Cycle interrupted", failure=failure)
+    assert store.get(job)["state"] == "blocked"                      # once only: then the owner is told
+    part = create(store, tmp_path, objective="One part", plan="p1", plan_title="Big job", part_title="One part")
+    store.finish(store.claim(part), checkpoint(), "blocked", "Cycle interrupted", failure=failure)
+    assert store.get(part)["detail"] == "That part hit a problem, so it is being tried once more"
+    plain = create(store, tmp_path, objective="Employee decided it is blocked", agent_id="kiran")
+    store.finish(store.claim(plain), checkpoint(decision="blocked"), "blocked", "Needs the owner's GSTIN")
+    assert store.get(plain)["state"] == "blocked"                    # its own decision, not a failure: never retried
+    busy = create(store, tmp_path, objective="Asked while the service was busy")
+    store.finish(store.claim(busy), checkpoint(), "blocked", "Cycle interrupted",
+                 failure={**failure, "context": "provider_rate_limited"})
+    assert store.get(busy)["state"] == "queued" and store.claim(busy) is None        # tried again a little later, not at once
+
+
+def test_a_job_waiting_for_a_stopped_job_says_so_and_runs_once_it_has_reported(tmp_path):
+    store = GoalStore(tmp_path / "goals.sqlite")
+    a = create(store, tmp_path, objective="A", agent_id="scout")
+    b = create(store, tmp_path, objective="B", agent_id="kiran", after=[a])
+    store.finish(store.claim(), checkpoint(decision="blocked"), "blocked", "Needs the owner")
+    assert store.claim() is None
+    assert store.get(b)["detail"].startswith("Waiting for Scout's job, which has stopped and needs you")
+    store.action({"action": "keep_going", "id": a})
+    store.finish(store.claim(), checkpoint(summary="found it"), "completed", "ok")
+    assert store.claim()["id"] == b
 
 
 def test_pausing_and_resuming_a_waiting_job_keeps_it_waiting(tmp_path):

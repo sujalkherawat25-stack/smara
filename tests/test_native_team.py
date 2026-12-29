@@ -210,6 +210,22 @@ def test_a_job_can_wait_for_earlier_jobs_and_an_unknown_task_is_refused(setup, m
     assert created[0]["after"] == []
 
 
+def test_a_new_job_cannot_wait_for_one_that_has_stopped(setup, monkeypatch):
+    # 29 Dec 2026: Smara "resumed" Dev's stuck job by handing over a new one after it; it waited until the test ran out.
+    created = []
+    import smara.native_goals as goals
+    monkeypatch.setattr(goals, "operate", lambda request, store=None: created.append(request) or {"id": "g3", "state": "queued"})
+    monkeypatch.setattr(management, "preferences", lambda: {"workspace": str(setup), "active_model": "glm"})
+    for state in ("blocked", "paused", "stopped"):
+        monkeypatch.setattr(team, "_tasks", lambda employee="", state=state: [{"id": "g1", "employee": "kiran", "state": state}])
+        with pytest.raises(ValueError, match="Kiran's job g1 has stopped.*button to carry it on.*without 'after'"):
+            team.call("team_delegate", {"employee": "Kiran", "task": "Resume g1 from its saved state", "after": ["g1"]}, str(setup))
+    assert created == []
+    monkeypatch.setattr(team, "_tasks", lambda employee="": [{"id": "g1", "employee": "kiran", "state": "running"}])
+    team.call("team_delegate", {"employee": "Kiran", "task": "Reconcile after it", "after": ["g1"]}, str(setup))
+    assert created[0]["after"] == ["g1"]
+
+
 def test_the_manager_can_read_a_finished_report_to_combine_results(ledger, setup, monkeypatch):
     monkeypatch.undo()   # use the real task list and ledger for this one
     import smara.native_goals as goals

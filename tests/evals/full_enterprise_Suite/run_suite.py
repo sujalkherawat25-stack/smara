@@ -452,6 +452,14 @@ def run_one(name: str, mode: str, src: Path, binary: Path, owner: dict, out_dir:
     for extra in ("supervisor.log",):
         if (base / extra).exists():
             shutil.copy(base / extra, keep / extra)
+    if record["jobs_unfinished"]:
+        # A job that did not finish: keep its task board and sessions, so why it stopped can be read later (made-up data only).
+        for item in ("native-goals.sqlite", "native-goals.sqlite-wal", "native-goals.sqlite-shm", "sessions"):   # with its journal
+            found = pc["runtime"] / item
+            if found.is_file():
+                shutil.copy(found, keep / item)
+            elif found.is_dir():
+                shutil.copytree(found, keep / item)
     (keep / "record.json").write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
     shutil.rmtree(base, ignore_errors=True)
     return record

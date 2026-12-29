@@ -166,10 +166,9 @@ def test_a_part_that_hits_a_problem_is_tried_once_more_then_left_for_the_owner(t
         store.finish(goal, None, "blocked", "Cycle interrupted", failure=failure)
         state = store.get(identity)["state"]
         assert state == ("queued" if attempt == 1 else "blocked")
-    other = make_part(store, tmp_path, plan="")                           # an ordinary task is not retried by this rule
-    goal = store.claim()
-    store.finish(goal, None, "blocked", "Cycle interrupted", failure=failure)
-    assert store.get(other)["state"] == "blocked"
+    other = make_part(store, tmp_path, plan="")                           # an ordinary task is tried once more too
+    store.finish(store.claim(), None, "blocked", "Cycle interrupted", failure=failure)
+    assert store.get(other)["state"] == "queued"
 
 
 def test_one_stop_ends_every_part_that_has_not_finished(tmp_path):
