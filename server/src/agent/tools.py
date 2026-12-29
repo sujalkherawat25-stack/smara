@@ -393,7 +393,9 @@ TOOLS = [
         "says to stop or cancel it, or before you do that same job here yourself, so they never get two results.", {}, []),
     _fn("run_on_pc", "Hand a whole task to the OWNER's own PC, where Smara for Windows does it: files, folders and apps on it, or sites they"
         " are logged in to in their own browser. Not for what you can do here (web search, public websites, files they sent, "
-        "documents). The PC knows nothing of this chat: put everything it needs in task and facts (names, dates, amounts, "
+        "documents). On its screen the PC cannot control a terminal, Claude, ChatGPT or another AI app, a password manager or a "
+        "Windows security screen (it can read their files): say that plainly instead of sending or promising such a step. "
+        "The PC knows nothing of this chat: put everything it needs in task and facts (names, dates, amounts, "
         "addresses, links, what is already done), and ask the owner here first for anything only they can answer. Say WHAT they"
         " want and from which shop or site, not which browser or app, unless they named one. Approvals, codes and the result "
         "come to this chat by themselves. It is the only way to get a file from their PC into this chat: say in the task that "

@@ -237,6 +237,28 @@ export function uploadWarning(request: { method: string; params: Record<string, 
     : `UPLOAD A FILE from your PC to Sarvam, an outside AI service, to read its text: ${path}\nThe whole document is sent, including any private details in it. Sarvam may charge for this.`;
 }
 
+export type ChangedFile = { path: string; kind: string };
+
+/** The files an edit is about to change (added by the PC, native_views.ChangedFiles); deletions first. */
+export function changedFiles(value: unknown): ChangedFile[] {
+  const rows = Array.isArray(value) ? value : [];
+  return rows.flatMap(row => row && typeof row === "object" && str((row as ChangedFile).path)
+    ? [{ path: str((row as ChangedFile).path), kind: str((row as ChangedFile).kind) || "update" }] : [])
+    .sort((a, b) => Number(b.kind === "delete") - Number(a.kind === "delete"));
+}
+
+const fileName = (path: string): string => path.split(/[\\/]/).pop() || path;
+const fileVerb = (kind: string): string => kind === "add" ? "Create" : kind === "delete" ? "Delete" : "Change";
+
+/** "Change report.html" for one file, "Change 3 files: a.md, b.html and 1 more" for several. */
+export function filesText(files: ChangedFile[]): string {
+  if (!files.length) return "";
+  if (files.length === 1) return `${fileVerb(files[0].kind)} ${fileName(files[0].path)}`;
+  const deleted = files.filter(file => file.kind === "delete").length;
+  const names = files.slice(0, 2).map(file => fileName(file.path)).join(", ");
+  return `${deleted ? `Delete ${deleted} and change ${files.length - deleted}` : `Change ${files.length}`} files: ${names}${files.length > 2 ? ` and ${files.length - 2} more` : ""}`;
+}
+
 export function askView(request: { method: string; params: Record<string, unknown> }): AskView {
   const p = request.params;
   const reason = str(p.reason);
@@ -248,8 +270,15 @@ export function askView(request: { method: string; params: Record<string, unknow
       risky: RISKY.test(command) || /DELETE files|use the internet|HIDDEN/.test(effects) };
   }
   if (request.method === "item/fileChange/requestApproval") {
-    return { kind: "files", title: "Change files in this project?", summary: reason || "Smara wants to save changes to project files.",
-      detail: str(p.grantRoot) ? `Folder: ${str(p.grantRoot)}` : "", risky: false };
+    const files = changedFiles(p.smara_files);
+    const folder = str(p.grantRoot) ? `Folder: ${str(p.grantRoot)}` : "";
+    if (!files.length) return { kind: "files", title: "Change files in this project?", summary: reason || "Smara wants to save changes to project files.",
+      detail: folder, risky: false };
+    const list = files.slice(0, 8).map(file => `${fileVerb(file.kind)} ${fileName(file.path)}`).join("\n") + (files.length > 8 ? `\nand ${files.length - 8} more` : "");
+    return { kind: "files", title: `${files.length === 1 ? filesText(files) : `Save changes to ${files.length} files`}?`,
+      summary: list + (reason ? `\n\nSmara's reason: ${reason}` : ""),
+      detail: [...files.map(file => `${fileVerb(file.kind)}: ${file.path}`), folder].filter(Boolean).join("\n").slice(0, 2000),
+      risky: files.some(file => file.kind === "delete") };
   }
   if (request.method === "item/permissions/requestApproval") {
     const wants = Object.keys((p.permissions as Record<string, unknown>) ?? {}).map(key => key === "network" ? "internet access" : key === "fileSystem" ? "access to more folders" : key);

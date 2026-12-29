@@ -147,6 +147,25 @@ _ALIASES = {"chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msed
             "teams": "ms-teams.exe", "microsoft teams": "ms-teams.exe", "powerpoint": "powerpnt.exe", "microsoft word": "winword.exe",
             "microsoft excel": "excel.exe", "spotify": "spotify.exe", "vlc": "vlc.exe", "vlc media player": "vlc.exe"}
 
+# What the model calls the things Smara never controls; their program names are native_windows.DENIED_EXES.
+_NEVER_NAMES = {"terminal", "windows terminal", "command prompt", "windows powershell", "git bash", "claude", "claude code", "claude desktop",
+                "chatgpt", "codex", "task manager", "registry editor", "windows security"}
+
+
+def never_controlled(value) -> bool:
+    """A terminal, another AI assistant, a password manager or a Windows security screen: never granted, under any name."""
+    from .native_windows import DENIED_EXES
+    key = str(value or "").strip().lower()
+    return key in _NEVER_NAMES or key.removesuffix(".exe") + ".exe" in DENIED_EXES
+
+
+def grantable(values) -> tuple[list[str], list[str], list[str]]:
+    """``(program names that can be granted, names never controlled, names not understood)`` for what the agent asked for."""
+    names = [str(value or "").strip() for value in values]
+    never = [name[:40] for name in names if never_controlled(name)]
+    wanted, ignored = app_names([name for name in names if not never_controlled(name)])
+    return wanted, never, ignored
+
 
 def app_names(values) -> tuple[list[str], list[str]]:
     """Process names for the plain app names the agent asked for ("chrome", "Tally"), and the names that were not understood.

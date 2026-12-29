@@ -295,6 +295,8 @@ class NativeGoalSession:
         self.codes = GivenCodes()
         from .native_addresses import KnownAddresses
         self.addresses = KnownAddresses()
+        from .native_views import ChangedFiles
+        self.changed_files = ChangedFiles()
         try:
             self.process = subprocess.Popen([str(executable), *options, "app-server", "--listen", "stdio://"],
                 cwd=workspace, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -384,6 +386,7 @@ class NativeGoalSession:
             if message.get("transport_exited"):
                 raise RuntimeError("Native goal transport exited")
             self.addresses.observe(message)
+            self.changed_files.add(message)
             method = message.get("method")
             if method == "turn/completed":
                 self.events.append(message)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from pathlib import PureWindowsPath
 from urllib.parse import urlsplit
 
 from .native_profiles import read_object, state_path, write_object
@@ -64,7 +65,9 @@ def _thing(kind: str, name: str) -> str:
 def _computer(tool: str, args: dict) -> str:
     if tool == "computer_request_access":
         # Seen on the phone as 'Allow the smara_computer MCP server to run tool "computer_request_access"?'
-        apps = [APP_NAMES.get(str(a).lower().removesuffix(".exe") + ".exe", str(a).title()) for a in (args.get("apps") or []) if str(a).strip()][:6]
+        from .computer_control import never_controlled
+        apps = [APP_NAMES.get(str(a).lower().removesuffix(".exe") + ".exe", str(a).title()) for a in (args.get("apps") or [])
+                if str(a).strip() and not never_controlled(a)][:6]
         try:
             minutes = max(5, min(120, int(args.get("minutes") or 30)))
         except (TypeError, ValueError):
@@ -357,6 +360,46 @@ def tool_of(params: dict) -> str:
         return str(meta["tool_name"])
     found = re.search(r'tool "([\w.-]+)"', str(params.get("message") or ""))
     return found.group(1) if found else ""
+
+
+class ChangedFiles:
+    """What each edit is about to change. The engine's approval names only the edit's id, so the card said "Change files in this
+    project?" and nothing else (29 Dec 2026: an owner said no to two such cards and stopped the job)."""
+
+    def __init__(self):
+        self.items: dict[str, list] = {}
+
+    def add(self, message: dict) -> bool:
+        """Call for every message from the engine. True when the files were added to an approval request."""
+        method, params = message.get("method"), message.get("params")
+        if not isinstance(params, dict):
+            return False
+        if method == "item/started":
+            item = params.get("item")
+            if isinstance(item, dict) and item.get("type") == "fileChange":
+                rows = [{"path": str(change["path"])[:400], "kind": str((change.get("kind") or {}).get("type") or "update")}
+                        for change in item.get("changes") or [] if isinstance(change, dict) and change.get("path")]
+                self.items[str(item.get("id"))] = rows[:40]
+                while len(self.items) > 50:
+                    self.items.pop(next(iter(self.items)))
+            return False
+        if method != "item/fileChange/requestApproval":
+            return False
+        params.pop("smara_files", None)                        # only ever written here
+        rows = self.items.get(str(params.get("itemId")))
+        if rows:
+            params["smara_files"] = rows
+        return bool(rows)
+
+
+def files_line(rows) -> str:
+    """"new plan.md, change reel.html, DELETE old.txt and 2 more" for the files an edit is about to change; "" when not known."""
+    if not isinstance(rows, list):
+        return ""
+    verbs = {"add": "new", "delete": "DELETE"}
+    named = sorted((row for row in rows if isinstance(row, dict) and row.get("path")), key=lambda row: row.get("kind") != "delete")
+    parts = [f"{verbs.get(row.get('kind'), 'change')} {_words(PureWindowsPath(str(row['path'])).name, 80)}" for row in named[:5]]
+    return ", ".join(parts) + (f" and {len(named) - 5} more" if len(named) > 5 else "")
 
 
 def add_summary(message: dict, line: str) -> str:

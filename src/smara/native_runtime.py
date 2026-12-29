@@ -612,11 +612,14 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                 pass
         threading.Thread(target=forward_input, daemon=True).start()
         threading.Thread(target=drain_errors, daemon=True).start()
+        changed_files = native_views.ChangedFiles()
         try:
             for line in process.stdout:
                 message = json.loads(line)
                 if reload_connectors.answers(message):
                     continue                    # our own request; the app never asked for it
+                if changed_files.add(message):
+                    line = json.dumps(message, ensure_ascii=False) + "\n"
                 auditor.from_runtime(message)
                 addresses.observe(message)
                 with activity_lock:

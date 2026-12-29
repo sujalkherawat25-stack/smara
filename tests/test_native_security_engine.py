@@ -195,6 +195,8 @@ def test_the_agent_cannot_plant_a_project_setting_without_a_card(tmp_path):
     with se.Engine(tmp_path, model) as engine:
         engine.say("tidy this folder")
     assert len(engine.asked("fileChange")) == 1                         # the patch waited for the owner, who declined
+    files = engine.asked("fileChange")[0]["params"]["smara_files"]      # and the card could name the file
+    assert [(row["path"].replace("\\", "/").split("/")[-1], row["kind"]) for row in files] == [("config.toml", "add")]
     assert not (project / ".codex").exists()
 
 
