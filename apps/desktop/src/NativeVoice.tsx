@@ -23,6 +23,25 @@ export function speechChunks(text: string): string[] {
   return chunks;
 }
 
+type Clip = { audio: string; mime?: string };
+/** Short fixed phrases ("Okay, on it.") made once, ahead of time, so they play the moment they are needed. */
+const ready = new Map<string, Promise<Clip>>();
+const clipKey = (text: string, language: string, voice: string) => `${voice}|${language}|${text}`;
+/** Asks for a clip of `text` in `voice` now, as MP3 (a third of WAV's size, so it arrives sooner). */
+function synthesize(text: string, language: string, voice: string): Promise<Clip> {
+  return ready.get(clipKey(text, language, voice)) ?? voiceRequest<Clip>("synthesize", { text, language, voice, format: "mp3" });
+}
+/** Makes these phrases ahead of time, in this voice. A failure is forgotten, so the phrase is asked for again when said. */
+export function prepareSpeech(phrases: readonly string[], voice: string): void {
+  for (const text of phrases) {
+    const language = speechLanguage(text), key = clipKey(text, language, voice);
+    if (ready.has(key)) continue;
+    const clip = voiceRequest<Clip>("synthesize", { text, language, voice, format: "mp3" });
+    ready.set(key, clip);
+    clip.catch(() => ready.delete(key));
+  }
+}
+
 export type Speaker = {
   /** Queues more words; each piece is spoken in its own language. Ignored once ended or stopped. */
   add(text: string, language?: string): void;
@@ -41,15 +60,15 @@ export type Speaker = {
  * during clips; `hold` receives a function that ends the clip now playing; `playing` says when sound starts and when the
  * queue runs dry.
  */
-export function createSpeaker(live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void, playing?: (on: boolean) => void): Speaker {
+export function createSpeaker(live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void, playing?: (on: boolean) => void, voice = "ishita"): Speaker {
   const queue: { text: string; language: string }[] = [];
   let ended = false, stopped = false, sounding = false;
-  let next: Promise<{ audio: string }> | null = null, wake: (() => void) | null = null, release: (() => void) | null = null;
+  let next: Promise<Clip> | null = null, wake: (() => void) | null = null, release: (() => void) | null = null;
   const alive = () => !stopped && live();
   const nudge = () => { const resume = wake; wake = null; resume?.(); };
   const fetchNext = () => {
     const piece = queue.shift()!;
-    next = voiceRequest<{ audio: string }>("synthesize", { text: piece.text, language: piece.language });
+    next = synthesize(piece.text, piece.language, voice);
     next.catch(() => undefined);                          // a clip dropped by stop() is not an error
   };
   const done = (async () => {
@@ -69,7 +88,7 @@ export function createSpeaker(live: () => boolean, hold: (release: (() => void) 
         next = null;
         if (!alive()) return;
         const raw = Uint8Array.from(atob(response.audio), char => char.charCodeAt(0));
-        const url = URL.createObjectURL(new Blob([raw], { type: "audio/wav" }));
+        const url = URL.createObjectURL(new Blob([raw], { type: response.mime || "audio/wav" }));
         const audio = new Audio(url);
         await new Promise<void>((resolve, reject) => {
           let settled = false;
@@ -108,14 +127,14 @@ export function createSpeaker(live: () => boolean, hold: (release: (() => void) 
 }
 
 /** Plays a whole text out loud (Read aloud, the mic button's answers). See createSpeaker. */
-export async function playSpeech(text: string, live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void): Promise<void> {
-  const speaker = createSpeaker(live, hold);
+export async function playSpeech(text: string, live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void, voice?: string): Promise<void> {
+  const speaker = createSpeaker(live, hold, undefined, voice);
   speaker.add(text, speechLanguage(text));
   speaker.end();
   await speaker.done;
 }
 
-export function ReadAloud({ text, disabled = false }: { text: string; disabled?: boolean }) {
+export function ReadAloud({ text, disabled = false, voice }: { text: string; disabled?: boolean; voice?: string }) {
   const [playing, setPlaying] = useState(false), [error, setError] = useState("");
   const generation = useRef(0), player = useRef<HTMLAudioElement | null>(null);
   const release = useRef<(() => void) | null>(null);
@@ -127,7 +146,7 @@ export function ReadAloud({ text, disabled = false }: { text: string; disabled?:
     if (!chunks.length || !window.confirm(`Read aloud sends this response to Smara's speech service (Sarvam) in ${chunks.length} speech request(s). Continue?`)) return;
     const run = ++generation.current; setPlaying(true); setError("");
     try {
-      await playSpeech(text, () => generation.current === run, (done, audio) => { release.current = done; player.current = audio; });
+      await playSpeech(text, () => generation.current === run, (done, audio) => { release.current = done; player.current = audio; }, voice);
     } catch (reason) { if (generation.current === run) setError(String(reason)); }
     finally { if (generation.current === run) { setPlaying(false); player.current = null; release.current = null; } }
   };

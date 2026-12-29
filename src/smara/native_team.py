@@ -58,10 +58,12 @@ TOOLS = [
            "job": {"type": "string", "description": "The job description in plain words, written to the employee as 'You ...': duties, "
                    "tools and sites to use, what to always ask the owner about, and what never to do"},
            "icon": {"type": "string", "description": "One emoji"},
+           "voice": {"type": "string", "enum": ["female", "male"], "description": "A woman's or a man's voice, to suit the name"},
            "template": {"type": "string", "description": "id of a ready-made employee from team_list can_hire"}}, [], title="Hire an employee"),
-    _tool("team_update", "Change an employee's name, role or whole job description (also renames Smara, the manager, when the owner asks). "
+    _tool("team_update", "Change an employee's name, role, voice or whole job description (also renames Smara, the manager, when the owner asks). "
           "The owner confirms in an approval card.",
-          {"employee": _EMP, "name": {"type": "string"}, "role": {"type": "string"}, "job": {"type": "string"}, "icon": {"type": "string"}},
+          {"employee": _EMP, "name": {"type": "string"}, "role": {"type": "string"}, "job": {"type": "string"}, "icon": {"type": "string"},
+           "voice": {"type": "string", "enum": ["female", "male"], "description": "Only when the owner asks for a woman's or a man's voice"}},
           ["employee"], title="Change an employee"),
     _tool("team_remove", "Remove an employee from the team when the owner asks (\"let Zoya go\", \"remove the LinkedIn person\"). Their past chats "
           "stay. Smara and built-in employees (built_in true in team_list) cannot be removed: say so and offer to rename or change them instead. The owner confirms in an approval card.",
@@ -525,6 +527,8 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
                   "instructions": _clean_text(args.get("job"), "job description", 1400), "icon": str(args.get("icon") or "🧑‍💼")[:8]}
 
         def hire(saved):
+            if args.get("voice") in ("female", "male"):          # Talk and Read aloud say their words in this voice
+                record["voice"] = native_agents.unused_voice(saved, args["voice"])
             if any(a["name"].lower() == record["name"].lower() for a in native_agents.roster(saved)):
                 raise ValueError(f"There is already someone called {record['name']}. Pick another name.")
             same = next((a for a in native_agents.roster(saved) if a.get("role", "").strip().lower() == record["role"].lower()), None)
@@ -548,6 +552,8 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
                 agent["role"] = _clean_text(args["role"], "role", 60)
             if args.get("icon"):
                 agent["icon"] = str(args["icon"])[:8]
+            if args.get("voice") in ("female", "male") and native_agents.voice_gender(native_agents.voice_of(agent)) != args["voice"]:
+                agent["voice"] = native_agents.unused_voice(saved, args["voice"])
             if args.get("job"):
                 job = _clean_text(args["job"], "job description", 1400)
             agent["instructions"] = join_rules(job, rules)

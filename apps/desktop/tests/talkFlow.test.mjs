@@ -9,7 +9,8 @@ const code = ts.transpileModule(readFileSync(new URL("../src/talkFlow.ts", impor
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 vm.runInNewContext(code, { module, exports: module.exports, Set });
-const { createEndpointer, rmsLevel, talkLabel, talkHint, spokenApproval, talkProgress, knownIds, loadTalkConsent, saveTalkConsent, nextSpeech, NOTHING_SAID, TALK_TURN_LIMIT_MS, TALK_IDLE_MS, TALK_END_SILENCE_MS } = module.exports;
+const { createEndpointer, rmsLevel, talkLabel, talkHint, spokenApproval, talkProgress, knownIds, loadTalkConsent, saveTalkConsent, nextSpeech, NOTHING_SAID, TALK_TURN_LIMIT_MS, TALK_IDLE_MS, TALK_END_SILENCE_MS,
+  latestStep, stepKind, progressLine, workingSpeech, TALK_ACK_AFTER_MS, TALK_PROGRESS_EVERY_MS, TALK_ACKS } = module.exports;
 const voiceFlow = { exports: {} };
 vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/voiceFlow.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -37,11 +38,11 @@ test("loudness is the root mean square of the samples, 0 for none", () => {
 });
 
 test("a sentence followed by a pause ends the turn under a second after the speaker stops", () => {
-  assert.equal(TALK_END_SILENCE_MS, 800);
+  assert.equal(TALK_END_SILENCE_MS, 700);
   const seen = run(createEndpointer(), [[0.004, 400], [0.08, 2000], [0.003, 3000]]);
   assert.deepEqual(seen.map(([signal]) => signal), ["waiting", "speaking", "end"]);
   const ended = seen.at(-1)[1];
-  assert.ok(ended >= 2400 + 800 && ended <= 2400 + 950, `ended at ${ended}`);
+  assert.ok(ended >= 2400 + 700 && ended <= 2400 + 850, `ended at ${ended}`);
 });
 
 test("a short breath in the middle of a sentence does not cut the person off", () => {
@@ -184,4 +185,47 @@ test("an answer from before the spoken message is never said again", () => {
   const items = [{ id: "u0", kind: "user", text: "okay" }, { id: "a0", kind: "assistant", text: "Old answer." }, { id: "u1", kind: "user", text: "okay" }];
   const ready = nextSpeech(items, "okay", new Set(["u0", "a0"]), NOTHING_SAID, true, spokenSummary);
   assert.equal(ready.text, "");
+});
+
+test("a job Smara started itself (a teammate's report) has its answer said: every reply after what was on screen", () => {
+  const before = new Set(["u1", "a1"]);
+  const items = [{ id: "u1", kind: "user", text: "Ask Dev for the quote" }, { id: "a1", kind: "assistant", text: "Dev is on it." },
+    { id: "r1", kind: "separator", text: "Dev finished the job" }, { id: "a2", kind: "assistant", text: "Dev made the quote. It is Rs 70,800. Shall I send it?" }];
+  const clean = text => text;
+  const spoken = nextSpeech(items, "", before, NOTHING_SAID, true, clean);
+  assert.equal(spoken.text, "Dev made the quote. It is Rs 70,800. Shall I send it?");
+  assert.equal(talkProgress(items, "", false, before), "answered");
+  assert.equal(talkProgress(items.slice(0, 3), "", true, before), "seen");
+  assert.equal(talkProgress(items.slice(0, 2), "", false, before), "pending");      // nothing new yet
+  assert.equal(nextSpeech(items.slice(0, 2), "", before, NOTHING_SAID, true, clean).text, "");   // the old reply is never said again
+});
+
+test("what Smara is doing is said in a person's words, one kind of step at a time", () => {
+  const before = new Set(["u1"]);
+  const items = [{ id: "u1", kind: "user", text: "make the gst summary" }, { id: "t1", kind: "mcpToolCall", tool: "table_calc", text: "Table · calc" },
+    { id: "a1", kind: "assistant", text: "Working on it" }];
+  assert.equal(latestStep(items, before).id, "t1");
+  assert.equal(latestStep(items.slice(0, 1), before), null);                       // no step since the message
+  assert.equal(stepKind(latestStep(items, before)), "working out the figures");
+  assert.equal(stepKind({ kind: "mcpToolCall", tool: "team_delegate" }), "handing the job over");
+  assert.equal(stepKind({ kind: "mcpToolCall", tool: "browser_click" }), "working in the browser");
+  assert.equal(stepKind({ kind: "commandExecution" }), "running a step on your PC");
+  assert.equal(stepKind({ kind: "mcpToolCall", tool: "something_new" }), "working through the steps");
+  assert.equal(stepKind(null), "");
+  assert.equal(progressLine("working out the figures"), "Still on it. I'm working out the figures.");
+});
+
+test("while it works: 'on it' once and soon, then a progress line only now and then and only for a new kind of step", () => {
+  const base = { sinceSent: 0, sinceSpoke: 0, acked: false, saidAnything: false, step: "", lastStep: "" };
+  assert.equal(workingSpeech(base), "");                                            // a quick answer may still come
+  assert.equal(workingSpeech({ ...base, step: "going through the files" }), "ack");  // it went straight to work
+  assert.equal(workingSpeech({ ...base, sinceSent: TALK_ACK_AFTER_MS }), "ack");
+  assert.equal(workingSpeech({ ...base, sinceSent: 9000, saidAnything: true }), "");   // it already started answering
+  const acked = { ...base, acked: true, step: "going through the files", lastStep: "going through the files" };
+  assert.equal(workingSpeech({ ...acked, sinceSpoke: 60_000 }), "");                // the same kind of step: nothing new to say
+  assert.equal(workingSpeech({ ...acked, step: "working out the figures", sinceSpoke: TALK_PROGRESS_EVERY_MS - 1 }), "");
+  assert.equal(workingSpeech({ ...acked, step: "working out the figures", sinceSpoke: TALK_PROGRESS_EVERY_MS }), "progress");
+  assert.ok(TALK_ACKS.length >= 1 && TALK_ACKS.every(line => line.length < 30));
+  assert.equal(talkLabel("thinking", "Smara"), "Smara is working on it… you can talk");
+  assert.match(talkHint("thinking"), /added to the job/);
 });

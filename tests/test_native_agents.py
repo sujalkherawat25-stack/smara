@@ -30,9 +30,33 @@ def test_presets_carry_only_the_fields_that_do_something(setup):
     value = management.manage({"operation": "bootstrap"})
     for agent in value["agents"]["roster"]:
         # Stored fields, plus the read-only skills view (the employee's learned workflows) and the engine settings that
-        # enforce what they may use (empty for built-ins: they keep every tool until the owner changes it).
-        assert set(agent) == {"id", "name", "role", "icon", "instructions", "preset", "skills", "skills_brief", "engine_config"}, agent
+        # enforce what they may use (empty for built-ins: they keep every tool until the owner changes it), and the voice
+        # they speak in.
+        assert set(agent) == {"id", "name", "role", "icon", "instructions", "preset", "skills", "skills_brief", "engine_config",
+                              "voice", "voice_gender"}, agent
         assert agent["engine_config"] == {}
+
+
+def test_smara_speaks_in_a_womans_voice_and_each_employee_in_their_own(setup):
+    # 29 Dec 2026, the owner: "Smara should be a female voice ... Aarav or Rohan should be a male voice".
+    value = management.manage({"operation": "bootstrap"})["agents"]
+    team = {agent["id"]: agent for agent in value["roster"]}
+    assert (team["smara"]["voice"], team["smara"]["voice_gender"]) == ("ishita", "female")
+    assert {who: team[who]["voice_gender"] for who in ("aarav", "rohan", "kiran", "scout", "nisha", "meera")} == {
+        "aarav": "male", "rohan": "male", "kiran": "male", "scout": "male", "nisha": "female", "meera": "female"}
+    assert len({agent["voice"] for agent in value["roster"]}) == len(value["roster"])        # nobody shares a voice
+    assert set(value["voices"]) == {"female", "male"} and "ishita" in value["voices"]["female"]
+    from smara.native_agents import speaks_as
+    assert speaks_as(team["smara"]) == "You are a woman." and speaks_as(team["rohan"]) == "You are a man."
+    saved = management.manage({"operation": "agents", "action": "save", "agent": {"name": "Pooja", "role": "Stock", "icon": "📦"}})
+    pooja = next(agent for agent in saved["agents"]["roster"] if agent["name"] == "Pooja")
+    assert pooja["voice"] == "pooja"                                     # a name that is a voice keeps it
+    changed = management.manage({"operation": "agents", "action": "save", "agent": {**{k: pooja[k] for k in ("id", "name", "role", "icon")}, "voice": "kavitha"}})
+    assert next(a for a in changed["agents"]["roster"] if a["id"] == pooja["id"])["voice"] == "kavitha"
+    edited = management.manage({"operation": "agents", "action": "save", "agent": {k: pooja[k] for k in ("id", "name", "role", "icon")}})
+    assert next(a for a in edited["agents"]["roster"] if a["id"] == pooja["id"])["voice"] == "kavitha"      # kept when not mentioned
+    with pytest.raises(Exception, match="Unknown voice"):
+        management.manage({"operation": "agents", "action": "save", "agent": {"name": "X", "role": "Y", "icon": "📦", "voice": "rohan"}})
 
 
 def test_save_custom_agent_keeps_unrelated_settings(setup):

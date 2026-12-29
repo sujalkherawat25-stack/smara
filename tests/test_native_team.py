@@ -44,6 +44,23 @@ def test_hire_in_chat_adds_an_employee_who_shows_in_the_roster(setup):
         team.call("team_hire", {"name": "Raj", "role": "Accountant", "job": ""})
 
 
+def test_a_hired_employee_gets_a_voice_of_their_own_that_the_owner_can_change(setup):
+    from smara import native_agents
+    def voice(name):
+        saved = team._settings()
+        return native_agents.voice_of(next(a for a in native_agents.roster(saved) if a["name"] == name))
+    team.call("team_hire", {"name": "Suresh", "role": "Godown", "job": "You count stock.", "voice": "male"})
+    team.call("team_hire", {"name": "Lata", "role": "Billing", "job": "You make bills.", "voice": "female"})
+    assert native_agents.voice_gender(voice("Suresh")) == "male" and native_agents.voice_gender(voice("Lata")) == "female"
+    taken = {native_agents.voice_of(a) for a in native_agents.roster(team._settings()) if a["name"] not in ("Suresh", "Lata")}
+    assert voice("Suresh") not in taken and voice("Lata") not in taken            # nobody else on the team sounds the same
+    team.call("team_update", {"employee": "Lata", "voice": "male"})
+    assert native_agents.voice_gender(voice("Lata")) == "male"
+    goal = native_agents.roster(team._settings())[-1]
+    from smara.native_goal_runtime import goal_instructions
+    assert "You are a man." in goal_instructions({"agent_id": goal["id"]}, "base")
+
+
 def test_rules_are_remembered_once_and_kept_apart_from_the_job(setup):
     team.call("team_hire", {"name": "Tara", "role": "Mail handler", "job": "You read the shop inbox."})
     team.call("team_remember", {"employee": "Tara", "rule": "Always cc the owner on replies to GST officers."})

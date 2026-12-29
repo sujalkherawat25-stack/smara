@@ -131,7 +131,7 @@ def test_signed_in_without_a_speech_key_hears_replies_through_smara(monkeypatch)
     def transport(request):
         seen.append(request)
         assert request.url.host == "smara.test" and request.url.path == "/x/bridge/tts" and request.headers["authorization"] == "Bearer sma_test"
-        assert json.loads(request.content) == {"text": "Ho gaya!", "language": "hi-IN"}
+        assert json.loads(request.content) == {"text": "Ho gaya!", "language": "hi-IN", "voice": "ishita", "format": "wav"}
         return httpx.Response(200, json={"audio": wav(), "mime": "audio/wav"})
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         got = operate({"action": "synthesize", "text": "Ho gaya!", "language": "hi-IN"}, http=client)
@@ -239,3 +239,28 @@ def test_the_packaged_engine_routes_the_voice_helper():
     import inspect
     from smara import native_management
     assert '["--native-voice"]' in inspect.getsource(native_management.main)
+
+
+def test_an_employees_voice_and_mp3_reach_the_speech_service_and_an_older_server_still_plays(monkeypatch):
+    # 29 Dec 2026: each employee speaks in their own voice; MP3 is a third of WAV's size, so a sentence arrives sooner.
+    _no_key(monkeypatch)
+    monkeypatch.setattr("smara.native_voice.hosted_route", lambda: ("https://smara.test", {"Authorization": "Bearer sma_test"}))
+    mp3 = base64.b64encode(b"ID3" + b"\0" * 64).decode()
+    asked = []
+    def new_server(request):
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"audio": mp3, "mime": "audio/mpeg"})
+    with httpx.Client(transport=httpx.MockTransport(new_server)) as client:
+        got = operate({"action": "synthesize", "text": "Ho gaya!", "language": "hi-IN", "voice": "rahul", "format": "mp3"}, http=client)
+        operate({"action": "synthesize", "text": "Ho gaya!", "language": "hi-IN", "voice": "rohan", "format": "flac"}, http=client)
+    assert got["mime"] == "audio/mpeg"
+    assert [(a["voice"], a["format"]) for a in asked] == [("rahul", "mp3"), ("ishita", "wav")]     # unknown voice or format: Smara's WAV
+    def old_server(request):                         # before voices: ignores both and answers with WAV and no mime
+        return httpx.Response(200, json={"audio": wav()})
+    with httpx.Client(transport=httpx.MockTransport(old_server)) as client:
+        got = operate({"action": "synthesize", "text": "Ho gaya!", "language": "hi-IN", "voice": "rahul", "format": "mp3"}, http=client)
+    assert got["mime"] == "audio/wav" and base64.b64decode(got["audio"]).startswith(b"RIFF")
+    def wrong_bytes(request):
+        return httpx.Response(200, json={"audio": wav(), "mime": "audio/mpeg"})
+    with httpx.Client(transport=httpx.MockTransport(wrong_bytes)) as client, pytest.raises(VoiceError, match="no playable audio"):
+        operate({"action": "synthesize", "text": "Ho gaya!", "language": "hi-IN", "format": "mp3"}, http=client)

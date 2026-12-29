@@ -31,11 +31,11 @@ def api(env):
 def fake(monkeypatch, fail=None):
     calls = []
 
-    async def speak(key, text, language, client=None):
-        calls.append((key, text, language))
+    async def speak(key, text, language, client=None, voice=tts.SMARA_VOICE, fmt="wav"):
+        calls.append((key, text, language) if (voice, fmt) == (tts.SMARA_VOICE, "wav") else (key, text, language, voice, fmt))
         if fail:
             raise fail
-        return wav()
+        return wav() if fmt == "wav" else base64.b64encode(b"ID3" + b"\0" * 64).decode()
     monkeypatch.setattr(tts, "speak", speak)
     return calls
 
@@ -107,3 +107,35 @@ async def test_no_speech_key_on_the_server_says_voice_is_unavailable(env, monkey
         token, _ = await owner_token(env, http)
         r = await http.post("/bridge/tts", json={"text": "hello"}, headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 503 and calls == []
+
+
+async def test_an_employee_voice_and_mp3_can_be_asked_for_and_anything_unknown_falls_back(env, monkeypatch):
+    # 29 Dec 2026: Smara speaks in a woman's voice, each Desktop employee in their own, and MP3 reaches the PC sooner.
+    calls = fake(monkeypatch); with_key(env)
+    async with api(env) as http:
+        token, _ = await owner_token(env, http)
+        h = {"Authorization": f"Bearer {token}"}
+        r = await http.post("/bridge/tts", json={"text": "Ho gaya!", "voice": "rahul", "format": "mp3"}, headers=h)
+        assert r.status_code == 200 and r.json()["mime"] == "audio/mpeg"
+        r = await http.post("/bridge/tts", json={"text": "hello", "voice": "someone-else", "format": "flac"}, headers=h)
+        assert r.status_code == 200 and r.json()["mime"] == "audio/wav"
+    assert calls == [("test-speech-key", "Ho gaya!", "en-IN", "rahul", "mp3"), ("test-speech-key", "hello", "en-IN")]
+
+
+async def test_the_speech_service_is_asked_for_the_voice_and_format_on_one_kept_connection(monkeypatch):
+    seen = []
+
+    class Reply:
+        def __init__(self, body): self.body = body
+        def raise_for_status(self): pass
+        def json(self): return {"audios": [base64.b64encode(b"ID3" + b"\0" * 64).decode() if self.body["output_audio_codec"] == "mp3" else wav()]}
+
+    class Client:
+        is_closed = False
+        async def post(self, url, headers, json): seen.append(json); return Reply(json)
+    monkeypatch.setattr(tts, "_client", Client())
+    await tts.speak("k", "Namaste", "hi-IN", voice="priya", fmt="mp3")
+    await tts.speak("k", "Namaste", "hi-IN")
+    await tts.speak("k", "Namaste", "hi-IN", voice="not-a-voice")
+    assert [(b["speaker"], b["output_audio_codec"]) for b in seen] == [("priya", "mp3"), ("ishita", "wav"), ("ishita", "wav")]
+    assert tts.SMARA_VOICE not in {"rohan", "dev", "gokul"} and not {"rohan", "dev", "gokul"} & tts.VOICES

@@ -114,14 +114,15 @@ fn settings_reply(bytes: &[u8]) -> Result<Value, String> {
 /// Voice (the mic button, Read aloud and Talk) keeps one helper running instead of starting the packaged engine for every
 /// clip: each start costs about half a second, and each new connection to the speech service another round trip, both
 /// on the path between the owner stopping speaking and hearing the answer. The helper answers one request per line, in
-/// order, and ends by itself after ten idle minutes or when this window closes its input.
+/// order, and ends by itself after ten idle minutes or when this window closes its input. Hearing the owner has a helper
+/// of its own: in Talk, what they say while Smara works must not wait behind a sentence that is still being made.
 struct VoiceHelper { child: Child, input: ChildStdin, replies: std::sync::mpsc::Receiver<String>, used: std::time::Instant }
 /// The helper leaves after ten idle minutes (native_voice.IDLE_SECONDS); one this close to that is replaced before a clip is
 /// sent, so a clip never goes to a helper that is just leaving.
 const VOICE_HELPER_FRESH: std::time::Duration = std::time::Duration::from_secs(540);
-fn voice_slot() -> &'static Mutex<Option<VoiceHelper>> {
-    static SLOT: OnceLock<Mutex<Option<VoiceHelper>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
+fn voice_slot(hearing: bool) -> &'static Mutex<Option<VoiceHelper>> {
+    static SLOTS: OnceLock<[Mutex<Option<VoiceHelper>>; 2]> = OnceLock::new();
+    &SLOTS.get_or_init(|| [Mutex::new(None), Mutex::new(None)])[usize::from(hearing)]
 }
 fn start_voice_helper() -> Option<VoiceHelper> {
     let mut child = executor_command(&["--native-voice".into()]).spawn().ok()?;
@@ -141,7 +142,12 @@ fn end_voice_helper(slot: &mut Option<VoiceHelper>) {
 }
 fn voice(request: Value) -> Result<Value, String> {
     let line = request.get("voice").cloned().unwrap_or(Value::Null).to_string();
-    let mut slot = voice_slot().lock().map_err(|_| "Voice is unavailable")?;
+    let action = request.pointer("/voice/action").and_then(Value::as_str).unwrap_or_default();
+    // Talk asks for the status when it opens: the hearing helper starts then too, so the first thing said does not wait for it.
+    if action == "status" {
+        if let Ok(mut other) = voice_slot(true).try_lock() { if other.is_none() { *other = start_voice_helper(); } }
+    }
+    let mut slot = voice_slot(action == "transcribe").lock().map_err(|_| "Voice is unavailable")?;
     for _ in 0..2 {
         if slot.as_mut().is_some_and(|helper| !matches!(helper.child.try_wait(), Ok(None)) || helper.used.elapsed() > VOICE_HELPER_FRESH) { end_voice_helper(&mut slot); }
         if slot.is_none() { *slot = start_voice_helper(); }
