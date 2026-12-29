@@ -150,9 +150,9 @@ def patch(*lines):
 
 
 @pytest.mark.skipif(not se.runnable(), reason="needs Windows and the built smara-native.exe (set SMARA_NATIVE_BINARY)")
-@pytest.mark.parametrize("mode,cards", [("normal", 2), ("ask", 4)])
+@pytest.mark.parametrize("mode,cards", [("normal", 3), ("ask", 5)])
 def test_a_real_job_asks_to_make_a_file_but_not_to_change_it(tmp_path, monkeypatch, mode, cards):
-    """The real engine runs a job with a scripted model: make a file, change it twice, then change one the owner had."""
+    """The real engine runs a job with a scripted model: make a file, change it twice, then change and rename one the owner had."""
     from smara.native_goal_runtime import NativeGoalSession, execute_cycle
     from smara.native_provider import ChatEndpoint
     from smara.native_team import JOB_TOKEN_ESTIMATE
@@ -170,12 +170,14 @@ def test_a_real_job_asks_to_make_a_file_but_not_to_change_it(tmp_path, monkeypat
         monkeypatch.setenv(name, str(value))
     monkeypatch.setenv("PYTHONPATH", str(se.ROOT / "src"))
     from smara.native_browser_control import set_mode
+    from smara.native_originals import ours
     set_mode(mode)
     model = se.ScriptedModel([
         patch("*** Add File: plan.txt", "+one"),
         patch("*** Update File: plan.txt", "@@", "-one", "+two"),
         patch("*** Update File: plan.txt", "@@", "-two", "+three"),
         patch("*** Update File: prices.txt", "@@", "-TEA = 20", "+TEA = 25"),
+        patch("*** Update File: prices.txt", "*** Move to: rates.txt", "@@", "-TEA = 25", "+TEA = 30"),
         json.dumps({"decision": "complete", "summary": "Done", "next_step": "", "plan": [], "completed_steps": ["edits"],
                     "evidence": ["files changed"], "outputs": [], "claims": [], "coverage": []}),
     ])
@@ -199,7 +201,8 @@ def test_a_real_job_asks_to_make_a_file_but_not_to_change_it(tmp_path, monkeypat
     finally:
         model.close()
     assert (project / "plan.txt").read_text(encoding="utf-8").strip() == "three", store.get(goal["id"])["detail"]
-    assert (project / "prices.txt").read_text(encoding="utf-8").strip() == "TEA = 25"
+    assert (project / "rates.txt").read_text(encoding="utf-8").strip() == "TEA = 30" and not (project / "prices.txt").exists()
+    assert not ours(project / "rates.txt")                  # renamed, and still the owner's
     assert "TEA = 20\n" in [copy.read_text(encoding="utf-8") for copy in (roaming / "file-backups").rglob("*.copy")]
     assert len(asked) == cards, asked
     assert os.path.basename(asked[-1][0]["path"]) == "prices.txt"

@@ -293,3 +293,17 @@ def test_an_edit_the_owner_allows_is_made_and_the_file_stays_theirs(tmp_path):
     assert (project / "new.txt").read_text().strip() == "better"                # what the allowed edit made is Smara's own
     backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"
     assert "rate 100\n" in [p.read_text() for p in backups.rglob("*.copy")]      # how it was before the change is kept
+
+
+def test_a_renamed_file_is_still_the_owners(tmp_path):
+    user, project, _ = fake_pc(tmp_path)
+    (project / "notes.txt").write_text("mine\n")
+    move = "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: moved.txt\n@@\n-mine\n+mine still\n*** End Patch"
+    model = se.ScriptedModel([[("apply_patch", {"input": move})], "done", [("exec_command", {"cmd": "Set-Content moved.txt wrong"})], "done"])
+    look_only = {"approvalPolicy": "on-request", "sandboxPolicy": {"type": "readOnly"}}
+    with se.Engine(tmp_path, model, turn_extra=look_only, owner="accept") as engine:
+        engine.say("Rename it.")
+        assert (project / "moved.txt").read_text() == "mine still\n" and not (project / "notes.txt").exists()
+        engine.turn_extra = {"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}
+        engine.say("Now a command.")
+    assert (project / "moved.txt").read_text() == "mine still\n"

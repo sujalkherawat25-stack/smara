@@ -539,7 +539,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
         project_activity = NativeProjectActivity()
         # Every tool call and approval answer in this chat goes to the owner's local audit log (read-only watch).
         from .agent_audit import RuntimeAuditor
-        from . import native_views
+        from . import native_originals, native_views
         auditor = RuntimeAuditor(download_dir=workspace / ".smara" / "browser")
         from .native_codes import GivenCodes
         codes = GivenCodes()
@@ -622,6 +622,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                     line = json.dumps(message, ensure_ascii=False) + "\n"
                 auditor.from_runtime(message)
                 addresses.observe(message)
+                native_originals.observe(message)
                 with activity_lock:
                     project_activity.observe(message)
                     if not project_activity.busy:
