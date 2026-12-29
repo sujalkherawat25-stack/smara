@@ -575,6 +575,7 @@ impl<'a> SandboxAttempt<'a> {
                 ),
                 windows_sandbox_proxy_settings_mode: None,
                 use_legacy_landlock: self.use_legacy_landlock,
+                owner_approved: false,
             });
             exec_request.exec_server_enforce_managed_network = self.enforce_managed_network;
         }

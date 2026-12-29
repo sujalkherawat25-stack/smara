@@ -18,7 +18,7 @@ fn an_original_can_be_read_and_nothing_else_until_the_command_ends() {
     let (sales, bill) = (work.join("sales.xlsx"), work.join("bills").join("1.PDF"));
     fs::write(&sales, "mine").unwrap();
     fs::write(&bill, "mine").unwrap();
-    let kept = Originals::keep(record, vec![work.clone()]);
+    let kept = Originals::keep(record, vec![work.clone()], false);
     fs::write(work.join("new.xlsx"), "new").unwrap();
     assert!(fs::write(&sales, "x").is_err());
     assert!(fs::remove_file(&bill).is_err());
@@ -34,28 +34,44 @@ fn an_original_can_be_read_and_nothing_else_until_the_command_ends() {
 fn what_smara_made_stays_open_to_it_until_the_owner_changes_it() {
     let (_base, work, record) = places();
     let report = work.join("report.xlsx");
-    let first = Originals::keep(record.clone(), vec![work.clone()]);
+    let first = Originals::keep(record.clone(), vec![work.clone()], false);
     fs::write(&report, "draft").unwrap();
     first.note_what_was_made();
     drop(first);
-    let second = Originals::keep(record.clone(), vec![work.clone()]);
+    let second = Originals::keep(record.clone(), vec![work.clone()], false);
     fs::write(&report, "draft two").unwrap();
     second.note_what_was_made();
     drop(second);
     fs::write(&report, "the owner corrected this").unwrap();
-    let third = Originals::keep(record, vec![work]);
+    let third = Originals::keep(record, vec![work], false);
     assert!(fs::write(&report, "x").is_err());
     third.note_what_was_made();
     assert!(third.any());
 }
 
 #[test]
+fn an_edit_the_owner_allowed_changes_their_file_and_it_stays_theirs() {
+    let (_base, work, record) = places();
+    let (notes, fresh) = (work.join("notes.txt"), work.join("fresh.txt"));
+    fs::write(&notes, "mine").unwrap();
+    let allowed = Originals::keep(record.clone(), vec![work.clone()], true);
+    fs::write(&notes, "mine, with the change I allowed").unwrap();
+    fs::write(&fresh, "made by the edit").unwrap();
+    allowed.note_what_was_made();
+    assert!(!allowed.any());
+    drop(allowed);
+    let _next = Originals::keep(record, vec![work], false);
+    assert!(fs::write(&notes, "x").is_err());
+    fs::write(&fresh, "still Smara's").unwrap();
+}
+
+#[test]
 fn a_file_another_running_command_is_making_is_not_held() {
     let (_base, work, record) = places();
-    let first = Originals::keep(record.clone(), vec![work.clone()]);
+    let first = Originals::keep(record.clone(), vec![work.clone()], false);
     std::thread::sleep(std::time::Duration::from_millis(30));
     fs::write(work.join("part.csv"), "1").unwrap();
-    let second = Originals::keep(record.clone(), vec![work.clone()]);
+    let second = Originals::keep(record.clone(), vec![work.clone()], false);
     fs::write(work.join("part.csv"), "1,2").unwrap();
     drop(second);
     drop(first);
@@ -68,7 +84,7 @@ fn a_code_project_keeps_its_working_files_writable() {
     for name in ["package.json", "README.md", "logo.svg", "prices.xlsx"] {
         fs::write(work.join(name), "a").unwrap();
     }
-    let _kept = Originals::keep(record, vec![work.clone()]);
+    let _kept = Originals::keep(record, vec![work.clone()], false);
     fs::write(work.join("README.md"), "b").unwrap();
     fs::write(work.join("logo.svg"), "b").unwrap();
     assert!(fs::write(work.join("prices.xlsx"), "b").is_err());
@@ -100,7 +116,7 @@ fn a_deep_folder_of_many_is_looked_at_and_a_junction_is_not_followed() {
         .output()
         .unwrap();
     assert!(made.status.success());
-    let _kept = Originals::keep(record, vec![work.clone()]);
+    let _kept = Originals::keep(record, vec![work.clone()], false);
     for number in 0..40 {
         let bill = work.join(format!("customer {number}")).join("2026").join("bill.pdf");
         assert!(fs::write(bill, "b").is_err());

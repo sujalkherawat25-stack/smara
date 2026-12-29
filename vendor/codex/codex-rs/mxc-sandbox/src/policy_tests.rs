@@ -157,6 +157,7 @@ fn command(permissions: &PermissionProfile, cwd: &Path) -> MxcCommand {
         managed_network: None,
         command: vec!["program.exe".to_owned(), "--arg".to_owned()],
         originals_record: None,
+        owner_approved_edit: false,
     }
 }
 

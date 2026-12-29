@@ -159,7 +159,7 @@ def test_a_real_job_asks_to_make_a_file_but_not_to_change_it(tmp_path, monkeypat
     user = tmp_path / "user"
     project = user / "Documents" / "shop"
     project.mkdir(parents=True)
-    (project / "prices.py").write_text("TEA = 20\n", encoding="utf-8")   # a code file: documents are held by the engine
+    (project / "prices.txt").write_text("TEA = 20\n", encoding="utf-8")   # the owner's document: the engine holds it except for an allowed edit
     roaming = user / "AppData" / "Roaming" / "Smara"
     (roaming / "native-runtime").mkdir(parents=True)
     (user / "AppData" / "Local").mkdir(parents=True)
@@ -175,7 +175,7 @@ def test_a_real_job_asks_to_make_a_file_but_not_to_change_it(tmp_path, monkeypat
         patch("*** Add File: plan.txt", "+one"),
         patch("*** Update File: plan.txt", "@@", "-one", "+two"),
         patch("*** Update File: plan.txt", "@@", "-two", "+three"),
-        patch("*** Update File: prices.py", "@@", "-TEA = 20", "+TEA = 25"),
+        patch("*** Update File: prices.txt", "@@", "-TEA = 20", "+TEA = 25"),
         json.dumps({"decision": "complete", "summary": "Done", "next_step": "", "plan": [], "completed_steps": ["edits"],
                     "evidence": ["files changed"], "outputs": [], "claims": [], "coverage": []}),
     ])
@@ -199,6 +199,7 @@ def test_a_real_job_asks_to_make_a_file_but_not_to_change_it(tmp_path, monkeypat
     finally:
         model.close()
     assert (project / "plan.txt").read_text(encoding="utf-8").strip() == "three", store.get(goal["id"])["detail"]
-    assert (project / "prices.py").read_text(encoding="utf-8").strip() == "TEA = 25"
+    assert (project / "prices.txt").read_text(encoding="utf-8").strip() == "TEA = 25"
+    assert "TEA = 20\n" in [copy.read_text(encoding="utf-8") for copy in (roaming / "file-backups").rglob("*.copy")]
     assert len(asked) == cards, asked
-    assert os.path.basename(asked[-1][0]["path"]) == "prices.py"
+    assert os.path.basename(asked[-1][0]["path"]) == "prices.txt"

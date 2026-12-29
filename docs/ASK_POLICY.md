@@ -26,7 +26,8 @@ Creating and editing files in the owner's project folders, Word/Excel/PDF/PowerP
 - **Deleting**: every delete command (`native_delete_rules`, written at every start), the Delete key outside a text box, "Delete" or "Remove" in an app.
 - **Choosing a file for a website** (it hands the file over), **uploading**, **downloading**, and **replacing a file that exists**.
 - **Changing a document that was already in the project** (24 Dec 2026): while a command or an edit runs, the engine holds the owner's
-  documents, pictures and recordings so they can only be read (`mxc-sandbox/src/originals.rs`). Smara saves a new version and asks once
+  documents, pictures and recordings so they can only be read (`mxc-sandbox/src/originals.rs`). An edit the owner was asked about and
+  allowed is made as shown (29 Dec 2026: until then Windows refused it after the yes). Otherwise Smara saves a new version and asks once
   with `file_replace`; the present file is kept as a copy. What Smara made itself stays open to it until the owner changes it. In a code
   project only office files, PDFs and CSVs are held. A file added while another command is still running is not held until that one ends.
 - **A one-time code for money**: any code on a payment, bank, card, UPI, Aadhaar or checkout page, or where the page has a Pay button, or where the button after the code is not a plain sign-in one.

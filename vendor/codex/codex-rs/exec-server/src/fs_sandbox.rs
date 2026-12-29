@@ -178,11 +178,16 @@ impl FileSystemSandboxRunner {
             cwd.native.ancestors().last()
                 .ok_or_else(|| invalid_request("filesystem sandbox cwd has no root".to_string()))?
         };
+        let mut env = self.helper_env.clone();
+        if sandbox_context.owner_approved && sandbox == SandboxType::WindowsMxc {
+            // Smara: read and removed by the launcher's preparation (mxc-sandbox); the helper never sees it.
+            env.insert(codex_sandboxing::OWNER_APPROVED_EDIT_ENV.to_string(), "1".to_string());
+        }
         let command = SandboxCommand {
             program: helper.as_path().as_os_str().to_owned(),
             args: vec![CODEX_FS_HELPER_ARG1.to_string()],
             cwd: PathUri::from_abs_path(&helper_cwd),
-            env: self.helper_env.clone(),
+            env,
             managed_network: None,
             additional_permissions: None,
         };

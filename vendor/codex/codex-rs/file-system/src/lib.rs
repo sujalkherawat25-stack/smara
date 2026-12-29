@@ -372,6 +372,10 @@ pub struct FileSystemSandboxContext {
     pub windows_sandbox_proxy_settings_mode: Option<WindowsSandboxProxySettingsMode>,
     #[serde(default)]
     pub use_legacy_landlock: bool,
+    /// Smara: the owner said yes to this edit, so the files it names may change (mxc-sandbox `originals`).
+    /// Never taken from the wire.
+    #[serde(skip)]
+    pub owner_approved: bool,
 }
 
 impl FileSystemSandboxContext {
@@ -406,6 +410,7 @@ impl FileSystemSandboxContext {
             windows_sandbox_selection: WindowsSandboxSelection::Disabled,
             windows_sandbox_proxy_settings_mode: None,
             use_legacy_landlock: false,
+            owner_approved: false,
         }
     }
 
@@ -510,6 +515,7 @@ impl From<FileSystemSandboxContext> for WireFileSystemSandboxContext {
             windows_sandbox_selection,
             windows_sandbox_proxy_settings_mode,
             use_legacy_landlock,
+            owner_approved: _,
         } = sandbox;
         let permissions = ExecPermissionProfile::from(permissions);
         // Older filesystem clients sent cwd and roots only when permissions needed them; old
@@ -602,6 +608,7 @@ impl WireFileSystemSandboxContext {
             windows_sandbox_selection: self.windows_sandbox_selection,
             windows_sandbox_proxy_settings_mode: self.windows_sandbox_proxy_settings_mode,
             use_legacy_landlock: self.use_legacy_landlock,
+            owner_approved: false,
         }
     }
 }

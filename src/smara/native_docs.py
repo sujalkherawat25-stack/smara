@@ -148,8 +148,8 @@ TOOLS = [
           "file under a new name (nothing is overwritten). Without path it lists the files that have copies.",
           {"path": {"type": "string", "description": "The file as it was named, e.g. sales/nov.xlsx"},
            "version": {"type": "integer", "minimum": 1, "description": "Which copy to put back (1 is the newest)"}}, []),
-    _tool("file_replace", "Put a new version in place of a file that was already in the project. Commands and edits can read such a file but not "
-          "change it (Windows then says it is used by another process). Save the new version under a new name first. The owner is asked, "
+    _tool("file_replace", "Put a new version in place of a file that was already in the project. When a command or an edit is refused because "
+          "such a file is used by another process, save the new version under a new name first, then call this. The owner is asked, "
           "and a copy of the present file is kept.",
           {"path": {"type": "string", "description": "The file to replace"},
            "new_version": {"type": "string", "description": "The file with the new contents, same type"}}, ["path", "new_version"]),
