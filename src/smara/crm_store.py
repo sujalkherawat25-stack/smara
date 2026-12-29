@@ -105,6 +105,7 @@ ADDED_COLUMNS = {
 }
 
 KINDS = ("client", "lead")
+OLD_PLACEHOLDER = "Your CA firm"                              # what an unnamed desk signed with up to 0.2.77
 LEAD_STAGES = ("new", "contacted", "qualified", "proposal", "negotiation", "won", "lost")
 ACTIVITY_KINDS = ("follow_up", "call", "meeting", "task", "visit")
 LANGUAGES = ("en", "hinglish", "hi")
@@ -219,7 +220,8 @@ class CrmStore:
 
     def firm(self) -> dict:
         saved = self.setting("firm", {}) or {}
-        return {"name": str(saved.get("name") or "Your CA firm"), "pay_line": str(saved.get("pay_line") or ""),
+        name = str(saved.get("name") or "").strip()             # empty until the owner gives one: never a stand-in
+        return {"name": "" if name == OLD_PLACEHOLDER else name, "pay_line": str(saved.get("pay_line") or ""),
                 "stale_lead_days": int(saved.get("stale_lead_days") or 7), "fee_after_days": int(saved.get("fee_after_days") or 7),
                 "fee_every_days": int(saved.get("fee_every_days") or 7), "docs_before_days": int(saved.get("docs_before_days") or 10),
                 "deadline_days": int(saved.get("deadline_days") or 7)}
