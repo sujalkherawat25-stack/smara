@@ -9,7 +9,12 @@ const code = ts.transpileModule(readFileSync(new URL("../src/talkFlow.ts", impor
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 vm.runInNewContext(code, { module, exports: module.exports, Set });
-const { createEndpointer, rmsLevel, talkLabel, talkHint, spokenApproval, talkProgress, knownIds, loadTalkConsent, saveTalkConsent, TALK_TURN_LIMIT_MS, TALK_IDLE_MS } = module.exports;
+const { createEndpointer, rmsLevel, talkLabel, talkHint, spokenApproval, talkProgress, knownIds, loadTalkConsent, saveTalkConsent, nextSpeech, NOTHING_SAID, TALK_TURN_LIMIT_MS, TALK_IDLE_MS, TALK_END_SILENCE_MS } = module.exports;
+const voiceFlow = { exports: {} };
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/voiceFlow.ts", import.meta.url), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { module: voiceFlow, exports: voiceFlow.exports });
+const { spokenSummary, SPOKEN_LIMIT } = voiceFlow.exports;
 
 /** Feeds loudness readings every 50 ms: [level, milliseconds] pairs. Returns the first signal that is not "waiting"/"speaking" and when. */
 function run(endpoint, plan) {
@@ -31,11 +36,12 @@ test("loudness is the root mean square of the samples, 0 for none", () => {
   assert.ok(Math.abs(rmsLevel([0.5, -0.5, 0.5, -0.5]) - 0.5) < 1e-9);
 });
 
-test("a sentence followed by a pause ends the turn about a second after the speaker stops", () => {
+test("a sentence followed by a pause ends the turn under a second after the speaker stops", () => {
+  assert.equal(TALK_END_SILENCE_MS, 800);
   const seen = run(createEndpointer(), [[0.004, 400], [0.08, 2000], [0.003, 3000]]);
   assert.deepEqual(seen.map(([signal]) => signal), ["waiting", "speaking", "end"]);
   const ended = seen.at(-1)[1];
-  assert.ok(ended >= 2400 + 1100 && ended <= 2400 + 1250, `ended at ${ended}`);
+  assert.ok(ended >= 2400 + 800 && ended <= 2400 + 950, `ended at ${ended}`);
 });
 
 test("a short breath in the middle of a sentence does not cut the person off", () => {
@@ -111,4 +117,71 @@ test("permission to talk is remembered on this PC only when given, and blocked s
   saveTalkConsent(store, true); assert.equal(loadTalkConsent(store), true);
   saveTalkConsent(store, false); assert.equal(loadTalkConsent(store), false);
   assert.equal(loadTalkConsent({ getItem() { throw new Error("blocked"); } }), false);
+});
+
+/** Feeds a reply as it is written, piece by piece, and returns what Talk would say at each step. */
+function stream(pieces, { final = true, before = new Set(), sent = "kitne bills baaki hain", id = "r1", extra = [] } = {}) {
+  let said = NOTHING_SAID, text = "";
+  const spoken = [];
+  pieces.forEach((piece, index) => {
+    text += piece;
+    const last = final && index === pieces.length - 1;
+    const items = [{ id: "u1", kind: "user", text: sent }, ...extra, { id, kind: "assistant", text }];
+    const ready = nextSpeech(items, sent, before, said, last, spokenSummary, SPOKEN_LIMIT);
+    said = ready.said;
+    if (ready.text) spoken.push(ready.text);
+  });
+  return { spoken, said };
+}
+
+test("Talk starts saying the answer at its first finished sentence, while the rest is still being written", () => {
+  const { spoken } = stream(["Your three bills ", "are ready. The big", "gest is from a made-up trader. T", "otal is ₹42,000"]);
+  assert.deepEqual(spoken, ["Your three bills are ready.", "The biggest is from a made-up trader.", "Total is ₹42,000"]);
+});
+
+test("nothing unfinished is said before the answer is over", () => {
+  const { spoken } = stream(["Your three bills ", "are ready"], { final: false });
+  assert.deepEqual(spoken, []);
+});
+
+test("list numbers, 'Rs. 500' and 'e.g. this' are not taken for sentence ends", () => {
+  assert.deepEqual(stream(["Here is the plan:\n1. Call", " the supplier\n2. Send", " the made-up quote"]).spoken,
+    ["Here is the plan:", "Call the supplier", "Send the made-up quote"]);
+  const midway = stream(["Pay Rs. 500 today, e.g. by UPI. Then"], { final: false }).spoken;
+  assert.deepEqual(midway, ["Pay Rs. 500 today, e.g. by UPI."]);
+});
+
+test("an open code block or a table row is never cut in the middle", () => {
+  assert.deepEqual(stream(["Run this:\n```\nprint(1). Then more. And"], { final: false }).spoken, ["Run this:"]);
+  assert.deepEqual(stream(["| Name. A | Amount |"], { final: false }).spoken, []);
+  assert.deepEqual(stream(["Totals below.\n| Name | Amount |\n", "|---|---|\n| A. B | 10 |\n", "That is all."]).spoken, ["Totals below.", "That is all."]);
+});
+
+test("Hindi sentences end at the danda", () => {
+  assert.deepEqual(stream(["आपके तीन बिल तैयार हैं। सबसे बड़ा"], { final: false }).spoken, ["आपके तीन बिल तैयार हैं।"]);
+});
+
+test("a newer reply takes over: the older one's unfinished words are not said", () => {
+  const sent = "check my files";
+  let said = NOTHING_SAID;
+  const first = [{ id: "u1", kind: "user", text: sent }, { id: "a1", kind: "assistant", text: "Checking your files now. One moment" }];
+  let ready = nextSpeech(first, sent, new Set(), said, false, spokenSummary);
+  assert.equal(ready.text, "Checking your files now."); said = ready.said;
+  const later = [...first, { id: "t1", kind: "tool", text: "read 3 files" }, { id: "a2", kind: "assistant", text: "Found 3 made-up files. All good." }];
+  ready = nextSpeech(later, sent, new Set(), said, true, spokenSummary);
+  assert.equal(ready.text, "Found 3 made-up files. All good."); assert.equal(ready.said.id, "a2");
+});
+
+test("a long answer is said only up to the spoken limit; the rest stays on screen", () => {
+  const sentence = "This made-up line keeps the owner informed about the order. ";
+  const { spoken, said } = stream(Array.from({ length: 12 }, () => sentence));
+  const total = spoken.join(" ").length;
+  assert.ok(total <= SPOKEN_LIMIT + 2 && total > SPOKEN_LIMIT / 2, `said ${total} characters`);
+  assert.equal(said.chars, SPOKEN_LIMIT);
+});
+
+test("an answer from before the spoken message is never said again", () => {
+  const items = [{ id: "u0", kind: "user", text: "okay" }, { id: "a0", kind: "assistant", text: "Old answer." }, { id: "u1", kind: "user", text: "okay" }];
+  const ready = nextSpeech(items, "okay", new Set(["u0", "a0"]), NOTHING_SAID, true, spokenSummary);
+  assert.equal(ready.text, "");
 });

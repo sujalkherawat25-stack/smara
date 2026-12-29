@@ -4,9 +4,9 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 mod native_runtime;
@@ -102,10 +102,62 @@ fn management(request: Value) -> Result<Value, String> {
         return Err("Settings request timed out; check saved state before retrying".into());
     }
     let bytes = reader.join().map_err(|_| "Cannot read settings response")?.map_err(|_| "Cannot read settings response")?;
+    settings_reply(&bytes)
+}
+fn settings_reply(bytes: &[u8]) -> Result<Value, String> {
     if bytes.len() > 8_000_000 { return Err("Settings response exceeds safety limit".into()); }
-    let reply: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid settings response")?;
+    let reply: Value = serde_json::from_slice(bytes).map_err(|_| "Invalid settings response")?;
     if let Some(error) = reply.get("error").and_then(Value::as_str) { return Err(error.to_owned()); }
     reply.get("result").cloned().ok_or("Missing settings response".into())
+}
+
+/// Voice (the mic button, Read aloud and Talk) keeps one helper running instead of starting the packaged engine for every
+/// clip: each start costs about half a second, and each new connection to the speech service another round trip, both
+/// on the path between the owner stopping speaking and hearing the answer. The helper answers one request per line, in
+/// order, and ends by itself after ten idle minutes or when this window closes its input.
+struct VoiceHelper { child: Child, input: ChildStdin, replies: std::sync::mpsc::Receiver<String>, used: std::time::Instant }
+/// The helper leaves after ten idle minutes (native_voice.IDLE_SECONDS); one this close to that is replaced before a clip is
+/// sent, so a clip never goes to a helper that is just leaving.
+const VOICE_HELPER_FRESH: std::time::Duration = std::time::Duration::from_secs(540);
+fn voice_slot() -> &'static Mutex<Option<VoiceHelper>> {
+    static SLOT: OnceLock<Mutex<Option<VoiceHelper>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+fn start_voice_helper() -> Option<VoiceHelper> {
+    let mut child = executor_command(&["--native-voice".into()]).spawn().ok()?;
+    let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else { let _ = child.kill(); let _ = child.wait(); return None; };
+    let (send, replies) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut lines = BufReader::new(output);
+        loop {
+            let mut line = String::new();
+            match lines.read_line(&mut line) { Ok(0) | Err(_) => break, Ok(_) => if send.send(line).is_err() { break } }
+        }
+    });
+    Some(VoiceHelper { child, input, replies, used: std::time::Instant::now() })
+}
+fn end_voice_helper(slot: &mut Option<VoiceHelper>) {
+    if let Some(mut helper) = slot.take() { let _ = helper.child.kill(); let _ = helper.child.wait(); }
+}
+fn voice(request: Value) -> Result<Value, String> {
+    let line = request.get("voice").cloned().unwrap_or(Value::Null).to_string();
+    let mut slot = voice_slot().lock().map_err(|_| "Voice is unavailable")?;
+    for _ in 0..2 {
+        if slot.as_mut().is_some_and(|helper| !matches!(helper.child.try_wait(), Ok(None)) || helper.used.elapsed() > VOICE_HELPER_FRESH) { end_voice_helper(&mut slot); }
+        if slot.is_none() { *slot = start_voice_helper(); }
+        let Some(helper) = slot.as_mut() else { break };
+        // A helper that had just ended takes no input: start a new one once. Nothing reached the speech service.
+        if writeln!(helper.input, "{line}").and_then(|_| helper.input.flush()).is_err() { end_voice_helper(&mut slot); continue; }
+        helper.used = std::time::Instant::now();
+        // Sent but not answered: say so and do not send it again, so a clip is never charged twice.
+        return match helper.replies.recv_timeout(std::time::Duration::from_secs(50)) {
+            Ok(reply) => settings_reply(reply.trim_end().as_bytes()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => { end_voice_helper(&mut slot); Err("Voice did not answer in time. Nothing was retried; try again.".into()) }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => { end_voice_helper(&mut slot); Err("Voice stopped unexpectedly. Nothing was retried; try again.".into()) }
+        };
+    }
+    drop(slot);
+    management(request)                       // the helper could not start: the one-off path still works
 }
 #[tauri::command]
 async fn native_manage(request: Value) -> Result<Value, String> {
@@ -119,7 +171,8 @@ async fn native_manage(request: Value) -> Result<Value, String> {
         let running = native_runtime::running_profile();
         let restart = native_runtime::needs_runtime_restart(&operation, &request,
             running.as_ref().map(|(profile, key)| (profile.as_str(), key.as_str())));
-        let outcome = if restart { native_runtime::with_disconnected(|| management(request)) } else { management(request) };
+        let outcome = if operation == "voice" { voice(request) }
+            else if restart { native_runtime::with_disconnected(|| management(request)) } else { management(request) };
         if outcome.is_ok() && refreshes_snapshot(&operation) {
             invalidate_snapshot();
             refresh_snapshot();

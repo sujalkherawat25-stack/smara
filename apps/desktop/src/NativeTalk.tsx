@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { playSpeech, voiceRequest } from "./NativeVoice";
-import { lastReply, spokenSummary } from "./voiceFlow";
-import { createEndpointer, knownIds, loadTalkConsent, rmsLevel, saveTalkConsent, spokenApproval, talkHint, talkLabel, talkProgress, type TalkStage } from "./talkFlow";
+import { createSpeaker, voiceRequest, type Speaker } from "./NativeVoice";
+import { SPOKEN_LIMIT, spokenSummary } from "./voiceFlow";
+import { NOTHING_SAID, createEndpointer, knownIds, loadTalkConsent, nextSpeech, rmsLevel, saveTalkConsent, spokenApproval, talkHint, talkLabel, talkProgress, type Said, type TalkStage } from "./talkFlow";
 
 type TalkItem = { id?: string; kind: string; text?: string };
 
@@ -28,8 +28,11 @@ export default function NativeTalk({ agentName, items, busy, approval, approvalT
   const generation = useRef(0), stageRef = useRef(stage);
   const stream = useRef<MediaStream | null>(null), recorder = useRef<MediaRecorder | null>(null), context = useRef<AudioContext | null>(null);
   const ticker = useRef<ReturnType<typeof setInterval>>(), finishRef = useRef<(send: boolean) => void>(() => undefined);
-  const speakRun = useRef(0), speakStop = useRef<(() => void) | null>(null);
+  const speakRun = useRef(0), speaker = useRef<Speaker | null>(null), sounding = useRef(false);
   const sent = useRef(""), before = useRef<Set<string>>(new Set()), itemsRef = useRef(items), seenIdleSince = useRef<number | null>(null), sentAt = useRef(0), saidApproval = useRef("");
+  // How much of this answer has been said, and whether a tap quieted the rest of it.
+  const said = useRef<Said>(NOTHING_SAID), quiet = useRef(false);
+  const busyRef = useRef(busy); busyRef.current = busy;
   const move = (next: TalkStage) => { stageRef.current = next; setStage(next); };
 
   const closeMic = () => {
@@ -38,15 +41,33 @@ export default function NativeTalk({ agentName, items, busy, approval, approvalT
     void context.current?.close().catch(() => undefined); context.current = null;
     setLevel(0);
   };
-  const stopSpeaking = () => { speakRun.current++; speakStop.current?.(); speakStop.current = null; };
+  const stopSpeaking = () => { speakRun.current++; speaker.current?.stop(); speaker.current = null; sounding.current = false; };
 
-  const speak = (text: string, then: () => void) => {
-    if (!text.trim()) { then(); return; }
-    const run = ++speakRun.current; move("speaking");
-    void playSpeech(text, () => speakRun.current === run, done => { speakStop.current = done; })
-      .then(() => { if (speakRun.current === run) { speakStop.current = null; then(); } })
-      .catch(reason => { if (speakRun.current === run) { speakStop.current = null; setError("Could not play the answer: " + String(reason)); move("error"); } });
+  // One speaker per answer: sentences join its queue as they are written, and once the answer is over and all of it has
+  // been said, Smara listens again (or shows the approval that is waiting).
+  const voice = () => {
+    if (speaker.current) return speaker.current;
+    const run = ++speakRun.current;
+    const own = createSpeaker(() => speakRun.current === run, () => undefined, on => {
+      if (speakRun.current !== run) return;
+      sounding.current = on;
+      if (on && stageRef.current === "thinking") move("speaking");
+      if (!on && stageRef.current === "speaking") move("thinking");
+    });
+    speaker.current = own;
+    own.done.then(() => {
+      if (speakRun.current !== run) return;
+      speaker.current = null; sounding.current = false;
+      if (approvalRef.current) move("approval"); else void listen();
+    }, reason => {
+      if (speakRun.current !== run) return;
+      speaker.current = null; sounding.current = false;
+      setError("Could not play the answer: " + String(reason)); move("error");
+    });
+    return own;
   };
+  // The answer is over: say what is left, then listen. With nothing left to say, listen now.
+  const endAnswer = () => { sent.current = ""; if (speaker.current) speaker.current.end(); else void listen(); };
 
   const transcribe = async (blob: Blob, run: number) => {
     move("transcribing");
@@ -59,6 +80,7 @@ export default function NativeTalk({ agentName, items, busy, approval, approvalT
       if (!text) { setNote("I didn't catch that. Say it again?"); void listen(); return; }
       setHeard(text); setReply(""); setNote("");
       sent.current = text; before.current = knownIds(itemsRef.current); sentAt.current = Date.now(); seenIdleSince.current = null; saidApproval.current = "";
+      said.current = NOTHING_SAID; quiet.current = false;
       move("thinking");
       onSend(text);
     } catch (reason) {
@@ -114,7 +136,14 @@ export default function NativeTalk({ agentName, items, busy, approval, approvalT
     const now = stageRef.current;
     if (now === "listening") { finishRef.current(false); return; }
     if (now === "hearing") { finishRef.current(true); return; }
-    if (now === "speaking") { stopSpeaking(); if (approvalRef.current) move("approval"); else void listen(); return; }
+    if (now === "speaking") {
+      const working = Boolean(sent.current) && busyRef.current;
+      stopSpeaking();
+      if (approvalRef.current) move("approval");
+      else if (working) { quiet.current = true; move("thinking"); }   // still working: quiet now, listen when it is done
+      else void listen();
+      return;
+    }
     if (now === "paused" || now === "error") void listen();
   };
   const tapRef = useRef(tap); tapRef.current = tap;
@@ -122,8 +151,10 @@ export default function NativeTalk({ agentName, items, busy, approval, approvalT
   itemsRef.current = items;
   const closeRef = useRef(onClose); closeRef.current = onClose;
 
-  // Start, and everything off when the view closes.
+  // Start, and everything off when the view closes. Asking for the voice status starts the voice helper now, so the first
+  // clip does not wait for it.
   useEffect(() => {
+    void voiceRequest("status").catch(() => undefined);
     if (stageRef.current === "listening") void listen();
     return () => { generation.current++; if (recorder.current?.state === "recording") recorder.current.stop(); closeMic(); stopSpeaking(); };
   }, []);
@@ -139,27 +170,30 @@ export default function NativeTalk({ agentName, items, busy, approval, approvalT
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Follow the chat: an approval is said and shown; a finished answer is spoken, then Smara listens again.
+  // Follow the chat: the answer is said sentence by sentence while it is written; an approval is said and shown; once the
+  // answer is over and said, Smara listens again.
   useEffect(() => {
     const now = stageRef.current;
     if (approval && (now === "listening" || now === "paused")) {     // a running job asks while nobody is speaking: stop listening and show it
       generation.current++; if (recorder.current?.state === "recording") recorder.current.stop(); closeMic(); move("thinking"); return;
     }
-    if (now !== "thinking" && now !== "approval") return;
+    if (now !== "thinking" && now !== "speaking" && now !== "approval") return;
+    const mine = Boolean(sent.current);
+    if (mine && !quiet.current) {
+      const ready = nextSpeech(items, sent.current, before.current, said.current, !busy, spokenSummary, SPOKEN_LIMIT);
+      if (ready.said.id !== said.current.id) setReply("");          // a newer reply: the caption follows it
+      said.current = ready.said;
+      if (ready.text) { setReply(previous => previous ? previous + " " + ready.text : ready.text); voice().add(ready.text); }
+    }
     if (approval) {
       if (now !== "approval") move("approval");
-      if (saidApproval.current !== approvalTitle) { saidApproval.current = approvalTitle; speak(spokenApproval(approvalTitle, agentName), () => move("approval")); }
+      if (saidApproval.current !== approvalTitle) { saidApproval.current = approvalTitle; voice().add(spokenApproval(approvalTitle, agentName)); }
       return;
     }
-    if (now === "approval") move("thinking");
-    if (!sent.current) { if (!busy) void listen(); return; }      // opened while another job ran: wait for it, then listen
+    if (now === "approval") move(sounding.current ? "speaking" : "thinking");
+    if (!mine) { if (!busy) endAnswer(); return; }                 // opened while another job ran: wait for it, then listen
     const progress = talkProgress(items, sent.current, busy, before.current);
-    if (progress === "answered") {
-      const text = spokenSummary(lastReply(items));
-      sent.current = ""; setReply(text);
-      speak(text, () => void listen());
-      return;
-    }
+    if (progress === "answered" || (progress === "seen" && !busy && quiet.current)) { endAnswer(); return; }
     if (progress === "seen" && !busy) {                         // finished with no words to say (only steps)
       seenIdleSince.current ??= Date.now();
       const wait = setTimeout(() => { if (stageRef.current === "thinking" && sent.current) { sent.current = ""; setNote("Done. The details are in the chat."); void listen(); } }, 3000);
@@ -192,8 +226,8 @@ export default function NativeTalk({ agentName, items, busy, approval, approvalT
           <span className="talk-orb-core" aria-hidden="true" />
         </button>
         <p className="talk-label" role="status" aria-live="polite">{talkLabel(stage, agentName)}</p>
-        <p className="talk-hint">{error || note || talkHint(stage)}</p>
-        {(stage === "thinking" || stage === "transcribing") && busy && <button type="button" className="talk-stop" onClick={onStop}>Stop</button>}
+        <p className="talk-hint">{error || note || (stage === "speaking" && busy && sent.current ? "Tap to quiet it. Everything stays in the chat." : talkHint(stage))}</p>
+        {(stage === "thinking" || stage === "transcribing" || stage === "speaking") && busy && <button type="button" className="talk-stop" onClick={onStop}>Stop</button>}
       </div>
       {approval && <div className="talk-approval">{approval}</div>}
       <div className="talk-captions" aria-live="polite">

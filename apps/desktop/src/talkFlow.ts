@@ -12,7 +12,7 @@ export const TALK_TURN_LIMIT_MS = 25_000;
 /** With no speech for this long, the mic closes and the screen says "Tap to talk", so an open mic never sends office chatter. */
 export const TALK_IDLE_MS = 12_000;
 /** A pause this long after speech ends the turn. Shorter cuts people off mid-thought; longer feels slow. */
-export const TALK_END_SILENCE_MS = 1_100;
+export const TALK_END_SILENCE_MS = 800;
 const CALIBRATE_MS = 300;
 const MIN_SPEECH_MS = 180;
 
@@ -119,17 +119,73 @@ const squash = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
  * among the chat lines that were not there when it was sent, so saying "okay" twice never replays the first answer.
  */
 export function talkProgress(items: ReadonlyArray<{ id?: string; kind: string; text?: string }>, sent: string, busy: boolean, before: ReadonlySet<string> = new Set()): "pending" | "seen" | "answered" {
-  const words = squash(sent).slice(0, 80);
-  if (!words) return "pending";
-  let own = -1;
-  for (let index = items.length - 1; index >= 0; index--) {
-    const item = items[index];
-    if (item.kind !== "user" || (item.id !== undefined && before.has(item.id))) continue;
-    if (squash(item.text ?? "").includes(words)) { own = index; break; }
-  }
+  const own = ownMessage(items, sent, before);
   if (own < 0) return "pending";
   const replied = items.slice(own + 1).some(item => item.kind === "assistant" && item.text?.trim());
   return !busy && replied ? "answered" : "seen";
+}
+
+/** Where the spoken message sits in the chat, or -1 while it is not there yet. */
+function ownMessage(items: ReadonlyArray<{ id?: string; kind: string; text?: string }>, sent: string, before: ReadonlySet<string>): number {
+  const words = squash(sent).slice(0, 80);
+  if (!words) return -1;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.kind !== "user" || (item.id !== undefined && before.has(item.id))) continue;
+    if (squash(item.text ?? "").includes(words)) return index;
+  }
+  return -1;
+}
+
+/** How much of the answer has been said: which reply, up to where in its text, and how many spoken characters. */
+export type Said = { id: string; upto: number; chars: number };
+export const NOTHING_SAID: Said = { id: "", upto: 0, chars: 0 };
+
+/**
+ * Where the reply can be cut now without breaking what is said: after the last line end or sentence end that has more text
+ * after it. Not inside an open code block, not inside a table row, not after a list number ("1."), and not before a lower-case
+ * word or a number ("e.g. this", "Rs. 500"), which are not sentence ends.
+ */
+function sayableEnd(text: string, from: number): number {
+  let limit = text.length;
+  const fences = text.slice(from).split("```").length - 1;
+  if (fences % 2) limit = text.lastIndexOf("```");
+  for (let index = limit; index > from; index--) {
+    const char = text[index - 1];
+    if (char === "\n") return index;
+    if (!/[.?!\u0964]/.test(char) || !/\s/.test(text[index] ?? "")) continue;
+    const after = text.slice(index).match(/^\s+(\S)/);
+    if (!after || /[a-z0-9]/.test(after[1])) continue;
+    const line = text.slice(text.lastIndexOf("\n", index - 1) + 1, index - 1);
+    if (/^\s*\|/.test(line) || /^\s*\d*$/.test(line)) continue;
+    return index;
+  }
+  return from;
+}
+
+/**
+ * The next words Talk can say while the answer is still being written, so the first sentence is heard while the rest is
+ * typed: the finished sentences of the newest reply to the spoken message that have not been said yet. `final` (the turn is
+ * over) also says the last unfinished part. A newer reply takes over from an older one, whose leftover words are not said.
+ * Each reply is said up to `limit` characters; the rest stays on screen. `clean` turns Markdown into what a person would say.
+ */
+export function nextSpeech(items: ReadonlyArray<{ id?: string; kind: string; text?: string }>, sent: string, before: ReadonlySet<string>, said: Said, final: boolean, clean: (raw: string, limit: number) => string, limit = 320): { text: string; said: Said } {
+  const own = ownMessage(items, sent, before);
+  let at = -1;
+  for (let index = items.length - 1; index > own && own >= 0; index--) {
+    if (items[index].kind === "assistant" && items[index].text?.trim()) { at = index; break; }
+  }
+  if (at < 0) return { text: "", said };
+  const raw = items[at].text ?? "", id = items[at].id ?? `#${at}`;
+  const now = said.id === id ? said : { id, upto: 0, chars: 0 };
+  if (now.chars >= limit || now.upto >= raw.length) return { text: "", said: now };
+  const written = final || at < items.length - 1;              // anything after it means this reply is complete
+  const end = written ? raw.length : sayableEnd(raw, now.upto);
+  if (end <= now.upto) return { text: "", said: now };
+  const piece = raw.slice(now.upto, end), room = limit - now.chars;
+  const whole = clean(piece, Number.MAX_SAFE_INTEGER);
+  if (whole.length <= room) return { text: whole, said: { id, upto: end, chars: now.chars + whole.length } };
+  return { text: room >= 40 ? clean(piece, room) : "", said: { id, upto: end, chars: limit } };
 }
 
 /** The chat lines already there when a message is sent. */
