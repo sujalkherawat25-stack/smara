@@ -217,8 +217,12 @@ def test_a_gstr1_file_is_saved_without_a_card_only_when_code_checks_pass(pc):
     job = run_job(pc, objective, gst_steps("2026-12", SALES["2026-12"]))
     assert job.asked == [] and (pc.project / "Clients" / "Indigo" / "GST" / "2026-12" / "GSTR1_B2B.csv").is_file()
     assert "1 step(s) without a card, 0 asked you" in job.summary, job.summary
+    # A routine's yes makes a new file's missing folders too, as the owner's yes does (NewFolders): here two folder levels are new.
+    nested = pc.project / "Clients" / "Indigo" / "GST" / "2027" / "01" / "GSTR1_B2B.csv"
+    job = run_job(pc, objective, gst_steps("2027-01", SALES["2027-01"], write="Clients/Indigo/GST/2027/01/GSTR1_B2B.csv"))
+    assert job.asked == [] and nested.is_file(), (job.asked, job.summary)
 
-    wrong = [("INV-9", "27AAAPL1234C1Z0", "700")]                                    # a typo in the GSTIN: the check digit fails
+    wrong =[("INV-9", "27AAAPL1234C1Z0", "700")]                                    # a typo in the GSTIN: the check digit fails
     job = run_job(pc, objective, gst_steps("2027-01", wrong), allow=lambda message: False)
     assert job.asked == ["fileChange"] and not (pc.project / "Clients" / "Indigo" / "GST" / "2027-01").exists()
     job = run_job(pc, objective, gst_steps("2027-01", SALES["2027-01"], write="Reports/GSTR1_B2B.csv"), allow=lambda message: False)

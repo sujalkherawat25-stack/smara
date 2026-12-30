@@ -98,4 +98,4 @@ Same made-up PC and clients, real model, 3 runs of the document chain and 2 of t
 - Files made by tools that need no card (`table_calc save_as`, `doc_make_*`) are checked only at the end of the job, after they exist.
 - There is no Desktop page for mandates yet. The owner approves through the chat card, and the app can use the `manage` actions.
 - A job's card does not say that a routine looked at it. The reason a routine asked goes to the activity log.
-- Found while testing, not caused by this work: in a job, an allowed new file whose parent and grandparent folders both don't exist fails in the engine with "Failed to create parent directories … Access is denied". It fails with or without a mandate. One missing folder level works.
+- Found while testing, not caused by this work, and fixed in PR 388 (`NewFolders`): in a job, an allowed new file whose parent and grandparent folders both didn't exist failed in the engine with "Failed to create parent directories … Access is denied". Smara now makes the missing folders after the yes, inside the project only. A routine's yes does the same, so a new month's or a new client's folder inside the routine's folders works.

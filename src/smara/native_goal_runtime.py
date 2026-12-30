@@ -299,8 +299,9 @@ class NativeGoalSession:
         self.addresses = KnownAddresses()
         from .native_views import ChangedFiles
         self.changed_files = ChangedFiles()
-        from .native_ask_policy import OwnFiles
+        from .native_ask_policy import NewFolders, OwnFiles
         self.own_files = OwnFiles(store, goal["id"], workspace)
+        self.new_folders = NewFolders(workspace)
         # The skill this job runs, chosen by code, and the routine the owner approved for it on one card (docs/MANDATES.md).
         try:
             from .native_mandates import JobSkill
@@ -366,6 +367,7 @@ class NativeGoalSession:
         self.auditor.auto_approved(message, kind)
         if self.skill_job is not None:
             self.skill_job.auto(message, kind)
+        self.new_folders.allowed(response)       # a routine's yes to a new file (e.g. a new month's folder): its missing folders too
         self.send(response)
         return True
 
@@ -399,6 +401,7 @@ class NativeGoalSession:
                     if self.skill_job is not None:
                         self.skill_job.answered(request_id, response)
                     self.auditor.from_owner(response)
+                    self.new_folders.allowed(response)       # a yes to a new file: its missing folders, which the engine cannot make
                     self.codes.answer(response)
                     self.send(response)
                     self.pending_requests.remove(request_id)
@@ -411,6 +414,7 @@ class NativeGoalSession:
             self.addresses.observe(message)
             self.changed_files.add(message)
             self.own_files.observe(message)
+            self.new_folders.observe(message)
             if self.skill_job is not None:
                 self.skill_job.observe(message)
             native_originals.observe(message)
