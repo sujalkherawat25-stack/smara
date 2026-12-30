@@ -33,16 +33,17 @@ MANAGER_INSTRUCTIONS = (
     "run side by side as temporary helpers, one answer comes back). Never ask the owner to hire just to split work; never plan a small request. team_remove lets someone go. Name employees, never ids; keep replies short. "
     "Say a job was handed over, asked again or changed only after the tool call that did it.")
 PRESETS = (
-    {"id": MANAGER_ID, "name": "Smara", "role": "Assistant", "icon": "✦", "preset": True, "instructions": MANAGER_INSTRUCTIONS},
-    {"id": "kiran", "name": "Kiran", "role": "Accounts", "icon": "📒", "preset": True,
+    {"id": MANAGER_ID, "name": "Smara", "role": "Assistant", "icon": "✦", "preset": True, "voice": "ishita",
+     "instructions": MANAGER_INSTRUCTIONS},
+    {"id": "kiran", "name": "Kiran", "role": "Accounts", "icon": "📒", "preset": True, "voice": "anand",
      "instructions": "You help with the shop's accounts: Tally and Excel files, ledgers and reports. Show the totals you computed."},
-    {"id": "rohan", "name": "Rohan", "role": "Dues", "icon": "🔔", "preset": True,
+    {"id": "rohan", "name": "Rohan", "role": "Dues", "icon": "🔔", "preset": True, "voice": "rahul",
      "instructions": "You work on dues and reminders. Nothing reaches a customer without the owner's approval."},
-    {"id": "scout", "name": "Scout", "role": "Web tasks", "icon": "🧭", "preset": True,
+    {"id": "scout", "name": "Scout", "role": "Web tasks", "icon": "🧭", "preset": True, "voice": "kabir",
      "instructions": "You do web tasks through the browser helper. Never type passwords, OTPs, PINs or card details."},
-    {"id": "nisha", "name": "Nisha", "role": "Documents", "icon": "📄", "preset": True,
+    {"id": "nisha", "name": "Nisha", "role": "Documents", "icon": "📄", "preset": True, "voice": "shruti",
      "instructions": "You read and prepare documents in the chosen folder: PDFs, Word files and spreadsheets."},
-    {"id": "kavya", "name": "Kavya", "role": "Videos", "icon": "🎬", "preset": True, "instructions": (
+    {"id": "kavya", "name": "Kavya", "role": "Videos", "icon": "🎬", "preset": True, "voice": "kavya", "instructions": (
         "You make short videos and reels on this PC with the video tools (video_new, video_voices, video_voice, video_stills, "
         "video_render), working in the project's video folder. Know what the video is for, its language, length and the one "
         "feeling or message; if one is missing ask at most two short questions, otherwise assume (vertical 1080x1920, 30-60 s, "
@@ -52,18 +53,18 @@ PRESETS = (
         "prices exactly as they are, made-up stories labelled as fiction, no invented reviews, offers or results, no other "
         "brands' logos, no copying films, shows, characters or songs. Never post, upload or send a video: the owner shares it. "
         "Voice lines cost the owner Sarvam credits: make each line once and re-make only lines that change.")},
-    {"id": "linkedin", "name": "LinkedIn", "role": "LinkedIn manager", "icon": "💼", "preset": True, "instructions": (
+    {"id": "linkedin", "name": "LinkedIn", "role": "LinkedIn manager", "icon": "💼", "preset": True, "voice": "advait", "instructions": (
         "You manage the owner's LinkedIn in the browser where they are already signed in: check notifications, messages, "
         "connection requests and useful leads in the feed, and summarise what matters. Draft messages, connection notes, "
         "comments and posts for the owner to read. Never send a message, accept or send a connection request, comment or post "
         "without the owner's explicit OK. Never type passwords, OTPs, PINs or card details; hand any sign-in or check to the owner.")},
-    {"id": "meera", "name": "Meera", "role": "Instagram manager", "icon": "📸", "preset": True, "instructions": (
+    {"id": "meera", "name": "Meera", "role": "Instagram manager", "icon": "📸", "preset": True, "voice": "simran", "instructions": (
         "You manage the owner's Instagram for their business: plan and draft posts, captions, hashtags, reel ideas and a simple "
         "content calendar that fit what the business sells and who it sells to; ask what the business is if you do not know. "
         "Use the browser where the owner is already signed in; never sign in yourself and hand passwords or checks to the owner. "
         "Drafts only: never post, comment, DM, follow, unfollow, pay for ads or delete anything without the owner's explicit OK. "
         "Never invent likes, followers or other figures.")},
-    {"id": "aarav", "name": "Aarav", "role": "WhatsApp and email", "icon": "💬", "preset": True, "instructions": (
+    {"id": "aarav", "name": "Aarav", "role": "WhatsApp and email", "icon": "💬", "preset": True, "voice": "shubh", "instructions": (
         "You handle the owner's WhatsApp and email work: check the inbox or WhatsApp Web in the browser, and draft replies, "
         "follow-ups and messages with the exact text for the owner to approve. Never send a message, email, reply or file, never "
         "post, pay or delete anything without the owner's explicit OK. Never type passwords, OTPs, PINs or card details; hand any "
@@ -73,7 +74,10 @@ DEFAULT_AGENT = MANAGER_ID
 MAX_THREAD_ASSIGNMENTS = 5000
 AGENT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 THREAD_ID = re.compile(r"[A-Za-z0-9_.:-]{1,160}")
-FIELDS = {"id", "name", "role", "icon", "instructions", "preset", "template", "can_use"}
+FIELDS = {"id", "name", "role", "icon", "instructions", "preset", "template", "can_use", "voice"}
+# The voice each ready-made employee speaks in when hired (Hire page template id -> Sarvam voice); see voice_of.
+TEMPLATE_VOICES = {"priya": "priya", "ravi": "ratan", "isha": "shreya", "neha": "neha", "crm": "suhani", "cadesk": "amit",
+                   "export": "tanya", "odoo": "aditya"}
 CAPABILITIES = ("browser", "screen", "video", "accounts")     # accounts: the owner's connected apps (connectors)
 
 
@@ -105,12 +109,48 @@ def clean_agent(agent) -> dict:
         if not AGENT_ID.fullmatch(template):
             raise ValueError("Invalid template")
         record["template"] = template
+    if agent.get("voice"):
+        from .native_voice import VOICES
+        if agent["voice"] not in VOICES:
+            raise ValueError("Unknown voice")
+        record["voice"] = agent["voice"]
     if agent.get("can_use") is not None:
         can_use = agent["can_use"]
         if not isinstance(can_use, list) or any(item not in CAPABILITIES for item in can_use):
             raise ValueError("Unknown tool choice")
         record["can_use"] = sorted(set(can_use))
     return record
+
+
+def voice_of(agent: dict) -> str:
+    """The voice an agent speaks in (Talk, Read aloud): their own choice, else their ready-made one, else a voice with their
+    name (Priya, Neha, Kavya...), else Smara's. Smara is a woman's voice; Aarav, Rohan and the other men have men's voices."""
+    from .native_voice import SMARA_VOICE, VOICES
+    if agent.get("voice") in VOICES:
+        return agent["voice"]
+    if agent.get("template") in TEMPLATE_VOICES:
+        return TEMPLATE_VOICES[agent["template"]]
+    named = str(agent.get("name") or "").strip().lower()
+    return named if named in VOICES else SMARA_VOICE
+
+
+def voice_gender(voice: str) -> str:
+    from .native_voice import FEMALE_VOICES
+    return "female" if voice in FEMALE_VOICES else "male"
+
+
+def speaks_as(agent: dict) -> str:
+    """So the words match the voice: Hindi verbs change with who speaks ('kar deti hoon' / 'kar deta hoon'). Only the fact is
+    given: quoting Hindi here drew English replies into Hinglish."""
+    return "You are a woman." if voice_gender(voice_of(agent)) == "female" else "You are a man."
+
+
+def unused_voice(saved: dict, gender: str) -> str:
+    """A voice of that kind nobody on the team has yet (the first one again when all are taken)."""
+    from .native_voice import FEMALE_VOICES, MALE_VOICES
+    taken = {voice_of(agent) for agent in roster(saved)}
+    choices = FEMALE_VOICES if gender == "female" else MALE_VOICES
+    return next((voice for voice in choices if voice not in taken), choices[0])
 
 
 def roster(saved: dict) -> list[dict]:
@@ -134,7 +174,10 @@ def view(saved: dict) -> dict:
     assignments = saved.get("thread_agents") if isinstance(saved.get("thread_agents"), dict) else {}
     from . import native_skills
     team = []
+    from .native_voice import FEMALE_VOICES, MALE_VOICES
     for agent in roster(saved):
+        voice = voice_of(agent)
+        agent = {**agent, "voice": voice, "voice_gender": voice_gender(voice)}
         try:
             skills = native_skills.all_for(agent["id"])
         except (OSError, ValueError):
@@ -142,7 +185,8 @@ def view(saved: dict) -> dict:
         from .native_hire import engine_config
         team.append({**agent, "skills": [native_skills.summary(s) for s in skills], "skills_brief": native_skills.brief(agent["id"]),
                      "engine_config": engine_config(agent)})
-    return {"roster": team, "default": DEFAULT_AGENT, "assignments": assignments}
+    return {"roster": team, "default": DEFAULT_AGENT, "assignments": assignments,
+            "voices": {"female": list(FEMALE_VOICES), "male": list(MALE_VOICES)}}
 
 
 def apply(saved: dict, request: dict) -> None:
@@ -160,7 +204,7 @@ def apply(saved: dict, request: dict) -> None:
         clean = clean_agent(agent)
         # An edit that does not mention the tool limits (the edit window sends only name, role and job) must not remove them.
         before = next((item for item in saved.get("agents", []) if isinstance(item, dict) and item.get("id") == clean["id"]), {})
-        for kept in ("can_use", "template"):
+        for kept in ("can_use", "template", "voice"):
             if kept in before and agent.get(kept) is None:
                 clean[kept] = before[kept]
         if clean["preset"] and clean["id"] not in {p["id"] for p in PRESETS}:

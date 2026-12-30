@@ -138,7 +138,10 @@
 }
 .native-app .agent-form label { display: grid; gap: 4px; color: var(--smara-muted); font-size: 12px; }
 .native-app .agent-form input,
+.native-app .agent-form select,
 .native-app .agent-form textarea { color: var(--smara-ink); background: var(--smara-bg); border: 1px solid var(--smara-line); border-radius: 8px; padding: 8px 10px; }
+.native-app .agent-form .agent-voice { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.native-app .agent-form .agent-voice label { flex: 1; min-width: 160px; }
 .native-app .agent-form fieldset { border: none; padding: 0; }
 
 /* Agents, each with its own chats nested underneath (no separate chat list). */

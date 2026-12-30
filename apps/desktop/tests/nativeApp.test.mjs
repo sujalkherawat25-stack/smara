@@ -86,6 +86,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     sameWorkspace: (a, b) => a.toLowerCase() === b.toLowerCase(),
     nativeStartupSettings: async () => ({ ...setup, preferences: { ...setup.preferences } }),
     nativeSettings: async (operation, args) => {
+      if (operation === "agents" && args?.action === "save") { manageCalls.push({ operation, ...args }); return { ...setup, agents: setup.agents }; }
       if (operation === "select_model") setup.preferences.active_model = args.id;
       if (operation === "select_project") setup.preferences.workspace = args.workspace;
       return { ...setup, preferences: { ...setup.preferences } };
@@ -145,6 +146,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (name.endsWith("agents")) return agentsModule;
+    if (name.endsWith("NativeVoice")) return { playSpeech: async () => undefined };    // "Hear it" for a voice
     assert.fail(`Unexpected import ${name}`);
   });
   const teamModule = evaluate("../src/team.ts", () => assert.fail("Team helpers must have no side-effect imports"));
@@ -495,6 +497,22 @@ test("a new chat runs with the Smara rules first, then the selected agent's inst
   assert.ok(withAgent.startsWith(plain), "the Smara rules come first, unchanged");
   assert.ok(withAgent.includes("Rohan rule: keep reminders polite."), "the selected agent's instructions are added");
   assert.ok(!plain.includes("Rohan rule"), "the default agent does not get another agent's instructions");
+});
+
+test("the owner can give an employee a man's or a woman's voice, and it is saved with them", async () => {
+  const rohan = { id: "rohan", name: "Rohan", role: "Dues", icon: "", instructions: "", preset: true, voice: "rahul", voice_gender: "male" };
+  const f = fixture({ agentRoster: { roster: [{ id: "kiran", name: "Kiran", role: "Accounts", icon: "", instructions: "", preset: true }, rohan],
+    default: "kiran", assignments: {}, voices: { female: ["ishita", "priya"], male: ["rahul", "shubh"] } } });
+  await f.flush();
+  f.button("Edit Rohan").props.onClick(); await f.flush();
+  const form = () => f.nodes().find(node => node.type?.name === "AgentForm").props;
+  assert.equal(form().draft.voice, "rahul", "the form shows Rohan's own voice");
+  assert.deepEqual(form().voices, { female: ["ishita", "priya"], male: ["rahul", "shubh"] }, "both kinds of voice are offered");
+  form().onChange({ voice: "shubh" }); await f.flush();
+  form().onSubmit(); await f.flush();
+  const saved = f.manageCalls.find(call => call.operation === "agents" && call.action === "save");
+  assert.equal(saved?.agent.voice, "shubh");
+  assert.equal(saved?.agent.id, "rohan");
 });
 
 test("an empty chat names the agent and a starter prompt fills the composer without sending", async () => {

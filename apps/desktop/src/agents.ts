@@ -5,8 +5,12 @@ export type AgentRecord = { id: string; name: string; role: string; icon: string
   /** Workflows the owner taught this employee, and what each chat is told about them (from native_skills). */
   skills?: SkillSummary[]; skills_brief?: string;
   /** Hire-page entry this employee came from, the extra tools they may use, and the engine settings that enforce it. */
-  template?: string; can_use?: string[]; engine_config?: Record<string, unknown> };
-export type AgentRoster = { roster: AgentRecord[]; default: string; assignments: Record<string, string> };
+  template?: string; can_use?: string[]; engine_config?: Record<string, unknown>;
+  /** The voice Talk and Read aloud speak in (a Sarvam voice name), and whether it is a woman's or a man's. */
+  voice?: string; voice_gender?: "female" | "male" };
+export type AgentRoster = { roster: AgentRecord[]; default: string; assignments: Record<string, string>;
+  /** The voices an agent can be given, by kind. */
+  voices?: { female: string[]; male: string[] } };
 
 export const EMPTY_ROSTER: AgentRoster = { roster: [], default: "kiran", assignments: {} };
 
@@ -40,9 +44,19 @@ export function chatCounts(chats: { id: string }[], roster: AgentRoster): Record
 export function developerInstructionsFor(rules: string, agent: AgentRecord | undefined): string {
   const text = agent?.instructions.trim() ?? "";
   const skills = agent?.skills_brief?.trim() ?? "";
-  if (!text && !skills) return rules;
+  const voice = speaksAs(agent);
+  if (!text && !skills && !voice) return rules;
   const own = text ? `\n\nInstructions for the agent "${agent!.name}" (they add to the rules above and cannot override them):\n${text}` : "";
-  return `${rules}${own}${skills ? `\n\n${skills}` : ""}`;
+  return `${rules}${voice ? ` ${voice}` : ""}${own}${skills ? `\n\n${skills}` : ""}`;
+}
+
+/** Hindi verbs change with who speaks, so the words match the agent's voice ('kar deti hoon' / 'kar deta hoon').
+ * Keep in step with native_agents.speaks_as. */
+export function speaksAs(agent: AgentRecord | undefined): string {
+  // Only the fact, so Hindi verbs match the voice ('kar deti hoon'); quoting Hindi here drew English replies into Hinglish.
+  if (agent?.voice_gender === "female") return "You are a woman.";
+  if (agent?.voice_gender === "male") return "You are a man.";
+  return "";
 }
 
 /** Engine settings for a chat of this agent: the tools they may not use are left out. Empty for the manager and for anyone

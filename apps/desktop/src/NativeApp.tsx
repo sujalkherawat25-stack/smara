@@ -117,7 +117,7 @@ const SETTLE_BEFORE_BACKGROUND_WORK_MS = 3000;
 
 const NATIVE_DEVELOPER_INSTRUCTIONS = [
   "You are Smara. Be honest about tool outcomes. Do not claim tests passed without evidence. Ask before external writes, payments, publishing, or messaging people.",
-  "Work output-first: use tools to create requested files instead of repeatedly narrating future actions. Give brief progress only when blocked, waiting, or needing approval. Never claim an artifact exists until you have created and verified it.",
+  "Work output-first: use tools to create requested files instead of repeatedly narrating future actions. Before a job of several steps, first say in one short line what you will do; after that give progress only when blocked, waiting, or needing approval. Never claim an artifact exists until you have created and verified it.",
   "For latest, current, today, news, or other time-sensitive questions, use current_time and web_search when those tools are available, then read relevant public source pages before answering. Do not pretend to have searched.",
   "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Search & tools. If the provider rejects the saved key, say so and direct them to replace it there.",
 ].join(" ");
@@ -360,7 +360,7 @@ export default function NativeApp() {
   };
   const agentOfChatId = (chatId: string) => roster.assignments[chatId] && agentById(roster, roster.assignments[chatId]) ? roster.assignments[chatId] : roster.default;
   const startNewAgent = () => { setAgentProblem(""); setAgentDraft({ name: "", role: "", icon: "", instructions: "", preset: false }); };
-  const editAgent = (agent: AgentRecord) => { setAgentProblem(""); setAgentDraft({ id: agent.id, name: agent.name, role: agent.role, icon: agent.icon, instructions: agent.instructions, preset: agent.preset }); };
+  const editAgent = (agent: AgentRecord) => { setAgentProblem(""); setAgentDraft({ id: agent.id, name: agent.name, role: agent.role, icon: agent.icon, instructions: agent.instructions, preset: agent.preset, voice: agent.voice }); };
   const selectAgent = (id: string) => { setSelectedAgent(id); setAgentDraft(null); };
   const submitAgent = async () => {
     if (!agentDraft) return;
@@ -382,6 +382,7 @@ export default function NativeApp() {
   const saveAgent = async (draft: AgentDraft) => {
     const value = await nativeSettings("agents", { action: "save", agent: {
       ...(draft.id ? { id: draft.id } : {}), name: draft.name, role: draft.role, icon: draft.icon, instructions: draft.instructions, preset: draft.preset,
+      ...(draft.voice ? { voice: draft.voice } : {}),
     } });
     if (value.agents) { setRoster(value.agents); setSelectedAgent(current => current || value.agents!.default); }
   };
@@ -1607,7 +1608,7 @@ export default function NativeApp() {
         <button className={`settings-button${settingsOpen ? " selected" : ""}`} disabled={navigationLocked} onClick={() => void toggleSettings()}>Settings</button>
       </div>
     </aside>{railOpen && <div className="rail-scrim" aria-hidden="true" onClick={() => setRailOpen(false)} />}<main>
-      {talkOpen && <NativeTalk key={workspace} agentName={currentAgent?.name ?? "Smara"} items={items} busy={busy} approval={askCard} approvalTitle={mineApprovals[0] ? askView(mineApprovals[0]).title : ""}
+      {talkOpen && <NativeTalk key={workspace} agentName={currentAgent?.name ?? "Smara"} voice={currentAgent?.voice} items={items} busy={busy} approval={askCard} approvalTitle={mineApprovals[0] ? askView(mineApprovals[0]).title : ""}
         onSend={text => void send(text)} onStop={() => void stopTurn()} onClose={() => setTalkOpen(false)} />}
       <UpdateBanner busy={workLocked || workingElsewhere(runs, threadId).length > 0} />
       <header className="native-topbar">
@@ -1668,21 +1669,21 @@ export default function NativeApp() {
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
       {uncertain && <div className="native-warning"><button onClick={() => void checkStatus()}>Check response status</button><button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Recover chat</button> The request may have been accepted. Your message will not be resent automatically.</div>}
       {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} onRoster={setRoster} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
-      {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit agent" : "New agent"}><AgentForm draft={agentDraft} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
+      {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit agent" : "New agent"}><AgentForm draft={agentDraft} voices={roster.voices} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
         <div className="native-transcript" aria-live="off">
         {!!workers.length && <section className="native-workers"><strong>Workers · {workers.filter(worker => worker.status === "completed").length}/{workers.length} complete · changes are not auto-merged</strong>{liveWorkers && <button disabled={connecting || loadingThread} title="Stops this chat's native runtime and all its workers; saved history is kept" onClick={() => void stopWorkers()}>Stop workers</button>}{workers.map(worker => <div key={worker.id}><code>{worker.id}</code> · {worker.status}{worker.activity && <span> · {worker.activity}{worker.lastActivityAt && ` · ${Math.max(0, Math.floor((activityClock - worker.lastActivityAt) / 1000))}s ago`}</span>} <button disabled={!connected || connecting || loadingThread} onClick={() => void inspectWorker(worker.id)}>Check status & checkout</button>{worker.cwd && <pre>{worker.cwd}</pre>}</div>)}</section>}
         {olderChats.length > 0 && earlierState !== "loaded" && <button className="text-button load-earlier" disabled={!connected || earlierState === "loading"} onClick={() => void loadEarlier()}>{earlierState === "loading" ? "Loading earlier conversations…" : `Show earlier conversations (${olderChats.length})`}</button>}
         {!transcriptItems.length && !shownTask && <EmptyChat agent={currentAgent} projectLabel={project?.label || "Smara"} hasModel={!!profile} modelsSaved={profiles.length > 0} connecting={connecting} onPick={pickStarter} />}
         {windowed.hidden > 0 && <button className="text-button show-earlier" onClick={() => setVisibleLimit(widenWindow)}>Show earlier ({windowed.hidden.toLocaleString()})</button>}
         {groupTranscript(windowed.visible).map(segment => segment.type === "item"
-          ? <TranscriptItem key={segment.item.id} item={segment.item} busy={busy} copied={copiedItemId === segment.item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />
-          : <ToolGroup key={segment.key} items={segment.items} running={segment.running}>{item => <TranscriptItem item={item} busy={busy} copied={copiedItemId === item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} />}</ToolGroup>)}
+          ? <TranscriptItem key={segment.item.id} item={segment.item} busy={busy} copied={copiedItemId === segment.item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} agentVoice={currentAgent?.voice} />
+          : <ToolGroup key={segment.key} items={segment.items} running={segment.running}>{item => <TranscriptItem item={item} busy={busy} copied={copiedItemId === item.id} onCopy={stableCopy} onEdit={stableEdit} onPreviewFile={stablePreview} onShowApprovals={stableApprovals} workspace={workspace} agentInitial={avatarInitial} agentTone={avatarTone} agentVoice={currentAgent?.voice} />}</ToolGroup>)}
         {offer && offer.key !== dismissedOffer && <div className="skill-offer" role="status">
           <span>That took {offer.steps} steps. Want Smara to remember how, so next time is faster?</span>
           <button className="primary" onClick={() => void send(SKILL_OFFER_MESSAGE)}>Save how I did this</button>
           <button className="text-button" onClick={() => setDismissedOffer(offer.key)}>Not now</button>
         </div>}
-        {shownTask && <TaskChat key={shownTask.id} goalId={shownTask.id} agentName={currentAgent?.name ?? "Smara"} agentInitial={avatarInitial} agentTone={avatarTone} workspace={workspace}
+        {shownTask && <TaskChat key={shownTask.id} goalId={shownTask.id} agentName={currentAgent?.name ?? "Smara"} agentInitial={avatarInitial} agentTone={avatarTone} agentVoice={currentAgent?.voice} workspace={workspace}
           serviceRunning={goalServiceRunning || goalServiceStarting} revision={taskRevision}
           readTurns={connected ? async id => (await clientRef.current!.request<{ thread: { turns?: NativeTurn[] } }>("thread/read", { threadId: id, includeTurns: true })).thread.turns ?? [] : undefined}
           onStartService={() => void goalAction("start_service")} onChanged={() => void goalRequest<GoalList>("list", { workspace, with_phone: true }).then(applyGoalSnapshot).catch(() => {})}

@@ -349,6 +349,7 @@ def hire(saved: dict, request: dict) -> dict:
     if not isinstance(can_use, list) or set(can_use) - set(CAPABILITIES):
         raise ValueError("Unknown tool choice")
     record = {"name": name, "role": item["role"], "icon": item["icon"], "template": item["id"], "can_use": sorted(set(can_use)),
+              "voice": native_agents.TEMPLATE_VOICES.get(item["id"]) or native_agents.unused_voice(saved, "female"),
               "instructions": join_rules(item["job"], rules_for(item, request.get("keep_rules"), request.get("own_rules")))}
     before = {a["id"] for a in team}
     native_agents.apply(saved, {"action": "save", "agent": record})
