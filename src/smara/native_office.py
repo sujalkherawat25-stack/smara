@@ -133,4 +133,6 @@ def save(args, workspace):
     else:
         _inside(workspace, book.FullName)  # only files inside the project can be overwritten
         book.Save()
+    from .native_ask_policy import note_saved_workbook
+    note_saved_workbook(workspace, book.FullName)   # saving this one again asks only if someone else changes it meanwhile
     return {"saved": book.FullName}

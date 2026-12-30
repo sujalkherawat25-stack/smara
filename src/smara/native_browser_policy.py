@@ -79,6 +79,9 @@ DISK_WORDS = re.compile(r"\b(disk|drive|partition|volume|memory card|sd card|usb
 # Commit words that matter on a web page but not in the app list: a click that stores or books something. "Save" in a signed-in
 # web app is the step that makes an event, a draft or a setting real, so it names itself to the owner once.
 WEB_COMMIT = re.compile(r"\b(save|update|apply|book|reserve|invite|subscribe|unsubscribe|donate|resend|register|enrol+|sign ?up)\b", re.I)
+# "Apply" on a filter or a sort only changes what the page shows, so it runs like any other click (30 Dec 2026: "Apply filter" asked
+# the owner). Should such a click store something after all, the browser still stops what the page sends (ManagedBrowser.route).
+VIEW_ONLY = re.compile(r"\b(filters?|sort(ing)?|sort by|refine|price range)\b", re.I)
 
 
 # Sites about tax, government filings, banks and payments, by address. There a button that says only "Proceed", "Yes" or "OK", or
@@ -104,7 +107,7 @@ def critical_label(label: str, facts: dict) -> str:
         if (found := CRITICAL_HINDI.search(str(text))):
             return found.group(0)
         found = WEB_COMMIT.search(_words(text))
-        if found:
+        if found and not (found.group(0).lower() == "apply" and VIEW_ONLY.search(_words(" ".join(map(str, named))))):
             return found.group(0)
     return ""
 

@@ -132,3 +132,16 @@ def test_formatting_a_disk_on_a_page_still_asks():
     code, _ = check("click", "Format drive", button(type="button"))
     assert code == "critical"
     assert check("click", "Format SD card and send", button(type="button"))[0] == "critical"
+
+
+@pytest.mark.parametrize("label,words", [("Apply filter", ""), ("Apply filters (3)", ""), ("Apply", "applyFilters"), ("Sort: apply", ""),
+                                         ("Apply", "price-range-apply")])
+def test_apply_on_a_filter_or_a_sort_runs_without_asking(label, words):
+    """It only changes what the page shows (30 Dec 2026: "Apply filter" asked the owner)."""
+    assert check("click", label, button(type="button", words=words)) is None
+
+
+@pytest.mark.parametrize("label,words", [("Apply now", ""), ("Easy Apply", "jobApply"), ("Apply coupon", ""), ("Apply", ""), ("Save filter", ""),
+                                         ("Submit filters", ""), ("Update cart", "")])
+def test_apply_for_anything_else_and_saving_a_filter_still_ask(label, words):
+    assert check("click", label, button(type="button", words=words))[0] == "critical"

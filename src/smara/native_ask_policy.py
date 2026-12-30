@@ -350,17 +350,74 @@ class OwnFiles:
             return dict(self.store.meta(db, self.key, {}))
 
     def place(self, path) -> str:
-        """The real location of a file a job may own: inside its project and not in a settings, key or program-data folder."""
-        if not isinstance(path, str) or not path:
+        return project_place(self.workspace, path)
+
+
+def project_place(workspace, path) -> str:
+    """The real location of a file Smara may own: inside the project and not in a settings, key or program-data folder."""
+    if not isinstance(path, str) or not path or not workspace:
+        return ""
+    root = os.path.realpath(workspace)
+    real = os.path.realpath(os.path.join(root, path))
+    try:
+        parts = Path(os.path.relpath(real, root)).parts
+    except ValueError:                                          # another drive
+        return ""
+    if not parts or parts[0] == ".." or any(part.startswith(".") or part.lower() == "appdata" for part in parts) or secret_hit(real):
+        return ""
+    return os.path.normcase(real)
+
+
+def saved_workbooks_path(workspace) -> Path:
+    """Where the workbooks Smara itself saved in this project are remembered, with what each held."""
+    from .native_computer import grant_path
+    path = grant_path(workspace)
+    return path.parent.parent / "excel-saved" / path.name
+
+
+def note_saved_workbook(workspace, path) -> None:
+    """Remember a workbook Smara just saved, and what it holds, so saving it again needs no card while nobody else changes it."""
+    try:
+        from .native_profiles import read_object, write_object
+        place = project_place(workspace, str(path))
+        digest = _digest(place) if place else ""
+        if not digest:
+            return
+        record = saved_workbooks_path(workspace)
+        saved = read_object(record)
+        saved.pop(place, None)
+        saved[place] = digest
+        record.parent.mkdir(parents=True, exist_ok=True)
+        write_object(record, dict(list(saved.items())[-OWN_FILE_LIMIT:]))
+    except Exception:  # noqa: BLE001 - without the record, the next save of that workbook simply asks
+        return
+
+
+def routine_excel_save(params: dict, workspace) -> str:
+    """Whether an ``excel_save`` needs no card: "new_file" when it saves to a new .xlsx in the project (nothing is there to lose),
+    "own_file" when it saves over a workbook Smara saved itself that nobody has changed since. "" (ask) for anything else, above
+    all saving over one of the owner's own files: overwriting an original always asks."""
+    from .native_profiles import read_object
+    args = (params.get("_meta") or {}).get("tool_params") or {}
+    if not isinstance(args, dict):
+        return ""
+    target = args.get("path") or args.get("workbook")
+    if not isinstance(target, str) or not target.strip():
+        return ""
+    # Saving the open workbook in place: only when it is named by its full path. Excel then saves exactly that file; a bare name
+    # like "sales.xlsx" could be one of the owner's workbooks of that name in another folder, so that asks.
+    if not args.get("path") and not os.path.isabs(target):
+        return ""
+    place = project_place(workspace, target)
+    if not place:
+        return ""
+    if args.get("path"):
+        if not place.endswith(".xlsx"):
             return ""
-        real = os.path.realpath(os.path.join(self.workspace, path))
-        try:
-            parts = Path(os.path.relpath(real, self.workspace)).parts
-        except ValueError:                                      # another drive
-            return ""
-        if not parts or any(part.startswith(".") or part.lower() == "appdata" for part in parts) or secret_hit(real):
-            return ""
-        return os.path.normcase(real)
+        if not os.path.lexists(place):
+            return "new_file"
+    digest = read_object(saved_workbooks_path(workspace)).get(place)
+    return "own_file" if digest and digest == _digest(place) else ""
 
 
 def _change_kind(change: dict) -> str:
@@ -474,7 +531,8 @@ def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=
             return ({"id": message["id"], "result": {"decision": "accept"}}, "command_" + kind) if kind else None
         if method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_computer" and _plain_tool_request(params):
             tool = asked_tool(params)     # 19 Dec: this read a field the engine never sends, so these two rules had never once applied
-            kind = routine_app_step(params) if tool == "computer_act_confirmed" else renewable_access(params, workspace) if tool == "computer_request_access" else ""
+            kind = (routine_app_step(params) if tool == "computer_act_confirmed" else renewable_access(params, workspace) if tool == "computer_request_access"
+                    else routine_excel_save(params, workspace) if tool == "excel_save" else "")
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, tool + "_" + kind) if kind else None
         if method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_browser" and _plain_tool_request(params):
             from .native_codes import fills_contact, requests_code                # one-time codes for a sign-in (docs/ASK_POLICY.md)

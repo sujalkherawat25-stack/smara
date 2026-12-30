@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { askView } from "./askCard";
 import { supportsApproval } from "./nativeView";
 import { requestQuestions } from "./chatStatus";
@@ -8,13 +8,17 @@ type Question = NonNullable<ReturnType<typeof requestQuestions>>[number];
 
 /**
  * Takes the composer's place while Smara waits for the owner: one clear question, what exactly will happen,
- * and the answers as buttons. Nothing is approved by default; Esc does not approve.
+ * and the answers as buttons. Nothing is approved by default; Esc does not approve. The card itself takes the keyboard focus, never
+ * Allow: a card can appear under a key the owner pressed for something else (Enter in the message box, Space), and that key must
+ * not approve it.
  */
 export default function NativeAskCard({ request, waiting, relevant, agentName, onDecide, onAnswer, onOpenOwner }: {
   request: Request; waiting: number; relevant: boolean; agentName: string;
   onDecide: (allow: boolean) => void; onAnswer: (answers: Record<string, string>) => void; onOpenOwner?: () => void;
 }) {
   const [showDetail, setShowDetail] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => { card.current?.focus({ preventScroll: true }); }, [request.id]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const questions: Question[] | null = request.method === "item/tool/requestUserInput" ? requestQuestions(request.params) ?? null : null;
   const more = waiting > 1 ? <span className="ask-more">{waiting - 1} more waiting</span> : null;
@@ -41,14 +45,14 @@ export default function NativeAskCard({ request, waiting, relevant, agentName, o
 
   const view = askView(request);
   const canAnswer = supportsApproval(request.method, request.params);
-  return <section className={`ask-card${view.risky ? " ask-risky" : ""}`} aria-label={view.title} data-kind={view.kind}>
+  return <section ref={card} tabIndex={-1} className={`ask-card${view.risky ? " ask-risky" : ""}`} aria-label={view.title} data-kind={view.kind}>
     <header><span className="ask-badge">{view.risky ? "Needs your OK · outward step" : "Needs your OK"}</span>{more}</header>
     <h3>{view.title}</h3>
     <p className="ask-summary">{view.summary}</p>
     {view.detail && <><button type="button" className="text-button ask-toggle" aria-expanded={showDetail} onClick={() => setShowDetail(value => !value)}>{showDetail ? "Hide details" : "Show details"}</button>
       {showDetail && <pre className="ask-detail">{view.detail}</pre>}</>}
     <div className="ask-actions">
-      {canAnswer ? <><button className="primary" autoFocus onClick={() => onDecide(true)}>{view.allow ?? "Allow"}</button><button onClick={() => onDecide(false)}>{view.deny ?? "Don't allow"}</button></>
+      {canAnswer ? <><button className="primary" onClick={() => onDecide(true)}>{view.allow ?? "Allow"}</button><button onClick={() => onDecide(false)}>{view.deny ?? "Don't allow"}</button></>
         : <><p>This kind of request can't be approved from Smara.</p><button onClick={() => onDecide(false)}>Decline</button></>}
     </div>
   </section>;

@@ -15,7 +15,7 @@ Now (`NativeBrowser.judge_request`, `native_browser_policy.critical_label`):
 | goes to another site, or is plainly logging (`/log`, `gen_204`, `collect`, `csi` ...) | dropped, no question |
 | anything else the same site asks (a read made through POST, a heartbeat with nothing in it) | background: let through |
 
-The control's own name is judged first (`refusal`): send, pay, delete, post, confirm, submit and now **save, update, apply, book, reserve, invite, subscribe, donate, register, sign up** ask. "Discard", "Close without saving" and "Language & format" no longer ask (they drop an unsaved draft or change how a page looks). A password, one-time code, card, bank or ID field and any file box still never go through a routine step.
+The control's own name is judged first (`refusal`): send, pay, delete, post, confirm, submit and now **save, update, apply, book, reserve, invite, subscribe, donate, register, sign up** ask. "Discard", "Close without saving" and "Language & format" no longer ask (they drop an unsaved draft or change how a page looks). "Apply" on a filter or a sort runs (it only changes what the page shows); "Apply now", "Apply coupon" and "Save filter" still ask. A password, one-time code, card, bank or ID field and any file box still never go through a routine step.
 
 Also fixed: the Drive picker's "Close picker" was called a password/sign-in field because Google's frame addresses carry `authuser=0`; only the host and path are looked at now, and "auth" is a whole word.
 

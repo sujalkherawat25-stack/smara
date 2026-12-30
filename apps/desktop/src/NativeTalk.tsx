@@ -130,6 +130,9 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
       // Heard nothing in words. While Smara works that was only noise: keep waiting quietly, the job goes on.
       if (!text && busyRef.current) { move("thinking"); void listen(true); return; }
       if (!text) { setNote("I didn't catch that. Say it again?"); void listen(); return; }
+      // A card that waits for the owner's OK came up while they were speaking. The chat takes no message until it is answered, so
+      // say so; sending would have dropped the words without a word.
+      if (approvalRef.current) { setNote("Answer the card first, then say that again."); move("approval"); return; }
       setNote("");
       // The owner spoke: Smara stops talking. While it works the words reach the running job (as a typed message does).
       if (speaker.current) stopSpeaking();
@@ -297,7 +300,7 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
       if (saidApproval.current !== approvalTitle) { saidApproval.current = approvalTitle; say(spokenApproval(approvalTitle, agentName)); }
       return;
     }
-    if (now === "approval") { move(sounding.current ? "speaking" : "thinking"); relisten(); }
+    if (now === "approval") { setNote(""); move(sounding.current ? "speaking" : "thinking"); relisten(); }
     // While it works and nothing is being said, the mic waits for the owner, who can add to the job or change it.
     if (stageRef.current === "thinking" && busy && !micOn.current && !sounding.current) void listen(true);
     if (!following.current) { if (!busy) endAnswer(); return; }

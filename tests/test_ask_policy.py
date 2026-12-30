@@ -249,3 +249,52 @@ def test_a_card_skipped_by_code_is_written_to_the_activity_log(tmp_path, monkeyp
     entries = [json.loads(line) for path in (tmp_path / "audit").glob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines()]
     assert len(entries) == 1 and entries[0]["approval"] == "auto" and entries[0]["action"] == "auto_command_look"
     assert "Get-Process" in entries[0]["detail"]["asked"] and entries[0]["task"] == "job1"
+
+
+def test_excel_saves_a_new_workbook_or_its_own_without_a_card_but_asks_before_overwriting_the_owners(state):
+    """Saving a workbook asked every time, even a new one the job had just made (audit of 30 Dec 2026)."""
+    from smara.native_ask_policy import note_saved_workbook
+    workspace = state / "project"
+    (workspace / "reports").mkdir(parents=True)
+    owners = workspace / "sales.xlsx"; owners.write_bytes(b"owner's own workbook")
+    save = lambda **args: auto_answer(ask("excel_save", args), "normal", workspace)
+    answered = save(workbook="Book1", path="reports/summary.xlsx")
+    assert answered[0]["result"]["action"] == "accept" and answered[1] == "excel_save_new_file"       # nothing there to lose
+    assert save(workbook="sales.xlsx") is None and save(workbook="Book1", path="sales.xlsx") is None   # the owner's file asks
+    assert save(workbook="Book1", path="reports/summary.csv") is None                                  # only .xlsx is saved
+    for outside in ("../elsewhere.xlsx", "C:/Windows/x.xlsx", ".secrets/x.xlsx", "AppData/x.xlsx"):
+        assert save(workbook="Book1", path=outside) is None
+    assert auto_answer(ask("excel_save", {"workbook": "Book1", "path": "reports/new.xlsx"}), "ask", workspace) is None   # Ask every step
+    # Smara saved it: saving it again is free, until someone else changes it.
+    mine = workspace / "reports" / "summary.xlsx"; mine.write_bytes(b"what Smara saved")
+    note_saved_workbook(workspace, str(mine))
+    assert save(workbook=str(mine))[1] == "excel_save_own_file"
+    assert save(workbook="Book1", path="reports/summary.xlsx")[1] == "excel_save_own_file"
+    assert save(workbook="summary.xlsx") is None and save(workbook="reports/summary.xlsx") is None   # a bare name may be another file
+    mine.write_bytes(b"the owner edited it in Excel")
+    assert save(workbook=str(mine)) is None
+    note_saved_workbook(workspace, str(owners.parent / "missing.xlsx"))                               # nothing to remember
+    assert save(workbook="missing.xlsx") is None
+
+
+def test_a_workbook_excel_saved_for_smara_can_be_saved_again_without_a_card(state, monkeypatch):
+    from smara import native_office
+    workspace = state / "project"; workspace.mkdir()
+    target = workspace / "summary.xlsx"
+
+    class Book:
+        Name, FullName = "Book1", "Book1"
+        def SaveAs(self, path, FileFormat):
+            target.write_bytes(b"made by Smara"); self.Name, self.FullName = target.name, str(target)
+        def Save(self):
+            target.write_bytes(b"made by Smara, then changed by Smara")
+
+    class App:
+        Workbooks = [Book()]
+    monkeypatch.setattr(native_office, "_app", lambda create=False: App())
+    save = lambda **args: auto_answer(ask("excel_save", args), "normal", workspace)
+    assert save(workbook="Book1", path="summary.xlsx")[1] == "excel_save_new_file"
+    native_office.save({"workbook": "Book1", "path": "summary.xlsx"}, workspace)
+    assert save(workbook=str(target))[1] == "excel_save_own_file"
+    native_office.save({"workbook": str(target)}, workspace)
+    assert save(workbook=str(target))[1] == "excel_save_own_file"                # still Smara's after its own save
