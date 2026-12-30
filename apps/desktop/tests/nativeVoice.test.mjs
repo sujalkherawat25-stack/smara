@@ -45,6 +45,20 @@ test("long read-aloud text is chunked without splitting surrogate pairs", () => 
   const chunks = f.module.exports.speechChunks(text);
   assert.equal(chunks.join(""), text); assert(chunks.every(c => c.length <= 500));
 });
+test("a long answer starts with its first sentence alone, so the voice starts sooner; short ones stay whole", () => {
+  const { firstPiece } = fixture().module.exports;
+  assert.deepEqual([...firstPiece("  Okay, on it.  ")], ["Okay, on it.", ""]);
+  const answer = "I found three unpaid invoices from Sharma Traders. " + "The oldest is from October and the total is 48,500 rupees, which is more than last month. ".repeat(3);
+  const [first, rest] = firstPiece(answer);
+  assert.equal(first, "I found three unpaid invoices from Sharma Traders.");
+  assert.equal(first + " " + rest, answer.trim());
+  const hindi = "तीन बिल बाकी हैं। " + "सबसे पुराना अक्टूबर का है और कुल रकम अड़तालीस हज़ार पाँच सौ रुपये है। ".repeat(4);
+  assert.equal(firstPiece(hindi)[0], "तीन बिल बाकी हैं।");
+  const run = "word ".repeat(100), [head, tail] = firstPiece(run);           // no sentence end: cut at a space, nothing lost
+  assert.ok(head.length <= 140 && head.length >= 40); assert.equal((head + " " + tail).replace(/\s+/g, " "), run.trim());
+  const emoji = "😀".repeat(200), [a, b] = firstPiece(emoji);
+  assert.equal(a + b, emoji);
+});
 test("packaged CSP permits local speech blobs but not remote media", () => {
   const config = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
   const directive = config.app.security.csp.split(";").map(v => v.trim()).find(v => v.startsWith("media-src "));

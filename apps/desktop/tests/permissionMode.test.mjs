@@ -31,6 +31,16 @@ test("Plan only says No to every change request but still lets the owner answer 
   assert.equal(modes.planDeclines("plan", "item/tool/requestUserInput", {}), false);
 });
 
+test("Look only still shows the card for a step that only looks, and tells Smara the truth when it stops one", () => {
+  // 30 Dec 2026: "open my Instagram page" in Look only was refused in 0 ms with no card, and Smara told the owner they had said No.
+  const looks = { _meta: { codex_approval_kind: "mcp_tool_call", smara_looks: true } };
+  assert.equal(modes.planDeclines("plan", "mcpServer/elicitation/request", looks), false);
+  assert.equal(modes.planDeclines("plan", "mcpServer/elicitation/request", { _meta: { codex_approval_kind: "mcp_tool_call", smara_looks: "yes" } }), true);
+  assert.match(modes.LOOK_ONLY_REASON, /Look only/);
+  assert.match(modes.LOOK_ONLY_REASON, /did not refuse/);
+  assert.match(modes.LOOK_ONLY_REASON, /Auto/);
+});
+
 test("the browser helper is told the mode as a plain request, one of the three names", () => {
   for (const mode of ["ask", "normal", "plan"]) assert.deepEqual(JSON.parse(JSON.stringify(modes.engineModeRequest(mode))), { operation: "browser_control", action: "mode", mode });
   assert.ok(modes.MODES.every(item => item.note.length > 20));

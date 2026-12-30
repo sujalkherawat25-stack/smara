@@ -8,7 +8,7 @@ import { ToolGroup } from "./ui/ToolCard";
 import NativeFiles from "./ui/NativeFiles";
 import HostedPanel from "./ui/HostedPanel";
 import WelcomeSignIn from "./ui/WelcomeSignIn";
-import { MODES, engineModeRequest, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
+import { LOOK_ONLY_REASON, MODES, engineModeRequest, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
 import UpdateBanner from "./ui/UpdateBanner";
 import LearnedPanel from "./ui/LearnedPanel";
 import RoutinesPanel from "./ui/RoutinesPanel";
@@ -760,8 +760,8 @@ export default function NativeApp() {
     if (route === "request") {
       lastNativeEventRef.current = Date.now();
       if (planDeclines(modeRef.current, message.method!, params)) {
-        // Plan only: nothing is changed. The model is told No and carries on with its plan.
-        void clientRef.current?.respond(message.id!, approvalResponse(message.method!, params, false)).catch(reason => setError(String(reason)));
+        // Look only: nothing is changed. The model is told why (not "the owner rejected it") and carries on with its plan.
+        void clientRef.current?.respond(message.id!, approvalResponse(message.method!, params, false, LOOK_ONLY_REASON)).catch(reason => setError(String(reason)));
         setStatus("Look only: Smara suggested a change and did not make it");
         return;
       }

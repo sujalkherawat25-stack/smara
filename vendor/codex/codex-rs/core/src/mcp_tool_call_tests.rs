@@ -2129,6 +2129,42 @@ fn declined_elicitation_response_stays_decline() {
 }
 
 #[test]
+fn a_decline_the_app_made_itself_carries_its_reason() {
+    let reason = "Look only mode is on, so this step was not run.";
+    let declined = |meta| {
+        parse_mcp_tool_approval_elicitation_response(
+            Some(ElicitationResponse {
+                action: ElicitationAction::Decline,
+                content: None,
+                meta,
+            }),
+            "approval",
+        )
+    };
+
+    assert_eq!(
+        declined(Some(serde_json::json!({ "smara_reason": reason }))),
+        ReviewDecision::denied(reason)
+    );
+    // An empty or wrongly shaped reason is the owner's plain No.
+    for meta in [
+        serde_json::json!({ "smara_reason": "  " }),
+        serde_json::json!({ "smara_reason": 7 }),
+        serde_json::json!("smara_reason"),
+    ] {
+        assert_eq!(
+            declined(Some(meta)),
+            ReviewDecision::denied("user rejected MCP tool call")
+        );
+    }
+    let long = "x".repeat(2000);
+    assert_eq!(
+        declined(Some(serde_json::json!({ "smara_reason": long }))),
+        ReviewDecision::denied("x".repeat(600))
+    );
+}
+
+#[test]
 fn accepted_elicitation_response_uses_always_persist_meta() {
     let response = parse_mcp_tool_approval_elicitation_response(
         Some(ElicitationResponse {

@@ -80,6 +80,7 @@ test("permission decisions grant only the request and only for this turn", () =>
 });
 test("specialized MCP authorization is not guessed or autoapproved", () => {
   assert.deepEqual(plain(approvalResponse("mcpServer/elicitation/request", {}, false)), { action: "decline", content: null, _meta: null });
+  assert.deepEqual(plain(approvalResponse("mcpServer/elicitation/request", {}, false, "Look only")), { action: "decline", content: null, _meta: { smara_reason: "Look only" } });
   assert.throws(() => approvalResponse("mcpServer/elicitation/request", {}, true), /cannot be approved/);
 });
 test("only native inProgress status counts as an active turn", () => {

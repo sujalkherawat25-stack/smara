@@ -457,9 +457,21 @@ let heardCount = 0;
 const said: Array<{ text: string; voice: string; format: string; at: number }> = [];
 if (typeof window !== "undefined") (window as unknown as { smaraSaid: typeof said }).smaraSaid = said;
 /** Voice in the preview: fixed sentences come back as "what you said", and speech is a short soft tone per clip. */
+/** Every clip the preview was asked to turn into text, for checking from the browser: window.smaraHeardClips. */
+const clips: Array<{ mime: string; bytes: number; seconds: number; at: number }> = [];
+if (typeof window !== "undefined") (window as unknown as { smaraHeardClips: typeof clips }).smaraHeardClips = clips;
 async function voicePreview(voice: Record<string, unknown>): Promise<unknown> {
+  if (voice.action === "transcribe") {
+    const bytes = atob(String(voice.audio ?? "")).length;
+    clips.push({ mime: String(voice.mime ?? ""), bytes, seconds: Math.round((bytes - 44) / 32000 * 100) / 100, at: Math.round(performance.now()) });
+  }
   await new Promise(done => setTimeout(done, 600));
-  if (voice.action === "transcribe") return { transcript: HEARD[heardCount++ % HEARD.length], language: "hi-IN" };
+  if (voice.action === "transcribe") {
+    // window.smaraNextHeard scripts the next words heard ("" = only noise), for checking interruptions.
+    const scripted = (window as unknown as { smaraNextHeard?: string }).smaraNextHeard;
+    if (typeof scripted === "string") { delete (window as unknown as { smaraNextHeard?: string }).smaraNextHeard; return { transcript: scripted, language: "en-IN" }; }
+    return { transcript: HEARD[heardCount++ % HEARD.length], language: "hi-IN" };
+  }
   if (voice.action === "synthesize") {
     said.push({ text: String(voice.text ?? ""), voice: String(voice.voice ?? ""), format: String(voice.format ?? ""), at: Math.round(performance.now()) });
     return { audio: toneWav(Math.min(2.5, 0.4 + String(voice.text ?? "").length / 120)), mime: "audio/wav" };

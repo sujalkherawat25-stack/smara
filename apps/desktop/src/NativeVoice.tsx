@@ -23,6 +23,27 @@ export function speechChunks(text: string): string[] {
   return chunks;
 }
 
+/**
+ * The first piece of what is said when nothing is playing: up to the end of the first sentence, so its clip is made, and the
+ * voice starts, as fast as possible; the rest is made while it plays (streaming voice agents send text on a sentence at a
+ * time for the same reason). Short text stays whole. Returns [first, rest].
+ */
+export function firstPiece(text: string): [string, string] {
+  const whole = text.trim();
+  if (whole.length <= 160) return [whole, ""];
+  const stop = /[.!?\u0964]["')\]]?\s/g;
+  for (let match = stop.exec(whole); match; match = stop.exec(whole)) {
+    const end = match.index + match[0].length;
+    if (end < 12) continue;
+    if (end <= 200) return [whole.slice(0, end).trim(), whole.slice(end).trim()];
+    break;
+  }
+  const comma = whole.lastIndexOf(", ", 160), space = whole.lastIndexOf(" ", 140);
+  let end = comma >= 40 ? comma + 1 : space >= 40 ? space : 160;
+  if (/^[\uDC00-\uDFFF]$/.test(whole[end])) end--;
+  return [whole.slice(0, end).trim(), whole.slice(end).trim()];
+}
+
 type Clip = { audio: string; mime?: string };
 /** Short fixed phrases ("Okay, on it.") made once, ahead of time, so they play the moment they are needed. */
 const ready = new Map<string, Promise<Clip>>();
@@ -49,6 +70,9 @@ export type Speaker = {
   end(): void;
   /** Silence now, and drop whatever is queued. */
   stop(): void;
+  /** Hold the voice where it is (the owner may be speaking over it); `resume` goes on from there. */
+  pause(): void;
+  resume(): void;
   /** Settles when everything queued has been said, or on stop; rejects when a clip cannot be fetched or played. */
   readonly done: Promise<void>;
 };
@@ -62,8 +86,8 @@ export type Speaker = {
  */
 export function createSpeaker(live: () => boolean, hold: (release: (() => void) | null, audio: HTMLAudioElement | null) => void, playing?: (on: boolean) => void, voice = "ishita"): Speaker {
   const queue: { text: string; language: string }[] = [];
-  let ended = false, stopped = false, sounding = false;
-  let next: Promise<Clip> | null = null, wake: (() => void) | null = null, release: (() => void) | null = null;
+  let ended = false, stopped = false, sounding = false, held = false, restart: (() => void) | null = null;
+  let next: Promise<Clip> | null = null, wake: (() => void) | null = null, release: (() => void) | null = null, pausing: (() => void) | null = null;
   const alive = () => !stopped && live();
   const nudge = () => { const resume = wake; wake = null; resume?.(); };
   const fetchNext = () => {
@@ -75,6 +99,7 @@ export function createSpeaker(live: () => boolean, hold: (release: (() => void) 
     try {
       for (;;) {
         if (!alive()) return;
+        if (held) { await new Promise<void>(resolve => { wake = resolve; }); continue; }
         if (!next) {
           if (!queue.length) {
             if (ended) return;
@@ -94,17 +119,20 @@ export function createSpeaker(live: () => boolean, hold: (release: (() => void) 
           let settled = false;
           const finish = (reason?: unknown) => {
             if (settled) return;
-            settled = true; sounding = false; release = null; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
+            settled = true; sounding = false; release = null; restart = null; pausing = null; URL.revokeObjectURL(url); audio.onended = null; audio.onerror = null;
             if (reason) reject(reason); else resolve();
           };
           release = () => { audio.pause(); finish(); };
           hold(release, audio); audio.onended = () => finish();
           audio.onerror = () => finish(new Error("Audio playback is unavailable"));
-          void audio.play().then(() => {
-            if (settled) return;
+          const start = () => void audio.play().then(() => {
+            if (settled || held) return;
             sounding = true; playing?.(true);
             if (alive() && !next && queue.length) fetchNext();
           }).catch(reason => finish(reason));
+          // While held it waits here, silent, until resume() starts it (the owner was speaking over Smara).
+          restart = start; pausing = () => audio.pause();
+          if (!held) start();
         });
         hold(null, null);
       }
@@ -116,12 +144,16 @@ export function createSpeaker(live: () => boolean, hold: (release: (() => void) 
     add(text, language) {
       if (ended || stopped) return;
       const lang = language ?? speechLanguage(text);
-      for (const chunk of speechChunks(text)) if (chunk) queue.push({ text: chunk, language: lang });
+      // Nothing playing or on its way: the first sentence goes alone, so the voice starts sooner.
+      const [first, rest] = !sounding && !next && !queue.length ? firstPiece(text) : ["", text];
+      for (const chunk of [first, ...speechChunks(rest)]) if (chunk) queue.push({ text: chunk, language: lang });
       if (sounding && !next && queue.length) fetchNext();  // the next sentence is ready before this one ends
       nudge();
     },
     end() { ended = true; nudge(); },
     stop() { stopped = true; queue.length = 0; release?.(); nudge(); },
+    pause() { held = true; pausing?.(); },
+    resume() { if (!held) return; held = false; restart?.(); nudge(); },
     done,
   };
 }

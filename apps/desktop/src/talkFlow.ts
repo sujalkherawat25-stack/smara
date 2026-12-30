@@ -1,10 +1,11 @@
 /**
  * Talk with Smara: a hands-free conversation. Smara listens, notices when you stop speaking, sends what you said, says the
  * answer out loud and listens again. While it works it keeps listening, so you can add to the job or change it mid-way
- * (the words reach the running job, as a typed message does), and now and then it says what it is doing. The microphone
- * is open only while the screen says it is listening, and never while Smara speaks, so its own voice never comes back as a
- * message. Approvals are never given by voice: a misheard "haan" must not send money or mail, so Smara says what it needs
- * and the owner taps.
+ * (the words reach the running job, as a typed message does), and now and then it says what it is doing. While Smara
+ * speaks the owner can talk over it (as in open voice agents such as LiveKit's and Pipecat's): half a second of speech above
+ * what is left of Smara's own voice pauses it, and if the words turn out to be only Smara itself or a noise, it carries on.
+ * Only the owner's turn is sent, from just before they start speaking. Approvals are never given by voice: a misheard "haan"
+ * must not send money or mail, so Smara says what it needs and the owner taps.
  */
 
 export type TalkStage = "consent" | "listening" | "hearing" | "transcribing" | "thinking" | "approval" | "speaking" | "paused" | "error";
@@ -42,17 +43,26 @@ export function rmsLevel(samples: ArrayLike<number>): number {
   return Math.sqrt(sum / samples.length);
 }
 
-export type EndpointSignal = "waiting" | "speaking" | "end" | "limit" | "idle";
+export type EndpointSignal = "waiting" | "speaking" | "pause" | "resume" | "end" | "limit" | "idle";
+
+/** After this much quiet the words so far go to speech-to-text already, so they are ready the moment the turn ends (open
+ * voice agents start work before the end of a turn is sure, and drop it if the person goes on). */
+export const TALK_SPECULATE_MS = 300;
+/** Speaking over Smara stops it only after this much speech (LiveKit's default for an interruption), so a cough does not. */
+export const TALK_BARGE_IN_MS = 500;
 
 /**
  * Decides, from a stream of loudness readings, when the person has started and finished speaking. The first 300 ms set the
- * room's own noise level, so a fan or a shop street does not count as speech. Speech must last 180 ms before it counts.
- * "end" = they stopped; "limit" = 25 seconds reached; "idle" = nobody spoke for 12 seconds.
+ * room's own noise level, so a fan or a shop street does not count as speech. Speech must last 180 ms before it counts
+ * (`minSpeechMs`; longer while Smara itself speaks, with the bar raised by `boost` over what is left of its own voice).
+ * "pause" = quiet long enough to start on the words so far; "resume" = they went on after that; "end" = they stopped;
+ * "limit" = 25 seconds reached; "idle" = nobody spoke for 12 seconds.
  */
-export function createEndpointer(options: { endSilenceMs?: number; limitMs?: number; idleMs?: number } = {}) {
+export function createEndpointer(options: { endSilenceMs?: number; limitMs?: number; idleMs?: number; minSpeechMs?: number; boost?: number; speculateMs?: number } = {}) {
   const endSilence = options.endSilenceMs ?? TALK_END_SILENCE_MS, limit = options.limitMs ?? TALK_TURN_LIMIT_MS, idle = options.idleMs ?? TALK_IDLE_MS;
+  const minSpeech = options.minSpeechMs ?? MIN_SPEECH_MS, boost = options.boost ?? 1, speculate = options.speculateMs ?? TALK_SPECULATE_MS;
   let started: number | null = null, last: number | null = null, threshold = 0.02, calibrated = false;
-  let speechMs = 0, heard = false, quietSince: number | null = null;
+  let speechMs = 0, heard = false, quietSince: number | null = null, paused = false, heardAt = 0;
   const floor: number[] = [];
   return {
     get heard() { return heard; },
@@ -68,22 +78,94 @@ export function createEndpointer(options: { endSilenceMs?: number; limitMs?: num
         // The quiet end of what was heard: someone who starts talking at once must not raise the bar above their own voice.
         const sorted = [...floor].sort((a, b) => a - b);
         const base = Math.min(0.03, sorted.length ? sorted[Math.floor(sorted.length * 0.2)] : 0.005);
-        threshold = Math.min(0.12, Math.max(0.015, base * 3 + 0.008));
+        threshold = Math.min(0.12 * boost, Math.max(0.015, base * 3 + 0.008) * boost);
         calibrated = true;
       }
       if (!heard) {
         if (value > threshold) speechMs += step; else speechMs = Math.max(0, speechMs - step / 2);
-        if (speechMs >= MIN_SPEECH_MS) { heard = true; quietSince = null; return "speaking"; }
+        if (speechMs >= minSpeech) { heard = true; heardAt = now; quietSince = null; return "speaking"; }
         return elapsed >= idle ? "idle" : "waiting";
       }
-      if (elapsed >= limit) return "limit";
+      if (now - heardAt >= limit) return "limit";
       if (value < threshold * 0.75) {
         quietSince ??= now;
         if (now - quietSince >= endSilence) return "end";
-      } else quietSince = null;
+        if (speculate > 0 && !paused && now - quietSince >= speculate) { paused = true; return "pause"; }
+      } else {
+        quietSince = null;
+        if (paused) { paused = false; return "resume"; }
+      }
       return "speaking";
     },
   };
+}
+
+/** Samples kept per second of a clip: what speech-to-text works at, and a third of what the microphone gives. */
+export const CLIP_RATE = 16_000;
+
+/** The microphone's samples at CLIP_RATE (each new sample the mean of the ones it stands for). */
+export function downsample(input: Float32Array, fromRate: number, toRate = CLIP_RATE): Float32Array {
+  if (fromRate === toRate || !input.length) return input.slice();
+  const ratio = fromRate / toRate, out = new Float32Array(Math.floor(input.length / ratio));
+  for (let index = 0; index < out.length; index++) {
+    const from = Math.floor(index * ratio), to = Math.min(input.length, Math.floor((index + 1) * ratio));
+    let sum = 0;
+    for (let at = from; at < to; at++) sum += input[at];
+    out[index] = to > from ? sum / (to - from) : input[from] ?? 0;
+  }
+  return out;
+}
+
+/** A clip as a 16-bit mono WAV file, which the speech service on this PC and Smara's server both take. */
+export function encodeWav(samples: Float32Array, rate = CLIP_RATE): Uint8Array {
+  const bytes = new Uint8Array(44 + samples.length * 2), view = new DataView(bytes.buffer);
+  const text = (at: number, word: string) => { for (let index = 0; index < word.length; index++) view.setUint8(at + index, word.charCodeAt(index)); };
+  text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE"); text(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, samples.length * 2, true);
+  for (let index = 0; index < samples.length; index++) {
+    const value = Math.max(-1, Math.min(1, samples[index]));
+    view.setInt16(44 + index * 2, value < 0 ? value * 0x8000 : value * 0x7fff, true);
+  }
+  return bytes;
+}
+
+/**
+ * What one turn sends: the sound from a little before the person started (`prefixMs`, so the first word is whole) to now.
+ * Until they start, only that little is kept, so silence and Smara's own voice before it never go out.
+ */
+export function createClip(prefixMs: number, rate = CLIP_RATE) {
+  const keep = Math.round(prefixMs * rate / 1000);
+  let frames: Float32Array[] = [], kept = 0, open = false;
+  return {
+    get open() { return open; },
+    push(frame: Float32Array) {
+      frames.push(frame); kept += frame.length;
+      while (!open && frames.length > 1 && kept - frames[0].length >= keep) kept -= frames.shift()!.length;
+    },
+    begin() { open = true; },
+    reset() { frames = []; kept = 0; open = false; },
+    /** Everything kept so far, as one run of samples. */
+    samples(): Float32Array {
+      const out = new Float32Array(kept);
+      let at = 0;
+      for (const frame of frames) { out.set(frame, at); at += frame.length; }
+      return out;
+    },
+  };
+}
+
+const words = (text: string) => text.toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * Whether what was heard while Smara spoke is only Smara itself coming back through the speakers: most of its words are
+ * among the words Smara has just said. Then it carries on instead of taking its own voice as the owner's.
+ */
+export function isEcho(heard: string, spoken: string): boolean {
+  const said = new Set(words(spoken)), mine = words(heard);
+  if (!mine.length) return true;
+  const shared = mine.filter(word => said.has(word)).length;
+  return shared / mine.length >= 0.6;
 }
 
 /** The big line under the circle, in plain words. */
@@ -105,7 +187,7 @@ export function talkLabel(stage: TalkStage, agent = "Smara"): string {
 export function talkHint(stage: TalkStage): string {
   switch (stage) {
     case "listening": case "hearing": return "Stop talking and it sends by itself. Tap to send now.";
-    case "speaking": return "Tap to interrupt and talk.";
+    case "speaking": return "Talk over it, or tap, to interrupt.";
     case "thinking": return "Say more any time: it is added to the job. Tap Stop to end the job.";
     case "transcribing": return "You can keep watching, or tap Stop.";
     case "approval": return "Read it and tap a button. Approvals are never given by voice.";

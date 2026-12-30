@@ -186,7 +186,32 @@ def test_the_kept_voice_helper_answers_in_order_on_one_connection(key, monkeypat
     ])
     assert [list(reply) for reply in replies] == [["result"], ["result"], ["result"]]
     assert replies[0]["result"]["mime"] == "audio/wav" and replies[1]["result"]["transcript"] == "Synthetic speech"
-    assert seen == ["/text-to-speech", "/speech-to-text"] and len(made) == 1
+    assert [path for path in seen if path != "/"] == ["/text-to-speech", "/speech-to-text"] and len(made) == 1
+
+
+def test_the_kept_helper_opens_its_connection_once_before_the_first_clip(key, monkeypatch):
+    from smara import native_voice
+    seen = []
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: seen.append((request.method, str(request.url))) or httpx.Response(404)))
+    first = native_voice.warm(client)
+    first.join(5)
+    assert native_voice.warm(client) is None                 # once per helper
+    assert seen == [("GET", native_voice.API)]                # a plain look at the address, nothing of the owner's
+    # Signed in with no key of their own: the connection to Smara's server is the one opened.
+    monkeypatch.setattr(native_voice, "has_own_key", lambda: False)
+    monkeypatch.setattr(native_voice, "hosted_route", lambda: ("https://smara.example", {"Authorization": "Bearer t"}))
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: seen.append((request.method, str(request.url))) or httpx.Response(200)))
+    native_voice.warm(client).join(5)
+    assert seen[-1] == ("GET", "https://smara.example/health")
+    # Neither: nothing is opened.
+    monkeypatch.setattr(native_voice, "hosted_route", lambda: None)
+    assert native_voice.warm(httpx.Client()) is None
+    # A failing look never reaches the owner: the status still answers.
+    def broken(request):
+        raise httpx.ConnectError("offline")
+    monkeypatch.setattr(native_voice, "hosted_route", lambda: ("https://smara.example", {}))
+    client = httpx.Client(transport=httpx.MockTransport(broken))
+    assert native_voice.operate({"action": "status"}, http=client)["configured"] is True
 
 
 def test_a_bad_request_gets_a_plain_error_and_the_helper_keeps_going(key, monkeypatch):

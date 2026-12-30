@@ -174,7 +174,8 @@ export function mergeItem(items: ViewItem[], next: ViewItem, append = false, sta
     exitCode: next.exitCode ?? item.exitCode, durationMs: next.durationMs ?? item.durationMs,
     text: append ? item.text + next.text : started || !next.text ? item.text : next.text });
 }
-export function approvalResponse(method: string, params: Record<string, unknown>, allow: boolean): Record<string, unknown> {
+/** `reason`: set only when the app declines by itself (Look only), so the engine tells the model why instead of "the user rejected". */
+export function approvalResponse(method: string, params: Record<string, unknown>, allow: boolean, reason?: string): Record<string, unknown> {
   if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval"].includes(method)) return { decision: allow ? "accept" : "decline" };
   if (method === "item/permissions/requestApproval") {
     const requested = params.permissions;
@@ -184,7 +185,7 @@ export function approvalResponse(method: string, params: Record<string, unknown>
     return { permissions: allow ? permissions : {}, scope: "turn" };
   }
   if (method === "mcpServer/elicitation/request") {
-    if (!allow) return { action: "decline", content: null, _meta: null };
+    if (!allow) return { action: "decline", content: null, _meta: reason ? { smara_reason: reason } : null };
     if (isNativeMcpActionApproval(params)) return { action: "accept", content: {}, _meta: null };
   }
   throw new Error("This specialized request cannot be approved here. Deny it or stop the turn.");

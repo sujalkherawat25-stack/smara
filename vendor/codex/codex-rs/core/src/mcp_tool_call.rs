@@ -2156,10 +2156,25 @@ fn parse_mcp_tool_approval_elicitation_response(
                 decision => decision,
             }
         }
-        ElicitationAction::Decline => ReviewDecision::denied("user rejected MCP tool call"),
+        ElicitationAction::Decline => ReviewDecision::denied(declined_reason(response.meta.as_ref())),
         ElicitationAction::Cancel => ReviewDecision::Abort,
         _ => ReviewDecision::Abort,
     }
+}
+
+/// Smara: the app may decline a step itself, without asking the owner (the owner's Look only mode). It then says why in
+/// `_meta`, so the model is not told that the owner rejected something they never saw.
+const SMARA_DECLINE_REASON_KEY: &str = "smara_reason";
+const SMARA_DECLINE_REASON_MAX_CHARS: usize = 600;
+
+fn declined_reason(meta: Option<&serde_json::Value>) -> String {
+    meta.and_then(serde_json::Value::as_object)
+        .and_then(|meta| meta.get(SMARA_DECLINE_REASON_KEY))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .map(|reason| reason.chars().take(SMARA_DECLINE_REASON_MAX_CHARS).collect())
+        .unwrap_or_else(|| "user rejected MCP tool call".to_string())
 }
 
 fn request_user_input_response_from_elicitation_content(

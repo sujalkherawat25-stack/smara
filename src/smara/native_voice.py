@@ -174,12 +174,36 @@ def request(http, path, **kwargs):
         raise VoiceError("Speech provider or response is unavailable. No automatic retry.") from None
 
 
+def warm(http):
+    """Opens the kept helper's connection to the speech service in the background, once, so the first clip does not wait
+    for that handshake. Nothing is sent but a plain look at the address; any failure is left for the first real request."""
+    import threading
+    if getattr(http, "_smara_warmed", False):
+        return None
+    http._smara_warmed = True
+    route = None if has_own_key() else hosted_route()
+    if route is None and not has_own_key():
+        return None
+    url = route[0] + "/health" if route else API
+
+    def go():
+        try:
+            http.get(url, timeout=5)
+        except Exception:
+            pass
+    thread = threading.Thread(target=go, daemon=True)
+    thread.start()
+    return thread
+
+
 def operate(value, *, http=None):
     if not isinstance(value, dict):
         raise VoiceError("Invalid voice request")
     action = value.get("action")
     if action == "status":
         ready = has_own_key() or hosted_route() is not None
+        if http is not None and ready:
+            warm(http)
         return {"configured": ready, "stt_model": "saaras:v3", "tts_model": "bulbul:v3", "max_clip_seconds": 25,
             "detail": "Voice sends only the clip or text you explicitly choose, to Smara and its speech service (Sarvam)."}
     if action not in {"transcribe", "synthesize"}:

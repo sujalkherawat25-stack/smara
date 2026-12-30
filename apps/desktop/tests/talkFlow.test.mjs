@@ -9,7 +9,7 @@ const code = ts.transpileModule(readFileSync(new URL("../src/talkFlow.ts", impor
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 vm.runInNewContext(code, { module, exports: module.exports, Set });
-const { createEndpointer, rmsLevel, talkLabel, talkHint, spokenApproval, talkProgress, knownIds, loadTalkConsent, saveTalkConsent, nextSpeech, NOTHING_SAID, TALK_TURN_LIMIT_MS, TALK_IDLE_MS, TALK_END_SILENCE_MS,
+const { createEndpointer, createClip, downsample, encodeWav, isEcho, TALK_SPECULATE_MS, TALK_BARGE_IN_MS, CLIP_RATE, rmsLevel, talkLabel, talkHint, spokenApproval, talkProgress, knownIds, loadTalkConsent, saveTalkConsent, nextSpeech, NOTHING_SAID, TALK_TURN_LIMIT_MS, TALK_IDLE_MS, TALK_END_SILENCE_MS,
   latestStep, stepKind, progressLine, workingSpeech, TALK_ACK_AFTER_MS, TALK_PROGRESS_EVERY_MS, TALK_ACKS } = module.exports;
 const voiceFlow = { exports: {} };
 vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/voiceFlow.ts", import.meta.url), "utf8"), {
@@ -40,7 +40,9 @@ test("loudness is the root mean square of the samples, 0 for none", () => {
 test("a sentence followed by a pause ends the turn under a second after the speaker stops", () => {
   assert.equal(TALK_END_SILENCE_MS, 700);
   const seen = run(createEndpointer(), [[0.004, 400], [0.08, 2000], [0.003, 3000]]);
-  assert.deepEqual(seen.map(([signal]) => signal), ["waiting", "speaking", "end"]);
+  // "pause": 300 ms into the quiet the words so far already go to speech-to-text, so they are ready when the turn ends.
+  assert.deepEqual(seen.map(([signal]) => signal), ["waiting", "speaking", "pause", "speaking", "end"]);
+  assert.ok(seen[2][1] >= 2400 + TALK_SPECULATE_MS && seen[2][1] <= 2400 + 450, `guessed at ${seen[2][1]}`);
   const ended = seen.at(-1)[1];
   assert.ok(ended >= 2400 + 700 && ended <= 2400 + 850, `ended at ${ended}`);
 });
@@ -49,6 +51,8 @@ test("a short breath in the middle of a sentence does not cut the person off", (
   const seen = run(createEndpointer(), [[0.004, 400], [0.08, 1000], [0.003, 600], [0.08, 1000], [0.003, 3000]]);
   assert.equal(seen.filter(([signal]) => signal === "end").length, 1);
   assert.ok(seen.at(-1)[1] > 3000, "the turn ended only after the second half of the sentence");
+  // the guess made in the breath is dropped when the person goes on
+  assert.deepEqual(seen.map(([signal]) => signal), ["waiting", "speaking", "pause", "speaking", "resume", "speaking", "pause", "speaking", "end"]);
 });
 
 test("a click or a cough shorter than 180 ms is not speech, and nobody speaking ends as idle with nothing sent", () => {
@@ -63,15 +67,72 @@ test("a steady fan or street noise raises the bar, so it is not taken for a voic
   assert.ok(!seen.some(([signal]) => signal === "speaking"));
 });
 
-test("talking non-stop is cut at the 25 second limit and still sent", () => {
+test("talking non-stop is cut 25 seconds after the person started and still sent", () => {
   const seen = run(createEndpointer(), [[0.004, 400], [0.1, 40000]]);
   assert.equal(seen.at(-1)[0], "limit");
-  assert.ok(seen.at(-1)[1] >= TALK_TURN_LIMIT_MS && seen.at(-1)[1] <= TALK_TURN_LIMIT_MS + 100);
+  const began = seen.find(([signal]) => signal === "speaking")[1];
+  assert.ok(seen.at(-1)[1] - began >= TALK_TURN_LIMIT_MS && seen.at(-1)[1] - began <= TALK_TURN_LIMIT_MS + 100);
 });
 
 test("someone who starts talking at once is still heard (the quiet end of the first moment sets the bar)", () => {
   const seen = run(createEndpointer(), [[0.002, 100], [0.09, 1500], [0.002, 2000]]);
+  assert.deepEqual(seen.map(([signal]) => signal), ["waiting", "speaking", "pause", "speaking", "end"]);
+});
+
+test("speaking over Smara counts only after half a second, above what is left of its own voice", () => {
+  // Smara's voice leaks into the microphone at 0.02 during the first moment: the bar is set over it (boost).
+  const barge = () => createEndpointer({ minSpeechMs: TALK_BARGE_IN_MS, boost: 1.6, idleMs: Infinity });
+  let seen = run(barge(), [[0.02, 400], [0.03, 3000]]);                            // its own voice, a little louder: not the owner
+  assert.ok(!seen.some(([signal]) => signal === "speaking"));
+  seen = run(barge(), [[0.02, 400], [0.2, 300], [0.02, 1000]]);                    // a cough
+  assert.ok(!seen.some(([signal]) => signal === "speaking"));
+  seen = run(barge(), [[0.02, 400], [0.2, 2000], [0.01, 2000]]);                   // the owner talks over it
+  const spoke = seen.find(([signal]) => signal === "speaking")[1];
+  assert.ok(spoke >= 400 + TALK_BARGE_IN_MS && spoke <= 400 + TALK_BARGE_IN_MS + 100, `spoke at ${spoke}`);
+  assert.equal(seen.at(-1)[0], "end");
+  assert.ok(!run(barge(), [[0.02, 400], [0.02, 60000]]).some(([signal]) => signal === "idle"));   // it never rests while Smara speaks
+});
+
+test("the head start can be turned off", () => {
+  const seen = run(createEndpointer({ speculateMs: 0 }), [[0.004, 400], [0.08, 2000], [0.003, 3000]]);
   assert.deepEqual(seen.map(([signal]) => signal), ["waiting", "speaking", "end"]);
+});
+
+test("a clip keeps only a moment before the person starts, then all of their turn", () => {
+  const clip = createClip(100, 1000);                                               // 100 samples kept before the start
+  for (let index = 0; index < 50; index++) clip.push(new Float32Array(10).fill(index));     // 500 samples of silence or Smara
+  assert.ok(clip.samples().length >= 100 && clip.samples().length <= 110, `kept ${clip.samples().length}`);
+  assert.equal(clip.samples()[0], 40);                                              // only the newest stay
+  clip.begin();
+  for (let index = 0; index < 300; index++) clip.push(new Float32Array(10).fill(1));
+  assert.ok(clip.samples().length >= 3100 && clip.samples().length <= 3110, `kept ${clip.samples().length}`);
+  clip.reset();
+  assert.equal(clip.samples().length, 0);
+});
+
+test("a clip goes out as a 16 kHz mono WAV", () => {
+  const microphone = new Float32Array(48000).fill(0.5);                             // one second at 48 kHz
+  const samples = downsample(microphone, 48000);
+  assert.equal(samples.length, CLIP_RATE);
+  assert.ok(Math.abs(samples[100] - 0.5) < 1e-6);
+  const wav = encodeWav(samples);
+  const text = (from, to) => String.fromCharCode(...wav.slice(from, to));
+  assert.equal(text(0, 4), "RIFF"); assert.equal(text(8, 12), "WAVE"); assert.equal(text(36, 40), "data");
+  const view = new DataView(wav.buffer);
+  assert.equal(view.getUint32(24, true), 16000); assert.equal(view.getUint16(22, true), 1); assert.equal(view.getUint16(34, true), 16);
+  assert.equal(wav.length, 44 + 2 * CLIP_RATE);
+  assert.ok(Math.abs(view.getInt16(44 + 200, true) - 0.5 * 0x7fff) <= 1);
+  assert.equal(encodeWav(new Float32Array([2, -2])).length, 48);                    // loud samples are clipped, not wrapped
+  assert.equal(new DataView(encodeWav(new Float32Array([2, -2])).buffer).getInt16(44, true), 0x7fff);
+});
+
+test("Smara's own voice coming back is told from the owner's words", () => {
+  const said = "Okay, on it. I found three invoices from Sharma Traders that are still unpaid.";
+  assert.equal(isEcho("three invoices from Sharma traders", said), true);
+  assert.equal(isEcho("", said), true);
+  assert.equal(isEcho("stop, send it to Mehta instead", said), false);
+  assert.equal(isEcho("नहीं, रुको", said), false);
+  assert.equal(isEcho("no wait, only the unpaid ones from last month", said), false);
 });
 
 test("junk readings never break the endpointer", () => {
