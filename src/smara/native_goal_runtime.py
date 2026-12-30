@@ -934,6 +934,14 @@ def run_client_desk(stop: threading.Event, beat: float = CLIENT_DESK_BEAT) -> No
                 print(f"odoo routines: {type(exc).__name__}: {ascii(str(exc)[:200])}", file=sys.stderr, flush=True)
             except Exception:  # noqa: BLE001
                 pass
+        try:            # approved business book routines (check, reorder, dues, GST files): drafts and files only
+            from .books_routines import tick as books_tick
+            books_tick()
+        except Exception as exc:  # noqa: BLE001
+            try:
+                print(f"book routines: {type(exc).__name__}: {ascii(str(exc)[:200])}", file=sys.stderr, flush=True)
+            except Exception:  # noqa: BLE001
+                pass
         stop.wait(beat)
 
 

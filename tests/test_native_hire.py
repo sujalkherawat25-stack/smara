@@ -107,7 +107,7 @@ def test_smara_can_hire_a_ready_made_employee_by_template(setup):
     listed = native_team.call("team_list", {})
     assert any(item["template"] == "isha" for item in listed["can_hire"])
     hired = native_team.call("team_hire", {"template": "isha", "name": "Isha"})["hired"]
-    assert hired["role"] == "Stock and purchase" and native_hire.LOCKED[0] in hired["rules"]
+    assert hired["role"] == "Stock, purchase and production" and native_hire.LOCKED[0] in hired["rules"]
     assert not any(item["template"] == "isha" for item in native_team.call("team_list", {})["can_hire"])
 
 

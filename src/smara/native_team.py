@@ -107,7 +107,8 @@ TOOLS = [
           "quiet when nothing new matches, and only a real finding reaches the owner. For something on one date ('remind me on 18 Dec "
           "to call the supplier') use every 'once' with on and at: it runs that one time, not every day. For a day of the week "
           "('every Monday at 9') use every 'week' with weekday and at; without weekday a weekly routine runs on whatever day the next "
-          "at time falls.",
+          "at time falls. Not for a check in a book an employee keeps (business book, client desk, Odoo): they save it as their own routine, "
+          "run in code at no model cost.",
           {"employee": _EMP, "task": {"type": "string", "description": "What to do on every run, with the details the owner gave"},
            "done_when": {"type": "string", "description": "What a good report contains"},
            "every": {"type": "string", "enum": ["once", "15min", "30min", "hour", "day", "week"], "description": "How often (15min and 30min only with watch_for; once runs a single time on the date in on)"},
@@ -336,6 +337,11 @@ def _routines() -> list[dict]:
     return out[:40]
 
 
+def native_background_weekday(weekday: int | None) -> str:
+    from . import native_background
+    return native_background.WEEKDAYS[weekday] if weekday is not None else ""
+
+
 def _routine(args: dict, workspace: str) -> dict:
     saved = _settings()
     agent = _find(saved, args.get("employee"))
@@ -353,6 +359,20 @@ def _routine(args: dict, workspace: str) -> dict:
     if weekday is not None and watch:
         raise ValueError("A watch checks every 15min, 30min or hour, not on a weekday: leave weekday out")
     first, interval = _first_run(str(args.get("every") or ""), str(args.get("at") or ""), on=str(args.get("on") or ""), weekday=weekday)
+    from .native_books import TEMPLATES as BOOK_KEEPERS
+    if (agent.get("template") or "") in BOOK_KEEPERS and args.get("every") in ("day", "week") and not watch:
+        # A check in the business book repeats in code (books_routine_learn): no model, no cost, and drafts only, which a daily
+        # model job can never promise. It is learned from the check done once, so the employee does it now and saves it.
+        import datetime
+        clock = datetime.datetime.fromtimestamp(first).strftime("%H:%M")
+        day = native_background_weekday(weekday)
+        when = f"every {day or 'day'} at {clock}"
+        job = call("team_delegate", {"employee": agent["id"], "done_when": done, "task": _clean_text(
+            f"{task}\n\nThe owner wants this {when}. Do it once now; then save it as your routine with books_routine_learn "
+            f"(every {args['every']}{', weekday ' + day if day else ''}, at {clock}) and ask for it with books_routine_approve, so "
+            "from now on it runs by itself in code: drafts and files only, no model.", "task", 4000)}, workspace)
+        return {**job, "tell_the_owner": f"{agent['name']} keeps the business book, so this becomes a routine of the book: {agent['name']} "
+                f"does the check once now, then it runs by itself {when}, in code, drafts only. Its card comes to you to approve."}
     times = 1 if once else args.get("times", 96 if watch else 30)
     if type(times) is not int or not 1 <= times <= 100:
         raise ValueError("Runs must be 1 to 100")

@@ -24,7 +24,7 @@ APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
          "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "picturetext": "text", "option": "option", "document": "page"}
-DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm", "smara_odoo", "smara_export"}
+DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm", "smara_odoo", "smara_export", "smara_books"}
 CARRIES = "Smara put this address together itself after reading something on this PC, so it may hold your own text. The site will see all of it."
 
 
@@ -176,6 +176,9 @@ def describe(server: str, tool: str, arguments) -> str:
         return _odoo(tool, arguments)[:2400]
     if server == "smara_export":
         return _export_desk(tool, arguments)[:1600]
+    if server == "smara_books":
+        from .native_books import card
+        return card(tool, arguments)[:2400]
     return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
 
 

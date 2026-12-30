@@ -42,11 +42,12 @@ function toolFromTitle(title: string): string { return TEAM_TITLES[title] ?? "";
 export const READY_MADE: Record<string, { name: string; role: string; does: string }> = {
   priya: { name: "Priya", role: "Sales executive", does: "Cleans your lead lists, keeps the sales pipeline up to date and drafts follow-ups." },
   ravi: { name: "Ravi", role: "Customer support", does: "Sorts customer messages, drafts replies from your own policies and checks refund claims." },
-  isha: { name: "Isha", role: "Stock and purchase", does: "Watches stock against reorder levels and drafts purchase orders for each supplier." },
+  isha: { name: "Isha", role: "Stock, purchase and production", does: "Keeps your stock in Smara's own book: reorder drafts per supplier, goods received, supplier bills checked against the order, batches and expiry, production from your recipes." },
   neha: { name: "Neha", role: "Attendance and salary", does: "Turns the attendance register into a salary sheet with every deduction shown." },
   crm: { name: "Tara", role: "Client relations", does: "Picks up enquiries, follows them up until they say yes or no, sends quotations and keeps your client book, every day." },
   cadesk: { name: "Dev", role: "CA firm client desk", does: "Tracks every client's GST, TDS, ITR, advance tax and ROC dates, collects their documents and follows up on fees, every day." },
   export: { name: "Anya", role: "Export desk", does: "For freelancers and agencies paid from abroad: export invoices under your LUT, payments matched to invoices, the GSTR-1 file, the bank's EDF and your tax set-aside." },
+  billing: { name: "Yash", role: "Billing and GST", does: "Makes your GST invoices, challans and credit notes in Smara's own book, chases payments, and makes the GSTR-1 file, the GSTR-3B working and the Tally import for your CA." },
   odoo: { name: "Arjun", role: "Odoo back office", does: "Works in your Odoo: quotations from leads, vendor bills from PDFs, reorder drafts, payment reminders and the GST summary. Drafts only; you confirm and post." },
 };
 /** What a ready-made employee may use beyond files, said on the hire card (native_hire.CATALOG can_use; tests/test_native_hire.py). */
@@ -55,6 +56,8 @@ const READY_USES: Record<string, string> = {
 };
 /** Ready-made employees who keep the client book (native_hire.CLIENT_DESK). */
 const CLIENT_DESK = ["crm", "cadesk"];
+/** Ready-made employees who keep the business book (native_books.TEMPLATES). */
+const BOOK_KEEPERS = ["isha", "billing"];
 
 /** Team changes (hire, change, remember) in the owner's words: who, what, and the job text to check. */
 function teamView(server: string, tool: string, params: Record<string, unknown>): AskView | null {
@@ -68,7 +71,9 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
       ? " Gets the client desk: one client book, a check every morning at 9:00 that reports to you, and messages only when you say yes or under a routine you approved."
       : str(params.template).toLowerCase() === "export"
         ? " Gets the export desk on this PC: your bank details, a payment with no bank document, matching a payment by hand and cancelling an invoice wait for your yes. Nothing is filed or sent."
-        : "";
+        : BOOK_KEEPERS.includes(str(params.template).toLowerCase())
+          ? " Gets Smara's business book on this PC: issuing an invoice, confirming an order, recording a payment, changing stock or a GST rate and cancelling wait for your yes. Nothing is sent or filed."
+          : "";
     return { kind: "team", title: `Hire ${str(params.name) || ready.name} (${ready.role.toLowerCase()})?`,
       summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. ${READY_USES[str(params.template).toLowerCase()] ?? "No browser, screen or connected apps."}${desk} Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
   }
@@ -177,6 +182,29 @@ export function odooView(tool: string, plain: string): AskView {
     summary: plain || `${toolWords(tool)} in your Odoo. The PC could not show the figures; if unsure, say ${commit[2]}.` };
   return { kind: "tool", title: "Save this draft in your Odoo?", detail: "", risky: false, allow: "Save draft", deny: "Not now",
     summary: plain || `${toolWords(tool)}: a draft in your Odoo. Nothing is sent, confirmed or posted.` };
+}
+
+/** A business book step (native_books). The words come from the PC (native_views): the draft, payment or change as the book holds it,
+ * never the model's own text. Issuing, payments, stock and rate changes and cancelling are marked as such and never auto-answered. */
+export function booksView(tool: string, plain: string): AskView {
+  if (tool === "books_routine_approve") {
+    const who = /^(.{1,40}?) will do this by itself/.exec(plain)?.[1] ?? "your employee";
+    return { kind: "team", title: `Let ${who} do this in your business book by itself from now on?`,
+      summary: plain || "The routine's card could not be read. Say Not now and ask to see the card again.",
+      detail: "", risky: false, allow: plain ? "Yes, every time" : "Allow", deny: "Not now" };
+  }
+  const order = /^Confirm (sales|purchase) order/.test(plain);
+  const asks: Record<string, [string, string, string, boolean]> = {
+    books_confirm: [order ? "Confirm this order?" : "Issue this?", order ? "Confirm" : "Issue it", "Not now", true],
+    books_payment: ["Record this payment?", "Record it", "Don't record", true],
+    books_adjust: ["Change the stock?", "Change it", "Don't change", true],
+    books_rate: ["Change a GST rate?", "Change it", "Keep it", true],
+    books_cancel: ["Cancel this?", "Cancel it", "Keep it", true],
+    books_setup: ["Save your business details?", "Save", "Not now", false],
+  };
+  const ask = asks[tool] ?? ["Allow this business book step?", "Allow", "Not now", false];
+  return { kind: "tool", title: ask[0], detail: "", risky: ask[3], allow: ask[1], deny: ask[2],
+    summary: plain || `${toolWords(tool)} in your business book. The PC could not show the figures; if unsure, say ${ask[2]}.` };
 }
 
 /** The agent asking for permission to use the owner's apps, in chat, with the time and apps spelled out. */
@@ -309,6 +337,7 @@ export function askView(request: { method: string; params: Record<string, unknow
   }
   if (server === "smara_crm") return clientDeskView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain, params);
   if (server === "smara_odoo") return odooView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain);
+  if (server === "smara_books") return booksView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain);
   if (plain && server === "smara_readers") {
     return { kind: "browser", title: "Open this web address?", summary: plain.replace(/^Open this web address\? /, ""), detail: message, risky: false };
   }

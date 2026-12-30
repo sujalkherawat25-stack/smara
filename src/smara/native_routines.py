@@ -73,6 +73,13 @@ STEP_TOOLS = {
     "odoo_dues": ("Write payment reminder drafts for overdue invoices in your Odoo, saved as a file (nothing is sent)", False),
     "odoo_gst": ("Work out last month's GST summary from the posted invoices in your Odoo, saved as a file", False),
     "odoo_routine_report": ("Send you a short report", False),
+    # Smara's business book (native_books, books_routines): reading, DRAFTS and files only. Issuing, payments, stock changes and
+    # cancelling ask the owner every time and are no step here.
+    "books_review": ("Check the business book: stock to reorder, expiring batches, overdue customers, bills due", False),
+    "books_reorder": ("Make one DRAFT purchase order per supplier for items at or below their reorder level", False),
+    "books_dues": ("Write payment reminder drafts for overdue customers, saved as a file (nothing is sent)", False),
+    "books_gst": ("Make last month's GSTR-1 upload file and GSTR-3B working (nothing is filed)", False),
+    "books_routine_report": ("Send you a short report", False),
 }
 SWEEP_ITEMS = {"fee_overdue": "a client's fee is overdue", "docs_missing": "documents for a coming filing are missing",
                "lead_stale": "a lead has had no follow-up", "follow_up_due": "a follow-up is due",
@@ -143,6 +150,8 @@ def make_card(routine: dict, employee_name: str) -> str:
     """The one card the owner approves: exactly what the routine will do every time, outward steps marked."""
     if routine["steps"] and all(step["tool"].startswith("odoo_") for step in routine["steps"]):
         return _odoo_card(routine, employee_name)
+    if routine["steps"] and all(step["tool"].startswith("books_") for step in routine["steps"]):
+        return _books_card(routine, employee_name)
     scope = routine["scope"]
     lines = [f"{employee_name} will do this by itself, without asking you each time:", "",
              f"When: {describe_trigger(routine['trigger'])}", "Steps:"]
@@ -199,6 +208,18 @@ def _odoo_card(routine: dict, employee_name: str) -> str:
     lines += ["Uses: your Odoo (reading and drafts only), and a short report to you on your Smara chat", "",
               "It only reads and saves drafts in Odoo. Confirming an order, posting an invoice or bill, recording a payment, cancelling, "
               "deleting, and sending anything to a customer or vendor are never covered: each asks you every time.",
+              "You can pause, change or stop it any time in Routines."]
+    return "\n".join(lines)
+
+
+def _books_card(routine: dict, employee_name: str) -> str:
+    lines = [f"{employee_name} will do this by itself, without asking you each time:", "", f"When: {describe_trigger(routine['trigger'])}", "Steps:"]
+    lines += [f"  {index}. {STEP_TOOLS[step['tool']][0]}" for index, step in enumerate(routine["steps"], 1)]
+    if routine["scope"].get("folders"):
+        lines.append("Files: " + "; ".join(routine["scope"]["folders"]))
+    lines += ["Uses: your business book in Smara (reading, drafts and files only), and a short report to you on your Smara chat", "",
+              "Issuing an invoice, confirming an order, recording a payment, changing stock, cancelling, and sending or filing anything "
+              "are never covered: each asks you every time.",
               "You can pause, change or stop it any time in Routines."]
     return "\n".join(lines)
 
