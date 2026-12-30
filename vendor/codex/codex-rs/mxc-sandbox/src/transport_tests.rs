@@ -20,6 +20,7 @@ fn command(args: Vec<String>) -> MxcCommand {
         managed_network: None,
         command: args,
         originals_record: None,
+        owner_approved_edit: false,
     }
 }
 

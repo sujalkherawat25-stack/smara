@@ -74,7 +74,7 @@ pub(super) fn run() -> Result<i32> {
     } else {
         crate::originals::project_folders(&request.policy.readwrite_paths, &env)
     };
-    let originals = crate::originals::Originals::keep(record, folders);
+    let originals = crate::originals::Originals::keep(record, folders, command.owner_approved_edit);
     let exit_code = crate::native::launch(&request)?;
     originals.note_what_was_made();
     if exit_code != 0 && originals.any() {

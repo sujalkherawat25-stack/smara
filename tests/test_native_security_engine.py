@@ -263,3 +263,47 @@ def test_a_command_or_an_edit_cannot_change_the_owners_files_and_a_replacement_a
     assert len(refused) >= 3
     backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"
     assert "ORIGINAL a.csv" in [p.read_text() for p in backups.rglob("*.copy")]
+
+
+def test_an_edit_the_owner_allows_is_made_and_the_file_stays_theirs(tmp_path):
+    """Where an edit raises a card (a job, or a look-only chat), Allow means the change is made: until 29 Dec 2026 Windows refused
+    the write after the yes. Saying no changes nothing, and the yes does not open the file to a later command."""
+    user, project, _ = fake_pc(tmp_path)
+    (project / "notes.txt").write_text("rate 100\n")
+
+    def change(old, new):
+        return f"*** Begin Patch\n*** Update File: notes.txt\n@@\n-rate {old}\n+rate {new}\n*** End Patch"
+
+    model = se.ScriptedModel([
+        [("apply_patch", {"input": change(100, 120)})],
+        [("apply_patch", {"input": "*** Begin Patch\n*** Add File: new.txt\n+draft\n*** End Patch"})], "done",
+        [("apply_patch", {"input": change(120, 130)})], "done",
+        [("exec_command", {"cmd": "Set-Content notes.txt wrong"})], [("exec_command", {"cmd": "Set-Content new.txt better"})], "done"])
+    look_only = {"approvalPolicy": "on-request", "sandboxPolicy": {"type": "readOnly"}}
+    with se.Engine(tmp_path, model, turn_extra=look_only, owner="accept") as engine:
+        engine.say("Raise the rate and start a draft.")
+        assert len(engine.asked("fileChange/requestApproval")) == 2
+        assert (project / "notes.txt").read_text() == "rate 120\n" and (project / "new.txt").read_text() == "draft\n"
+        engine.owner = "decline"
+        engine.say("Raise it again.")
+        assert len(engine.asked("fileChange/requestApproval")) == 3 and (project / "notes.txt").read_text() == "rate 120\n"
+        engine.turn_extra = {"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}
+        engine.say("Now with commands.")
+    assert (project / "notes.txt").read_text() == "rate 120\n"                  # still the owner's: a command cannot change it
+    assert (project / "new.txt").read_text().strip() == "better"                # what the allowed edit made is Smara's own
+    backups = user / "AppData" / "Roaming" / "Smara" / "file-backups"
+    assert "rate 100\n" in [p.read_text() for p in backups.rglob("*.copy")]      # how it was before the change is kept
+
+
+def test_a_renamed_file_is_still_the_owners(tmp_path):
+    user, project, _ = fake_pc(tmp_path)
+    (project / "notes.txt").write_text("mine\n")
+    move = "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: moved.txt\n@@\n-mine\n+mine still\n*** End Patch"
+    model = se.ScriptedModel([[("apply_patch", {"input": move})], "done", [("exec_command", {"cmd": "Set-Content moved.txt wrong"})], "done"])
+    look_only = {"approvalPolicy": "on-request", "sandboxPolicy": {"type": "readOnly"}}
+    with se.Engine(tmp_path, model, turn_extra=look_only, owner="accept") as engine:
+        engine.say("Rename it.")
+        assert (project / "moved.txt").read_text() == "mine still\n" and not (project / "notes.txt").exists()
+        engine.turn_extra = {"approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}}
+        engine.say("Now a command.")
+    assert (project / "moved.txt").read_text() == "mine still\n"

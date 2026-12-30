@@ -51,6 +51,9 @@ struct MxcCommand {
     /// Smara: where the files it made are listed. Set, the owner's files stay as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     originals_record: Option<PathBuf>,
+    /// Smara: the owner said yes to this file edit. Nothing is held for it, and what was there stays the owner's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    owner_approved_edit: bool,
 }
 
 /// Names the record folder in the environment of the engine, never of a command.
@@ -58,6 +61,9 @@ const ORIGINALS_RECORD_ENV: &str = "SMARA_ORIGINALS_RECORD";
 
 /// Set by the engine for a command the owner said yes to, and removed before the command starts.
 pub const OWNER_APPROVED_ENV: &str = "SMARA_OWNER_APPROVED";
+
+/// The same for a file edit the owner said yes to, set by the engine for the process that writes the files.
+pub const OWNER_APPROVED_EDIT_ENV: &str = "SMARA_OWNER_APPROVED_EDIT";
 
 /// Inputs used to build an MXC helper invocation.
 #[derive(Debug)]
@@ -86,6 +92,7 @@ pub fn create_command_args(args: CreateMxcCommandArgsParams<'_>) -> Result<Vec<S
         validate_managed_network(network)?;
     }
     let owner_approved = env.remove(OWNER_APPROVED_ENV).is_some();
+    let owner_approved_edit = env.remove(OWNER_APPROVED_EDIT_ENV).is_some();
     transport::encode(
         &MxcCommand {
             permissions: permission_profile.clone(),
@@ -95,6 +102,7 @@ pub fn create_command_args(args: CreateMxcCommandArgsParams<'_>) -> Result<Vec<S
             originals_record: std::env::var_os(ORIGINALS_RECORD_ENV)
                 .filter(|_| !owner_approved)
                 .map(PathBuf::from),
+            owner_approved_edit,
         },
         env,
     )?;
