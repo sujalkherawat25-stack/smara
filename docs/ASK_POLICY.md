@@ -62,6 +62,8 @@ service, not to a site that a page can name.
 
 10. **A job changing a file it made itself** (29 Dec 2026, `OwnFiles`; a reel job asked six times, four of them about two files it had just made). A file counts only when the job added it where nothing was before, and only while it still holds what the job last wrote. Creating, deleting and moving a file still ask, and so do a file the job did not make or that has changed since, anything outside the project, a settings (`.` folders, `AppData`) or key place, and an edit that touches any other file as well.
 
+A yes to a new file also makes the folders it goes in (30 Dec 2026, `NewFolders`). The engine opens only the file's own folder to writing, so a GSTR-1 CSV for `Clients/X/GST/<month>/` failed after the owner's yes when `GST` was missing too. Smara now makes the missing folders before it hands the engine the yes; only inside the project, never in a settings (`.` folders, `AppData`) or key place, and never without that yes. Folders made for an edit that then failed are removed while still empty.
+
 Rules 3 and 4 had never applied on a real PC until 19 Dec 2026: they looked for the tool's name in a field the engine does not send (the tests had added it).
 
 Every one of these is recorded in the activity log with `approval: auto` and the command or step, so the owner can see exactly what ran without a card.

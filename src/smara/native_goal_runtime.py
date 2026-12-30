@@ -299,8 +299,9 @@ class NativeGoalSession:
         self.addresses = KnownAddresses()
         from .native_views import ChangedFiles
         self.changed_files = ChangedFiles()
-        from .native_ask_policy import OwnFiles
+        from .native_ask_policy import NewFolders, OwnFiles
         self.own_files = OwnFiles(store, goal["id"], workspace)
+        self.new_folders = NewFolders(workspace)
         try:
             self.process = subprocess.Popen([str(executable), *options, "app-server", "--listen", "stdio://"],
                 cwd=workspace, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -389,6 +390,7 @@ class NativeGoalSession:
                 response = self.store.consume_response(self.goal, request_id)
                 if response:
                     self.auditor.from_owner(response)
+                    self.new_folders.allowed(response)       # a yes to a new file: its missing folders, which the engine cannot make
                     self.codes.answer(response)
                     self.send(response)
                     self.pending_requests.remove(request_id)
@@ -401,6 +403,7 @@ class NativeGoalSession:
             self.addresses.observe(message)
             self.changed_files.add(message)
             self.own_files.observe(message)
+            self.new_folders.observe(message)
             native_originals.observe(message)
             method = message.get("method")
             if method == "turn/completed":
