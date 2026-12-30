@@ -368,6 +368,107 @@ def project_place(workspace, path) -> str:
     return os.path.normcase(real)
 
 
+class NewFolders:
+    """The missing folders of a new file the owner allowed, made by Smara once the owner has said yes.
+
+    For an allowed edit the engine opens only the new file's own folder to writing. When the folder above that one is missing
+    too, the engine cannot make it ("Failed to create parent directories ...: Access is denied", 30 Dec 2026: a GSTR-1 CSV for
+    Clients/X/GST/<month>/ was never saved after the owner's yes). So Smara makes the missing folders between the project and
+    the file, and only then hands the engine the yes; the engine still writes the file itself, under its own rules.
+
+    Nothing is made without the owner's yes to that edit's card, and only inside the project, never in a settings, key or
+    program-data folder (`project_place`). Folders made for an edit that then did not happen are taken away while still empty."""
+
+    def __init__(self, workspace):
+        self.workspace = os.path.realpath(workspace)
+        self.edits: dict[tuple, list] = {}                      # (thread, item) -> the edit's changes
+        self.asks: dict[str, tuple] = {}                        # the engine's request id -> (thread, item) it asks about
+        self.made: dict[tuple, list] = {}                       # (thread, item) -> folders made for it, in the order made
+
+    def observe(self, message: dict) -> None:
+        """Call for every message from the engine."""
+        method, params = message.get("method"), message.get("params")
+        if not isinstance(params, dict):
+            return
+        if method == "item/fileChange/requestApproval" and message.get("id") is not None:
+            self.asks[repr(message["id"])] = (str(params.get("threadId")), str(params.get("itemId")))
+            while len(self.asks) > 50:
+                self.asks.pop(next(iter(self.asks)))
+            return
+        item = params.get("item")
+        if method not in {"item/started", "item/completed"} or not isinstance(item, dict) or item.get("type") != "fileChange":
+            return
+        key = (str(params.get("threadId")), str(item.get("id")))
+        if method == "item/started":
+            self.edits[key] = [change for change in item.get("changes") or [] if isinstance(change, dict)]
+            while len(self.edits) > 50:
+                self.edits.pop(next(iter(self.edits)))
+            return
+        self.edits.pop(key, None)
+        made = self.made.pop(key, [])
+        if item.get("status") != "completed":
+            for folder in reversed(made):
+                try:
+                    os.rmdir(folder)                            # only an empty folder goes
+                except OSError:
+                    break
+
+    def allowed(self, response: dict) -> list:
+        """Call with the owner's answer just before it goes to the engine. For a yes to an edit that makes new files, makes the
+        folders they need that are missing; returns those folders."""
+        try:
+            key = self.asks.pop(repr(response.get("id")), None)
+            if key is None or (response.get("result") or {}).get("decision") not in {"accept", "acceptForSession"}:
+                return []
+            made = []
+            for change in self.edits.get(key, []):
+                kind = change.get("kind") or {}
+                target = kind.get("move_path") if kind.get("type") == "update" else change.get("path") if kind.get("type") == "add" else None
+                made += self._make(target)
+            self.made.setdefault(key, []).extend(made)
+            return made
+        except Exception:  # noqa: BLE001 - without the folders the engine reports the failed write, as before
+            return []
+
+    def _make(self, target) -> list:
+        if not isinstance(target, str) or not target or not project_place(self.workspace, target):
+            return []
+        file = Path(os.path.abspath(os.path.join(self.workspace, target)))
+        missing = []
+        for folder in file.parents:
+            if os.path.lexists(folder):
+                break
+            missing.append(folder)
+        if not missing or not _inside(self.workspace, missing[-1].parent) or _smaras_own(missing[-1]):
+            return []
+        made = []
+        for folder in reversed(missing):
+            try:
+                os.mkdir(folder)
+            except FileExistsError:
+                continue
+            except OSError:
+                break
+            made.append(str(folder))
+        return made
+
+
+def _inside(root: str, path) -> bool:
+    """True when `path` is `root` itself or a folder below it, after following links."""
+    real = os.path.normcase(os.path.realpath(path))
+    root = os.path.normcase(os.path.realpath(root))
+    return real == root or real.startswith(root.rstrip("\\/") + os.sep)
+
+
+def _smaras_own(path) -> bool:
+    """True inside Smara's own folders (settings, scheduled jobs, the installed app): only Smara itself changes them."""
+    try:
+        from .native_secret_paths import read_only_paths
+        return any(_inside(str(own), path) for own in read_only_paths())
+    except Exception:  # noqa: BLE001 - without the list, make nothing
+        return True
+
+
 def saved_workbooks_path(workspace) -> Path:
     """Where the workbooks Smara itself saved in this project are remembered, with what each held."""
     from .native_computer import grant_path
