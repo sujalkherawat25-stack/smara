@@ -50,8 +50,9 @@ ACT_TOOLS = frozenset({"browser_act", "browser_steps", "browser_act_confirmed"})
 CHANGING = ACT_TOOLS | {"browser_login", "browser_fill_code", "browser_upload", "browser_download"}
 
 
-PLAN_ONLY = ("The owner chose Plan only, so nothing may be clicked, typed, sent or changed in the browser. Looking at pages still works. "
-             "Tell the owner what you would do and that they can switch to Normal to let you do it.")
+PLAN_ONLY = ("The owner has Smara in Look only mode, so nothing may be clicked, typed, sent or changed in the browser. Opening and "
+             "reading pages still works. The owner did not refuse this step. Tell them what you would do, and that they can switch the "
+             "mode to Auto (the mode menu under the message box) to let you do it.")
 ASK_FIRST = ("The owner chose Ask first, so every browser step needs their OK. Call browser_act_confirmed with the same arguments "
              "(and keep using it for the rest of this chat): the owner sees an approval card for each step.")
 

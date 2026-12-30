@@ -248,10 +248,10 @@ def test_modes_are_read_on_every_step_and_can_change_in_the_middle_of_a_chat(bro
     page = act(browser, page, "Notes", "fill", "one", tool="browser_act_confirmed")
     set_mode("plan")                                                                        # Plan only: nothing at all
     for tool in ("browser_act", "browser_act_confirmed"):
-        with pytest.raises(ValueError, match="Plan only"):
+        with pytest.raises(ValueError, match="Look only"):
             act(browser, page, "Notes", "fill", "two", tool=tool)
     for name, extra in (("browser_upload", {"path": "a.txt"}), ("browser_download", {}), ("browser_fill_code", {"code": "1234"})):
-        with pytest.raises(ValueError, match="Plan only"):
+        with pytest.raises(ValueError, match="Look only"):
             browser.call(name, {"observation_id": page["observation_id"], "ref": ref(page, "Notes"), **extra})
     assert browser.observe()["title"] == "Corner Shop"                                      # looking still works
     set_mode("normal")                                                                      # and back
@@ -287,7 +287,7 @@ def test_every_step_is_in_the_activity_log_with_the_control_and_the_site(browser
     assert refused["target"].startswith("127.0.0.1") and "Send message" in refused["target"] and "browser_act_confirmed" in refused["outcome"]
     asked = next(row for row in rows if row["action"] == "browser_act_confirmed" and row["outcome"] != "")
     assert asked["approval"] == "asked" and "Save my note" in asked["target"]
-    planned = next(row for row in rows if "Plan only" in row["outcome"])
+    planned = next(row for row in rows if "Look only" in row["outcome"])
     assert planned["detail"]["mode"] == "plan"
 
 

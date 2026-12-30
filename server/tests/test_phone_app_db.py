@@ -448,7 +448,7 @@ async def test_a_place_is_sent_as_a_place(env):
 
 
 async def test_the_phone_can_speak_with_its_own_token(env, monkeypatch):
-    async def speak(key, text, language, client=None):
+    async def speak(key, text, language, client=None, voice=tts.SMARA_VOICE, fmt="wav"):
         return "UklGRg=="
     monkeypatch.setattr(tts, "speak", speak)
     env.app.state.settings = replace(env.app.state.settings, sarvam_api_key="k")

@@ -41,10 +41,18 @@ export function engineModeRequest(mode: PermissionMode): { operation: "browser_c
 
 const ACTION_APPROVALS = new Set(["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"]);
 
-/** In Plan mode every request to change something is answered No at once; questions to the owner still reach them. */
+/** In Look only every request to change something is answered No at once, and Smara is told why (LOOK_ONLY_REASON). A step that
+ *  only looks (opening or reading a page, asking to see the owner's apps; Smara's relay marks it `smara_looks`) still reaches the
+ *  owner: the browser and screen tools refuse every click and typed word in this mode themselves. Questions still reach them too.
+ *  30 Dec 2026: "open my Instagram page" in Look only was refused in 0 ms with no card, and Smara told the owner they had said No. */
 export function planDeclines(mode: PermissionMode, method: string, params: Record<string, unknown>): boolean {
   if (mode !== "plan") return false;
   if (ACTION_APPROVALS.has(method)) return true;
   const meta = params._meta as Record<string, unknown> | undefined;
-  return method === "mcpServer/elicitation/request" && meta?.codex_approval_kind === "mcp_tool_call";
+  return method === "mcpServer/elicitation/request" && meta?.codex_approval_kind === "mcp_tool_call" && meta?.smara_looks !== true;
 }
+
+/** What Smara is told when Look only stops a step: the truth, not "the owner rejected it". */
+export const LOOK_ONLY_REASON = "Not run: the owner has Smara in Look only mode, which lets you look and suggest but not change anything "
+  + "on the PC or online. The owner was not asked and did not refuse. Tell them what you would do, and that they can switch the mode "
+  + "to Auto (the mode menu under the message box) to let you do it.";

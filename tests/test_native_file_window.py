@@ -185,3 +185,19 @@ def test_refusals_say_how_to_fix_the_call(setup):
         computer.call("computer_act", {"observation_id": first, "action": "scroll", "scroll_y": 1})
     with pytest.raises(ValueError, match="Unexpected arguments for press_key: x"):
         computer.call("computer_act", {"observation_id": first, "action": "press_key", "key": "Return", "x": 3})
+
+
+def test_a_step_that_only_looks_is_marked_so_look_only_still_shows_its_card():
+    """30 Dec 2026: in Look only, asking to see the owner's Brave and opening a page were refused in 0 ms with no card."""
+    def card(server, tool, meta=None):
+        params = {"serverName": server, "message": f'Allow the {server} MCP server to run tool "{tool}"?',
+                  "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_params": {"url": "https://example.com/a"}, **(meta or {})}}
+        line = native_views.add_summary({"method": "mcpServer/elicitation/request", "params": params}, "original\n")
+        return json.loads(line)["params"]["_meta"] if line != "original\n" else params["_meta"]
+    for server, tool in [("smara_computer", "computer_request_access"), ("smara_computer", "computer_open_url"),
+                         ("smara_browser", "browser_open"), ("smara_readers", "fetch_url")]:
+        assert card(server, tool).get("smara_looks") is True
+    for server, tool in [("smara_computer", "computer_act_confirmed"), ("smara_browser", "browser_act_confirmed"),
+                         ("smara_computer", "excel_save"), ("smara_odoo", "odoo_draft_invoice"), ("smara_team", "skill_save")]:
+        assert "smara_looks" not in card(server, tool)
+    assert "smara_looks" not in card("smara_team", "skill_save", {"smara_looks": True})          # never taken from the engine's side

@@ -148,7 +148,7 @@ def test_steps_follow_the_owners_mode_and_are_checked_before_anything_runs(brows
     for wrong in ([], [good] * (MAX_STEPS + 1), [{"action": "click"}], [good, {**good, "observation_id": "x"}], [good, {**good, "value": 3}], "click"):
         with pytest.raises(ValueError):
             browser.call("browser_steps", {"observation_id": page["observation_id"], "steps": wrong})
-    for mode, words in (("ask", "Ask first"), ("plan", "Plan only")):
+    for mode, words in (("ask", "Ask first"), ("plan", "Look only")):
         set_mode(mode)
         with pytest.raises(ValueError, match=words):
             steps(browser, page, good)

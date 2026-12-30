@@ -254,20 +254,48 @@ def test_open_url_in_the_owners_own_browser_uses_that_browser(setup, monkeypatch
     assert opened == [("https://www.linkedin.com/messaging/", r"C:\Braverave.exe")] and out["windows"][0]["app"] == "brave.exe"
     with pytest.raises(ValueError, match="not installed"):
         computer.call("computer_open_url", {"url": "https://www.linkedin.com/", "browser": "chrome"})
-    write_object(grant_path(root), {**grant, "scope": "apps", "apps": ["excel.exe"]})     # access to Excel only
-    with pytest.raises(ValueError, match="access to brave first"):
-        computer.call("computer_open_url", {"url": "https://www.linkedin.com/", "browser": "brave"})
-    assert len(opened) == 1
+    write_object(grant_path(root), {**grant, "scope": "apps", "apps": ["excel.exe"]})     # access to Excel only: Brave is just opened
+    out = computer.call("computer_open_url", {"url": "https://www.linkedin.com/", "browser": "brave"})
+    assert opened[-1] == ("https://www.linkedin.com/", opened[0][1]) and "windows" not in out
+    assert "computer_request_access" in out["detail"]
 
 
-def test_open_url_without_a_grant_tells_the_agent_to_ask_in_the_chat_not_in_settings(tmp_path, monkeypatch):
+def test_opening_a_page_needs_no_access_but_looking_at_it_does(tmp_path, monkeypatch):
+    """30 Dec 2026: "open my Instagram page in my Brave" cost an access card, a refused open and a second card for the same page."""
     monkeypatch.setenv("SMARA_DESKTOP_STATE", str(tmp_path / "state.json"))
-    computer = Computer(tmp_path, Fake())
+    backend, opened = Fake(), []
+    backend.open_url = lambda url, executable=None: opened.append((url, executable))
+    backend.targets = lambda: pytest.fail("No window may be read without access")
+    monkeypatch.setattr("smara.research._is_public_http_url", lambda url: url.startswith("https://www.instagram.com"))
+    monkeypatch.setattr("smara.smara_bridge.find_browser", lambda name: r"C:\Brave\brave.exe" if name == "brave" else None)
+    computer = Computer(tmp_path, backend)
+    out = computer.call("computer_open_url", {"url": "https://www.instagram.com/smara/", "browser": "brave"})
+    assert opened == [("https://www.instagram.com/smara/", r"C:\Brave\brave.exe")] and out["opened"] == "https://www.instagram.com/smara/"
+    assert "windows" not in out and "computer_request_access" in out["detail"]
+    computer.call("computer_open_url", {"url": "https://www.instagram.com/"})                       # the owner's default browser
+    assert opened[-1] == ("https://www.instagram.com/", None)
     with pytest.raises(ValueError, match="computer_request_access.*ask the owner in this chat") as refusal:
-        computer.call("computer_open_url", {"url": "https://example.com/"})
+        computer.call("computer_windows", {})                                                        # looking still needs the owner's OK
     assert "Settings >" not in str(refusal.value) and "Allow my apps" not in str(refusal.value)
-    with pytest.raises(ValueError, match="off, stopped or expired"):
-        computer.call("computer_windows", {})
+    nc.control.pause("bar")                                                                           # paused: nothing opens
+    with pytest.raises(ValueError, match="(?i)paused"):
+        computer.call("computer_open_url", {"url": "https://www.instagram.com/"})
+    assert len(opened) == 2
+
+
+def test_look_only_refuses_every_click_and_says_the_owner_did_not_refuse(setup, monkeypatch):
+    computer, backend, _, _ = setup
+    monkeypatch.setattr(nc, "owner_mode", lambda: "plan")
+    seen = computer.call("computer_observe", {"window_id": "7"})                     # looking works
+    for name, args in [("computer_act", {"observation_id": seen["observation_id"], "action": "click", "element_index": 1}),
+                       ("computer_act_confirmed", {"observation_id": seen["observation_id"], "action": "click", "element_index": 1}),
+                       ("computer_steps", {"observation_id": seen["observation_id"], "steps": [{"action": "click", "element_index": 1}]}),
+                       ("excel_save", {}), ("excel_live", {"action": "write", "range": "A1", "values": [["1"]]})]:
+        with pytest.raises(ValueError, match="Look only.*did not refuse.*Auto"):
+            computer.call(name, args)
+    assert not any(call[0].startswith("click") for call in backend.calls)
+    monkeypatch.setattr(nc, "owner_mode", lambda: "normal")
+    assert act(computer, {"action": "click", "element_index": 1}, confirmed=True)["observation_id"]
 
 
 def test_asking_for_access_in_chat_starts_a_limited_grant_for_those_apps(tmp_path, monkeypatch):

@@ -188,14 +188,14 @@ def test_ask_first_a_no_blocks_the_step(world):
 def test_plan_only_nothing_is_done_and_the_owner_is_never_asked(world):
     host, page = start(world, "plan")
     failed, reply = model(host, page, "Notes", "fill", "ring the bell")                     # told "Plan only": the scripted model stops there
-    assert failed and "Plan only" in reply and host.cards == []
+    assert failed and "Look only" in reply and "did not refuse" in reply and host.cards == []
     # a model that tried the confirmed tool anyway is answered No at once, without a card for the owner
     arguments = {"observation_id": page["observation_id"], "ref": next(iter(page["elements"])), "action": "click"}
     failed, reply = host.call("browser_act_confirmed", arguments)
     assert failed and host.declined == ["browser_act_confirmed"] and "browser_act_confirmed" not in host.reached
     # and if a step did get through, the helper itself refuses
     failed, reply = world["server"].call("browser_act_confirmed", arguments)
-    assert failed and "Plan only" in reply
+    assert failed and "Look only" in reply
     failed, snapshot = host.call("browser_observe", {})                                       # looking still works
     assert not failed and snapshot["title"] == "Corner Shop"
     assert world["posts"] == []
@@ -212,7 +212,7 @@ def test_the_mode_can_change_in_the_middle_of_a_chat_without_restarting_the_help
     set_mode("plan"); host.mode = "plan"
     failed, page = host.call("browser_observe", {})
     failed, reply = model(host, page, "Notes", "fill", "three")
-    assert failed and "Plan only" in reply and len(host.cards) == 1
+    assert failed and "Look only" in reply and len(host.cards) == 1
     set_mode("normal"); host.mode = "normal"
     failed, page = host.call("browser_observe", {})
     failed, page = model(host, page, "Notes", "fill", "four")

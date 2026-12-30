@@ -408,18 +408,29 @@ def files_line(rows) -> str:
     return ", ".join(parts) + (f" and {len(named) - 5} more" if len(named) > 5 else "")
 
 
+def looks_only(server: str, tool: str) -> bool:
+    """A step that only looks: opening or reading a page, or asking to see the owner's apps. The owner's Look only mode still
+    shows its card (a page that could carry the owner's text, the owner's screen); the tools themselves refuse every click,
+    keypress and typed word in that mode (native_browser, native_computer)."""
+    from .native_addresses import OPENS_A_PAGE
+    return (server, tool) in OPENS_A_PAGE or (server, tool) == ("smara_computer", "computer_request_access")
+
+
 def add_summary(message: dict, line: str) -> str:
-    """The engine's approval request with our plain-words summary added; any other line comes back untouched."""
+    """The engine's approval request with our plain-words summary, and whether it only looks, added; any other line comes back
+    untouched."""
     if message.get("method") != "mcpServer/elicitation/request":
         return line
     try:
         params = message["params"]
         meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
-        meta.pop("smara_summary", None)                       # only ever written here
-        text = describe(str(params.get("serverName") or ""), tool_of(params), meta.get("tool_params") or {})
-        if not text:
+        meta.pop("smara_summary", None); meta.pop("smara_looks", None)        # only ever written here
+        server, tool = str(params.get("serverName") or ""), tool_of(params)
+        text = describe(server, tool, meta.get("tool_params") or {})
+        looks = looks_only(server, tool)
+        if not text and not looks:
             return line
-        params["_meta"] = {**meta, "smara_summary": text}
+        params["_meta"] = {**meta, **({"smara_summary": text} if text else {}), **({"smara_looks": True} if looks else {})}
         return json.dumps(message, ensure_ascii=False) + "\n"
     except Exception:  # noqa: BLE001 - a wording problem must never lose an approval request
         return line

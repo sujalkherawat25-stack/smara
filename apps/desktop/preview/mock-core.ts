@@ -28,15 +28,16 @@ const setup = {
   computer: { enabled: false, expires: null },
   agents: {
     roster: [
-      { id: "smara", name: "Smara", role: "Manager", icon: "S", instructions: "You are the owner's manager and first point of contact.", preset: true },
+      { id: "smara", name: "Smara", role: "Manager", icon: "S", instructions: "You are the owner's manager and first point of contact.", preset: true, voice: "ishita", voice_gender: "female" },
       { id: "meera", name: "Meera", role: "Mail handler", icon: "📧", instructions: "You read the shop's inbox every morning, sort what matters and draft replies. Never send without asking.\n\nStanding rules from the owner:\n- Always cc the owner on replies to GST officers.", preset: false },
-      { id: "kiran", name: "Kiran", role: "Accounts", icon: "📒", instructions: "", preset: true },
-      { id: "rohan", name: "Rohan", role: "Dues", icon: "🔔", instructions: "", preset: true },
+      { id: "kiran", name: "Kiran", role: "Accounts", icon: "📒", instructions: "", preset: true, voice: "anand", voice_gender: "male" },
+      { id: "rohan", name: "Rohan", role: "Dues", icon: "🔔", instructions: "", preset: true, voice: "rahul", voice_gender: "male" },
       { id: "scout", name: "Scout", role: "Web tasks", icon: "🧭", instructions: "", preset: true },
       { id: "nisha", name: "Nisha", role: "Documents", icon: "📄", instructions: "", preset: true },
     ],
     default: "smara",
     assignments: { "t-dues": "rohan", "t-tally": "kiran", "t-long": "scout" },
+    voices: { female: ["ishita", "priya", "neha", "shreya"], male: ["shubh", "ratan", "rahul", "anand"] },
   },
 };
 
@@ -97,27 +98,39 @@ const turnsFor = (id: string) => id.startsWith("task-") ? taskTurns() : id === "
   ],
 }];
 
+/** ?steps=1: the turn first takes a few tool steps (most of turnMs), so Talk's "on it" and progress lines can be heard. */
+const withSteps = new URLSearchParams(window.location.search).has("steps");
+let steered = "";
 /** Preview of a working turn: starts, streams an answer in small pieces, and ends (see ?live=1). */
 function streamAnswer(threadId: string) {
   const turn = { id: `turn-${threadId}-${++sentCount}` }, itemId = `live-${threadId}-${sentCount}`, send = (method: string, params: Record<string, unknown>) =>
     emit("native-runtime-event", { generation: "preview-1", message: { method, params: { threadId, ...params } } });
+  const stepping = withSteps ? Math.floor(turnMs * 0.8) : 0;
+  setTimeout(() => send("turn/started", { turn }), 100);
+  if (withSteps) ["table_calc", "doc_read", "crm_list", "doc_read"].forEach((tool, index, all) => setTimeout(() => {
+    const item = { id: `step-${sentCount}-${index}`, type: "mcpToolCall", server: "smara", tool, arguments: {}, status: "completed", result: { content: [{ type: "text", text: "ok" }] } };
+    send("item/started", { item: { ...item, status: "inProgress" } }); send("item/completed", { item });
+  }, 200 + index * Math.floor(stepping / all.length)));
   setTimeout(() => {
-    send("turn/started", { turn });
     send("item/started", { item: { id: itemId, type: "agentMessage", text: "" } });
-    const words = "Here is what I found. The cheapest supplier for this item is B at 101, and delivery is free above 5,000. ".repeat(40).split(" ");
-    const every = Math.max(10, Math.floor(turnMs / words.length));
+    const words = (withSteps ? "Here is what I found. The cheapest supplier is B at 101, and delivery is free above 5,000. " : "Here is what I found. The cheapest supplier for this item is B at 101, and delivery is free above 5,000. ".repeat(40)).split(" ");
+    const every = Math.max(10, Math.floor((turnMs - stepping) / words.length));
     let at = 0, full = "";
     const timer = setInterval(() => {
       const piece = words[at++] + " ";
       full += piece;
       send("item/agentMessage/delta", { itemId, delta: piece });
+      if (at >= words.length && steered) {            // something the owner added mid-way is answered in the same turn
+        const extra = ` Also done: ${steered}`; steered = ""; full += extra;
+        send("item/agentMessage/delta", { itemId, delta: extra });
+      }
       if (at >= words.length) {
         clearInterval(timer);
         send("item/completed", { item: { id: itemId, type: "agentMessage", text: full } });
         send("turn/completed", { turn: { id: turn.id, status: "completed" } });
       }
     }, every);
-  }, 120);
+  }, 120 + stepping);
 }
 
 function response(method: string, params: Record<string, unknown>): unknown {
@@ -136,6 +149,13 @@ function response(method: string, params: Record<string, unknown>): unknown {
         params: { threadId: params.threadId, item: { id: `sent-${++sentCount}`, type: "userMessage", content: params.input } } } }), 50);
       if (live) streamAnswer(String(params.threadId));
       return { turn: { id: "turn-live", status: "inProgress" } };
+    }
+    case "turn/steer": {                                           // added to the running turn, and echoed back like a message
+      const input = params.input as Array<{ type: string; text?: string }>;
+      steered = input?.map(part => part.text ?? "").join(" ").trim() ?? "";
+      setTimeout(() => emit("native-runtime-event", { generation: "preview-1", message: { method: "item/completed",
+        params: { threadId: params.threadId, item: { id: `steer-${++sentCount}`, type: "userMessage", content: input } } } }), 50);
+      return {};
     }
     default: return {};
   }
@@ -431,11 +451,31 @@ function clientDeskPreview(request: Record<string, unknown>) {
         { id: "m2", kind: "fee_overdue", recipient: "98xxxxxx34", subject: "Fee reminder: bill FY-090", state: "handed_over", detail: "", channel: "whatsapp" }] } };
 }
 
-/** Voice in the preview: a fixed sentence comes back as "what you said", and speech is a short soft tone per clip. */
+const HEARD = ["Is mahine sabse zyada paisa kis customer ka baaki hai?", "Aur Gupta Kirana ka bhi bata do."];
+let heardCount = 0;
+/** Everything the preview was asked to say, for checking from the browser: window.smaraSaid. */
+const said: Array<{ text: string; voice: string; format: string; at: number }> = [];
+if (typeof window !== "undefined") (window as unknown as { smaraSaid: typeof said }).smaraSaid = said;
+/** Voice in the preview: fixed sentences come back as "what you said", and speech is a short soft tone per clip. */
+/** Every clip the preview was asked to turn into text, for checking from the browser: window.smaraHeardClips. */
+const clips: Array<{ mime: string; bytes: number; seconds: number; at: number }> = [];
+if (typeof window !== "undefined") (window as unknown as { smaraHeardClips: typeof clips }).smaraHeardClips = clips;
 async function voicePreview(voice: Record<string, unknown>): Promise<unknown> {
+  if (voice.action === "transcribe") {
+    const bytes = atob(String(voice.audio ?? "")).length;
+    clips.push({ mime: String(voice.mime ?? ""), bytes, seconds: Math.round((bytes - 44) / 32000 * 100) / 100, at: Math.round(performance.now()) });
+  }
   await new Promise(done => setTimeout(done, 600));
-  if (voice.action === "transcribe") return { transcript: "Is mahine sabse zyada paisa kis customer ka baaki hai?", language: "hi-IN" };
-  if (voice.action === "synthesize") return { audio: toneWav(Math.min(2.5, 0.4 + String(voice.text ?? "").length / 120)), mime: "audio/wav" };
+  if (voice.action === "transcribe") {
+    // window.smaraNextHeard scripts the next words heard ("" = only noise), for checking interruptions.
+    const scripted = (window as unknown as { smaraNextHeard?: string }).smaraNextHeard;
+    if (typeof scripted === "string") { delete (window as unknown as { smaraNextHeard?: string }).smaraNextHeard; return { transcript: scripted, language: "en-IN" }; }
+    return { transcript: HEARD[heardCount++ % HEARD.length], language: "hi-IN" };
+  }
+  if (voice.action === "synthesize") {
+    said.push({ text: String(voice.text ?? ""), voice: String(voice.voice ?? ""), format: String(voice.format ?? ""), at: Math.round(performance.now()) });
+    return { audio: toneWav(Math.min(2.5, 0.4 + String(voice.text ?? "").length / 120)), mime: "audio/wav" };
+  }
   return { configured: true };
 }
 
@@ -455,13 +495,28 @@ function toneWav(seconds: number): string {
 
 // Preview only: a pretend microphone that "speaks" for a moment and then goes quiet, so the talk loop can run without a real mic.
 if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("fakemic") && navigator.mediaDevices) {
+  // Mics "speak" by themselves until the first words were heard; later ones stay quiet until window.smaraFakeSay() (the
+  // owner talking mid-job)
+  const open: Array<{ audio: AudioContext; gain: GainNode }> = [];
+  const say = (audio: AudioContext, gain: GainNode, after = 0.7) => {
+    const now = audio.currentTime + after - 0.7;
+    gain.gain.setValueAtTime(0, now); gain.gain.setValueAtTime(0.4, now + 0.7); gain.gain.setValueAtTime(0.05, now + 1.3);
+    gain.gain.setValueAtTime(0.4, now + 1.45); gain.gain.setValueAtTime(0, now + 2.3);
+  };
+  (window as unknown as { smaraFakeSay: () => number }).smaraFakeSay = () => {
+    const live = open.filter(item => item.audio.state !== "closed");
+    live.forEach(item => say(item.audio, item.gain, 0.2));
+    return live.length;
+  };
   navigator.mediaDevices.getUserMedia = async () => {
     const audio = new AudioContext(), tone = audio.createOscillator(), gain = audio.createGain(), out = audio.createMediaStreamDestination();
     tone.frequency.value = 220; gain.gain.value = 0;
-    const now = audio.currentTime;
-    gain.gain.setValueAtTime(0, now); gain.gain.setValueAtTime(0.4, now + 0.7); gain.gain.setValueAtTime(0.05, now + 1.3);
-    gain.gain.setValueAtTime(0.4, now + 1.45); gain.gain.setValueAtTime(0, now + 2.3);
+    if (heardCount === 0) say(audio, gain);
     tone.connect(gain).connect(out); tone.start();
+    open.push({ audio, gain });
+    out.stream.getTracks().forEach(track => track.addEventListener("ended", () => void audio.close()));
+    const stop = out.stream.getTracks()[0].stop.bind(out.stream.getTracks()[0]);
+    out.stream.getTracks()[0].stop = () => { stop(); void audio.close(); };
     return out.stream;
   };
 }

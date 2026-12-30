@@ -47,7 +47,8 @@ def goal_instructions(spec, base):
         return base + ("\n\nYou are a helper for Smara on one part of a bigger job. Do only this part; do not hand work to anyone else. "
                        + REPORT_NOTE if spec.get("plan") else "")
     from .native_skills import brief
-    return (base + f"\n\nYou are {agent['name']}, the shop's {agent.get('role') or 'assistant'}. "
+    from .native_agents import speaks_as
+    return (base + f"\n\nYou are {agent['name']}, the shop's {agent.get('role') or 'assistant'}. {speaks_as(agent)} "
             + str(agent.get("instructions") or "")[:4000] + "\n\n" + brief(agent["id"]) + "\n\n" + REPORT_NOTE)
 
 

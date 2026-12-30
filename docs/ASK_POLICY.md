@@ -4,6 +4,12 @@ Owner's rule (15 Dec 2026): "the permission safety is too much, it should be red
 
 This applies in the owner's **Auto** mode (the default). **Ask every step** keeps asking about everything it asked before; **Look only** still refuses every change. A lost or unreadable mode file counts as Ask every step.
 
+**Look only** (30 Dec 2026). It refuses every change and lets Smara look. Before this date the app refused every step in this mode, in 0 ms and with no card, so "open my Instagram page" failed and Smara told the owner they had said No. Now:
+- A step that only looks reaches the owner as in the other modes (`native_views.looks_only`, marked `smara_looks` on the card). Looking means opening or reading a page, or asking to see their apps. A page whose address could carry the owner's text shows its card; any other page opens with no card.
+- The browser and screen tools themselves refuse every click, keypress, typed word, file save and file pick in this mode (`native_browser.CHANGING`, `native_computer.CHANGING`).
+- Every other step the app refuses itself, without a card. With the refusal it sends Smara the reason, `LOOK_ONLY_REASON` in `_meta.smara_reason`, which the engine passes on (`mcp_tool_call.rs`, `declined_reason`). Smara is told the mode is on, that the owner was not asked, and that Auto lets it act. It is never told "the user rejected".
+- Commands and file changes are still refused with the engine's own "rejected by user" words.
+
 ## What the owner saw (their own log, 10-14 Dec)
 90 approval cards in the activity log plus 9 command cards in the background-job table. By kind:
 
@@ -42,8 +48,10 @@ service, not to a site that a page can name.
 
 ## What does not ask (Auto mode only)
 1. **A command that only looks.** `native_ask_policy.routine_command`: PowerShell made only of the look-at-the-PC and reshape-the-output cmdlets (`Get-Process`, `Get-ChildItem`, `Get-Content` of one named file, `Get-Volume`, `Get-CimInstance`, `Test-Path`, `Select-Object`, `Format-Table` ...). Only a plain `powershell -Command` call: anything else asks.
-2. **A command that opens something.** `Start-Process` / `Invoke-Item` of an everyday app by name (Notepad, Excel, Word, Brave ...), a web address (the owner's browser, as `computer_open_url` already does), a document or picture, or a folder. Not a program or script, never with its own arguments, never run as another user, never hidden.
+2. **A command that opens something.** `Start-Process` / `Invoke-Item` of an everyday app by name (Notepad, Excel, Word, Brave ...), a web address (the owner's browser, as `computer_open_url` does), a document or picture, or a folder. Not a program or script, never with its own arguments, never run as another user, never hidden.
 3. **A screen step with nothing outward about it.** `computer_act_confirmed` on a named control, a plain key or ordinary typing, in a look at a window for which `critical_reason` finds nothing: the plain `computer_act` would have run it with no card, so the card added nothing. The model is also told to use the confirmed tool only after `computer_act` refused. `computer_steps` runs up to 8 such steps in one call; each goes through `computer_act` itself, so it stops at the first one that would need a card and can never approve one.
+**Opening a page in the owner's own browser** (30 Dec 2026). `computer_open_url` needs no app access when Smara only opens the page. Opening is like starting an app: no window is read or touched. Before this, "open this post in my Brave" cost an access card, then an open that failed, then a second card for the same page. Looking at the page or working in it still needs `computer_request_access`. An address that could carry the owner's text still asks.
+
 4. **The same apps again.** `computer_request_access` for apps the owner allowed in this project within 8 hours, if Stop was not pressed since.
 
 5. **A sign-in code the owner just gave** (19 Dec 2026, `native_codes.py`). Pressing a sign-in page's own "Send OTP" button needs no card: the code goes to the owner's phone and is useless until they hand it over. Smara then asks for it (in the chat, for a phone task), and typing exactly that code, within 10 minutes, on a page that is not about money, needs no second card. A code from anywhere else (the task's words, a page, an old chat) still asks, and a code is never written down.

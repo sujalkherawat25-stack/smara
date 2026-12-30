@@ -11,7 +11,7 @@ import NativeOutcome from "./NativeOutcome";
 
 type Props = {
   goalId: string;
-  agentName: string; agentInitial: string; agentTone: string;
+  agentName: string; agentInitial: string; agentTone: string; agentVoice?: string;
   workspace: string;
   serviceRunning: boolean;
   /** Bumped by the chat when the owner sends guidance, so it shows at once. */
@@ -24,7 +24,7 @@ type Props = {
 };
 
 /** A background task shown the way a chat is: the request, each step as it happens, approvals in place, then the answer. */
-export default function TaskChat({ goalId, agentName, agentInitial, agentTone, workspace, serviceRunning, revision, readTurns, onStartService, onChanged, onPreviewFile }: Props) {
+export default function TaskChat({ goalId, agentName, agentInitial, agentTone, agentVoice, workspace, serviceRunning, revision, readTurns, onStartService, onChanged, onPreviewFile }: Props) {
   const [goal, setGoal] = useState<Goal | null>(null);
   const [steps, setSteps] = useState<ViewItem[]>([]);
   const [pending, setPending] = useState(false);
@@ -99,7 +99,7 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, w
   const report = String(goal.checkpoint?.summary || "").trim();
   const showReport = !!report && ["ready_for_review", "completed", "blocked"].includes(goal.state);
   const working = goal.state === "running" || goal.state === "queued";
-  const row = (item: ViewItem) => <TranscriptItem item={item} busy={working} copied={false} onCopy={copy} onEdit={ignore} onPreviewFile={onPreviewFile} workspace={workspace} agentInitial={agentInitial} agentTone={agentTone} />;
+  const row = (item: ViewItem) => <TranscriptItem item={item} busy={working} copied={false} onCopy={copy} onEdit={ignore} onPreviewFile={onPreviewFile} workspace={workspace} agentInitial={agentInitial} agentTone={agentTone} agentVoice={agentVoice} />;
 
   return <section className="task-chat" aria-label={`${agentName}'s task`}>
     <article className="native-item user">

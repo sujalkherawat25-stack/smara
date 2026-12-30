@@ -14,6 +14,20 @@ API = "https://api.sarvam.ai"
 MAX_AUDIO = 2 * 1024 * 1024
 MAX_RESPONSE = 4 * 1024 * 1024
 LANGUAGES = {"en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN"}
+# Who speaks: Smara in a woman's voice, each employee in their own (native_agents.voice_of). The same list as the server's
+# /bridge/tts: Sarvam bulbul:v3 voices measured as clearly a woman's or a man's, 29 Dec 2026.
+SMARA_VOICE = "ishita"
+FEMALE_VOICES = ("ishita", "priya", "neha", "shreya", "suhani", "kavya", "simran", "tanya", "shruti", "roopa", "pooja", "ritu", "kavitha", "rupali")
+MALE_VOICES = ("shubh", "ratan", "rahul", "aditya", "anand", "kabir", "advait", "amit", "aayan", "vijay", "sunny", "mani")
+VOICES = set(FEMALE_VOICES) | set(MALE_VOICES)
+# MP3 is about a third of the size of WAV, so a spoken sentence reaches the window sooner.
+FORMATS = {"wav": "audio/wav", "mp3": "audio/mpeg"}
+
+
+def _audio_ok(raw, mime):
+    if mime == "audio/mpeg":
+        return raw.startswith(b"ID3") or (len(raw) > 1 and raw[0] == 0xFF and raw[1] & 0xE0 == 0xE0)
+    return raw.startswith(b"RIFF") and raw[8:12] == b"WAVE"
 
 
 class VoiceError(ValueError):
@@ -84,10 +98,11 @@ def hosted_transcribe(route, encoded, mime, http=None):
     return {"transcript": transcript, "language": value.get("language"), "model": "smara"}
 
 
-def hosted_synthesize(route, text, language, http=None):
-    """Say a reply out loud through the signed-in Smara account (no speech key on this PC). Only fixed messages come back."""
+def hosted_synthesize(route, text, language, http=None, voice=SMARA_VOICE, fmt="wav"):
+    """Say a reply out loud through the signed-in Smara account (no speech key on this PC). Only fixed messages come back.
+    A server from before voices and MP3 ignores both and answers with Smara's WAV, which plays the same."""
     server, headers = route
-    body = {"text": text, "language": language}
+    body = {"text": text, "language": language, "voice": voice, "format": fmt}
     try:
         if http is not None:
             reply = http.post(server + "/bridge/tts", headers=headers, json=body)
@@ -107,13 +122,15 @@ def hosted_synthesize(route, text, language, http=None):
     if reply.status_code != 200:
         raise VoiceError("Voice did not work this time. Please try again.")
     try:
-        audio = reply.json()["audio"]
+        value = reply.json()
+        audio = value["audio"]
         raw = base64.b64decode(audio, validate=True)
-    except (ValueError, KeyError, TypeError):
+        mime = value.get("mime") if value.get("mime") in FORMATS.values() else "audio/wav"
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise VoiceError("Smara returned no playable audio") from None
-    if len(raw) > MAX_AUDIO or not raw.startswith(b"RIFF") or raw[8:12] != b"WAVE":
+    if len(raw) > MAX_AUDIO or not _audio_ok(raw, mime):
         raise VoiceError("Smara returned no playable audio")
-    return {"audio": audio, "mime": "audio/wav", "model": "smara"}
+    return {"audio": audio, "mime": mime, "model": "smara"}
 
 
 def audio_bytes(encoded, mime):
@@ -157,12 +174,36 @@ def request(http, path, **kwargs):
         raise VoiceError("Speech provider or response is unavailable. No automatic retry.") from None
 
 
+def warm(http):
+    """Opens the kept helper's connection to the speech service in the background, once, so the first clip does not wait
+    for that handshake. Nothing is sent but a plain look at the address; any failure is left for the first real request."""
+    import threading
+    if getattr(http, "_smara_warmed", False):
+        return None
+    http._smara_warmed = True
+    route = None if has_own_key() else hosted_route()
+    if route is None and not has_own_key():
+        return None
+    url = route[0] + "/health" if route else API
+
+    def go():
+        try:
+            http.get(url, timeout=5)
+        except Exception:
+            pass
+    thread = threading.Thread(target=go, daemon=True)
+    thread.start()
+    return thread
+
+
 def operate(value, *, http=None):
     if not isinstance(value, dict):
         raise VoiceError("Invalid voice request")
     action = value.get("action")
     if action == "status":
         ready = has_own_key() or hosted_route() is not None
+        if http is not None and ready:
+            warm(http)
         return {"configured": ready, "stt_model": "saaras:v3", "tts_model": "bulbul:v3", "max_clip_seconds": 25,
             "detail": "Voice sends only the clip or text you explicitly choose, to Smara and its speech service (Sarvam)."}
     if action not in {"transcribe", "synthesize"}:
@@ -170,6 +211,8 @@ def operate(value, *, http=None):
     language = value.get("language", "en-IN")
     if language not in LANGUAGES and not (action == "transcribe" and language == "unknown"):
         raise VoiceError("Choose a supported speech language")
+    voice = value.get("voice") if value.get("voice") in VOICES else SMARA_VOICE
+    fmt = value.get("format") if value.get("format") in FORMATS else "wav"
     if action == "transcribe" and not has_own_key():       # a person's own saved key always wins; otherwise Smara's, once signed in
         route = hosted_route()
         if route is None:
@@ -183,7 +226,7 @@ def operate(value, *, http=None):
         text = value.get("text")
         if not isinstance(text, str) or not text.strip() or len(text) > 2500:
             raise VoiceError("Read-aloud requests support 1..2500 characters per chunk")
-        return hosted_synthesize(route, text, language, http=http)
+        return hosted_synthesize(route, text, language, http=http, voice=voice, fmt=fmt)
     owns = http is None
     http = http or httpx.Client(timeout=25, follow_redirects=False, trust_env=False)
     try:
@@ -200,7 +243,7 @@ def operate(value, *, http=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 2500:
             raise VoiceError("Read-aloud requests support 1..2500 characters per chunk")
         result = request(http, "/text-to-speech", json={"text": text, "language_code": language,
-            "model": "bulbul:v3", "speaker": "shubh", "speech_sample_rate": 22050, "output_audio_codec": "wav"})
+            "model": "bulbul:v3", "speaker": voice, "speech_sample_rate": 22050, "output_audio_codec": fmt})
         audios = result.get("audios")
         if not isinstance(audios, list) or len(audios) != 1 or not isinstance(audios[0], str):
             raise VoiceError("Speech provider returned no playable audio")
@@ -208,9 +251,9 @@ def operate(value, *, http=None):
             raw = base64.b64decode(audios[0], validate=True)
         except ValueError:
             raise VoiceError("Speech provider returned invalid audio") from None
-        if len(raw) > MAX_AUDIO or not raw.startswith(b"RIFF") or raw[8:12] != b"WAVE":
+        if len(raw) > MAX_AUDIO or not _audio_ok(raw, FORMATS[fmt]):
             raise VoiceError("Speech provider returned unsupported or oversized audio")
-        return {"audio": audios[0], "mime": "audio/wav", "model": "bulbul:v3"}
+        return {"audio": audios[0], "mime": FORMATS[fmt], "model": "bulbul:v3"}
     finally:
         if owns:
             http.close()
