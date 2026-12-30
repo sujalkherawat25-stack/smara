@@ -926,3 +926,12 @@ test("Talk sits in the chat, and the chat keeps showing the newest message", () 
   assert.match(app, /busyRef\.current = true; stickRef\.current = true;/);
   assert.match(app, /"turn\/steer"[^\n]*\n\s*stickRef\.current = true;/);
 });
+
+test("a card never puts the keyboard on Allow, and Talk does not drop words said as a card comes up", () => {
+  const card = readFileSync(new URL("../src/NativeAskCard.tsx", import.meta.url), "utf8");
+  const talk = readFileSync(new URL("../src/NativeTalk.tsx", import.meta.url), "utf8");
+  assert.equal(/autoFocus/.test(card), false, "Enter or Space meant for something else must not approve a card");
+  assert.match(card, /<section ref=\{card\} tabIndex=\{-1\}/, "the card itself takes the focus");
+  assert.match(card, /card\.current\?\.focus\(\{ preventScroll: true \}\); \}, \[request\.id\]\)/);
+  assert.match(talk, /if \(approvalRef\.current\) \{ setNote\("Answer the card first, then say that again\."\); move\("approval"\); return; \}/);
+});

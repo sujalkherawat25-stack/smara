@@ -20,6 +20,18 @@ import datetime as dt
 # States whose QRMP GSTR-3B falls on the 22nd; the rest file by the 24th (CBIC notification 76/2020 and later).
 QRMP_22 = {"CG", "MP", "GJ", "MH", "KA", "GA", "KL", "TN", "TS", "TG", "AP", "DD", "DN", "PY", "AN", "LD"}
 
+# The Income-tax Act, 2025 applies from the tax year that starts on 1 April 2026: quarterly TDS statements became Form 138 (salary)
+# and Form 140 (other payments to residents), the tax audit report Form 26 (Income-tax Rules, 2026). Earlier years keep the old
+# forms, also when they are filed or corrected later. The due dates did not change.
+NEW_ACT_FROM = 2026
+RENAMED = {"TDS return (24Q/26Q)": "TDS return (Form 138/140)", "Tax audit report (3CA/3CB-3CD)": "Tax audit report (Form 26)"}
+
+
+def form_for(old_name: str, fy: int) -> str:
+    """The form's name for financial (tax) year `fy` (its starting year)."""
+    return RENAMED[old_name] if fy >= NEW_ACT_FROM else old_name
+
+
 # What the firm needs from the client before each filing. Keys are the form families below.
 CHECKLISTS = {
     "GSTR-1": ["Sales invoices / sales register", "Credit and debit notes"],
@@ -99,7 +111,7 @@ def obligations(profile: dict, start: dt.date, end: dt.date) -> list[dict]:
         fy_label = f"FY {fy}-{str(fy + 1)[-2:]}"
         if profile.get("tds"):
             for due, quarter in ((_date(fy, 7, 31), "Q1"), (_date(fy, 10, 31), "Q2"), (_date(fy + 1, 1, 31), "Q3"), (_date(fy + 1, 5, 31), "Q4")):
-                add("TDS return (24Q/26Q)", "TDS-RET", f"{quarter} {fy_label}", due)
+                add(form_for("TDS return (24Q/26Q)", fy), "TDS-RET", f"{quarter} {fy_label}", due)
         if gst in ("monthly", "qrmp"):
             add("GSTR-9 (annual)", "GSTR-9", f"FY {fy - 1}-{str(fy)[-2:]}", _date(fy, 12, 31))
         if gst == "composition":
@@ -116,7 +128,7 @@ def obligations(profile: dict, start: dt.date, end: dt.date) -> list[dict]:
             add("ITR", "ITR", previous, _date(fy, 7, 31))
         elif itr in ("audit", "company"):
             if itr == "audit":
-                add("Tax audit report (3CA/3CB-3CD)", "TAX-AUDIT", previous, _date(fy, 9, 30))
+                add(form_for("Tax audit report (3CA/3CB-3CD)", fy - 1), "TAX-AUDIT", previous, _date(fy, 9, 30))
             add("ITR", "ITR", previous, _date(fy, 10, 31))
         elif itr == "tp":
             add("ITR (transfer pricing)", "ITR", previous, _date(fy, 11, 30))

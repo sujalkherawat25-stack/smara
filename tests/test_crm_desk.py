@@ -58,9 +58,9 @@ def add(store, **data):
     ({"gst": "qrmp", "state": "RJ"}, "PMT-06", "Nov 2026", "2026-12-25"),
     ({"gst": "composition"}, "CMP-08", "Oct 2026 to Dec 2026", "2027-01-18"), ({"gst": "composition"}, "GSTR-4 (annual)", "FY 2026-27", "2027-04-30"),
     ({"tds": True}, "TDS deposit", "Nov 2026", "2026-12-07"), ({"tds": True}, "TDS deposit", "Mar 2027", "2027-04-30"),
-    ({"tds": True}, "TDS return (24Q/26Q)", "Q3 FY 2026-27", "2027-01-31"),
+    ({"tds": True}, "TDS return (Form 138/140)", "Q3 FY 2026-27", "2027-01-31"),
     ({"advance_tax": "yes"}, "Advance tax (75%)", "FY 2026-27", "2026-12-15"),
-    ({"itr": "individual"}, "ITR", "FY 2026-27", "2027-07-31"), ({"itr": "audit"}, "Tax audit report (3CA/3CB-3CD)", "FY 2026-27", "2027-09-30"),
+    ({"itr": "individual"}, "ITR", "FY 2026-27", "2027-07-31"), ({"itr": "audit"}, "Tax audit report (Form 26)", "FY 2026-27", "2027-09-30"),
     ({"itr": "audit"}, "ITR", "FY 2026-27", "2027-10-31"), ({"entity": "company"}, "AOC-4", "FY 2026-27", "2027-10-30"),
     ({"entity": "company"}, "MGT-7", "FY 2026-27", "2027-11-29"), ({"entity": "company"}, "DIR-3 KYC", "FY 2026-27", "2027-09-30"),
     ({"entity": "llp"}, "LLP Form 11", "FY 2026-27", "2027-05-30"), ({"entity": "llp"}, "LLP Form 8", "FY 2026-27", "2027-10-30"),
@@ -68,6 +68,38 @@ def add(store, **data):
 def test_due_dates_follow_the_statutory_rules(profile, form, period, due):
     found = {(o["form"], o["period"]): o["due"].isoformat() for o in crm_calendar.obligations(profile, dt.date(2026, 12, 1), dt.date(2027, 12, 31))}
     assert found[(form, period)] == due
+
+
+def test_years_before_the_income_tax_act_2025_keep_the_old_forms():
+    """From the tax year starting 1 April 2026 TDS statements are Form 138/140 and the tax audit report Form 26; earlier years keep
+    24Q/26Q and 3CA/3CB-3CD, also when they are due later."""
+    found = {(o["form"], o["period"]): o["due"].isoformat()
+             for o in crm_calendar.obligations({"tds": True, "itr": "audit"}, dt.date(2026, 5, 1), dt.date(2026, 10, 31))}
+    assert found[("TDS return (24Q/26Q)", "Q4 FY 2025-26")] == "2026-05-31"
+    assert found[("Tax audit report (3CA/3CB-3CD)", "FY 2025-26")] == "2026-09-30"
+    assert found[("TDS return (Form 138/140)", "Q1 FY 2026-27")] == "2026-07-31"
+
+
+def test_filings_planned_under_the_old_names_are_renamed_in_place_and_not_planned_twice(tmp_path):
+    import sqlite3
+    store = CrmStore(tmp_path / "crm.sqlite", clock=lambda: dt.datetime(2026, 12, 20, 9).timestamp())
+    client = store.upsert_client({"name": "Aravali Steel", "tds": "yes", "itr": "audit"}, source="test", verified=True)["client"]
+    store.plan_filings(days_ahead=60)
+    store.set_due_override("TDS return (Form 138/140)", "Q3 FY 2026-27", "2027-02-15", "extended")
+    with sqlite3.connect(tmp_path / "crm.sqlite") as db:                  # as an older Smara left it
+        db.execute("UPDATE filings SET form='TDS return (24Q/26Q)' WHERE form='TDS return (Form 138/140)'")
+        db.execute("UPDATE due_overrides SET form='TDS return (24Q/26Q)'")
+        db.execute("INSERT INTO filings(id,client_id,form,family,period,due,basis) VALUES('old','" + client + "','TDS return (24Q/26Q)',"
+                   "'TDS-RET','Q4 FY 2025-26','2026-05-31','standard due date')")
+        before = db.execute("SELECT id FROM filings WHERE period='Q3 FY 2026-27'").fetchone()[0]
+    reopened = CrmStore(tmp_path / "crm.sqlite", clock=lambda: dt.datetime(2026, 12, 21, 9).timestamp())
+    reopened.plan_filings(days_ahead=60)
+    with sqlite3.connect(tmp_path / "crm.sqlite") as db:
+        rows = db.execute("SELECT id, form, period, due FROM filings WHERE family='TDS-RET' ORDER BY due").fetchall()
+        overrides = db.execute("SELECT form, period, due FROM due_overrides").fetchall()
+    assert rows == [("old", "TDS return (24Q/26Q)", "Q4 FY 2025-26", "2026-05-31"),          # an earlier year keeps its form
+                    (before, "TDS return (Form 138/140)", "Q3 FY 2026-27", "2027-02-15")]     # same filing, new name, once
+    assert overrides == [("TDS return (Form 138/140)", "Q3 FY 2026-27", "2027-02-15")]
 
 
 def test_presumptive_advance_tax_is_one_instalment_and_an_unregistered_person_has_no_gst():

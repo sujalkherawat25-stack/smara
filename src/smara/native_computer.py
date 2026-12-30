@@ -91,7 +91,7 @@ TOOLS = [
     tool("excel_live", "Control Excel through its object model (no UI clicking): list workbooks, open a workspace workbook, read a range, write cells (unsaved until excel_save), and check formulas for errors/expected values.",
          {"action": {"type": "string", "enum": ["list", "open", "read", "write", "formula_check"]}, "path": {"type": "string"}, "workbook": {"type": "string"}, "sheet": {"type": "string"},
           "range": {"type": "string"}, "values": {"type": "array", "items": {"type": "array", "items": {}}}, "expect": {"type": "object"}}, ["action"]),
-    tool("excel_save", "Save the open workbook (optionally to a new workspace path). Needs the owner's approval because it changes a file.", {"workbook": {"type": "string"}, "path": {"type": "string"}}),
+    tool("excel_save", "Save the open workbook (optionally to a new workspace path). Saving over one of the owner's files asks them first; a new file, or one Smara saved itself, does not in Auto.", {"workbook": {"type": "string"}, "path": {"type": "string"}}),
     tool("tally_read", "Read-only query of TallyPrime's local XML/HTTP interface (127.0.0.1:9000): companies, ledgers, vouchers, trial balance, day book. Never writes to the books.",
          {"report": {"type": "string", "enum": ["status", "companies", "ledgers", "vouchers", "trial_balance", "day_book"]}, "company": {"type": "string"},
           "from_date": {"type": "string", "description": "YYYYMMDD"}, "to_date": {"type": "string", "description": "YYYYMMDD"}, "voucher_type": {"type": "string"},

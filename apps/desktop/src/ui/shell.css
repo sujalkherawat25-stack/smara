@@ -568,6 +568,7 @@
 .native-app .ask-options button[aria-pressed="true"] { border-color: var(--smara-running); box-shadow: 0 0 0 1px var(--smara-running) inset; }
 @keyframes ask-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .native-app .ask-card { animation: none; } }
+.native-app .ask-card:focus { outline: none; }   /* focused only so the keyboard starts there; Allow is never focused for you */
 
 /* ---------- Settings > Archived chats ---------- */
 .native-app .archived-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

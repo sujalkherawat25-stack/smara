@@ -39,7 +39,7 @@ Model-facing tools (MCP `smara-computer`):
 | `computer_act` | auto | click / double_click / right_click (element index or window coords), type_text, press_key chords, scroll, drag, set_value. Real pointer travel (14 interpolated absolute moves), real key events (VK + scan code; Unicode packets only for characters with no key, e.g. ₹) |
 | `computer_act_confirmed` | **prompt** | same arguments; required for critical steps |
 | `excel_live` | auto | COM: list/open (workspace only, macros disabled)/read/write/formula_check; writes stay unsaved |
-| `excel_save` | **prompt** | persists a file |
+| `excel_save` | **prompt** | persists a file; in Auto a new `.xlsx` in the project, or a workbook Smara saved itself and nobody changed since, is answered by code (`routine_excel_save`) |
 | `tally_read` | auto | read-only XML/HTTP, loopback only |
 
 Policy (server side, independent of the backend, unit-tested with a fake):

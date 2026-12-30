@@ -175,6 +175,18 @@ def looks_like_instruction(text: str) -> bool:
     return bool(INSTRUCTION_LIKE.search(str(text or "")))
 
 
+def _rename_forms(db) -> None:
+    """Filings and changed dates planned under a form's old name for a year the new name covers take the new name, in place (30 Dec
+    2026: 24Q/26Q became Form 138/140, 3CA/3CB-3CD Form 26). Same filing, same id: the daily plan does not add it again and no
+    client is asked twice."""
+    for old, new in crm_calendar.RENAMED.items():
+        for table in ("filings", "due_overrides"):
+            for row in db.execute(f"SELECT rowid, period FROM {table} WHERE form=?", (old,)).fetchall():
+                year = re.search(r"FY (\d{4})-", row["period"])
+                if year and int(year.group(1)) >= crm_calendar.NEW_ACT_FROM:
+                    db.execute(f"UPDATE OR IGNORE {table} SET form=? WHERE rowid=?", (new, row["rowid"]))
+
+
 class CrmStore:
     """The client book. `clock` gives "now" as epoch seconds (tests and the multi-day simulation pass a fake one)."""
 
@@ -193,6 +205,7 @@ class CrmStore:
                         except sqlite3.OperationalError as error:
                             if "duplicate column" not in str(error):      # the worker and a chat opened the book at the same moment
                                 raise
+            _rename_forms(db)
 
     @contextlib.contextmanager
     def connect(self):
