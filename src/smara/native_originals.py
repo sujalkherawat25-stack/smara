@@ -70,6 +70,21 @@ def remember(*paths: Path) -> None:
             record.write("".join(lines))
 
 
+def observe(message: dict) -> None:
+    """A renamed file is the owner's. The engine lists the new name as Smara's when it writes it, and what may really be the
+    owner's document would then be open to later commands without a yes."""
+    item = (message.get("params") or {}).get("item")
+    if (message.get("method") != "item/completed" or not isinstance(item, dict) or item.get("type") != "fileChange"
+            or item.get("status") != "completed"):
+        return
+    moved = [Path(to) for change in item.get("changes") or [] if (to := (change.get("kind") or {}).get("move_path"))]
+    if moved:
+        with contextlib.suppress(OSError):
+            with open(prepare() / "made.jsonl", "a", encoding="utf-8") as record:
+                # The last line for a path counts, and no file has this size and time: not Smara's.
+                record.write("".join(json.dumps({"path": _key(path), "size": 0, "changed": 0}, ensure_ascii=False) + "\n" for path in moved))
+
+
 def ours(path: Path) -> bool:
     try:
         return _made().get(_key(path)) == _now(path)

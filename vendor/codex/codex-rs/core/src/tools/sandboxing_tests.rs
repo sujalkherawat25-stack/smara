@@ -434,6 +434,7 @@ async fn exec_server_env_keeps_command_native_and_carries_sandbox_context() {
             },
             windows_sandbox_proxy_settings_mode: None,
             use_legacy_landlock: false,
+            owner_approved: false,
         })
     );
     assert!(request.exec_server_enforce_managed_network);

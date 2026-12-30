@@ -246,11 +246,12 @@ fn mark_running(record: &Path) -> Option<File> {
 }
 
 impl Originals {
-    pub(super) fn keep(record: PathBuf, roots: Vec<PathBuf>) -> Self {
+    /// `released` is an edit the owner said yes to: nothing is held for it, and what is theirs is still theirs after it.
+    pub(super) fn keep(record: PathBuf, roots: Vec<PathBuf>, released: bool) -> Self {
         let made = made_by_smara(&record);
         let running = oldest_running(&record);
         let marker = mark_running(&record);
-        let owners = documents(&roots)
+        let owners: Vec<PathBuf> = documents(&roots)
             .into_iter()
             .filter(|file| {
                 let ours = made
@@ -262,16 +263,21 @@ impl Originals {
             })
             .map(|file| file.path)
             .collect();
+        let held = if released {
+            owners.iter().map(|path| (key(path), None)).collect()
+        } else {
+            hold_all(owners)
+        };
         Self {
             record,
             roots,
-            held: hold_all(owners),
+            held,
             _running: marker,
         }
     }
 
     pub(super) fn any(&self) -> bool {
-        !self.held.is_empty()
+        self.held.values().any(Option::is_some)
     }
 
     /// The command has ended: what is there now and was not held is Smara's.

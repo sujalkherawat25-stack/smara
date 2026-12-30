@@ -10191,6 +10191,7 @@ async fn capability_discovery_uses_environment_permission_profile() {
         },
         windows_sandbox_proxy_settings_mode: None,
         use_legacy_landlock: true,
+        owner_approved: false,
     };
     let environment_id = environment.selection.environment_id.clone();
     turn_context.initial_environments.environments[0] = TurnEnvironmentState::Ready(environment);

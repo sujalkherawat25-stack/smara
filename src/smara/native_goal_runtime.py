@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 
+from . import native_originals
 from .native_goals import ACTIVE, MAX_PARALLEL, GoalStore, employee_name
 
 
@@ -399,6 +400,7 @@ class NativeGoalSession:
             self.addresses.observe(message)
             self.changed_files.add(message)
             self.own_files.observe(message)
+            native_originals.observe(message)
             method = message.get("method")
             if method == "turn/completed":
                 self.events.append(message)
