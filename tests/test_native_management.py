@@ -284,3 +284,37 @@ def test_first_saved_model_is_selected_but_a_second_does_not_replace_it(setup):
     second = dict(first, id="two", label="Two", api_key="synthetic-two")
     result = management.manage({"operation": "save_model", "profile": second})
     assert result["preferences"]["active_model"] == "one" and len(result["profiles"]) == 2
+
+
+def test_someone_new_gets_smaras_own_folder_as_their_first_project(tmp_path, monkeypatch):
+    """A new install has no project, and without one Send did nothing (Talk then said it could not take the message)."""
+    state, documents = tmp_path / "state" / "desktop.json", tmp_path / "My Documents"
+    state.parent.mkdir()
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(state))
+    monkeypatch.setenv("SMARA_DOCUMENTS_DIR", str(documents))
+    first = management.manage({"operation": "bootstrap"})["preferences"]
+    made = str((documents / "Smara").resolve())
+    assert first["projects"] == [{"workspace": made, "label": "Smara"}] and first["workspace"] == made
+    assert (documents / "Smara").is_dir()
+    # Made once: the next start reads it back, and a folder the owner adds sits beside it.
+    assert management.manage({"operation": "bootstrap"})["preferences"]["projects"] == first["projects"]
+    own = tmp_path / "Shop accounts"; own.mkdir()
+    added = management.manage({"operation": "add_project", "workspace": str(own)})["preferences"]
+    assert [p["label"] for p in added["projects"]] == ["Smara", "Shop accounts"] and added["workspace"] == str(own.resolve())
+
+
+def test_an_existing_project_list_is_left_alone(setup, monkeypatch):
+    root, _, _ = setup
+    monkeypatch.setenv("SMARA_DOCUMENTS_DIR", str(root / "Documents"))
+    assert management.manage({"operation": "bootstrap"})["preferences"]["projects"] == [{"workspace": str(root), "label": root.name}]
+    assert not (root / "Documents").exists()
+
+
+def test_no_first_project_when_documents_cannot_be_made(tmp_path, monkeypatch):
+    state = tmp_path / "state" / "desktop.json"
+    state.parent.mkdir()
+    blocker = tmp_path / "not a folder"; blocker.write_text("x")
+    monkeypatch.setenv("SMARA_DESKTOP_STATE", str(state))
+    monkeypatch.setenv("SMARA_DOCUMENTS_DIR", str(blocker))
+    value = management.manage({"operation": "bootstrap"})["preferences"]
+    assert value["projects"] == [] and value["workspace"] == ""

@@ -217,7 +217,7 @@ export default function NativeApp() {
   const [plusOpen, setPlusOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 860);
   const [voiceAuto, setVoiceAuto] = useState(() => loadVoiceAuto(typeof window === "undefined" ? undefined : window.localStorage));
-  // Talk with Smara: a hands-free view over this chat (NativeTalk). Everything said and answered stays in the chat.
+  // Talk with Smara: hands-free, inside this chat (NativeTalk takes the message box's place). Everything said and answered is in the chat.
   const [talkOpen, setTalkOpen] = useState(false);
   useEffect(() => {
     if (!morePanesOpen && !plusOpen) return;
@@ -422,8 +422,11 @@ export default function NativeApp() {
   const terminalDeltasRef = useRef(new Map<string, { text: string; truncated: boolean }>());
   const streamDeltaTimerRef = useRef<number | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
-  /** Set when a conversation opens: the next render jumps to its newest message. */
+  /** Set when a conversation opens or the owner sends: the next render jumps to the newest message. */
   const stickRef = useRef(true);
+  /** The chat was showing its newest message when the owner last scrolled (or never scrolled): new words keep it there, however
+   *  long they are. Scrolling up to read stops that until they come back down or send. */
+  const followRef = useRef(true);
   /** Projects without Git: turn Undo is skipped there instead of asked for on every message. */
   const noUndoRef = useRef(new Set<string>());
   /** One undo snapshot per chat that is working: two chats can run at the same time. */
@@ -835,7 +838,7 @@ export default function NativeApp() {
 
   useEffect(() => () => {
     if (streamDeltaTimerRef.current !== null) clearTimeout(streamDeltaTimerRef.current);
-    if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current);
+    if (scrollFrameRef.current !== null) { cancelAnimationFrame(scrollFrameRef.current); scrollFrameRef.current = null; }   // a frame left marked would stop all scrolling
   }, []);
 
   // Some app-server clients are not subscribed to child transcript events.
@@ -889,7 +892,7 @@ export default function NativeApp() {
     const pane = bottom.current?.parentElement;
     if (!pane) return;
     const force = stickRef.current;
-    if ((force || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 250) && scrollFrameRef.current === null) {
+    if ((force || followRef.current) && scrollFrameRef.current === null) {
       scrollFrameRef.current = requestAnimationFrame(() => {
         scrollFrameRef.current = null;
         pane.scrollTop = pane.scrollHeight;      // only this pane moves; never the window
@@ -1097,6 +1100,7 @@ export default function NativeApp() {
       const files = [...contextFiles], id = threadRef.current, expected = activeTurnRef.current;
       try {
         await clientRef.current!.request("turn/steer", { threadId: id, expectedTurnId: expected, input: await messageInput(words, files, added) });
+        stickRef.current = true;
         setDraft(current => current === textToSend ? "" : current);
         dropPictures(added);
         const sent = new Set(files.map(file => file.path));
@@ -1108,6 +1112,8 @@ export default function NativeApp() {
       return;
     }
     if (!words || goalWorking || goalPending || waitingToSend || workers.some(workerOutstanding) || busyRef.current || (lifecycleRef.current && !connectPromiseRef.current) || (loadingThreadRef.current && !connectPromiseRef.current) || reviewBusyRef.current || mineApprovals.length || !profile || built !== true) return;
+    // Without a project folder no chat can start: say so, rather than leave Send doing nothing.
+    if (!workspace) { setError("Smara has no folder to work in yet. Choose one under Project in the sidebar, then send again."); return; }
     const filesToSend = [...contextFiles];
     if (!connected) {
       // Still starting (or not started): wait for the connection, then send.
@@ -1116,7 +1122,7 @@ export default function NativeApp() {
     }
     // A failed history restoration must never turn a reply into a new chat.
     if (restoreThreadRef.current || busyRef.current) return;
-    busyRef.current = true;
+    busyRef.current = true; stickRef.current = true;          // what was just sent is shown, wherever the chat was scrolled
     setError(""); setBusy(true); submitted.current = words; submittedFiles.current = filesToSend; submittedPictures.current = added;
     try {
       let id = threadRef.current;
@@ -1608,8 +1614,6 @@ export default function NativeApp() {
         <button className={`settings-button${settingsOpen ? " selected" : ""}`} disabled={navigationLocked} onClick={() => void toggleSettings()}>Settings</button>
       </div>
     </aside>{railOpen && <div className="rail-scrim" aria-hidden="true" onClick={() => setRailOpen(false)} />}<main>
-      {talkOpen && <NativeTalk key={workspace} agentName={currentAgent?.name ?? "Smara"} voice={currentAgent?.voice} items={items} busy={busy} approval={askCard} approvalTitle={mineApprovals[0] ? askView(mineApprovals[0]).title : ""}
-        onSend={text => void send(text)} onStop={() => void stopTurn()} onClose={() => setTalkOpen(false)} />}
       <UpdateBanner busy={workLocked || workingElsewhere(runs, threadId).length > 0} />
       <header className="native-topbar">
         {!settingsOpen && <button className="rail-toggle" aria-label={railOpen ? "Hide the team list" : "Show the team list"} aria-expanded={railOpen} title={railOpen ? "Hide the team list" : "Show the team list"} onClick={() => setRailOpen(value => !value)}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg></button>}
@@ -1670,7 +1674,7 @@ export default function NativeApp() {
       {uncertain && <div className="native-warning"><button onClick={() => void checkStatus()}>Check response status</button><button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Recover chat</button> The request may have been accepted. Your message will not be resent automatically.</div>}
       {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} onRoster={setRoster} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
       {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit agent" : "New agent"}><AgentForm draft={agentDraft} voices={roster.voices} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
-        <div className="native-transcript" aria-live="off">
+        <div className="native-transcript" aria-live="off" onScroll={event => { const pane = event.currentTarget; followRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80; }}>
         {!!workers.length && <section className="native-workers"><strong>Workers · {workers.filter(worker => worker.status === "completed").length}/{workers.length} complete · changes are not auto-merged</strong>{liveWorkers && <button disabled={connecting || loadingThread} title="Stops this chat's native runtime and all its workers; saved history is kept" onClick={() => void stopWorkers()}>Stop workers</button>}{workers.map(worker => <div key={worker.id}><code>{worker.id}</code> · {worker.status}{worker.activity && <span> · {worker.activity}{worker.lastActivityAt && ` · ${Math.max(0, Math.floor((activityClock - worker.lastActivityAt) / 1000))}s ago`}</span>} <button disabled={!connected || connecting || loadingThread} onClick={() => void inspectWorker(worker.id)}>Check status & checkout</button>{worker.cwd && <pre>{worker.cwd}</pre>}</div>)}</section>}
         {olderChats.length > 0 && earlierState !== "loaded" && <button className="text-button load-earlier" disabled={!connected || earlierState === "loading"} onClick={() => void loadEarlier()}>{earlierState === "loading" ? "Loading earlier conversations…" : `Show earlier conversations (${olderChats.length})`}</button>}
         {!transcriptItems.length && !shownTask && <EmptyChat agent={currentAgent} projectLabel={project?.label || "Smara"} hasModel={!!profile} modelsSaved={profiles.length > 0} connecting={connecting} onPick={pickStarter} />}
@@ -1693,7 +1697,7 @@ export default function NativeApp() {
         <div ref={bottom} />
       </div>
       <footer>{foreignApprovals[0] && typeof foreignApprovals[0].params.threadId === "string" && <button type="button" className="elsewhere-ask" onClick={() => void selectThread(String(foreignApprovals[0].params.threadId))}>
-          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? (talkOpen ? null : askCard)
+          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? askCard : talkOpen ? null
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
@@ -1723,7 +1727,11 @@ export default function NativeApp() {
           <NativeVoice key={workspace + threadId} hidden={busy || !!draft.trim() || pictures.length > 0} disabled={navigationLocked || mineApprovals.length > 0}
             onTranscript={text => setDraft(current => current ? current + "\n" + text : text)} onAuto={setVoiceAuto} />
         </div></div>
-      </form>}<div className="composer-status">{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
+      </form>}
+      {/* Talk lives in the chat, as in other voice assistants: the whole conversation stays on screen above it, and its bar
+          takes the message box's place. A card that asks for an OK shows above the bar, as it does when typing. */}
+      {talkOpen && <NativeTalk key={workspace} agentName={currentAgent?.name ?? "Smara"} voice={currentAgent?.voice} items={items} busy={busy} asking={Boolean(mineApprovals[0])} approvalTitle={mineApprovals[0] ? askView(mineApprovals[0]).title : ""}
+        onSend={text => void send(text)} onStop={() => void stopTurn()} onClose={() => setTalkOpen(false)} />}<div className="composer-status">{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
       {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={workLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
       {panel === "browser" && <NativeBrowser locked={workLocked} />}

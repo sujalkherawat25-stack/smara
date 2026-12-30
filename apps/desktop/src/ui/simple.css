@@ -132,41 +132,32 @@
 .native-app .composer-toolbar .talk-button { width: auto; white-space: nowrap; height: 32px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; border: 1px solid var(--smara-line, rgba(127,127,127,.35)); background: transparent; color: inherit; font-size: 13px; cursor: pointer; }
 .native-app .composer-toolbar .talk-button:hover:not(:disabled) { background: var(--smara-hover); }
 .native-app main { position: relative; }
-.native-app .talk-view { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px 24px 24px; overflow-y: auto; background: var(--smara-bg); color: var(--smara-ink); }
-.native-app .talk-top { align-self: stretch; display: flex; align-items: center; justify-content: space-between; }
-.native-app .talk-title { font-size: 14px; color: var(--smara-muted); }
-.native-app .talk-close { border: 1px solid var(--smara-line); background: transparent; color: var(--smara-ink); border-radius: 999px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
-.native-app .talk-close:hover { background: var(--smara-hover); }
-.native-app .talk-stage { flex: 1 0 auto; min-height: 280px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-.native-app .talk-orb { width: 168px; height: 168px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--smara-accent) 55%, white), var(--smara-accent) 70%); box-shadow: 0 0 0 10px color-mix(in srgb, var(--smara-accent) 14%, transparent), 0 18px 50px color-mix(in srgb, var(--smara-accent) 30%, transparent); transition: transform 90ms linear, filter .3s; }
+.native-app .talk-bar { max-width: 740px; margin: 0 auto; display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 16px; border-radius: 22px; background: var(--smara-surface); border: 1px solid var(--smara-line); box-shadow: var(--smara-shadow); color: var(--smara-ink); }
+.native-app .talk-words { flex: 1; min-width: 0; }
+.native-app .talk-close, .native-app .talk-stop { flex: none; border: 1px solid var(--smara-line); background: transparent; color: var(--smara-ink); border-radius: 999px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+.native-app .talk-close:hover, .native-app .talk-stop:hover { background: var(--smara-hover); }
+.native-app .talk-orb { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--smara-accent) 55%, white), var(--smara-accent) 70%); box-shadow: 0 0 0 4px color-mix(in srgb, var(--smara-accent) 14%, transparent); transition: transform 90ms linear, filter .3s; }
 .native-app .talk-orb:disabled { cursor: default; }
-.native-app .talk-orb:focus-visible { outline: 3px solid var(--smara-ink); outline-offset: 6px; }
-.native-app .talk-orb-core { width: 46%; height: 46%; border-radius: 50%; background: color-mix(in srgb, white 30%, transparent); }
-.native-app .talk-view[data-stage="listening"] .talk-orb { animation: talk-breathe 2.4s ease-in-out infinite; }
-.native-app .talk-view[data-stage="thinking"] .talk-orb, .native-app .talk-view[data-stage="transcribing"] .talk-orb { filter: saturate(.55); animation: talk-think 1.6s ease-in-out infinite; }
-.native-app .talk-view[data-stage="thinking"] .talk-orb-core, .native-app .talk-view[data-stage="transcribing"] .talk-orb-core { border-radius: 40%; animation: talk-spin 2.2s linear infinite; }
-.native-app .talk-view[data-stage="speaking"] .talk-orb { animation: talk-speak 0.9s ease-in-out infinite; }
-.native-app .talk-view[data-stage="approval"] .talk-orb { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--smara-warn) 55%, white), var(--smara-warn) 70%); box-shadow: 0 0 0 10px color-mix(in srgb, var(--smara-warn) 16%, transparent); }
-.native-app .talk-view[data-stage="paused"] .talk-orb, .native-app .talk-view[data-stage="error"] .talk-orb { filter: grayscale(.7) opacity(.75); }
-@keyframes talk-breathe { 50% { box-shadow: 0 0 0 22px color-mix(in srgb, var(--smara-accent) 8%, transparent), 0 18px 50px color-mix(in srgb, var(--smara-accent) 30%, transparent); } }
-@keyframes talk-think { 50% { transform: scale(.94); } }
+.native-app .talk-orb:focus-visible { outline: 3px solid var(--smara-ink); outline-offset: 4px; }
+.native-app .talk-orb-core { width: 42%; height: 42%; border-radius: 50%; background: color-mix(in srgb, white 30%, transparent); }
+.native-app .talk-bar[data-stage="listening"] .talk-orb { animation: talk-breathe 2.4s ease-in-out infinite; }
+.native-app .talk-bar[data-stage="thinking"] .talk-orb, .native-app .talk-bar[data-stage="transcribing"] .talk-orb { filter: saturate(.55); animation: talk-think 1.6s ease-in-out infinite; }
+.native-app .talk-bar[data-stage="thinking"] .talk-orb-core, .native-app .talk-bar[data-stage="transcribing"] .talk-orb-core { border-radius: 40%; animation: talk-spin 2.2s linear infinite; }
+.native-app .talk-bar[data-stage="speaking"] .talk-orb { animation: talk-speak 0.9s ease-in-out infinite; }
+.native-app .talk-bar[data-stage="approval"] .talk-orb { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--smara-warn) 55%, white), var(--smara-warn) 70%); box-shadow: 0 0 0 4px color-mix(in srgb, var(--smara-warn) 16%, transparent); }
+.native-app .talk-bar[data-stage="paused"] .talk-orb, .native-app .talk-bar[data-stage="error"] .talk-orb { filter: grayscale(.7) opacity(.75); }
+@keyframes talk-breathe { 50% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--smara-accent) 10%, transparent); } }
+@keyframes talk-think { 50% { transform: scale(.92); } }
 @keyframes talk-spin { to { transform: rotate(360deg); } }
-@keyframes talk-speak { 50% { box-shadow: 0 0 0 26px color-mix(in srgb, var(--smara-accent) 10%, transparent), 0 18px 50px color-mix(in srgb, var(--smara-accent) 30%, transparent); } }
+@keyframes talk-speak { 50% { box-shadow: 0 0 0 11px color-mix(in srgb, var(--smara-accent) 12%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .native-app .talk-orb, .native-app .talk-orb-core { animation: none !important; transition: none; } }
-.native-app .talk-label { margin: 14px 0 0; font-size: 20px; font-weight: 600; text-align: center; }
-.native-app .talk-hint { margin: 0; min-height: 20px; font-size: 13.5px; color: var(--smara-muted); text-align: center; max-width: 440px; }
-.native-app .talk-view[data-stage="error"] .talk-hint { color: var(--smara-error); }
-.native-app .talk-stop { border: 1px solid var(--smara-line); background: transparent; color: var(--smara-ink); border-radius: 999px; padding: 7px 18px; font-size: 13px; cursor: pointer; }
-.native-app .talk-approval { width: min(620px, 100%); }
-.native-app .talk-captions { width: min(620px, 100%); display: flex; flex-direction: column; gap: 10px; }
-.native-app .talk-captions p { margin: 0; padding: 10px 14px; border-radius: 14px; font-size: 14.5px; line-height: 1.5; }
-.native-app .talk-captions span { display: block; font-size: 11.5px; font-weight: 600; color: var(--smara-muted); margin-bottom: 2px; }
-.native-app .talk-you { background: var(--smara-user-bubble); color: var(--smara-user-ink, var(--smara-ink)); align-self: flex-end; max-width: 85%; }
-.native-app .talk-smara { background: var(--smara-agent-bubble); align-self: flex-start; max-width: 85%; }
-.native-app .talk-consent { margin: auto 0; width: min(520px, 100%); display: flex; flex-direction: column; gap: 12px; }
-.native-app .talk-consent h2 { margin: 0; font-size: 22px; }
-.native-app .talk-consent p, .native-app .talk-consent li { font-size: 14.5px; line-height: 1.55; }
-.native-app .talk-consent ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
-.native-app .talk-actions { display: flex; gap: 10px; margin-top: 6px; }
-.native-app .talk-actions button { border-radius: 999px; padding: 10px 18px; font-size: 14px; border: 1px solid var(--smara-line); background: transparent; color: var(--smara-ink); cursor: pointer; }
+.native-app .talk-label { margin: 0; font-size: 15px; font-weight: 600; }
+.native-app .talk-hint { margin: 2px 0 0; min-height: 18px; font-size: 13px; color: var(--smara-muted); overflow-wrap: anywhere; }
+.native-app .talk-bar[data-stage="error"] .talk-hint { color: var(--smara-error); }
+.native-app .talk-consent { max-width: 740px; margin: 0 auto; max-height: 55vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 22px; background: var(--smara-surface); border: 1px solid var(--smara-line); box-shadow: var(--smara-shadow); color: var(--smara-ink); }
+.native-app .talk-consent h2 { margin: 0; font-size: 18px; }
+.native-app .talk-consent p, .native-app .talk-consent li { margin: 0; font-size: 14px; line-height: 1.5; }
+.native-app .talk-consent ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+.native-app .talk-actions { display: flex; gap: 10px; margin-top: 4px; }
+.native-app .talk-actions button { border-radius: 999px; padding: 9px 18px; font-size: 14px; border: 1px solid var(--smara-line); background: transparent; color: var(--smara-ink); cursor: pointer; }
 .native-app .talk-actions .primary { background: var(--smara-accent); border-color: transparent; color: var(--smara-on-accent); }
