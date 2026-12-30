@@ -147,6 +147,23 @@ def test_a_routine_is_a_read_only_scheduled_job_for_that_employee_and_can_be_pau
         team.call("team_routine_pause", {"id": "nope"})
 
 
+def test_a_daily_check_for_a_book_keeper_becomes_the_books_own_routine_not_a_daily_model_job(ledger, setup, monkeypatch):
+    import smara.native_goals as goals
+    from smara import native_background
+    team.call("team_hire", {"template": "isha"})
+    asked = []
+    monkeypatch.setattr(goals, "operate", lambda request, store=None: asked.append(request) or {"id": "job-1", "state": "queued"})
+    out = team.call("team_routine", {"employee": "Isha", "task": "Check stock and draft reorders", "every": "day", "at": "09:00"}, str(setup))
+    job = next(r for r in asked if r.get("action") == "create")
+    assert job["agent_id"].startswith("isha") and "books_routine_learn (every day, at 09:00)" in job["objective"]
+    assert out["task_id"] == "job-1" and "runs by itself every day at 09:00, in code" in out["tell_the_owner"]
+    assert native_background.schedules(ledger) == []                                   # no daily model job
+    team.call("team_routine", {"employee": "Isha", "task": "Weekly stock value", "every": "week", "weekday": "Monday", "at": "10:00"}, str(setup))
+    assert "every week, weekday Monday, at 10:00" in [r for r in asked if r.get("action") == "create"][-1]["objective"]
+    team.call("team_routine", {"employee": "Isha", "task": "Tell me when a supplier mails", "every": "hour", "watch_for": "a supplier mail"}, str(setup))
+    assert len(native_background.schedules(ledger)) == 1                                # a watch stays a watch
+
+
 def test_due_routine_queues_a_goal_that_belongs_to_the_employee(ledger, setup):
     import time
     from smara import native_background

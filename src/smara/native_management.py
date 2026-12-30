@@ -492,6 +492,9 @@ def main(argv=None):
     if args[:1] == ["--native-export"]:
         from .native_export import main as export_main
         return export_main(args[1:])
+    if args[:1] == ["--native-books"]:
+        from .native_books import main as books_main
+        return books_main(args[1:])
     if args[:1] == ["--native-odoo"]:
         from .native_odoo import main as odoo_main
         return odoo_main(args[1:])

@@ -46,6 +46,10 @@ AUTO_APPROVED = {
                   "routine_learn", "routine_list", "routine_pause"},
     "smara_export": {"export_invoice", "export_payment", "export_review", "export_tax", "export_gstr1", "export_edf", "export_edf_filed",
                      "export_list"},
+    # The business book: reading, drafts, files, and recording what happened (goods in, a supplier's bill, a production run).
+    # Issuing, payments, stock and GST-rate changes, cancelling and the business's details ask every time.
+    "smara_books": {"books_save", "books_import", "books_order", "books_deliver", "books_receive", "books_bill", "books_produce",
+                    "books_find", "books_review", "books_reorder", "books_dues", "books_report", "books_routine_learn"},
 }
 ASKS = {
     "smara_docs": {"file_replace"},
@@ -55,6 +59,7 @@ ASKS = {
     "smara_video": {"video_voice"},
     "smara_crm": {"crm_send", "crm_import", "crm_contact", "crm_payment", "crm_due_date", "crm_settings", "crm_merge", "routine_approve"},
     "smara_export": {"export_setup", "export_cancel", "export_payment_no_document", "export_match"},
+    "smara_books": {"books_setup", "books_rate", "books_confirm", "books_payment", "books_adjust", "books_cancel", "books_routine_approve"},
 }
 
 
@@ -93,13 +98,14 @@ def approval_map(argv):
 
 
 def test_only_the_reviewed_tools_run_without_a_card(flags):
-    from smara import native_computer, native_crm, native_docs, native_export, native_team, native_tools, native_video
+    from smara import native_books, native_computer, native_crm, native_docs, native_export, native_team, native_tools, native_video
     tools = {"smara_crm": {t["name"]: t for t in native_crm.TOOLS},"smara_readers": {t["name"]: t for t in native_tools.TOOLS},
              "smara_docs": {t["name"]: t for t in native_docs.TOOLS},
              "smara_video": {t["name"]: t for t in native_video.TOOLS},
              "smara_team": {t["name"]: t for t in native_team.TOOLS},
              "smara_computer": {t["name"]: t for t in native_computer.TOOLS},
-             "smara_export": {t["name"]: t for t in native_export.TOOLS}}
+             "smara_export": {t["name"]: t for t in native_export.TOOLS},
+             "smara_books": {t["name"]: t for t in native_books.TOOLS}}
     found = approval_map(flags)
     assert set(found) == set(AUTO_APPROVED)
     for server, (default, per_tool) in found.items():

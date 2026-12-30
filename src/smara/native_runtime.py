@@ -334,6 +334,10 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
         settings["mcp_servers.smara_export.env.SMARA_TASK_ID"] = task_id[:80]
     for entry in export_tools:
         settings[f'mcp_servers.smara_export.tools.{entry["name"]}.approval_mode'] = export_approval(entry["name"])
+    # The business book (stock, purchase, production, billing and GST): switched off here and on only for the employees who keep it
+    # (native_hire.engine_config, native_books.TEMPLATES).
+    from .native_books import runtime_settings as books_settings
+    settings.update(books_settings(workspace, agent_label, task_id))
     # The owner's Odoo, only once they connected one in Settings > Connectors: reading runs, drafts follow the owner's mode, and
     # confirming, posting, payments and cancelling ask on a card every time (native_odoo). Nothing is added while none is connected.
     from .native_odoo import runtime_settings as odoo_settings

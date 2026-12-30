@@ -265,6 +265,33 @@ test("an Odoo routine card names the employee and shows the routine's own text",
   assert.equal(view.allow, "Yes, every time");
 });
 
+test("business book cards: issuing, payments, stock and rate changes and cancelling are risky with their own buttons", () => {
+  const ask = (tool, summary) => askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_books",
+    message: `Allow the smara_books tool "${tool}"?`, _meta: { tool_name: tool, ...(summary ? { smara_summary: summary } : {}) } } });
+  const issue = ask("books_confirm", "Issue tax invoice to Test Buyer, dated 15 Dec 2026:\n• 10 PCS Oil at Rs 165.00 + GST 5% = Rs 1,732.50");
+  assert.equal(issue.title, "Issue this?");
+  assert.equal(issue.allow, "Issue it");
+  assert.equal(issue.risky, true);
+  assert.match(issue.summary, /Test Buyer/);
+  assert.equal(ask("books_confirm", "Confirm purchase order to Test Supplier, dated 15 Dec 2026:").title, "Confirm this order?");
+  for (const [tool, allow] of [["books_payment", "Record it"], ["books_adjust", "Change it"], ["books_rate", "Change it"], ["books_cancel", "Cancel it"]]) {
+    const view = ask(tool, "");
+    assert.equal(view.risky, true);
+    assert.equal(view.allow, allow);
+    assert.match(view.summary, /could not show the figures/);
+  }
+  const routine = ask("books_routine_approve", "Isha will do this by itself, without asking you each time:\n\nWhen: every day at 08:30");
+  assert.equal(routine.title, "Let Isha do this in your business book by itself from now on?");
+  assert.equal(routine.allow, "Yes, every time");
+});
+
+test("hiring the billing employee says what waits for the owner's yes", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "",
+    _meta: { tool_name: "team_hire", tool_params: { template: "billing" } } } });
+  assert.equal(view.title, "Hire Yash (billing and gst)?");
+  assert.match(view.summary, /business book on this PC: issuing an invoice/);
+});
+
 test("a file-change card names the files, and a deletion comes first and is marked risky", () => {
   const request = { method: "item/fileChange/requestApproval", params: { smara_files: [
     { path: "C:\\Users\\a\\video\\reel.html", kind: "update" }, { path: "C:/Users/a/old.txt", kind: "delete" }, { path: "C:\\Users\\a\\plan.md", kind: "add" }] } };
