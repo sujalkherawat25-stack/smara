@@ -137,6 +137,19 @@ def describe_trigger(trigger: dict) -> str:
 
 
 def describe_segment(segment: dict) -> str:
+    if segment.get("client_ids"):
+        # A list of named clients, never "your clients and leads": the card must show exactly who (30 Dec 2026, a card for
+        # four named clients read as if it covered the whole book).
+        names = []
+        try:
+            from .crm_store import CrmStore
+            store = CrmStore()
+            names = [store.client(c)["name"] for c in segment["client_ids"] if store.exists(c)]
+        except Exception:  # noqa: BLE001 - the count below still says how many
+            pass
+        count = len(segment["client_ids"])
+        shown = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+        return f"only these {count} in the client book: {shown}" if names else f"only {count} named client(s) in the client book"
     kind = {"client": "your clients", "lead": "your leads"}.get(segment.get("kind"), "your clients and leads")
     bits = []
     if segment.get("tags"):

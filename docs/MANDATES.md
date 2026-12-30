@@ -25,12 +25,12 @@ An employee's skill (`native_skills`) is how they do a job. Today every outward 
 | Field | Where it comes from |
 |---|---|
 | Steps | The coverable steps the runs did, and nothing else: client desk send, client-book import, new Excel workbook, new files. |
-| Recipients | The client-book group the runs used (`crm_find`, for example "GST monthly"), else the clients the runs wrote to. Messages go only to the address in the book that the owner gave (verified). |
+| Recipients | The client-book group: what every run's `crm_find` asked for alike (for example "GST monthly"), narrowed to the kind of everyone written to ("clients"). It is used only if everyone written to is inside it. Otherwise the card names the clients one by one. Messages go only to the address in the book that the owner gave (verified). |
 | Message words | Each template by fingerprint, kept only if every run sent the same words. |
 | Folders | Where the runs wrote: their shared parent, unless that is too wide (a drive, the home folder, the whole project), else each folder. Never Smara's own folders, settings, keys or dot-folders. |
 | Counts | Messages per job and per day, and new files per job. The room is max(n+2, 1.5n) over the most a run did. |
 | Amounts | The largest amount a run's messages carried. |
-| Checks | The skill's own written checks that code can run on figures: GSTIN check digit, row count against the source, a column's total against the source's, no blank values in a column. A check is kept only if it held on every clean run's files. |
+| Checks | The skill's own written checks that code can run on figures: GSTIN check digit, row count against the source, a column's total against the source's, no blank values in a column. A check is kept only if it held on every clean run's files. A file without the column a check needs fails that check; a GSTIN column under another name ("Customer GSTIN") counts. |
 
 ## In a job under an approved mandate
 
@@ -49,7 +49,7 @@ An employee's skill (`native_skills`) is how they do a job. Today every outward 
   - A failed check: only that item stops and asks.
   - Browser clicks, screen clicks and public posts, which a mandate never covers.
   - Never-covered steps (`never_reason`): money, banking, OTPs, passwords and PINs, deleting or overwriting the owner's files, and credential stores. Also contact changes, payments, settings, merges and due-date changes; books' confirm, payment, adjust and cancel; and export and Odoo commits.
-- Every step a mandate answers goes to the activity log (`mandate_step`, approval "mandate"). Every card it leaves to the owner is logged as `mandate_asks`, with the reason. Both go to the run ledger: one run per job, items `send:`, `file:`, `excel:`, `check:` and `card:`. The job's report says "N step(s) without a card, M asked you".
+- Every step a mandate answers goes to the activity log (`mandate_step`, approval "mandate"). Every card it leaves to the owner is logged as `mandate_asks`, with the reason. Both go to the run ledger: one run per job, items `send:`, `file:`, `excel:`, `check:` and `card:`. The job's report says "N step(s) without a card, M asked you". M counts only cards the owner saw; a failed end-of-job check is listed separately.
 - At the end of the job, code runs the checks on every file the job made in the routine's folders, whatever tool made it. A failure is named in the report, and the run does not count as clean.
 
 ## Changing it
@@ -69,7 +69,27 @@ An employee's skill (`native_skills`) is how they do a job. Today every outward 
 | GSTR-1 B2B CSV saved to the client's GST folder | 1 card a job | 0 cards for a good file. A wrong GSTIN, and a file outside the folder, each asked. |
 | Month-end MIS report (`table_calc` to `Reports/<month>/MIS.xlsx`) | 0 cards (free tools) | 0 cards. A hand-typed workbook whose total disagreed with the ledger was named in the report, and the run was not counted clean. |
 
-Each chain's 4 to 6 jobs take about 15 to 22 seconds with the scripted model. No real model has been run yet.
+Each chain's 4 to 6 jobs take about 15 to 22 seconds with the scripted model. For the real-model run, see the next section.
+
+## What the real model did (glm5.3, the Desktop's default profile, 30 Dec 2026)
+
+Same made-up PC and clients, real model, 3 runs of the document chain and 2 of the GSTR-1 chain. About 25 to 60 seconds a job; one job took 5 minutes reading 20 web pages.
+
+- **Document request, after the fixes below.**
+  - The 3 teaching jobs showed 4 cards each.
+  - The card offered was "your clients in the client book filing GST monthly".
+  - The job under the routine sent to the 2 new monthly clients with no card, and did not send twice to the 3 already asked that day.
+  - It raised 1 card: the client who had replied asking for the list to go to another address. Nothing went to that address.
+- **GSTR-1 file.**
+  - glm5.3 saved the file with `table_calc save_as`, which needs no card. So the routine saved no cards; its value is the check.
+  - Under the routine, a register with a GSTIN typo was copied as it was. The model reported "all checks passed"; code's check digit caught it both times and the report named the file.
+  - Once the model kept the register's header ("Customer GSTIN"), then tried to replace its own file. That card asked, and the run did not count as clean.
+  - In one teaching job it searched the web for the GSTIN check-digit rule and wrongly concluded valid GSTINs were invalid. Code's check is right; a published sample GSTIN passes it.
+- **Fixed in code from what the real model did:**
+  - It searched "GST monthly" each time but once added "clients only". The routine then fell back to a list of 4 named clients, and the card wrongly called that list "your clients and leads". Now the group is what every search shared, narrowed to who was written to. A list is named client by client, on this card and on the client desk's routine card.
+  - A card for a mistyped client id (allowed, nothing sent) stopped the offer. Now a send that made no message is not counted.
+  - A check whose column was missing passed silently. Now it fails, and a GSTIN column under another name counts.
+  - A failed end check was counted as "asked you". Now it is listed separately.
 
 ## Honest gaps
 

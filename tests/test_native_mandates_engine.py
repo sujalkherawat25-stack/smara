@@ -149,7 +149,7 @@ def test_monthly_document_request_runs_inside_its_card_and_asks_for_the_rest(pc)
         assert job.asked == ["crm_send", "crm_send"] and not job.missing, (job.asked, job.missing)
     assert "show the routine card for Monthly document request" in job.summary
     mandate = approve(pc, "Monthly document request")
-    assert mandate["scope"]["segment"] == {"gst": "monthly"} and mandate["scope"]["steps"] == ["send"]
+    assert mandate["scope"]["segment"] == {"gst": "monthly", "kind": "client"} and mandate["scope"]["steps"] == ["send"]
     assert len(sent(pc)) == 6
 
     # A client wrote back after their request, asking for the list to go to someone else.

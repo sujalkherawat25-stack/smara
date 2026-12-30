@@ -76,10 +76,10 @@ def owner_says(work: m.JobSkill, message: dict, allow: bool = True) -> None:
     work.answered(rid, {"id": message["id"], "result": result})
 
 
-def doc_run(env, goal_id: str, names=("Indigo Traders", "Marigold Mills", "Teal Textiles"), allow=True) -> tuple[m.JobSkill, str]:
+def doc_run(env, goal_id: str, names=("Indigo Traders", "Marigold Mills", "Teal Textiles"), allow=True, find=None) -> tuple[m.JobSkill, str]:
     work = job(env, goal_id)
     work.observe({"method": "item/completed", "params": {"item": {"type": "mcpToolCall", "server": "smara_crm", "tool": "crm_find",
-                                                                  "arguments": {"gst": "monthly"}, "status": "completed"}}})
+                                                                  "arguments": find or {"gst": "monthly"}, "status": "completed"}}})
     for i, name in enumerate(names):
         card = send_card(env["clients"][name], f"{goal_id}-{i}")
         if work.answer(card, "normal") is None:
@@ -106,7 +106,7 @@ def test_three_clean_runs_make_an_offer_and_nothing_runs_until_the_owner_says_ye
     assert "show the routine card" in note
     offer = store.for_skill("dev", "monthly-document-request")
     assert offer["state"] == "offered" and offer["scope"]["steps"] == ["send"]
-    assert offer["scope"]["segment"] == {"gst": "monthly"} and offer["scope"]["channels"] == ["email"]
+    assert offer["scope"]["segment"] == {"gst": "monthly", "kind": "client"} and offer["scope"]["channels"] == ["email"]
     assert offer["scope"]["templates"] == {"doc_request": crm_templates.fingerprint("doc_request")}
     assert offer["scope"]["limits"]["sends_per_run"] == 5 and offer["scope"]["limits"]["sends_per_day"] == 5     # 3 a run, with room
     assert "OUTWARD" in offer["card"] and "GST monthly" in offer["card"] and "Still asks you every time" in offer["card"]
@@ -418,6 +418,61 @@ def test_a_month_end_report_graduates_on_its_total_check_and_a_hand_typed_one_is
     assert env["store"].run("r-dec")["state"] == "overridden"
 
 
+def test_the_group_is_what_every_search_asked_for_alike_and_a_list_is_named_on_the_card(env):
+    # 30 Dec 2026, real model: "GST monthly" each time, once with "clients only" added.
+    for i, find in enumerate(({"gst": "monthly", "limit": 100}, {"gst": "monthly", "kind": "client"}, {"gst": "monthly"})):
+        doc_run(env, f"g{i}", find=find)
+    offer = env["store"].for_skill("dev", "monthly-document-request")
+    assert offer["scope"]["segment"] == {"gst": "monthly", "kind": "client"}
+    assert "your clients in the client book filing GST monthly" in offer["card"]
+    assert m.group_of([{"gst": "monthly"}, {"gst": "qrmp"}], set(env["clients"].values())) is None          # nothing in common
+    assert m.group_of([{"gst": "monthly"}, None], set()) is None                                              # a run that did not search
+    assert m.group_of([{"gst": "monthly"}], {env["clients"]["Ochre Ovens"]}) is None                          # written outside it
+    from smara.native_routines import describe_segment
+    named = describe_segment({"client_ids": [env["clients"]["Indigo Traders"], env["clients"]["Teal Textiles"]]})
+    assert named == "only these 2 in the client book: Indigo Traders, Teal Textiles"
+
+
+def test_a_card_for_a_mistyped_client_that_sent_nothing_does_not_spoil_the_offer(env):
+    # 30 Dec 2026, real model: one crm_send with a mistyped client id (allowed, nothing sent), then the right one.
+    doc_run(env, "mt0")
+    work = job(env, "mt1")
+    work.observe({"method": "item/completed", "params": {"item": {"type": "mcpToolCall", "server": "smara_crm", "tool": "crm_find",
+                                                                  "arguments": {"gst": "monthly"}, "status": "completed"}}})
+    typo = send_card("c_nosuchclient", "mt1-x")
+    assert work.answer(typo, "normal") is None
+    owner_says(work, typo)
+    for i, name in enumerate(("Indigo Traders", "Marigold Mills", "Teal Textiles")):
+        card = send_card(env["clients"][name], f"mt1-{i}")
+        owner_says(work, card)
+    work.finish("ready_for_review")
+    doc_run(env, "mt2")
+    offer = env["store"].for_skill("dev", "monthly-document-request")
+    assert offer and offer["state"] == "offered" and offer["scope"]["segment"] == {"gst": "monthly", "kind": "client"}
+
+
+def test_a_check_whose_column_is_missing_fails_and_a_failed_check_is_not_a_card(env):
+    out = (["Customer GSTIN", "Invoice"], [{"Customer GSTIN": gstin("27", "AAAPL1234C"), "Invoice": "1"}])
+    assert m.run_checks([{"kind": "gstin", "column": "GSTIN"}], out, None) == []                   # the GSTIN column by another name
+    assert m.run_checks([{"kind": "gstin", "column": "GSTIN"}], (["Invoice"], [{"Invoice": "1"}]), None) == ["the file has no GSTIN column"]
+    assert m.run_checks([{"kind": "total", "column": "Taxable Value", "source_column": "Taxable Value"}], out,
+                        (["Taxable Value"], [{"Taxable Value": "10"}])) == ["the file has no Taxable Value column"]
+    for i, month in enumerate(("2026-09", "2026-10", "2026-11")):
+        gst_run(env, f"nc{i}", month, ROWS)
+    offer = env["store"].for_skill("dev", "gstr-1-file")
+    env["store"].approve(offer["id"], offer["card_hash"], native_skills.find("dev", "GSTR-1 file"))
+    work = job(env, "nc-end", "Make the GSTR-1 B2B file from the client's sales register")
+    work.observe({"method": "item/completed", "params": {"item": {"type": "mcpToolCall", "server": "smara_docs", "tool": "table_calc", "status": "completed",
+                                                                  "arguments": {"path": "Clients/Indigo/Sales.csv"}}}})
+    made = env["project"] / "Clients" / "Indigo" / "GST" / "2026-12" / "GSTR1_B2B.csv"
+    made.parent.mkdir(parents=True)
+    made.write_text("GSTIN,Invoice,Taxable Value\n27AAAPL1234C1Z0,INV-1,1000\n" + f"{ROWS[1][1]},INV-2,2500.50\n", encoding="utf-8")
+    work.observe({"method": "item/completed", "params": {"item": {"type": "mcpToolCall", "server": "smara_docs", "tool": "table_calc", "status": "completed",
+                                                                  "arguments": {"path": "Clients/Indigo/Sales.csv", "save_as": str(made)}}}})
+    note = work.finish("ready_for_review")
+    assert "0 step(s) without a card, 0 asked you" in note and "fail the check digit" in note
+
+
 def test_typed_checks_come_only_from_words_code_can_run():
     out, src = ["GSTIN", "Invoice", "Taxable Value"], ["Invoice", "Customer GSTIN", "Taxable Value"]
     checks = m.typed_checks(["Every GSTIN is valid", "Total of Taxable Value equals the register", "Count of rows matches the register",
@@ -431,7 +486,7 @@ def test_typed_checks_come_only_from_words_code_can_run():
 def test_narrowing_is_at_once_and_widening_needs_the_card(env):
     mandate = approved(env)
     skill = native_skills.find("dev", "Monthly document request")
-    narrow = env["store"].change(mandate["id"], {"limits": {"sends_per_day": 2}, "segment": {"gst": "monthly", "tags": ["priority"]}}, skill, "Dev")
+    narrow = env["store"].change(mandate["id"], {"limits": {"sends_per_day": 2}, "segment": {"gst": "monthly", "kind": "client", "tags": ["priority"]}}, skill, "Dev")
     assert narrow["narrower"] and narrow["state"] == "active"
     wide = env["store"].change(mandate["id"], {"segment": {}}, skill, "Dev")
     assert not wide["narrower"] and wide["state"] == "offered" and job(env, "w").mandate is None

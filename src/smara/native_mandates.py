@@ -210,24 +210,55 @@ def run_checks(checks, output, source) -> list[str]:
     failed = []
     for check in checks or []:
         kind = check.get("kind")
-        if kind == "gstin" and check.get("column") in columns:
-            bad = [str(r.get(check["column"]) or "").strip() for r in rows]
+        if kind == "gstin":
+            column = check.get("column") if check.get("column") in columns else next((c for c in columns if "gstin" in _norm(c).replace(" ", "")), "")
+            if not column:
+                failed.append("the file has no GSTIN column")
+                continue
+            bad = [str(r.get(column) or "").strip() for r in rows]
             bad = [g for g in bad if g and not gstin_ok(g.upper())]
             if bad:
                 failed.append(f"{len(bad)} GSTIN(s) fail the check digit (first: {bad[0][:15]})")
-        elif kind == "nonblank" and check.get("column") in columns:
+        elif kind in ("nonblank", "total") and check.get("column") not in columns:
+            failed.append(f"the file has no {check.get('column')} column")
+        elif kind == "nonblank":
             blank = sum(1 for r in rows if not str(r.get(check["column"]) or "").strip())
             if blank:
                 failed.append(f"{blank} row(s) have no {check['column']}")
         elif kind == "count" and source is not None:
             if len(rows) != len(source[1]):
                 failed.append(f"{len(rows)} row(s) here, {len(source[1])} in the source")
-        elif kind == "total" and source is not None and check.get("column") in columns and check.get("source_column") in source[0]:
+        elif kind == "total" and source is not None and check.get("source_column") in source[0]:
             here = sum((number(r.get(check["column"])) or 0) for r in rows)
             there = sum((number(r.get(check["source_column"])) or 0) for r in source[1])
             if abs(float(here) - float(there)) > 1.0:
                 failed.append(f"{check['column']} adds up to {float(here):,.2f} here, {check['source_column']} to {float(there):,.2f} in the source")
     return failed
+
+
+def group_of(segments, clients) -> dict | None:
+    """The client-book group a skill's runs wrote to: what every run's search asked for alike (30 Dec 2026: a real model searched
+    "GST monthly" each time but once added "clients only"), narrowed to the kind of everyone actually written to. None when a run
+    did not search, the searches share nothing, or someone written to is outside the group: then the card names the clients."""
+    if not segments or any(not s for s in segments):
+        return None
+    common = {k: v for k, v in segments[0].items() if k != "client_ids" and all(s.get(k) == v for s in segments[1:])}
+    if not common:
+        return None
+    try:
+        from .crm_store import CrmStore
+        from .native_routines import in_segment
+        store = CrmStore()
+        written = [store.client(c) for c in clients if c and store.exists(c)]
+    except Exception:  # noqa: BLE001 - without the book, only the named clients
+        return None
+    if not written or len(written) != len([c for c in clients if c]):
+        return None
+    kinds = {c.get("kind") for c in written}
+    if "kind" not in common and len(kinds) == 1 and kinds <= {"client", "lead"}:
+        common["kind"] = kinds.pop()
+    group = clean_segment(common)
+    return group if group and all(in_segment(group, c) for c in written) else None
 
 
 # ---------------------------------------------------------------------------------------------------------- the card
@@ -588,6 +619,8 @@ class MandateStore:
                 kind = step.get("kind")
                 if kind not in STEP_LABELS or not step.get("allowed"):
                     continue
+                if kind == "send" and not step.get("fingerprint"):
+                    continue          # no message was made (a mistyped client id, or nothing to say today): nothing went out
                 kinds.add(kind)
                 if kind == "send":
                     sends += 1
@@ -612,8 +645,8 @@ class MandateStore:
                 kinds.discard("send")
                 scope["steps"] = sorted(kinds)
             else:
-                same = segments[0] if segments and all(s == segments[0] for s in segments) and segments[0] else None
-                scope.update(templates=fixed, channels=sorted(c for c in channels if c), segment=same or {"client_ids": sorted(c for c in clients if c)})
+                scope.update(templates=fixed, channels=sorted(c for c in channels if c), segment=group_of(segments, clients) or
+                             {"client_ids": sorted(c for c in clients if c)})
                 scope["limits"].update(sends_per_run=room(max(sends_per_run)), sends_per_day=room(max(sends_per_run)))
                 if max(amounts or [0]):
                     scope["limits"]["amount_max"] = float(max(25000, -(-max(amounts) * 2 // 5000) * 5000))
@@ -988,7 +1021,7 @@ class JobSkill:
             item = "check:" + where
             if problems:
                 failed.append(f"{Path(os.path.realpath(where)).name}: " + "; ".join(problems))       # the name as the owner wrote it
-                self.store.ledger.set_item(self.run_id, item, "asked", "; ".join(problems))
+                self.store.ledger.set_item(self.run_id, item, "failed", "; ".join(problems))      # named in the report, not a card
             else:
                 self.store.ledger.set_item(self.run_id, item, "checked", "checks passed")
         return failed
