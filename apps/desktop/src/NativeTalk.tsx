@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createSpeaker, prepareSpeech, voiceRequest, type Speaker } from "./NativeVoice";
 import { SPOKEN_LIMIT, spokenSummary } from "./voiceFlow";
 import { NOTHING_SAID, TALK_ACKS, TALK_BARGE_IN_MS, createClip, createEndpointer, downsample, encodeWav, isEcho, knownIds, latestStep, loadTalkConsent, nextSpeech, progressLine, rmsLevel, saveTalkConsent, spokenApproval, stepKind, talkHint, talkLabel, talkProgress, workingSpeech, type Said, type TalkStage } from "./talkFlow";
@@ -12,17 +12,18 @@ const MAX_CLIP = 2 * 1024 * 1024;
 type Ear = { run: number; mode: "listen" | "work" | "barge"; endpoint: ReturnType<typeof createEndpointer>; clip: ReturnType<typeof createClip>; guess: Promise<string> | null; guessed: boolean };
 
 /**
- * Talk with Smara: a full-window, hands-free conversation in the open chat. Everything said and answered also stays in the
- * chat, so closing this view loses nothing.
+ * Talk with Smara: a hands-free conversation inside the open chat. It is a bar in the message box's place; the chat above it
+ * keeps the whole conversation, earlier messages included, and shows what is heard and answered as it happens, so ending
+ * the talk loses nothing.
  */
-export default function NativeTalk({ agentName, voice: agentVoice = "ishita", items, busy, approval, approvalTitle, onSend, onStop, onClose }: {
+export default function NativeTalk({ agentName, voice: agentVoice = "ishita", items, busy, asking, approvalTitle, onSend, onStop, onClose }: {
   agentName: string;
   /** The agent's own voice: Smara a woman's, each employee theirs. */
   voice?: string;
   items: ReadonlyArray<TalkItem>;
   busy: boolean;
-  /** The approval card the chat shows now, rendered here as it is, or null. */
-  approval: ReactNode | null;
+  /** The chat shows a card that waits for the owner's OK (above this bar). */
+  asking: boolean;
   /** That card's question, said out loud once. */
   approvalTitle: string;
   onSend: (text: string) => void;
@@ -30,7 +31,7 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
   onClose: () => void;
 }) {
   const [stage, setStage] = useState<TalkStage>(() => loadTalkConsent(typeof window === "undefined" ? undefined : window.localStorage) ? (busy ? "thinking" : "listening") : "consent");
-  const [level, setLevel] = useState(0), [heard, setHeard] = useState(""), [reply, setReply] = useState(""), [note, setNote] = useState(""), [error, setError] = useState("");
+  const [level, setLevel] = useState(0), [note, setNote] = useState(""), [error, setError] = useState("");
   const generation = useRef(0), stageRef = useRef(stage);
   const finishRef = useRef<(send: boolean) => void>(() => undefined);
   const speakRun = useRef(0), speaker = useRef<Speaker | null>(null), sounding = useRef(false);
@@ -129,7 +130,7 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
       // Heard nothing in words. While Smara works that was only noise: keep waiting quietly, the job goes on.
       if (!text && busyRef.current) { move("thinking"); void listen(true); return; }
       if (!text) { setNote("I didn't catch that. Say it again?"); void listen(); return; }
-      setHeard(text); setReply(""); setNote("");
+      setNote("");
       // The owner spoke: Smara stops talking. While it works the words reach the running job (as a typed message does).
       if (speaker.current) stopSpeaking();
       follow(text, knownIds(itemsRef.current));
@@ -239,7 +240,7 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
     if (now === "paused" || now === "error") void listen();
   };
   const tapRef = useRef(tap); tapRef.current = tap;
-  const approvalRef = useRef(approval); approvalRef.current = approval;
+  const approvalRef = useRef(asking); approvalRef.current = asking;
   itemsRef.current = items;
   const closeRef = useRef(onClose); closeRef.current = onClose;
 
@@ -268,7 +269,7 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
   // answer is over and said, Smara listens again.
   useEffect(() => {
     const now = stageRef.current;
-    if ((approval || busy) && (now === "listening" || now === "paused")) {
+    if ((asking || busy) && (now === "listening" || now === "paused")) {
       // A job started while nobody was speaking (a teammate's report came back, or a running job asks): follow it, so its
       // answer or question is said.
       quietMic();
@@ -279,10 +280,9 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
     const mine = Boolean(sent.current);
     if (following.current && !quiet.current) {
       const ready = nextSpeech(items, sent.current, before.current, said.current, !busy, spokenSummary, SPOKEN_LIMIT);
-      if (ready.said.id !== said.current.id) setReply("");          // a newer reply: the caption follows it
       said.current = ready.said;
-      if (ready.text) { setReply(previous => previous ? previous + " " + ready.text : ready.text); say(ready.text); }
-      else if (mine && busy && !approval) {
+      if (ready.text) say(ready.text);
+      else if (mine && busy && !asking) {
         // Nothing to say yet: "on it" once, then now and then what it is doing, never a stream of chatter.
         const step = stepKind(latestStep(items, before.current)), at = Date.now();
         const what = workingSpeech({ sinceSent: at - sentAt.current, sinceSpoke: at - Math.max(spokeAt.current, sentAt.current), acked: acked.current,
@@ -291,7 +291,7 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
         if (what === "progress") { lastStep.current = step; say(progressLine(step)); }
       }
     }
-    if (approval) {
+    if (asking) {
       quietMic();
       if (now !== "approval") move("approval");
       if (saidApproval.current !== approvalTitle) { saidApproval.current = approvalTitle; say(spokenApproval(approvalTitle, agentName)); }
@@ -318,7 +318,7 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
       const wait = setTimeout(() => { if (stageRef.current === "thinking" && sent.current && talkProgress(items, sent.current, busy, before.current) === "pending") { setError("Smara could not take that message right now. Tap to try again."); sent.current = ""; move("error"); } }, Math.max(0, 8000 - (Date.now() - sentAt.current)));
       return () => clearTimeout(wait);
     }
-  }, [items, busy, approval, approvalTitle, stage, tick]);
+  }, [items, busy, asking, approvalTitle, stage, tick]);
 
   // While a job runs, look again every second, so "on it" and progress lines come on time even when nothing changes.
   useEffect(() => {
@@ -333,32 +333,27 @@ export default function NativeTalk({ agentName, voice: agentVoice = "ishita", it
   };
   const scale = stage === "hearing" || stage === "listening" ? 1 + level * 0.35 : 1;
 
-  return <div className="talk-view" role="dialog" aria-modal="true" aria-label={"Talk with " + agentName} data-stage={stage}>
-    <div className="talk-top"><span className="talk-title">Talk with {agentName}</span><button type="button" className="talk-close" onClick={onClose}>End talk</button></div>
-    {stage === "consent" ? <div className="talk-consent">
-      <h2>Talk with {agentName}, hands-free</h2>
-      <p>Speak normally, in Hindi, English or both. When you stop, {agentName} sends it, works on it, and answers out loud. While it works you can keep talking: what you say is added to the job. Now and then it tells you what it is doing.</p>
-      <ul>
-        <li>The microphone is on while you talk with {agentName}. While {agentName} speaks you can talk over it: it stops and listens. If it only heard itself or a noise, it carries on.</li>
-        <li>Only your own turn goes out, from a moment before you start speaking until you stop. Silence and {agentName}'s voice before it are not sent.</li>
-        <li>Your voice goes to Smara's speech service (Sarvam) to become text, and answers come back as speech. Recordings are not kept.</li>
-        <li>Anything that sends, pays, posts or deletes still waits for your tap. Voice never approves.</li>
-      </ul>
-      <div className="talk-actions"><button type="button" className="primary" onClick={start}>Start talking</button><button type="button" onClick={onClose}>Not now</button></div>
-    </div> : <>
-      <div className="talk-stage">
-        <button type="button" className="talk-orb" aria-label={talkHint(stage) || talkLabel(stage, agentName)} disabled={stage === "thinking" || stage === "transcribing" || stage === "approval"} onClick={tap} style={{ transform: `scale(${scale.toFixed(3)})` }}>
-          <span className="talk-orb-core" aria-hidden="true" />
-        </button>
-        <p className="talk-label" role="status" aria-live="polite">{talkLabel(stage, agentName)}</p>
-        <p className="talk-hint">{error || note || (stage === "speaking" && busy && sent.current ? "Tap to quiet it. Everything stays in the chat." : talkHint(stage))}</p>
-        {(stage === "thinking" || stage === "transcribing" || stage === "speaking") && busy && <button type="button" className="talk-stop" onClick={onStop}>Stop</button>}
-      </div>
-      {approval && <div className="talk-approval">{approval}</div>}
-      <div className="talk-captions" aria-live="polite">
-        {heard && <p className="talk-you"><span>You</span>{heard}</p>}
-        {reply && <p className="talk-smara"><span>{agentName}</span>{reply}</p>}
-      </div>
-    </>}
+  const hint = error || note || (stage === "speaking" && busy && sent.current ? "Tap to quiet it. The answer stays in the chat." : talkHint(stage));
+  if (stage === "consent") return <div className="talk-consent" role="dialog" aria-label={"Talk with " + agentName}>
+    <h2>Talk with {agentName}, hands-free</h2>
+    <p>Speak normally, in Hindi, English or both. When you stop, {agentName} sends it, works on it, and answers out loud. While it works you can keep talking: what you say is added to the job. Now and then it tells you what it is doing. The chat stays on screen, so you can read along.</p>
+    <ul>
+      <li>The microphone is on while you talk with {agentName}. While {agentName} speaks you can talk over it: it stops and listens. If it only heard itself or a noise, it carries on.</li>
+      <li>Only your own turn goes out, from a moment before you start speaking until you stop. Silence and {agentName}'s voice before it are not sent.</li>
+      <li>Your voice goes to Smara's speech service (Sarvam) to become text, and answers come back as speech. Recordings are not kept.</li>
+      <li>Anything that sends, pays, posts or deletes still waits for your tap. Voice never approves.</li>
+    </ul>
+    <div className="talk-actions"><button type="button" className="primary" onClick={start}>Start talking</button><button type="button" onClick={onClose}>Not now</button></div>
+  </div>;
+  return <div className="talk-bar" role="region" aria-label={"Talking with " + agentName} data-stage={stage}>
+    <button type="button" className="talk-orb" aria-label={talkHint(stage) || talkLabel(stage, agentName)} disabled={stage === "thinking" || stage === "transcribing" || stage === "approval"} onClick={tap} style={{ transform: `scale(${scale.toFixed(3)})` }}>
+      <span className="talk-orb-core" aria-hidden="true" />
+    </button>
+    <div className="talk-words">
+      <p className="talk-label" role="status" aria-live="polite">{talkLabel(stage, agentName)}</p>
+      <p className="talk-hint">{hint}</p>
+    </div>
+    {(stage === "thinking" || stage === "transcribing" || stage === "speaking") && busy && <button type="button" className="talk-stop" onClick={onStop}>Stop</button>}
+    <button type="button" className="talk-close" onClick={onClose}>End talk</button>
   </div>;
 }

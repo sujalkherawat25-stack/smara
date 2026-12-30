@@ -910,3 +910,19 @@ test("a change that restarts Smara waits while another chat is working, instead 
   assert.equal(f.calls.filter(call => call.method === "stop").length, stopsBefore, "the engine was not restarted");
   assert.match(f.text(f.nodes().find(node => node.props?.role === "alert") ?? { props: { children: "" } }) || "", /still working|restarts Smara/i);
 });
+
+test("Talk sits in the chat, and the chat keeps showing the newest message", () => {
+  const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
+  const talk = readFileSync(new URL("../src/NativeTalk.tsx", import.meta.url), "utf8");
+  // The bar takes the message box's place in the footer; the whole conversation stays on screen above it.
+  const footer = app.slice(app.indexOf("<footer>"), app.indexOf("</footer>"));
+  assert.match(footer, /\{talkOpen && <NativeTalk /, "Talk is rendered in the footer");
+  assert.match(footer, /mineApprovals\[0\] \? askCard : talkOpen \? null/, "an approval card still shows while talking");
+  assert.equal(app.slice(0, app.indexOf("<footer>")).includes("<NativeTalk"), false, "no full-window Talk over the chat");
+  assert.doesNotMatch(talk, /aria-modal|talk-captions/, "Talk no longer covers the chat with its own last-turn captions");
+  // Long answers do not leave the chat behind; scrolling up to read stops following; sending brings the newest back.
+  assert.match(app, /followRef\.current = pane\.scrollHeight - pane\.scrollTop - pane\.clientHeight < 80/);
+  assert.match(app, /if \(\(force \|\| followRef\.current\) && scrollFrameRef\.current === null\)/);
+  assert.match(app, /busyRef\.current = true; stickRef\.current = true;/);
+  assert.match(app, /"turn\/steer"[^\n]*\n\s*stickRef\.current = true;/);
+});
