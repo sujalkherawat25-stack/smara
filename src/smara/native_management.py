@@ -142,16 +142,17 @@ def documents_folder() -> Path:
     return Path.home() / "Documents"
 
 
-def _first_project():
-    """Someone new has no project, and a chat cannot start without one: Send would do nothing. Give them Smara's own folder in
-    Documents, made once and selected; they can add their own folders any time. Called under the management lock. Returns
-    None when the folder cannot be made, and the app then says what is missing when they send."""
+def _first_project(prefs):
+    """Someone new has no project folder selected, and a chat cannot start without one: Send would do nothing. Give them
+    Smara's own folder in Documents, made once and selected; they can add their own folders any time. Called under the
+    management lock. Returns None when the folder cannot be made, and the app then says what is missing when they send."""
     try:
         root = documents_folder() / FIRST_PROJECT
         root.mkdir(parents=True, exist_ok=True)
         workspace = folder(root)
+        kept = [p for p in prefs.get("projects") or [] if os.path.normcase(p["workspace"]) != os.path.normcase(workspace)]
         saved = read_object(settings_path())
-        saved.update({"projects": [{"workspace": workspace, "label": FIRST_PROJECT}], "workspace": workspace})
+        saved.update({"projects": [*kept, {"workspace": workspace, "label": FIRST_PROJECT}], "workspace": workspace})
         write_object(settings_path(), saved)
         return preferences()
     except (OSError, ValueError):
@@ -164,8 +165,8 @@ def bootstrap():
     from .native_memory import skills_roots, status as memory_status
     from .native_computer import selected as computer_selected
     prefs = preferences()
-    if not prefs["projects"]:
-        prefs = _first_project() or prefs
+    if not prefs.get("workspace"):
+        prefs = _first_project(prefs) or prefs
     computer = computer_selected(prefs["workspace"]) if prefs["workspace"] else None
     return {"preferences": prefs, "profiles": profiles, "credentials": credential_summaries(), "search": search_status(protected_only=True),
             "memory": memory_status(prefs["workspace"]), "skills_roots": skills_roots(prefs["workspace"]),
