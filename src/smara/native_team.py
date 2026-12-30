@@ -146,10 +146,22 @@ TOOLS = [
           ["employee", "name", "when_to_use", "steps"], title="Save a skill"),
     _tool("skill_forget", "Forget a skill when the owner asks. The owner confirms in an approval card.",
           {"employee": _EMP, "name": {"type": "string"}}, ["employee", "name"], title="Forget a skill"),
+    _tool("skill_routine", "A skill that ran cleanly a few times in a row can run as a routine the owner approves once. action card: "
+          "its card and card_hash, or how many clean runs it still needs; then skill_routine_approve. narrow: lower limits "
+          "(sends_per_run, sends_per_day, files_per_run, amount_max) or fewer folders, in effect at once (wider makes a new card). "
+          "pause, stop, or decline (the owner said not now).",
+          {"employee": _EMP, "name": {"type": "string"}, "action": {"type": "string", "enum": ["card", "narrow", "pause", "stop", "decline"]},
+           "limits": {"type": "object"}, "folders": {"type": "array", "items": {"type": "string"}}},
+          ["employee", "name", "action"], title="Skill routine"),
+    _tool("skill_routine_approve", "Ask the owner to approve a skill's routine on its card (employee, name, card_hash from skill_routine "
+          "card). After a yes, its jobs ask only for what the card does not cover.",
+          {"employee": _EMP, "name": {"type": "string"}, "card_hash": {"type": "string"}}, ["employee", "name", "card_hash"],
+          title="Approve a skill routine"),
     _tool("team_tasks", "What each employee is doing: their background tasks with state and latest progress.",
           {"employee": {"type": "string", "description": "Optional: only this employee"}}, title="See the team's work"),
 ]
-PROMPTED = {"team_hire", "team_update", "team_remember", "team_routine", "team_remove", "skill_save", "skill_forget", "job_plan"}
+PROMPTED = {"team_hire", "team_update", "team_remember", "team_routine", "team_remove", "skill_save", "skill_forget", "job_plan",
+            "skill_routine_approve"}
 READONLY = {"team_list", "team_tasks", "team_result", "team_routines", "skill_list", "skill_read"}
 for _entry in TOOLS:
     _entry["annotations"].update(readOnlyHint=_entry["name"] in READONLY, destructiveHint=False,
@@ -324,6 +336,46 @@ def _first_run(every: str, at: str, now=None, on: str = "", weekday: int | None 
     if when.timestamp() <= now:
         when += datetime.timedelta(days=1)
     return when.timestamp(), 86400 if every == "day" else 7 * 86400
+
+
+def _skill_routine(name: str, agent: dict, skill: dict, args: dict, workspace: str) -> dict:
+    """A skill's routine (native_mandates): its card, the owner's yes on it, narrowing, pausing and stopping."""
+    from . import native_mandates as m
+    from .native_skills import slug
+    store = m.MandateStore()
+    current = store.for_skill(agent["id"], slug(skill["name"]))
+    if name == "skill_routine_approve":
+        if current is None:
+            raise ValueError("This skill has no routine card yet: call skill_routine with action card first")
+        approved = store.approve(current["id"], str(args.get("card_hash") or ""), skill)
+        return {"state": approved["state"], "tell_the_owner": f"Jobs for \"{skill['name']}\" now do the steps on the card without asking you, "
+                "inside its limits, in Auto mode. Anything new still asks. You can narrow, pause or stop it any time."}
+    action = str(args.get("action") or "")
+    if action == "card":
+        current = store.offer(agent["id"], skill, agent["name"]) or current
+        if current and current["state"] in ("offered", "paused") and current["skill_hash"] == m.skill_hash(skill):
+            return {"state": current["state"], "card": current["card"], "card_hash": current["card_hash"],
+                    "next": "Show the owner this card and call skill_routine_approve with its card_hash. Nothing changes until they say yes."}
+        if current and current["state"] == "active":
+            return {"state": "active", "card": current["card"], "note": "This routine is already running."}
+        clean = len(store.streak(agent["id"], slug(skill["name"]), m.skill_hash(skill)))
+        return {"state": "not_ready", "clean_runs": clean, "needed": m.GRADUATE_AFTER,
+                "tell_the_owner": f"\"{skill['name']}\" has run cleanly {clean} time(s) in a row as it is now; it can be offered as a routine after "
+                                  f"{m.GRADUATE_AFTER}. Until then each outward step asks you, as now."}
+    if current is None:
+        raise ValueError("This skill has no routine yet")
+    if action in ("pause", "stop", "decline"):
+        changed = store.set_state(current["id"], {"pause": "paused", "stop": "revoked", "decline": "declined"}[action])
+        return {"state": changed["state"]}
+    if action == "narrow":
+        change = {"limits": args.get("limits") or {}}
+        if args.get("folders") is not None:
+            change["folders"] = [m.place(f, workspace) for f in args["folders"]]
+        changed = store.change(current["id"], change, skill, agent["name"])
+        return {"state": changed["state"], "narrower": changed["narrower"], "card": changed["card"], "card_hash": changed["card_hash"],
+                "tell_the_owner": "Narrower: in effect now." if changed["narrower"] else
+                "That allows more than before, so it waits for your OK on the new card (skill_routine_approve)."}
+    raise ValueError("action is card, narrow, pause, stop or decline")
 
 
 def _routines() -> list[dict]:
@@ -667,8 +719,17 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
         if name == "skill_save":
             saved = native_skills.save(agent["id"], args)
             verb = "learned" if saved["version"] == 1 else f"updated to version {saved['version']}"
+            waiting = ""
+            try:            # a routine approved for the old steps stops until the owner approves a card with the new ones
+                from .native_mandates import MandateStore
+                if MandateStore().skill_changed(agent["id"], saved, agent["name"]):
+                    waiting = " Its routine now waits for your OK on a new card that shows the new steps."
+            except (OSError, ValueError, RuntimeError):
+                pass
             return {"saved": native_skills.summary(saved), "tell_the_owner": f"{agent['name']} {verb} \"{saved['name']}\" "
-                    f"({len(saved['steps'])} steps) and will do it this way every time."}
+                    f"({len(saved['steps'])} steps) and will do it this way every time.{waiting}"}
+        if name in ("skill_routine", "skill_routine_approve"):
+            return _skill_routine(name, agent, native_skills.find(agent["id"], args.get("name")), args, workspace)
         if name == "skill_forget":
             return {"forgot": native_skills.forget(agent["id"], args.get("name")), "employee": agent["name"]}
     if name == "job_plan":

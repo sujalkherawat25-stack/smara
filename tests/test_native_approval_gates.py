@@ -39,7 +39,8 @@ AUTO_APPROVED = {
                    "doc_pdf_pages", "doc_format", "file_versions",
                    "sheet_edit"},          # writes a new version beside the owner's file; only what Smara made is changed in place
     "smara_video": {"video_new", "video_voices", "video_stills", "video_render"},
-    "smara_team": {"team_list", "team_delegate", "team_result", "team_routines", "team_routine_pause", "skill_list", "skill_read", "team_tasks"},
+    "smara_team": {"team_list", "team_delegate", "team_result", "team_routines", "team_routine_pause", "skill_list", "skill_read", "team_tasks",
+                   "skill_routine"},          # a routine's card, or narrower, paused or stopped: never wider (docs/MANDATES.md)
     "smara_computer": {"computer_windows", "computer_launch", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read"},
     "smara_crm": {"crm_find", "crm_client", "crm_add", "crm_note", "crm_deal", "crm_follow_up", "crm_invoice", "crm_filings", "crm_filed",
                   "crm_sweep", "crm_outbox", "crm_pipeline", "crm_plan", "crm_quote", "crm_duplicates", "crm_inbox",
@@ -54,7 +55,7 @@ AUTO_APPROVED = {
 ASKS = {
     "smara_docs": {"file_replace"},
     "smara_readers": {"document_ocr", "image_analyze", "fetch_url"},
-    "smara_team": {"team_hire", "team_update", "team_remove", "team_remember", "team_routine", "skill_save", "skill_forget"},
+    "smara_team": {"team_hire", "team_update", "team_remove", "team_remember", "team_routine", "skill_save", "skill_forget", "skill_routine_approve"},
     "smara_computer": {"computer_open_url", "computer_request_access", "computer_act_confirmed", "excel_save"},
     "smara_video": {"video_voice"},
     "smara_crm": {"crm_send", "crm_import", "crm_contact", "crm_payment", "crm_due_date", "crm_settings", "crm_merge", "routine_approve"},

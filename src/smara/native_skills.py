@@ -302,6 +302,16 @@ def manage(request: dict) -> dict:
     if action == "skill_success":
         record_success(agent_id, str(request.get("name") or ""))
         return {"ok": True}
+    if action in ("mandates", "mandate_state", "mandate_approve"):
+        # The owner's own taps in the app: see each skill's routine, pause, stop or decline it, or approve the card they see.
+        from .native_mandates import MandateStore, view
+        store = MandateStore()
+        if action == "mandate_state":
+            store.set_state(str(request.get("id") or ""), str(request.get("state") or ""))
+        elif action == "mandate_approve":
+            found = store.get(str(request.get("id") or ""))
+            store.approve(found["id"], str(request.get("card_hash") or ""), find(found["employee"], found["skill_name"]))
+        return {"mandates": [view(m) for m in store.all(agent_id if request.get("agent_id") else "")]}
     if action == "forget_skill":
         forget(agent_id, str(request.get("name") or ""))
     return {"skills": [{**summary(s), "steps_text": s["steps"], "checks": s.get("checks", []), "output": s.get("output", ""),
