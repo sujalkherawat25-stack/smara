@@ -301,6 +301,12 @@ class NativeGoalSession:
         self.changed_files = ChangedFiles()
         from .native_ask_policy import OwnFiles
         self.own_files = OwnFiles(store, goal["id"], workspace)
+        # The skill this job runs, chosen by code, and the routine the owner approved for it on one card (docs/MANDATES.md).
+        try:
+            from .native_mandates import JobSkill
+            self.skill_job = JobSkill.for_job(goal, workspace)
+        except Exception:  # noqa: BLE001 - without it every step asks, as before
+            self.skill_job = None
         try:
             self.process = subprocess.Popen([str(executable), *options, "app-server", "--listen", "stdio://"],
                 cwd=workspace, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -353,11 +359,13 @@ class NativeGoalSession:
         """A command that only looks at the PC or opens an app, or a screen step with nothing outward about it, needs no card (docs/ASK_POLICY.md). True when it was answered here."""
         from .native_ask_policy import auto_answer
         from .native_browser_control import current_mode
-        answered = auto_answer(message, current_mode(), self.workspace, self.codes, self.addresses)
+        answered = auto_answer(message, current_mode(), self.workspace, self.codes, self.addresses, mandate=self.skill_job)
         if not answered:
             return False
         response, kind = answered
         self.auditor.auto_approved(message, kind)
+        if self.skill_job is not None:
+            self.skill_job.auto(message, kind)
         self.send(response)
         return True
 
@@ -388,6 +396,8 @@ class NativeGoalSession:
             for request_id in list(self.pending_requests):
                 response = self.store.consume_response(self.goal, request_id)
                 if response:
+                    if self.skill_job is not None:
+                        self.skill_job.answered(request_id, response)
                     self.auditor.from_owner(response)
                     self.codes.answer(response)
                     self.send(response)
@@ -401,6 +411,8 @@ class NativeGoalSession:
             self.addresses.observe(message)
             self.changed_files.add(message)
             self.own_files.observe(message)
+            if self.skill_job is not None:
+                self.skill_job.observe(message)
             native_originals.observe(message)
             method = message.get("method")
             if method == "turn/completed":
@@ -410,11 +422,17 @@ class NativeGoalSession:
                 continue
             if message.get("id") is not None and method == "item/fileChange/requestApproval" and self.answer_own_edit(message):
                 continue
+            if (message.get("id") is not None and method == "item/fileChange/requestApproval" and self.skill_job is not None
+                    and self.answer_routine(message)):
+                continue
             if message.get("id") is not None and message.get("method"):
                 # Human decisions are returned verbatim to this native request.
                 # Their IDs/lease cannot survive a disconnected generation.
                 self.codes.question(message)
-                self.pending_requests.append(self.store.pending(self.goal, message))
+                request_id = self.store.pending(self.goal, message)
+                if self.skill_job is not None:
+                    self.skill_job.went_to_owner(request_id, message)
+                self.pending_requests.append(request_id)
             elif method == "turn/started":
                 self.store.progress(self.goal, "Model is working on this cycle")
             elif method == "turn/completed":
@@ -726,6 +744,8 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
             wrote_up = []         # set when a step was turned into the write-up because the allowance was nearly used
             phase = "start_native_session"
             session = session_factory(adapter, goal, store)
+            if feedback and getattr(session, "skill_job", None) is not None:
+                session.skill_job.feedback([item["text"] for item in feedback])     # the owner stepped in: this run does not count
             try:
                 # After a write-up the next round starts from the notes, not from the whole earlier conversation: every step
                 # re-sends that conversation, and it was the weight that used the allowance up.
@@ -845,15 +865,31 @@ def execute_cycle(store, goal, *, endpoint=None, session_factory=NativeGoalSessi
             wrote_notes = bool(wrote_up) and state == "queued"
             if wrote_notes:
                 checkpoint["notes"] = True
-            store.finish(goal, checkpoint, state, "Nothing new; closed automatically" if state == "completed" else checkpoint["summary"],
-                         [item["id"] for item in feedback], allowance=wrote_notes)
+            note = skill_note(session, state)
+            if note:
+                checkpoint["summary"] = (str(checkpoint.get("summary") or "") + "\n\n" + note).strip()
+            detail = "Nothing new; closed automatically" if state == "completed" else checkpoint["summary"]
+            store.finish(goal, checkpoint, state, detail, [item["id"] for item in feedback], allowance=wrote_notes)
     except InterruptedError:
         store.finish(goal, partial_checkpoint(session, goal, time.monotonic() - started), "paused", "Supervisor stopped; resume explicitly")
     except Exception as exc:
         # Never expose a provider body or a prompt through raw exception text.
         failure = _failure_record(exc, phase)
+        skill_note(session, "blocked")
         store.finish(goal, partial_checkpoint(session, goal, time.monotonic() - started), "blocked", _failure_detail(failure), failure=failure)
     return store.get(goal["id"])
+
+
+def skill_note(session, state) -> str:
+    """Words for the owner when a job that runs a skill ends a round: what its routine did, a check that failed, or that the
+    skill has run cleanly often enough to be offered as a routine. Also counts the run (native_mandates)."""
+    job = getattr(session, "skill_job", None)
+    if job is None:
+        return ""
+    try:
+        return job.finish(state)
+    except Exception:  # noqa: BLE001 - the job's own result matters more than this note
+        return ""
 
 
 def service_control(store, request):

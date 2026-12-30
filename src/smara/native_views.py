@@ -24,7 +24,7 @@ APP_NAMES = {"brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
 KINDS = {"button": "button", "splitbutton": "button", "hyperlink": "link", "link": "link", "edit": "box", "textbox": "box",
          "searchbox": "search box", "combobox": "list", "checkbox": "tick box", "radiobutton": "option", "radio": "option",
          "tabitem": "tab", "tab": "tab", "menuitem": "menu item", "listitem": "item", "picturetext": "text", "option": "option", "document": "page"}
-DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm", "smara_odoo", "smara_export", "smara_books"}
+DESCRIBED = {"smara_computer", "smara_browser", "smara_readers", "smara_crm", "smara_odoo", "smara_export", "smara_books", "smara_team"}
 CARRIES = "Smara put this address together itself after reading something on this PC, so it may hold your own text. The site will see all of it."
 
 
@@ -179,7 +179,26 @@ def describe(server: str, tool: str, arguments) -> str:
     if server == "smara_books":
         from .native_books import card
         return card(tool, arguments)[:2400]
+    if server == "smara_team":
+        return _skill_routine_card(tool, arguments)[:4000]
     return (_computer if server == "smara_computer" else _browser)(tool, arguments)[:1200]
+
+
+def _skill_routine_card(tool: str, args: dict) -> str:
+    """A skill's routine card exactly as code made and keeps it, never the model's own text."""
+    if tool != "skill_routine_approve":
+        return ""
+    try:
+        from .native_mandates import MandateStore
+        from .native_skills import find, slug
+        from .native_team import _find, _settings
+        agent = _find(_settings(), args.get("employee"))
+        found = MandateStore().for_skill(agent["id"], slug(find(agent["id"], args.get("name"))["name"]))
+        if found is None or str(args.get("card_hash") or "") != found["card_hash"]:
+            return "This routine changed after its card was made, or there is none. Say No and ask to see the new card."
+        return found["card"]
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return ""
 
 
 def _client_desk(tool: str, args: dict) -> str:

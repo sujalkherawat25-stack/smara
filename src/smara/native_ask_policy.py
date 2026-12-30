@@ -503,12 +503,32 @@ def opened_page(message: dict, addresses):
     return ""
 
 
-def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None):
+def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None, mandate=None):
     """``(the engine's answer, what it was)`` for a request the owner need not see, or None to show the card as before.
 
     A command that is a plain look at the PC or opens an app, file, folder or page; a screen step that code finds nothing outward
     about; the same apps allowed again soon after the owner allowed them; a sign-in code the owner just gave (``codes``). The engine's own delete rules and every other kind of
-    request (a tool that sends, a permission, a file change outside the project) still reach the owner."""
+    request (a tool that sends, a permission, a file change outside the project) still reach the owner.
+
+    ``mandate`` (native_mandates.JobSkill) is a job's skill and the routine the owner approved for it on one card, if any: a card
+    these rules would show is answered only when code finds the step inside that routine's scope (docs/MANDATES.md). A page that
+    could carry the owner's text, a browser or screen click, a public post and the never-covered kinds still ask."""
+    answered = _general_answer(message, mode, workspace, codes, addresses)
+    if answered is not None or mandate is None or "id" not in message:
+        return answered
+    if message.get("method") == "mcpServer/elicitation/request" and addresses is not None:
+        try:
+            if opened_page(message, addresses) == "carries":
+                return None
+        except Exception:  # noqa: BLE001
+            return None
+    try:
+        return mandate.answer(message, mode)
+    except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
+        return None
+
+
+def _general_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None):
     if "id" not in message:
         return None
     if addresses is not None:
