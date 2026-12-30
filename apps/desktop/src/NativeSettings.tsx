@@ -185,7 +185,7 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
           <div className="set-row stack"><strong>Get started</strong>
             <ol><li>Sign in to Smara. Smara’s own model and memory are then ready, with no keys to set up.</li>
               <li>Type what you need in the message box. Smara asks before anything is sent, paid, deleted or signed in to.</li>
-              <li>Choose a project folder from the sidebar when you want Smara to work with your files.</li></ol>
+              <li>Smara works in its own <strong>Smara</strong> folder in Documents. Choose another project folder from the sidebar when you want it to work with your files.</li></ol>
             <small>Use <strong>Attach</strong> in the composer to add project files. Smara can read images and scanned PDFs with Sarvam after approval.</small></div>
           <div className="set-row stack"><strong>Checks</strong>
             <small>Models: {setup.profiles.length ? `${setup.profiles.length} saved${activeModel ? ` · active: ${activeModel.label}` : " · choose one in the composer"}` : "none yet."} Web search: {setup.search.configured ? `${setup.search.provider} key readable locally.` : "no readable key."}</small>

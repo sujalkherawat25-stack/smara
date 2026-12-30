@@ -15,6 +15,7 @@ _home = Path(tempfile.mkdtemp(prefix="smara-tests-"))
 atexit.register(shutil.rmtree, _home, ignore_errors=True)
 os.environ["APPDATA"] = str(_home / "Roaming")
 os.environ["SMARA_BRIDGE_HOME"] = str(_home / "bridge")
+os.environ["SMARA_DOCUMENTS_DIR"] = str(_home / "Documents")   # a new person's first project is made in Documents
 (_home / "Roaming").mkdir()
 for _name in ("SMARA_DESKTOP_STATE", "SMARA_DESKTOP_CREDENTIALS", "SMARA_AUDIT_DIR", "SMARA_NATIVE_HOME", "SMARA_CONNECTORS_FILE",
               "SMARA_CRM_DIR", "SMARA_ROUTINES_DB", "SMARA_CRM_FAKE_SEND", "SMARA_CRM_FAKE_REPORT"):

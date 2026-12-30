@@ -1108,6 +1108,8 @@ export default function NativeApp() {
       return;
     }
     if (!words || goalWorking || goalPending || waitingToSend || workers.some(workerOutstanding) || busyRef.current || (lifecycleRef.current && !connectPromiseRef.current) || (loadingThreadRef.current && !connectPromiseRef.current) || reviewBusyRef.current || mineApprovals.length || !profile || built !== true) return;
+    // Without a project folder no chat can start: say so, rather than leave Send doing nothing.
+    if (!workspace) { setError("Smara has no folder to work in yet. Choose one under Project in the sidebar, then send again."); return; }
     const filesToSend = [...contextFiles];
     if (!connected) {
       // Still starting (or not started): wait for the connection, then send.

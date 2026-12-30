@@ -125,12 +125,47 @@ def put_credential(name, secret, provider):
     write_object(vault_path(), records)
 
 
+FIRST_PROJECT = "Smara"
+
+
+def documents_folder() -> Path:
+    """The Documents folder the owner sees in File Explorer. It is often moved into OneDrive, so home\\Documents can be a
+    different, hidden-from-view folder. SMARA_DOCUMENTS_DIR points it elsewhere (tests)."""
+    override = os.environ.get("SMARA_DOCUMENTS_DIR")
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        import ctypes
+        buffer = ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buffer) == 0 and buffer.value:   # 5 = CSIDL_PERSONAL
+            return Path(buffer.value)
+    return Path.home() / "Documents"
+
+
+def _first_project():
+    """Someone new has no project, and a chat cannot start without one: Send would do nothing. Give them Smara's own folder in
+    Documents, made once and selected; they can add their own folders any time. Called under the management lock. Returns
+    None when the folder cannot be made, and the app then says what is missing when they send."""
+    try:
+        root = documents_folder() / FIRST_PROJECT
+        root.mkdir(parents=True, exist_ok=True)
+        workspace = folder(root)
+        saved = read_object(settings_path())
+        saved.update({"projects": [{"workspace": workspace, "label": FIRST_PROJECT}], "workspace": workspace})
+        write_object(settings_path(), saved)
+        return preferences()
+    except (OSError, ValueError):
+        return None
+
+
 def bootstrap():
     profiles, _, _ = load_profiles()
     profiles = [{k: v for k, v in profile.items() if k in PROFILE_FIELDS} for profile in profiles]
     from .native_memory import skills_roots, status as memory_status
     from .native_computer import selected as computer_selected
     prefs = preferences()
+    if not prefs["projects"]:
+        prefs = _first_project() or prefs
     computer = computer_selected(prefs["workspace"]) if prefs["workspace"] else None
     return {"preferences": prefs, "profiles": profiles, "credentials": credential_summaries(), "search": search_status(protected_only=True),
             "memory": memory_status(prefs["workspace"]), "skills_roots": skills_roots(prefs["workspace"]),
