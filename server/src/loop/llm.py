@@ -332,6 +332,12 @@ class LLM:
                                        **effort_args(self._model, "low")})
         return self._reply(body, self._model, "low")
 
+    async def picture(self, model: str, messages: list, max_tokens: int = 600) -> dict:
+        """One plain reply from a named picture model of the same provider (Gemma 4: Smara for Windows finding a button on a
+        screenshot). No tools, no thinking setting."""
+        body = await self._post({"model": model, "temperature": 0, "max_tokens": max_tokens, "messages": messages})
+        return self._reply(body, model)
+
     async def chat(self, messages: list[dict], tools: list[dict], allow_fallback: bool = True, effort: str | None = None) -> dict:
         """One agent step: returns the assistant message (content and/or tool_calls). `effort` overrides the configured reasoning
         effort for this step ("max" for law and accounting); thinking more needs more room, so max_tokens is raised with it."""

@@ -8,7 +8,7 @@ export default function NativeAutomation({ workspace, locked, onPendingChange, o
   const busy = useRef(false);
   const [browser, setBrowser] = useState<Browser | null>(null), [computer, setComputer] = useState<Computer | null>(null), [error, setError] = useState(""), [pending, setPending] = useState(false);
   const [apps, setApps] = useState<string[] | null>(null);
-  /** The apps whose screenshots Smara may send to Sarvam's Gemma 4 when their list of controls does not name what it needs. */
+  /** The apps whose screenshots Smara may send to Gemma 4, Smara's picture model, when their list of controls does not name what it needs. */
   const [pictureApps, setPictureApps] = useState<string[] | null>(null);
   const request = async (operation: "browser_control" | "computer_control", action = "status", values: Record<string, unknown> = {}) => {
     if (busy.current) return; busy.current = true; setPending(true); onPendingChange(true); setError("");
@@ -46,7 +46,7 @@ export default function NativeAutomation({ workspace, locked, onPendingChange, o
         <button disabled={disabled || apps.length === 0} onClick={() => void request("computer_control", "save_apps", { apps })}>Save allowed apps</button>
       </fieldset>}
       {apps && pictureApps && <fieldset className="app-allow-list"><legend>Apps whose screenshots Smara may send to Gemma 4</legend>
-        <small>Only when the app's list of buttons does not name what Smara needs (an X with no label, a chart). That one screenshot goes to Sarvam with your Sarvam key, which may cost a little. Off for every app until you tick it.</small>
+        <small>Only when the app's list of buttons does not name what Smara needs (an X with no label, a chart). That one screenshot goes to Smara's server, where Gemma 4 (one of Smara's models) reads it, and counts toward your daily Smara use like a chat. Off for every app until you tick it.</small>
         {[...new Set([...choices, ...pictureApps])].map(app =>
           <label key={app}><input type="checkbox" disabled={disabled} checked={pictureApps.includes(app)} onChange={event => setPictureApps(event.target.checked ? [...pictureApps, app] : pictureApps.filter(item => item !== app))} /> {computer.known_apps?.[app] ?? app}</label>)}
         <button disabled={disabled} onClick={() => void request("computer_control", "save_picture_apps", { apps: pictureApps })}>Save screenshot apps</button>

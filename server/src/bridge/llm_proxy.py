@@ -3,8 +3,9 @@
     POST /bridge/llm/v1/chat/completions      Authorization: Bearer sma_...   (the Desktop approvals token)
 
 The owner does not need an API key: the Smara app's default model profile points here after sign-in, and their own keys
-(BYOK) stay available under Advanced. The server picks the model (the same one the chat uses), so the request's "model"
-is ignored. Pictures reach a model that reads text only as written readings (see pictures.py). Usage, readings included, is
+(BYOK) stay available under Advanced. "model" picks between Smara's models: "gemma4" (Gemma 4, which looks at a screenshot and
+says where a button is, for the app's screen control), and anything else is "smara", the server's own pick (the model the chat
+uses). Pictures reach a model that reads text only as written readings (see pictures.py). Usage, readings included, is
 recorded in llm_usage like any chat run, so it shares the owner's one daily token budget (OWNER_DAILY_TOKENS), and one PC
 can have only a couple of calls in flight so a looping run cannot starve the shops' chats.
 Streaming requests are answered with the whole reply as one event (enough for every OpenAI-compatible client)."""
@@ -25,6 +26,8 @@ router = APIRouter(prefix="/bridge/llm/v1")
 MAX_BODY = 12_000_000         # bytes; room for the pictures Smara for Windows resends with each step (it keeps only the latest)
 IN_FLIGHT = 2                 # calls one shop may have running at the same time
 MODEL_NAME = "smara"
+PICTURE_MODELS = {"gemma4"}   # asked for by name; the same provider and key as the chat's model
+PICTURE_TOKENS = 800          # where a button is, in a few words: no room for a long answer
 
 
 def _error(status: int, message: str, kind: str) -> JSONResponse:
@@ -51,6 +54,9 @@ async def chat_completions(request: Request, authorization: str | None = Header(
     except (ValueError, KeyError, AssertionError, TypeError):
         return _error(400, "Send an OpenAI-style body with a non-empty 'messages' list.", "invalid_request_error")
     tools = body.get("tools") if isinstance(body.get("tools"), list) else []
+    picture = str(body.get("model") or "") if str(body.get("model") or "") in PICTURE_MODELS else ""
+    if picture and tools:
+        return _error(400, "Gemma 4 only looks at pictures here; it takes no tools.", "invalid_request_error")
     tid = str(owner["tenant_id"])
     account = await tenants.by_id(app.state.pool, tid)
     if account is not None and not account.limits_exempt:           # the same allowance as chat, a raised one included
@@ -65,7 +71,12 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         return _error(429, "Smara is already answering two requests from this PC; try again in a moment.", "rate_limit_error")
     busy[tid] = busy.get(tid, 0) + 1
     try:
-        msg, readings = await pictures.chat(llm, messages, tools)
+        if picture:
+            room = body.get("max_tokens")
+            msg, readings = await llm.picture(picture, messages, min(room, PICTURE_TOKENS) if isinstance(room, int) and room > 0
+                                              else PICTURE_TOKENS), []
+        else:
+            msg, readings = await pictures.chat(llm, messages, tools)
     except Exception as err:
         log.warning("desktop model call failed for %s: %s", tid[:8], type(err).__name__)
         return _error(502, "Smara's model did not answer; try again.", "server_error")
@@ -74,7 +85,7 @@ async def chat_completions(request: Request, authorization: str | None = Header(
     usage = msg.pop("_usage", {}) or {}
     try:
         async with app.state.pool.connection() as conn:
-            for spent, caller in [(usage, "desktop"), *((r, "desktop-picture") for r in readings)]:
+            for spent, caller in [(usage, "desktop-look" if picture else "desktop"), *((r, "desktop-picture") for r in readings)]:
                 await conn.execute(
                     """INSERT INTO llm_usage (tenant_id, session_id, model, prompt_tokens, completion_tokens, total_tokens,
                                               cached_tokens, finish_reason, effort, caller)
@@ -95,14 +106,14 @@ async def chat_completions(request: Request, authorization: str | None = Header(
         delta = dict(message)
         if delta.get("tool_calls"):
             delta["tool_calls"] = [{**c, "index": i} for i, c in enumerate(delta["tool_calls"])]
-        chunk = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
+        chunk = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": picture or MODEL_NAME,
                  "choices": [{"index": 0, "delta": delta, "finish_reason": finish}], "usage": out_usage}
 
         async def events():
             yield f"data: {json.dumps(chunk)}\n\n"
             yield "data: [DONE]\n\n"
         return StreamingResponse(events(), media_type="text/event-stream")
-    return {"id": rid, "object": "chat.completion", "created": created, "model": MODEL_NAME,
+    return {"id": rid, "object": "chat.completion", "created": created, "model": picture or MODEL_NAME,
             "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": out_usage}
 
 
@@ -111,4 +122,4 @@ async def models(request: Request, authorization: str | None = Header(default=No
     token = (authorization or "").removeprefix("Bearer ").strip()
     if await approvals.owner_for_token(request.app.state.pool, token) is None:
         raise HTTPException(status_code=401)
-    return {"object": "list", "data": [{"id": MODEL_NAME, "object": "model", "owned_by": "smara"}]}
+    return {"object": "list", "data": [{"id": name, "object": "model", "owned_by": "smara"} for name in [MODEL_NAME, *sorted(PICTURE_MODELS)]]}

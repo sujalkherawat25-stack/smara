@@ -101,13 +101,13 @@ Found from a real run: the managed browser (`browser_open`, Playwright) is block
 
 Ideas came from reading OpenSky, openSkydive, OpenDive and Windows-MCP (reading controls in bulk, pressing by control, chained actions, yielding to the owner). No code was copied.
 
-## Screenshots read by Gemma 4, for apps the owner ticks (31 Dec 2026)
-Some things a window shows are in neither the list of controls nor the words read off the picture on this PC, such as an icon-only button (a popup's X, a send arrow), a canvas or a chart. `computer_look(window_id, find)` sends that one window's screenshot to Sarvam's Gemma 4 and gets back where the thing is, on a 0-1000 grid (`native_look`).
+## Screenshots read by Gemma 4 (Smara's picture model), for apps the owner ticks (31 Dec 2026)
+Some things a window shows are in neither the list of controls nor the words read off the picture on this PC, such as an icon-only button (a popup's X, a send arrow), a canvas or a chart. `computer_look(window_id, find)` sends that one window's screenshot to Gemma 4, one of Smara's models, and gets back where the thing is, on a 0-1000 grid (`native_look`).
 - **Off for every app until the owner ticks it.** The ticks are in Settings > Windows apps, and on the card that lets Smara use an app ("Also let Smara send a screenshot…"). They are kept in `computer-pictures.json`. An app that is not ticked is refused with nothing sent. The tool needs no card of its own: the tick is the owner's OK. It runs in Look only too, because it changes nothing.
 - **Code decides what the place is.** A place inside a listed control is that control, so a click is checked against the control's own name. Otherwise it becomes words-on-the-picture (`PictureText`), named by what the model saw and clicked only where the picture still looks the same. A Send or Pay icon is checked like any other: the real model named a paper-plane icon "Send", and that click still asks.
 - **Never for a money, code, password or file screen**, even in a ticked app. This covers a ticked browser showing a bank, tax or payment page, a title asking for an OTP, a password, PIN or card field on screen, and a file picker that shows the owner's file names. Nothing is sent and Smara is told to use the list of controls instead. This came from a review of PR 392 (31 Dec 2026).
 - Real Gemma 4 try on made-up screens: it found a popup's drawn X, a search icon and a send arrow in about a second each, and said a button that was not there was not there.
-- The screenshot is made at most 1280 pixels on its longest side before it is sent. It uses the owner's Sarvam key (`native_documents.sarvam_key`); without one, nothing is sent.
+- The screenshot is made at most 1280 pixels on its longest side before it is sent. It goes through the owner's Smara sign-in to the server's model API (`/bridge/llm/v1/chat/completions`, model `gemma4`), the same way as Smara's chat model: no key on this PC, the server's own provider key, and it counts toward the owner's daily Smara use. The owner's own Sarvam key is never used for it. Signed out, nothing is sent and the look is not offered.
 
 
 ## Seeing the page and fewer wasted steps (31 Dec 2026)
@@ -122,4 +122,4 @@ The owner's tries on 0.2.89 (latest Instagram reel, a LinkedIn like, Notepad) we
   from the reel. The first job opened a reel that was still loading and called it the newest. The list now reads top to bottom in the window's outline, and words
   on the picture sit under the control they lie on. Reading stays level by level, so a cut-off long page still shows the window's own controls.
 * **Steps that could not work.** A scroll with no place now scrolls the middle of the page instead of being refused. The screenshot reader is offered only when
-  a Sarvam key is saved, and it checks the key before it takes a new look, so a failed try no longer makes the model's last look stale.
+  this PC is signed in to Smara, and it checks that before it takes a new look, so a failed try no longer makes the model's last look stale.
