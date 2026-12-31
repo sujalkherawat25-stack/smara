@@ -64,6 +64,21 @@ def parse(text: str, width: int, height: int) -> dict:
     return {"found": rect is not None, "label": label, "answer": answer, "rect": rect}
 
 
+_KEY_SEEN: list = [0.0, False]
+
+
+def key_saved() -> bool:
+    """Whether a Sarvam key is saved, looked up at most once a minute. A look is offered and tried only then (31 Dec 2026: with
+    no key, the model was told it could look, tried, and the failed try cost two steps)."""
+    import time
+    if time.monotonic() - _KEY_SEEN[0] > 60:
+        from .native_documents import DocumentError, sarvam_key
+        try: found = bool(sarvam_key())
+        except (DocumentError, OSError, RuntimeError, ValueError): found = False
+        _KEY_SEEN[:] = [time.monotonic(), found]
+    return _KEY_SEEN[1]
+
+
 def ask(png: bytes, find: str, *, key: str | None = None, client: httpx.Client | None = None) -> dict:
     """Send one screenshot and the thing to find to Gemma 4. Raises LookError with words the agent can pass on."""
     find = " ".join(str(find or "").split())[:300]

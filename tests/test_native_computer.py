@@ -871,7 +871,8 @@ def _brave_job(setup, monkeypatch):
     real_key = backend.press_key
     def press_key(target, chord):
         real_key(target, chord)
-        if chord == "Return": tab["title"] = "Search results - Brave"        # the page in the tab changes
+        if chord == "Control+l": backend.focus = tab.get("ctrl_l", {"type": "Edit", "name": "Address and search bar", "in_page": False})
+        if chord == "Return": tab["title"] = tab.get("next_title", "Search results - Brave")       # the page in the tab changes
     backend.press_key = press_key
     monkeypatch.setattr("smara.research._is_public_http_url", lambda url: url.startswith("https://www.zepto.com"))
     return computer, backend, opened, tab
@@ -898,6 +899,39 @@ def test_a_new_tab_is_opened_when_the_owner_has_moved_to_another_tab(setup, monk
     out = computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=biscuits"})
     assert len(opened) == 2 and "same_tab" not in out
     assert not [c for c in backend.calls if c == ("key", "Control+l")]          # never types into the owner's tab
+
+
+def test_the_address_is_typed_only_into_the_address_bar_never_into_the_page(setup, monkeypatch):
+    computer, backend, opened, tab = _brave_job(setup, monkeypatch)
+    computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=chips"})
+    backend.title = tab["title"]
+    computer.call("computer_observe", {"window_id": "9"})
+    tab["ctrl_l"] = {"type": "Edit", "name": "Search input", "in_page": True}   # Ctrl+L left the keyboard in the site's own search box
+    out = computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=biscuits"})
+    assert not [c for c in backend.calls if c[0] == "type"] and ("key", "Return") not in backend.calls
+    assert len(opened) == 2 and "same_tab" not in out                          # a new tab instead
+
+
+def test_a_site_whose_title_never_changes_is_not_waited_on(setup, monkeypatch):
+    computer, backend, opened, tab = _brave_job(setup, monkeypatch)
+    computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=chips"})
+    backend.title = tab["title"]
+    computer.call("computer_observe", {"window_id": "9"})
+    tab["next_title"] = tab["title"]                                             # "Instagram" on every page
+    naps = []
+    monkeypatch.setattr(nc.time, "sleep", naps.append)
+    out = computer.call("computer_open_url", {"url": "https://www.zepto.com/search?query=biscuits"})
+    assert out["same_tab"] is True and sum(naps) <= 2.5                          # was 8 seconds
+
+
+def test_a_scroll_with_no_place_scrolls_the_middle_of_the_page(setup):
+    computer, backend, _, _ = setup
+    backend.elements = backend.elements + [element(9, "Document", "Feed", (0, 40, 400, 300))]
+    act(computer, {"action": "scroll", "scroll_y": 600})
+    assert ("scroll", 200, 170, 0, 600) in backend.calls
+    backend.elements = backend.elements[:-1]; computer.latest = None
+    act(computer, {"action": "scroll", "scroll_y": 300, "to_x": 5, "to_y": 9})   # to_x/to_y mean nothing to a scroll
+    assert ("scroll", 200, 150, 0, 300) in backend.calls
 
 
 def test_replace_clears_a_search_box_before_typing(setup, monkeypatch):

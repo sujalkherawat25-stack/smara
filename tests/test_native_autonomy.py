@@ -24,6 +24,7 @@ def setup(tmp_path, monkeypatch):
     write_object(grant_path(tmp_path), grant)
     backend = Fake()
     backend.elements = backend.elements[:3]          # no password box: a screenshot of a screen with one never leaves the PC (below)
+    monkeypatch.setattr(native_look, "key_saved", lambda: True)
     return Computer(tmp_path, backend), backend, tmp_path
 
 
@@ -139,6 +140,21 @@ def test_look_is_refused_for_an_app_the_owner_did_not_tick_and_nothing_is_sent(s
         computer.call("computer_look", {"window_id": "7", "find": "the X"})
     assert sent == [] and "picture_model" not in computer.call("computer_observe", {"window_id": "7"})
     assert nc.approval_mode("computer_look") == "approve" and "computer_look" not in nc.CHANGING     # no card; allowed in Look only
+
+
+def test_with_no_sarvam_key_a_look_is_neither_offered_nor_tried_and_the_last_look_stays_good(setup, monkeypatch):
+    computer, backend, _ = setup
+    computer_control.save_picture_apps(["fixture.exe"])
+    monkeypatch.setattr(native_look, "key_saved", lambda: False)
+    sent = []
+    monkeypatch.setattr(native_look, "ask", lambda *a, **k: sent.append(a))
+    seen = computer.call("computer_observe", {"window_id": "7"})
+    assert "picture_model" not in seen                                          # not offered
+    looks = len([c for c in backend.calls if c[0] == "observe"])
+    with pytest.raises(ValueError, match="No Sarvam key.*Nothing was sent.*Do not try computer_look again"):
+        computer.call("computer_look", {"window_id": "7", "find": "the X"})
+    assert sent == [] and len([c for c in backend.calls if c[0] == "observe"]) == looks   # no new look taken
+    computer.call("computer_act", {"observation_id": seen["observation_id"], "action": "click", "element_index": 2})   # still good
 
 
 def test_a_place_inside_a_listed_control_is_that_control_so_its_own_name_is_checked(setup, monkeypatch):

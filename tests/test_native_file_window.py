@@ -181,8 +181,8 @@ def test_looking_again_without_naming_the_window_looks_at_the_same_one(setup):
 def test_refusals_say_how_to_fix_the_call(setup):
     computer, _, _, _ = setup
     first = computer.observe("7")["observation_id"]
-    with pytest.raises(ValueError, match="needs x and y"):
-        computer.call("computer_act", {"observation_id": first, "action": "scroll", "scroll_y": 1})
+    with pytest.raises(ValueError, match="Missing arguments for drag: it needs"):
+        computer.call("computer_act", {"observation_id": first, "action": "drag", "x": 1, "y": 2})   # a scroll with no place scrolls the page
     with pytest.raises(ValueError, match="Unexpected arguments for press_key: x"):
         computer.call("computer_act", {"observation_id": first, "action": "press_key", "key": "Return", "x": 3})
 
