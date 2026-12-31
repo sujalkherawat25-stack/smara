@@ -1,4 +1,6 @@
-"""Find a thing on one window's screenshot with Sarvam's Gemma 4, for the apps the owner allowed (Settings > Windows apps).
+"""Find a thing on one window's screenshot with Gemma 4, one of Smara's own models, for the apps the owner allowed (Settings >
+Windows apps). It goes through the owner's Smara sign-in to the server's model API (/bridge/llm/v1, model "gemma4"), the same way
+as Smara's chat model: no key on this PC, and it counts toward the owner's daily Smara use (owner's choice, 31 Dec 2026).
 
 The window's own list of controls and the words read off its picture on this PC come first: they are free and never leave the PC.
 Some things are in neither, such as an icon-only button (a popup's X, a send arrow), a canvas or a chart. For those, Smara may send
@@ -14,7 +16,10 @@ import re
 
 import httpx
 
-URL = "https://api.sarvam.ai/v2/chat/completions"
+PATH = "/bridge/llm/v1/chat/completions"
+MODEL = "gemma4"
+NOT_SIGNED_IN = ("This PC is not signed in to Smara, so no picture can be read. Nothing was sent. Do not try computer_look again "
+                 "in this chat: use the list from computer_observe, or tell the owner to sign in under Settings.")
 MAX_SIDE = 1280           # a smaller picture costs less and answers sooner; the 0-1000 grid does not depend on the size
 TIMEOUT_S = 35            # inside the 60 seconds a computer_* call may take
 
@@ -64,27 +69,42 @@ def parse(text: str, width: int, height: int) -> dict:
     return {"found": rect is not None, "label": label, "answer": answer, "rect": rect}
 
 
-def ask(png: bytes, find: str, *, key: str | None = None, client: httpx.Client | None = None) -> dict:
-    """Send one screenshot and the thing to find to Gemma 4. Raises LookError with words the agent can pass on."""
+def route():
+    """(server, auth headers) when this PC is signed in to Smara, else None: the owner token Smara's chat model uses."""
+    from .native_voice import hosted_route
+    return hosted_route()
+
+
+def available() -> bool:
+    """Whether a look can be offered and tried at all (31 Dec 2026: a look that could not work cost the job two steps)."""
+    return route() is not None
+
+
+def ask(png: bytes, find: str, *, via: tuple | None = None, client: httpx.Client | None = None) -> dict:
+    """Send one screenshot and the thing to find to Gemma 4 through Smara's server. Raises LookError with words the agent can
+    pass on."""
     find = " ".join(str(find or "").split())[:300]
     if not find:
         raise LookError("Say what to find, for example: the X that closes the popup.")
-    if key is None:
-        from .native_documents import DocumentError, sarvam_key
-        try:
-            key = sarvam_key()
-        except DocumentError as exc:
-            raise LookError("No Sarvam key is saved, so the picture could not be read. The owner can add the Sarvam model in "
-                            "Settings > Models. Nothing was sent.") from exc
+    via = via or route()
+    if via is None:
+        raise LookError(NOT_SIGNED_IN)
+    server, headers = via
     small, width, height = shrink(png)
-    body = {"model": "gemma4", "stream": False, "max_tokens": 400, "temperature": 0,
+    body = {"model": MODEL, "stream": False, "max_tokens": 400, "temperature": 0,
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": PROMPT.format(find=find)},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(small).decode("ascii")}}]}]}
     owns = client is None
     client = client or httpx.Client(timeout=TIMEOUT_S, follow_redirects=False, trust_env=False)
     try:
-        response = client.post(URL, headers={"api-subscription-key": key}, json=body)
+        response = client.post(server.rstrip("/") + PATH, headers=headers, json=body)
+        if response.status_code == 401:
+            raise LookError("Smara no longer accepts this PC, so no picture was read. Tell the owner to sign in again under Settings.")
+        if response.status_code == 429:
+            try: said = str(response.json()["error"]["message"])[:200]
+            except (ValueError, KeyError, TypeError): said = "Smara is busy."
+            raise LookError(said + " No picture was read; use the list from computer_observe.")
         if response.status_code != 200:
             raise LookError(f"The picture model answered with an error ({response.status_code}). Try computer_observe again, or tell "
                             "the owner which button you could not find.")

@@ -54,7 +54,7 @@ export default function NativeAskCard({ request, waiting, relevant, agentName, o
     {view.detail && <><button type="button" className="text-button ask-toggle" aria-expanded={showDetail} onClick={() => setShowDetail(value => !value)}>{showDetail ? "Hide details" : "Show details"}</button>
       {showDetail && <pre className="ask-detail">{view.detail}</pre>}</>}
     {canAnswer && !!view.pictures?.length && <label className="ask-pictures"><input type="checkbox" checked={pictures} onChange={event => setPictures(event.target.checked)} />
-      {" "}Also let Smara send a screenshot of {view.pictures.join(", ")} to Gemma 4 when it can't find a button by name (uses your Sarvam key)</label>}
+      {" "}Also let Smara send a screenshot of {view.pictures.join(", ")} to Gemma 4, Smara's picture model, when it can't find a button by name</label>}
     <div className="ask-actions">
       {canAnswer ? <><button className="primary" onClick={() => onDecide(true, pictures && view.pictures ? { pictures: view.pictures } : undefined)}>{view.allow ?? "Allow"}</button><button onClick={() => onDecide(false)}>{view.deny ?? "Don't allow"}</button></>
         : <><p>This kind of request can't be approved from Smara.</p><button onClick={() => onDecide(false)}>Decline</button></>}

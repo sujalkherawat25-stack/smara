@@ -24,6 +24,7 @@ def setup(tmp_path, monkeypatch):
     write_object(grant_path(tmp_path), grant)
     backend = Fake()
     backend.elements = backend.elements[:3]          # no password box: a screenshot of a screen with one never leaves the PC (below)
+    monkeypatch.setattr(native_look, "available", lambda: True)
     return Computer(tmp_path, backend), backend, tmp_path
 
 
@@ -141,6 +142,21 @@ def test_look_is_refused_for_an_app_the_owner_did_not_tick_and_nothing_is_sent(s
     assert nc.approval_mode("computer_look") == "approve" and "computer_look" not in nc.CHANGING     # no card; allowed in Look only
 
 
+def test_signed_out_a_look_is_neither_offered_nor_tried_and_the_last_look_stays_good(setup, monkeypatch):
+    computer, backend, _ = setup
+    computer_control.save_picture_apps(["fixture.exe"])
+    monkeypatch.setattr(native_look, "available", lambda: False)
+    sent = []
+    monkeypatch.setattr(native_look, "ask", lambda *a, **k: sent.append(a))
+    seen = computer.call("computer_observe", {"window_id": "7"})
+    assert "picture_model" not in seen                                          # not offered
+    looks = len([c for c in backend.calls if c[0] == "observe"])
+    with pytest.raises(ValueError, match="not signed in to Smara.*Nothing was sent.*Do not try computer_look again"):
+        computer.call("computer_look", {"window_id": "7", "find": "the X"})
+    assert sent == [] and len([c for c in backend.calls if c[0] == "observe"]) == looks   # no new look taken
+    computer.call("computer_act", {"observation_id": seen["observation_id"], "action": "click", "element_index": 2})   # still good
+
+
 def test_a_place_inside_a_listed_control_is_that_control_so_its_own_name_is_checked(setup, monkeypatch):
     computer, backend, _ = setup
     computer_control.save_picture_apps(["fixture.exe"])
@@ -218,33 +234,44 @@ def test_a_big_screenshot_is_made_smaller_before_it_is_sent():
     assert native_look.shrink(same) == (same, 400, 300)
 
 
-def test_one_screenshot_goes_to_gemma4_and_a_failure_says_what_to_do():
+VIA = ("https://smara.test/munim", {"Authorization": "Bearer sma_test"})
+
+
+def test_one_screenshot_goes_to_gemma4_through_smaras_own_model_api_and_a_failure_says_what_to_do():
     seen = {}
 
     def answer(request):
-        seen.update(url=str(request.url), key=request.headers.get("api-subscription-key"), body=json.loads(request.content))
+        seen.update(url=str(request.url), auth=request.headers.get("authorization"), body=json.loads(request.content))
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"found": true, "label": "Close", "box_2d": [0, 0, 100, 100], "answer": "x"}'}}]})
     with httpx.Client(transport=httpx.MockTransport(answer)) as client:
-        got = native_look.ask(png(), "the X", key="test-key", client=client)
-    assert seen["url"] == native_look.URL and seen["key"] == "test-key" and seen["body"]["model"] == "gemma4"
+        got = native_look.ask(png(), "the X", via=VIA, client=client)
+    # the same server API and owner token as Smara's chat model; no key of any provider on this PC
+    assert seen["url"] == "https://smara.test/munim/bridge/llm/v1/chat/completions" and seen["auth"] == "Bearer sma_test"
+    assert seen["body"]["model"] == "gemma4"
     parts = seen["body"]["messages"][0]["content"]
     assert "the X" in parts[0]["text"] and parts[1]["image_url"]["url"].startswith("data:image/png;base64,") and len(parts) == 2
     assert got["rect"] == [0, 0, 40, 30]
     with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(500, json={"error": "secret detail"}))) as client:
         with pytest.raises(native_look.LookError, match=r"error \(500\)") as failed:
-            native_look.ask(png(), "the X", key="test-key", client=client)
+            native_look.ask(png(), "the X", via=VIA, client=client)
     assert "secret detail" not in str(failed.value)
+    limit = {"error": {"message": "Today's Smara usage limit is reached."}}
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(429, json=limit))) as client:
+        with pytest.raises(native_look.LookError, match="usage limit is reached. No picture was read"):
+            native_look.ask(png(), "the X", via=VIA, client=client)
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(401))) as client:
+        with pytest.raises(native_look.LookError, match="sign in again"):
+            native_look.ask(png(), "the X", via=VIA, client=client)
     with pytest.raises(native_look.LookError, match="Say what to find"):
-        native_look.ask(png(), "  ", key="test-key")
+        native_look.ask(png(), "  ", via=VIA)
 
 
-def test_without_a_sarvam_key_nothing_is_sent(monkeypatch):
-    from smara import native_documents
-
-    def no_key():
-        raise native_documents.DocumentError("no key")
-    monkeypatch.setattr(native_documents, "sarvam_key", no_key)
-    with pytest.raises(native_look.LookError, match="No Sarvam key.*Nothing was sent"):
+def test_signed_out_nothing_is_sent_and_no_sarvam_key_is_needed_or_used(monkeypatch):
+    from smara import native_documents, native_voice
+    monkeypatch.setattr(native_voice, "hosted_route", lambda: None)
+    monkeypatch.setattr(native_documents, "sarvam_key", lambda *a: pytest.fail("the owner's own Sarvam key is never used"))
+    assert native_look.available() is False
+    with pytest.raises(native_look.LookError, match="not signed in to Smara.*Nothing was sent"):
         native_look.ask(png(), "the X")
 
 

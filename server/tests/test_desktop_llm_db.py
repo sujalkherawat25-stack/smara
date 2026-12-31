@@ -64,3 +64,48 @@ async def test_the_daily_budget_is_shared_with_the_chat(env):
         env.app.state.llm = ScriptLLM(say("no"))
         r = await http.post(URL, json=BODY, headers={"Authorization": f"Bearer {token}"})
         assert r.status_code == 429 and "limit" in r.json()["error"]["message"]
+
+
+class PictureLLM(ScriptLLM):
+    """The chat's model plus Gemma 4, asked for by name (Smara for Windows finding a button on a screenshot)."""
+
+    def __init__(self, *steps):
+        super().__init__(*steps)
+        self.looked = []
+
+    async def picture(self, model, messages, max_tokens=600):
+        self.looked.append((model, max_tokens, json.loads(json.dumps(messages))))
+        return {"content": '{"found": true, "label": "Close", "box_2d": [10, 900, 60, 950]}',
+                "_usage": {"model": model, "prompt": 900, "completion": 30, "total": 930}}
+
+
+SHOT = {"model": "gemma4", "max_tokens": 400, "messages": [{"role": "user", "content": [
+    {"type": "text", "text": "Where is the X that closes the popup?"},
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]}]}
+
+
+async def test_gemma4_is_asked_for_by_name_like_smaras_own_model_and_counted_the_same_way(env):
+    async with api(env) as http:
+        token, _ = await owner_token(env, http)
+        env.app.state.llm = llm = PictureLLM()
+        r = await http.post(URL, json=SHOT, headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 200, r.text
+        assert r.json()["model"] == "gemma4" and '"found": true' in r.json()["choices"][0]["message"]["content"]
+        model, room, messages = llm.looked[0]
+        assert model == "gemma4" and room == 400 and messages[0]["content"][1]["type"] == "image_url"   # the picture itself
+        assert llm.seen == []                                                     # the chat's model was not used
+        row = await one(env.pool, "select model, caller, total_tokens from llm_usage where tenant_id = %s", env.t.id)
+        assert (row["model"], row["caller"], row["total_tokens"]) == ("desktop:gemma4", "desktop-look", 930)
+        listed = (await http.get("/bridge/llm/v1/models", headers={"Authorization": f"Bearer {token}"})).json()["data"]
+        assert [m["id"] for m in listed] == ["smara", "gemma4"]
+
+
+async def test_gemma4_takes_no_tools_and_any_other_name_is_smaras_own_model(env):
+    async with api(env) as http:
+        token, _ = await owner_token(env, http)
+        env.app.state.llm = llm = PictureLLM(say("Namaste"))
+        r = await http.post(URL, json={**SHOT, "tools": [{"type": "function", "function": {"name": "read_file"}}]},
+                            headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 400 and llm.looked == []
+        r = await http.post(URL, json={**BODY, "model": "gpt-9"}, headers={"Authorization": f"Bearer {token}"})
+        assert r.json()["model"] == "smara" and r.json()["choices"][0]["message"]["content"] == "Namaste" and llm.looked == []

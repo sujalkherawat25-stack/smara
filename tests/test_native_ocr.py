@@ -120,3 +120,24 @@ def test_windows_reads_a_button_and_its_place():
     if not found: pytest.skip("no reading language is installed on this PC")
     add = next(i for i in found if i["text"] == "ADD")
     assert 595 <= add["rect"][0] <= 610 and 115 <= add["rect"][1] <= 135 and ocr.read(b"not a picture") == []
+
+
+def test_the_list_reads_top_to_bottom_with_a_tiles_words_under_the_tile(page):
+    """31 Dec 2026: the window was read level by level, so the reels came before the profile above them, and the first reel's
+    words ("NEW ARRIVALS") were at the end of the list, apart from its tile. The job opened a later reel as the newest."""
+    computer, backend = page
+    backend.title = "Instagram"
+    backend.elements = [element(0, "Document", "Instagram", (0, 40, 400, 300), order=[0]),
+                        element(1, "Hyperlink", "View Count Icon 11", (0, 150, 190, 290), order=[0, 1, 0, 0]),       # first reel
+                        element(2, "Hyperlink", "View Count Icon 187", (200, 150, 390, 290), order=[0, 1, 0, 1]),
+                        element(3, "Hyperlink", "example_shop", (10, 50, 120, 70), order=[0, 0])]                 # the profile, above
+    backend.words = [{"text": "NEW ARRIVALS,", "rect": [20, 260, 120, 276]}, {"text": "Weekend offer", "rect": [220, 260, 330, 276]},
+                     {"text": "Watermark of the site", "rect": [250, 80, 390, 96]}]
+    tree = computer.call("computer_observe", {"window_id": "7"})["tree"].splitlines()
+    names = [line.split('"')[1] for line in tree]
+    assert names == ["Instagram", "example_shop", "View Count Icon 11", "NEW ARRIVALS,", "View Count Icon 187", "Weekend offer",
+                     "Watermark of the site"]                    # words on no control go last
+    under = next(line for line in tree if "ARRIVALS" in line)
+    assert under.startswith(" ") and "PictureText" in under      # indented under its tile
+    act(computer, {"action": "click", "element_index": index_of(computer, "NEW ARRIVALS,")})
+    assert ("click", 70, 268, "left", 1) in backend.calls       # still clicked at its own place

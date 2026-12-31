@@ -114,6 +114,10 @@ class OwnerMoved(ValueError):
     """The owner took the mouse while Smara was moving it; Smara let go before pressing anything."""
 
 
+class Covered(ValueError):
+    """Something of the same app (a panel, a pop-up) is drawn over the control, so a click there would press that instead."""
+
+
 # UI Automation property and pattern numbers (UIAutomationClient.h).
 CACHED_PROPERTIES = (30001, 30002, 30003, 30005, 30010, 30011, 30019, 30022)   # rectangle, process, type, name, enabled, id, password, offscreen
 VALUE_PROPERTY = 30045
@@ -335,12 +339,14 @@ class WindowsBackend:
             from pywinauto.uia_defines import IUIA
             request = IUIA().iuia.CreateCacheRequest()
             for number in CACHED_PROPERTIES: request.AddProperty(number)
-            queue = [(IUIA().iuia.ElementFromHandle(hwnd), 0, None)]
+            # Read level by level, so a cut-off long page still shows the window's own controls; each element keeps its place in
+            # the window's outline (`order`) so the list can be read top to bottom, a card's words under the card.
+            queue = [(IUIA().iuia.ElementFromHandle(hwnd), 0, None, [])]
             while queue and len(elements) < max_elements and visited < 2500:
-                node, depth, page = queue.pop(0)
+                node, depth, page, path = queue.pop(0)
                 try: children = self._children(node, request)
                 except Exception: continue
-                for child in children:
+                for position, child in enumerate(children):
                     visited += 1
                     try:
                         if child.CachedIsOffscreen: continue
@@ -348,12 +354,12 @@ class WindowsBackend:
                     except Exception: continue
                     r = item["rect"]
                     if r[2] <= r[0] or r[3] <= r[1]: continue
-                    item["depth"] = depth
+                    item["depth"] = depth; item["order"] = path + [position]
                     if item["type"] in {"Edit", "ComboBox"}: item["in_page"] = page is not None
                     interesting = item["type"] not in {"Pane", "Group", "Custom", "Image", "Separator"} or item["name"]
                     if interesting and len(elements) < max_elements:
                         item["index"] = len(elements); handles[item["index"]] = (UIAElementInfo(child), item["name"], page); elements.append(item)
-                    queue.append((child, depth + 1, page or (r if item["type"] == "Document" else None)))
+                    queue.append((child, depth + 1, page or (r if item["type"] == "Document" else None), item["order"]))
         image, capture = (self._capture(hwnd, (left, top, right, bottom)) if screenshot else (None, None))
         shown = self.foreground_ok(hwnd)
         fingerprint = hashlib.sha256(repr([(e["type"], e["name"], e.get("value", "")) for e in elements]).encode()).hexdigest()
@@ -524,7 +530,19 @@ class WindowsBackend:
             how = self._press(hwnd, element) if button == "left" and count == 1 else None
             if how: return how
             self._assert_target_point(hwnd, *points[0])
-        x, y = next((p for p in free if self._lands_on(element, *p)), free[0])
+        place, over = None, []
+        for point in free:
+            hit = self._hit(element, *point)
+            if hit is True: place = point; break
+            over.append(hit)
+        if place is None:
+            # 31 Dec 2026: Instagram's search panel lay over the first reel; the tree still listed the reel, and three clicks on it
+            # pressed the panel. When every place is plainly something else, say what it is instead of clicking it.
+            if over and all(isinstance(o, str) for o in over):
+                raise Covered(f"That control is under {over[0]}, drawn over it where it would be clicked. Close that first "
+                              "(often Escape or its Close button), then observe again.")
+            place = free[0]
+        x, y = place
         self.click(target, x - window[0], y - window[1], button=button, count=count)
 
     @staticmethod
@@ -537,18 +555,33 @@ class WindowsBackend:
         at = lambda fx, fy: (int(left + (right - left) * fx), int(top + (bottom - top) * fy))
         return [at(.5, .5)] + [at(fx, fy) for fy in (.5, .2, .8) for fx in (.5, .15, .85) if (fx, fy) != (.5, .5)]
 
-    def _lands_on(self, element, x, y):
-        """Whether a click here reaches this element (or something inside it) rather than a pop-up drawn over it."""
+    def _hit(self, element, x, y):
+        """What a click here reaches: True for this element (or a part drawn inside it); a short description of the other control of
+        this window that is on top; None when that cannot be told (the page does not answer, or the answer is a container of it)."""
         try:
             from pywinauto.uia_defines import IUIA
             uia = IUIA().iuia
             hit = uia.ElementFromPoint(wintypes.POINT(x, y))
-            for _ in range(12):
-                if not hit: return False
-                if uia.CompareElements(hit, element.element): return True
-                hit = uia.ControlViewWalker.GetParentElement(hit)
-        except Exception: pass
-        return False
+            if not hit: return None
+            walker, live = uia.ControlViewWalker, element.element
+            node = hit
+            for _ in range(25):
+                if not node: break
+                if uia.CompareElements(node, live): return True
+                node = walker.GetParentElement(node)
+            node = live
+            for _ in range(25):                     # the page answered with something that holds the control: no answer
+                node = walker.GetParentElement(node)
+                if not node: break
+                if uia.CompareElements(node, hit): return None
+            if hit.CurrentProcessId != live.CurrentProcessId: return None     # another program's window: _over tells that
+            r, own = hit.CurrentBoundingRectangle, live.CurrentBoundingRectangle
+            if r.left >= own.left - 4 and r.top >= own.top - 4 and r.right <= own.right + 4 and r.bottom <= own.bottom + 4: return True
+            kind = IUIA().known_control_type_ids.get(hit.CurrentControlType, "Custom")
+            name = " ".join((hit.CurrentName or "").split())[:60]
+            return f'{kind} "{name}"' if name else f"an unnamed {kind}"
+        except Exception:
+            return None
 
     def _press(self, hwnd, element):
         """Use a control that another window covers the way Windows itself offers (no pointer). None when it has no such way."""

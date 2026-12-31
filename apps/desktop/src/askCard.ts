@@ -14,7 +14,7 @@ export const toolWords = (tool: string) => tool.replace(/^mcp__conn_[a-z0-9_]+__
 export type AskView = { title: string; summary: string; detail: string; kind: "command" | "files" | "browser" | "computer" | "access" | "tool" | "team"; risky: boolean;
   /** Button words when "Allow" and "Don't allow" would not fit (a plan says Go, a skill says Save it). */
   allow?: string; deny?: string;
-  /** The apps an app-access card may also allow screenshots for (sent to Sarvam's Gemma 4 when a button has no name). */
+  /** The apps an app-access card may also allow screenshots for (sent to Gemma 4, Smara's picture model, when a button has no name). */
   pictures?: string[] };
 
 const RISKY = /\b(send|submit|pay|payment|delete|remove|publish|post|transfer|upload|sign in|login|log in|purchase|buy|confirm)\b/i;

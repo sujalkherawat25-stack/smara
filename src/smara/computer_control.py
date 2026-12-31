@@ -7,7 +7,7 @@ movement and typing:
   Written by the on-screen Smara bar (Rust, atomic rename), the Ctrl+Alt+Esc hotkey and Settings. Stop revokes every
   grant made before ``stop_at``; Pause holds every agent until Resume. An unreadable file counts as paused.
 * ``computer-apps.json``  ``{"apps": ["excel.exe", ...]}``: the apps a grant may control (process file names).
-* ``computer-pictures.json``  ``{"apps": [...]}``: the apps whose screenshots Smara may send to Sarvam's Gemma 4 (native_look) when
+* ``computer-pictures.json``  ``{"apps": [...]}``: the apps whose screenshots Smara may send to Gemma 4, Smara's picture model (native_look) when
   a window's list of controls does not name what it needs. None until the owner ticks one.
 * ``computer-activity.json``  the last step (app, window title, action, time), shown on the bar.
 

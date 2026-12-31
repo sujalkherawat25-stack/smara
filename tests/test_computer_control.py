@@ -78,6 +78,32 @@ def test_windows_backend_halt_check():
         backend._check_halt()
 
 
+def test_a_click_on_a_control_under_a_panel_says_what_is_on_top_and_presses_nothing(monkeypatch):
+    from smara import native_windows
+    from smara.native_windows import Covered, WindowsBackend
+    monkeypatch.setattr(native_windows.time, "sleep", lambda _: None)
+    backend = object.__new__(WindowsBackend)
+    rect = type("Rect", (), {"left": 256, "top": 753, "right": 607, "bottom": 1300})()
+    tile = type("Info", (), {"rectangle": rect})()
+    backend._cache = {"o": {1: (tile, "View Count Icon 11", None)}}
+    backend._element = lambda oid, index: tile
+    backend.activate = lambda target: 5
+    backend.gui = type("Gui", (), {"GetWindowRect": staticmethod(lambda hwnd: (0, 0, 1938, 1038))})()
+    backend._over = lambda hwnd, x, y: None
+    clicks = []
+    backend.click = lambda target, x, y, **k: clicks.append((x, y))
+    backend._hit = lambda element, x, y: 'Group "Close Search"'               # a search panel lies over the whole tile
+    with pytest.raises(Covered, match='under Group "Close Search".*Close that first'):
+        backend.click_element("t", "o", 1, None)
+    assert clicks == []
+    backend._hit = lambda element, x, y: True if x > 500 else 'Group "Close Search"'    # its right part is still free
+    backend.click_element("t", "o", 1, None)
+    assert clicks[-1][0] > 500
+    backend._hit = lambda element, x, y: None                                     # the page cannot tell: click as before
+    backend.click_element("t", "o", 1, None)
+    assert clicks[-1] == (431, 895)
+
+
 def test_app_grants_reach_only_the_allowed_apps(env, tmp_path):
     computer, backend, _ = env
     write_object(grant_path(tmp_path), {"id": "g3", "enabled": True, "scope": "apps", "apps": ["excel.exe"], "actions": 0,

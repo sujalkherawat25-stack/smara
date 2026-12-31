@@ -101,11 +101,25 @@ Found from a real run: the managed browser (`browser_open`, Playwright) is block
 
 Ideas came from reading OpenSky, openSkydive, OpenDive and Windows-MCP (reading controls in bulk, pressing by control, chained actions, yielding to the owner). No code was copied.
 
-## Screenshots read by Gemma 4, for apps the owner ticks (31 Dec 2026)
-Some things a window shows are in neither the list of controls nor the words read off the picture on this PC, such as an icon-only button (a popup's X, a send arrow), a canvas or a chart. `computer_look(window_id, find)` sends that one window's screenshot to Sarvam's Gemma 4 and gets back where the thing is, on a 0-1000 grid (`native_look`).
+## Screenshots read by Gemma 4 (Smara's picture model), for apps the owner ticks (31 Dec 2026)
+Some things a window shows are in neither the list of controls nor the words read off the picture on this PC, such as an icon-only button (a popup's X, a send arrow), a canvas or a chart. `computer_look(window_id, find)` sends that one window's screenshot to Gemma 4, one of Smara's models, and gets back where the thing is, on a 0-1000 grid (`native_look`).
 - **Off for every app until the owner ticks it.** The ticks are in Settings > Windows apps, and on the card that lets Smara use an app ("Also let Smara send a screenshot…"). They are kept in `computer-pictures.json`. An app that is not ticked is refused with nothing sent. The tool needs no card of its own: the tick is the owner's OK. It runs in Look only too, because it changes nothing.
 - **Code decides what the place is.** A place inside a listed control is that control, so a click is checked against the control's own name. Otherwise it becomes words-on-the-picture (`PictureText`), named by what the model saw and clicked only where the picture still looks the same. A Send or Pay icon is checked like any other: the real model named a paper-plane icon "Send", and that click still asks.
 - **Never for a money, code, password or file screen**, even in a ticked app. This covers a ticked browser showing a bank, tax or payment page, a title asking for an OTP, a password, PIN or card field on screen, and a file picker that shows the owner's file names. Nothing is sent and Smara is told to use the list of controls instead. This came from a review of PR 392 (31 Dec 2026).
 - Real Gemma 4 try on made-up screens: it found a popup's drawn X, a search icon and a send arrow in about a second each, and said a button that was not there was not there.
-- The screenshot is made at most 1280 pixels on its longest side before it is sent. It uses the owner's Sarvam key (`native_documents.sarvam_key`); without one, nothing is sent.
+- The screenshot is made at most 1280 pixels on its longest side before it is sent. It goes through the owner's Smara sign-in to the server's model API (`/bridge/llm/v1/chat/completions`, model `gemma4`), the same way as Smara's chat model: no key on this PC, the server's own provider key, and it counts toward the owner's daily Smara use. The owner's own Sarvam key is never used for it. Signed out, nothing is sent and the look is not offered.
 
+
+## Seeing the page and fewer wasted steps (31 Dec 2026)
+The owner's tries on 0.2.89 (latest Instagram reel, a LinkedIn like, Notepad) were slow and once wrong. From the chat log:
+* **The next page went into the site, not the address bar.** Ctrl+L did not reach Brave's address bar, so the address was typed into Instagram's own search box.
+  Its search panel then lay over the reels, and the job waited 8 seconds for a page title that never changes on Instagram. Now the address is typed only while
+  the browser's own address bar has the keyboard (Ctrl+L is tried twice; otherwise a new tab). The wait for a new title is at most 2 seconds: the next look waits for the page.
+* **Clicks pressed a panel lying over the control.** The list still named the covered reel, and three clicks on it pressed the panel. Before a click, UI Automation
+  says what is at that point. When every place on the control is plainly something else of the same window, the step is refused and names what is on top.
+  When the answer is unclear (a page that does not say, or a container of the control), it clicks as before.
+* **The list was read level by level.** The reels came before the profile above them, and words read off a reel's picture were listed at the very end, apart
+  from the reel. The first job opened a reel that was still loading and called it the newest. The list now reads top to bottom in the window's outline, and words
+  on the picture sit under the control they lie on. Reading stays level by level, so a cut-off long page still shows the window's own controls.
+* **Steps that could not work.** A scroll with no place now scrolls the middle of the page instead of being refused. The screenshot reader is offered only when
+  this PC is signed in to Smara, and it checks that before it takes a new look, so a failed try no longer makes the model's last look stale.
