@@ -16,7 +16,7 @@ This applies in the owner's **Auto** mode (the default) and in **Full auto**, wh
   - a password, OTP or PIN, and credential or key stores;
   - deleting or overwriting the owner's own files.
 - Sending, posting, submitting, opening any page, using a new app, saving new files in the project, and Smara's other tool cards all go ahead with no card.
-- The screen and browser tools let such a step run at once (logged as `full_auto`), so no extra turn is spent. A web page may send what the step makes it send, but a delete or a payment the page makes by itself (`DELETE`, or an address naming delete, pay, order, checkout …) is still stopped. The card for that step then asks.
+- The screen and browser tools let such a step run at once (logged as `full_auto`), so no extra turn is spent. A web page may send what the step makes it send, except when its address (query included, as in `?op=delete`) or the operation its body names (a GraphQL mutation or `operationName`, an `action`/`op` field) is a delete or a payment, or the body is compressed and cannot be read. That request is stopped and the step then asks. Only operation names are read, not the message text, so a message that mentions an order is not held for its words. On a tax, bank or payment site, or a checkout, cart, order or billing page (query included), a step never sends without the owner.
 - Commands and requests for wider file or network access still ask. In this engine they are exactly the requests that would run something outside the sandbox (or delete), and the owner's standing rule is that nothing bypasses the sandbox.
 - A hidden web request (`fetch_url`) that would carry text read from the PC still asks. Unlike a page opened in the owner's browser, nobody sees it, and it is how a poisoned page or file would leak the owner's files.
 - **The owner's own words.** "Don't ask me before sending" (or posting, opening pages, clicks, apps, files; "don't ask for anything" means all of them) counts only where the owner wrote or said it:
@@ -25,6 +25,7 @@ This applies in the owner's **Auto** mode (the default) and in **Full auto**, wh
   - an employee's Job & rules that the owner saved in Settings or the Job panel.
 
   A job handed over from a chat follows what was said in that chat. Code reads the engine's record of the hand-over for this, never the model's words. Words on a site, in an email, a file, a skill or a teammate's report never count, and the model's team tools cannot set them.
+- "Don't ask" is about the owner's own cards only. "Don't ask me …" counts. A bare "don't ask" counts only before "before", "first", "for permission" or at the end of a clause. "Don't ask him for his email", "don't ask for payment yet" and "don't ask anything else", which are about someone else, turn nothing off.
 - The note above the message box says what won't be asked, with **Ask me again**. "Ask me again before posting" takes one kind back. What always asks is the same as in Full auto. Look only skips nothing.
 
 **Leaving Look only with one tap** (31 Dec 2026). The PC was left in Look only. An employee's LinkedIn job was refused click after click and kept trying. It asked for Brave three times in seven minutes, opened page after page by address instead of clicking (a card each), and the mode menu could not be changed while it worked. Now:

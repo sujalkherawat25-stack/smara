@@ -20,7 +20,7 @@ from pathlib import Path
 import re
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 import uuid
 
 from .managed_browser import KEEP_LOOKS, ManagedBrowser, StaleObservation, WindowClosed
@@ -144,9 +144,34 @@ def unchanged(shown, now):
 FULL_AUTO_HOLDS = re.compile(r"delete|remove|erase|destroy|wipe|pay|checkout|order|purchase|refund|transfer|billing|subscri", re.I)
 
 
-def full_auto_holds(method, url) -> bool:
-    """In Full auto a page may send what a step makes it send, except a delete or a payment: those still wait for the owner."""
-    return method == "DELETE" or bool(FULL_AUTO_HOLDS.search(urlsplit(str(url or "")).path))
+# The operation a request names in its body: a GraphQL operation or mutation, or an "action"/"op" field in JSON or a form. Only
+# these names are read, not the text being sent, so a message that mentions "order" or "pay" is not held for its words.
+OPERATION = re.compile(rb'"(?:operationName|action|op|operation|intent|mutation)"\s*:\s*"([^"]{1,160})"|\bmutation\s+([A-Za-z_]\w{0,160})'
+                       rb'|(?:^|&)(?:action|op|operation|intent|operationName)=([^&]{1,160})')
+
+
+def full_auto_holds(method, url, body=b"", headers=None) -> bool:
+    """In Full auto a page may send what a step makes it send, except a delete or a payment: those still wait for the owner.
+    Read from the address with its query (`?action=delete`, a GraphQL queryId) and the operation the body names."""
+    if method == "DELETE":
+        return True
+    where = urlsplit(str(url or ""))
+    if FULL_AUTO_HOLDS.search(unquote_plus(where.path + "?" + where.query)):
+        return True
+    if str((headers or {}).get("content-encoding") or "").strip().lower() not in ("", "identity"):
+        return True                                       # a compressed body cannot be read: it waits, as before Full auto
+    body = bytes(body or b"")[:400_000]
+    names = b" ".join(next(group for group in found.groups() if group) for found in OPERATION.finditer(body))
+    return bool(FULL_AUTO_HOLDS.search(unquote_plus(names.decode("utf-8", "replace"))))
+
+
+def full_auto_may_send(url) -> bool:
+    """In Full auto a routine step may send, except on a tax, bank or payment site, or a checkout, cart, order or billing page,
+    read from the address with its query ("?step=checkout" is a checkout page too)."""
+    where = urlsplit(str(url or ""))
+    address = unquote_plus(where.path + "?" + where.query)
+    return not FINANCE_HOST.search(host_of(str(url or "")) or "") and not re.search(
+        r"checkout|payment|[/=]pay\b|billing|[/=]cart\b|[/=]orders?\b", address, re.I)
 
 
 class NativeBrowser:
@@ -193,7 +218,8 @@ class NativeBrowser:
             if request.method in {"GET", "HEAD"} or self.allow_writes is True or human:
                 await route.continue_()
                 return
-            if self.allow_writes == "full" and not full_auto_holds(request.method, request.url):
+            if self.allow_writes == "full" and not full_auto_holds(request.method, request.url, request.post_data_buffer or b"",
+                                                                   request.headers):
                 await route.continue_()            # Full auto: sending goes ahead; a delete or a payment the page makes does not
                 return
             verdict = self.judge_request(request)
@@ -587,8 +613,7 @@ class NativeBrowser:
         self.page_site = site_of(note["host"])
         # Writes only during a step the owner approved; a routine step cannot send anything. In Full auto the owner chose not to be
         # asked about sending, so a routine step may send too, except on a tax, bank, payment, checkout or cart page.
-        self.allow_writes = True if confirmed else "full" if (mode == "full" and not FINANCE_HOST.search(note["host"] or "")
-                                                              and not re.search(r"checkout|payment|/pay\b|billing|/cart\b|/order", note["page"] or "", re.I)) else False
+        self.allow_writes = True if confirmed else "full" if mode == "full" and full_auto_may_send(observed["url"]) else False
         self.latest = None  # A failure cannot leave a reusable observation.
         self.actions += 1
         self.ran = (self.ran + [key, (observed["observation_id"], arguments["ref"], action)])[-60:]

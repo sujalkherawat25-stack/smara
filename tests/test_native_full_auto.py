@@ -57,6 +57,20 @@ def accepted(answer):
     ("Don't ask the client for documents again", set()),          # about the client, not the owner's cards
     ("don't ask before paying", set()),                           # paying always asks: nothing changes
     ("I don't need a report", set()),
+    # Review of PR 392 (31 Dec 2026): asking someone else for something is not about the owner's cards.
+    ("Send an invoice to Mehta without asking him for the PO number", set()),
+    ("Don't ask him for his email", set()),
+    ("Don't ask for his email address", set()),
+    ("send the reminder, don't ask for payment yet", set()),
+    ("don't ask for documents, use what is there", set()),
+    ("Draft emails without asking the client to confirm", set()),
+    ("Check why he hasn't replied; don't ask anything else", set()),
+    ("He said no, don't ask again", set()),
+    ("Never ask them for a link", set()),
+    ("don't ask me for his email", set()),
+    ("don't ask me to confirm sends", {"send"}),
+    ("don't ask for permission before posting", {"post"}),
+    ("don't ask me anything, just do it", fa.ALL),
     ("don't wait for the page to load", set()),
     ("don't take long", set()),
 ])
@@ -235,12 +249,43 @@ def test_in_full_auto_a_send_click_goes_ahead_and_is_logged_as_full_auto(compute
 
 
 @pytest.mark.parametrize("name", ["Pay invoice", "Delete invoice"])
-def test_in_full_auto_a_pay_or_delete_click_still_asks(computer, monkeypatch, name):
+@pytest.mark.parametrize("where", [{"element_index": 1}, {"x": 50, "y": 40}])          # by number, or by position on it
+def test_in_full_auto_a_pay_or_delete_click_still_asks(computer, monkeypatch, name, where):
     from smara import native_computer as nc
     machine, backend = computer
     monkeypatch.setattr(nc, "owner_mode", lambda: "full")
     backend.elements[1]["name"] = name
     seen = machine.call("computer_observe", {"window_id": "7"})
     with pytest.raises(ValueError, match="computer_act_confirmed"):
-        machine.call("computer_act", {"observation_id": seen["observation_id"], "action": "click", "element_index": 1})
+        machine.call("computer_act", {"observation_id": seen["observation_id"], "action": "click", **where})
     assert not any(call[0] in {"click_element", "click"} for call in backend.calls)
+
+
+@pytest.mark.parametrize("method, url, body, headers, held", [
+    ("POST", "https://www.linkedin.com/voyager/api/messaging?action=createMessage", b'{"body":"Your order is ready, please pay today"}', {}, False),
+    ("POST", "https://app.example/api/action?op=delete", b"", {}, True),                        # the query names a delete
+    ("POST", "https://shop.example/flow?step=checkout", b"", {}, True),
+    ("POST", "https://app.example/api/graphql", b'{"query":"mutation DeletePost($id: ID!) { deletePost(id: $id) }"}', {}, True),
+    ("POST", "https://app.example/api/graphql", b'{"operationName":"CreatePayment","variables":{}}', {}, True),
+    ("POST", "https://app.example/api/graphql", b'{"operationName":"SendMessage","variables":{"text":"delete this later"}}', {}, False),
+    ("POST", "https://app.example/rpc", b"action=remove_member&id=4", {}, True),                # a form's action field
+    ("POST", "https://app.example/rpc", b"\x1f\x8b\x08\x00", {"content-encoding": "gzip"}, True),  # unreadable: it waits
+    ("DELETE", "https://app.example/api/note/4", b"", {}, True),
+])
+def test_in_full_auto_a_page_request_is_held_when_its_address_or_operation_is_a_delete_or_a_payment(method, url, body, headers, held):
+    # Review of PR 392 (31 Dec 2026): the address path alone missed GraphQL mutations and "?op=delete".
+    from smara.native_browser import full_auto_holds
+    assert full_auto_holds(method, url, body, headers) is held
+
+
+@pytest.mark.parametrize("url, may", [
+    ("https://www.linkedin.com/messaging/thread/2-abc/", True),
+    ("https://shop.example/flow?step=checkout", False),
+    ("https://shop.example/cart", False),
+    ("https://shop.example/account/orders", False),
+    ("https://shop.example/p/border-lamp", True),
+    ("https://netbanking.hdfcbank.com/netbanking/", False),
+])
+def test_in_full_auto_a_step_may_send_except_on_a_money_page(url, may):
+    from smara.native_browser import full_auto_may_send
+    assert full_auto_may_send(url) is may

@@ -23,6 +23,7 @@ def setup(tmp_path, monkeypatch):
     grant = {"id": "g", "enabled": True, "scope": "desktop", "target": {}, "actions": 0, "expires": time.time() + 900}
     write_object(grant_path(tmp_path), grant)
     backend = Fake()
+    backend.elements = backend.elements[:3]          # no password box: a screenshot of a screen with one never leaves the PC (below)
     return Computer(tmp_path, backend), backend, tmp_path
 
 
@@ -157,7 +158,7 @@ def test_a_place_with_no_control_becomes_a_picture_item_that_can_be_clicked(setu
     monkeypatch.setattr(native_look, "ask", lambda image, find: {"found": True, "label": "Close", "answer": "An X at the top right", "rect": [300, 10, 320, 30]})
     out = computer.call("computer_look", {"window_id": "7", "find": "the X that closes the popup"})
     number = out["element_index"]
-    assert out["found"] and out["name"] == "Close" and number > 3
+    assert out["found"] and out["name"] == "Close" and number not in {e["index"] for e in backend.elements}     # a new number
     shown = native_views.load(out["observation_id"])
     assert any(e["index"] == number and e["type"] == "PictureText" and e["name"] == "Close" for e in shown["elements"])   # a card can name it
     computer.call("computer_act", {"observation_id": out["observation_id"], "action": "click", "element_index": number})
@@ -183,6 +184,30 @@ def test_the_models_answer_becomes_a_place_on_the_window():
     for text in ("I cannot see it", "[1, 2]", '{"found": tru'):
         with pytest.raises(native_look.LookError):
             native_look.parse(text, 800, 600)
+
+
+@pytest.mark.parametrize("app, title, extra, why", [
+    ("brave.exe", "HDFC Bank NetBanking - Brave", None, "money, tax, payment"),       # a ticked browser on a bank page
+    ("brave.exe", "Goods and Services Tax - Brave", None, "money, tax, payment"),
+    ("fixture.exe", "Enter OTP", None, "sign-in code"),
+    ("fixture.exe", "Fixture", {"index": 3, "type": "Edit", "name": "Password", "password": True, "sensitive": True}, "password, code or card"),
+    ("fixture.exe", "Fixture", {"index": 3, "type": "Edit", "name": "Card number", "password": False, "sensitive": True}, "password, code or card"),
+])
+def test_a_screenshot_of_a_money_code_or_password_screen_is_never_sent_even_for_a_ticked_app(setup, monkeypatch, app, title, extra, why):
+    # Review of PR 392 (31 Dec 2026): a browser ticked for LinkedIn may later show a bank or tax page, or a password or card field.
+    from test_native_computer import element
+    computer, backend, _ = setup
+    backend.window = dict(backend.window, app=app, exe=app, title=title)
+    backend.title = title
+    if extra:
+        backend.elements.append(element(extra["index"], extra["type"], extra["name"], (0, 90, 100, 110),
+                                        password=extra["password"], sensitive=extra["sensitive"]))
+    computer_control.save_picture_apps([app])
+    sent = []
+    monkeypatch.setattr(native_look, "ask", lambda *a, **k: sent.append(a))
+    with pytest.raises(ValueError, match=why + ".*never sent.*Nothing was sent"):
+        computer.call("computer_look", {"window_id": "7", "find": "the X"})
+    assert sent == []
 
 
 def test_a_big_screenshot_is_made_smaller_before_it_is_sent():

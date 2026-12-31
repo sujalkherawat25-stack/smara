@@ -66,16 +66,25 @@ def step_kind(*texts) -> str:
 
 # ---- the owner's own words ------------------------------------------------------------------------------------------------------------
 _NOT = r"(?:don'?t|dont|do not|never|no need to|stop|without)\s+(?:ever\s+)?"
+_PERMISSION = r"(?:permission|permissions|approval|approvals|confirmation|confirmations|go-ahead|ok|okay)"
+# "Don't ask me …" can only be about the owner. A bare "don't ask" is about the owner's cards only before "before", "first",
+# "for permission" or at the end of the clause: "don't ask him for his email", "don't ask for payment yet" (to a client) and
+# "don't ask anything else" (in a message) are about someone else, and turn nothing off.
+_ASK_ME = (r"(?:ask|asking)\s+(?:me|us)(?:\s+(?:before|first|again|each time|every time|about|anything|everything|whether|if|"
+           r"permission|permissions|approval|approvals|confirmation)\b|\s+to\s+(?:confirm|approve|allow)\b"
+           r"|\s+for\s+(?:my\s+|our\s+|any\s+|an?\s+)?(?:" + _PERMISSION + r"|anything|everything)\b|\s*(?:[,:;\-]|$))")
+_ASK_BARE = (r"(?:ask|asking)(?:\s+(?:before|first|permission|approval|confirmation)\b"
+             r"|\s+for\s+(?:my\s+|any\s+|an?\s+)?" + _PERMISSION + r"\b|\s*(?:[,:;\-]|$))")
 DONT_ASK = re.compile(
-    _NOT + r"(?:ask|asking)(?:\s+(?:me|us|for|before|permission|approval|confirmation|first|again)\b|\s*(?:[,:\-]|$))"
-    r"|" + _NOT + r"(?:take|taking|seek|seeking|need|needing|wait(?:ing)?\s+for|get|getting)\s+(?:my\s+|any\s+|for\s+)?"
+    _NOT + _ASK_ME + r"|" + _NOT + _ASK_BARE
+    + r"|" + _NOT + r"(?:take|taking|seek|seeking|need|needing|wait(?:ing)?\s+for|get|getting)\s+(?:my\s+|any\s+|for\s+)?"
     r"(?:permission|permissions|approval|approvals|confirmation|go-ahead)\b"
     r"|\bno (?:more )?(?:permission|permissions|approval|approvals|confirmation|confirmations)\b"
     r"|\b(?:bina|mat)\s+(?:puch|pooch|poochh)\w*|\b(?:puch|pooch|poochh)\w*\s+(?:mat|bina)\b|\bpermission\s+(?:mat|nahi|na)\b"
     r"|बिना पूछे|मत पूछ|पूछना मत|अनुमति मत|परमिशन मत", re.I)
 ASK_AGAIN = re.compile(r"\b(?:ask me (?:again|first|before)|start asking( me)?( again)?|ask (?:before|first))\b|पूछ कर|पूछकर", re.I)
 WORDS = {
-    "send": re.compile(r"\b(send|sending|sent|message|messages|messaging|reply|replies|replying|email|emails|mail|dm|dms|whatsapp|inbox|forward|connect)\b|भेज|मैसेज", re.I),
+    "send": re.compile(r"\b(send|sends|sending|sent|message|messages|messaging|reply|replies|replying|email|emails|mail|dm|dms|whatsapp|inbox|forward|connect)\b|भेज|मैसेज", re.I),
     "post": re.compile(r"\b(post|posts|posting|publish|publishing|share|sharing|comment|comments|commenting|likes|liking)\b|पोस्ट", re.I),
     "pages": re.compile(r"\b(page|pages|site|sites|website|websites|link|links|url|urls|open|opening)\b", re.I),
     "apps": re.compile(r"\b(app|apps|access|brave|chrome|edge|window|windows|screen)\b", re.I),
