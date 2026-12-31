@@ -124,8 +124,11 @@ def describe_tool(params: dict) -> str:
     tool = named.group(1) if named else ""
     path = str(given.get("path") or "an unnamed file")[:300]
     if params.get("serverName") == "smara_readers" and tool == "image_analyze":
-        return (f"UPLOAD A PICTURE from your PC to Sarvam, an outside AI service, to read it: {path}\nThe whole picture is "
-                "sent, including any names, numbers or other private details on it. Sarvam may charge for this."
+        from .native_documents import picture_route
+        where = ("Sarvam, an outside AI service, with your Sarvam key (Sarvam may charge for this)" if picture_route() == "sarvam"
+                 else "Smara's picture model (Gemma 4) through Smara's server")
+        return (f"SEND A PICTURE from your PC to {where}, to read it: {path}\nThe whole picture is "
+                "sent, including any names, numbers or other private details on it."
                 + (f"\nQuestion asked about it: {str(given.get('question'))[:250]}" if given.get("question") else ""))
     if params.get("serverName") == "smara_readers" and tool == "document_ocr":
         return (f"UPLOAD A FILE from your PC to Sarvam, an outside AI service, to read its text: {path}\nThe whole document "

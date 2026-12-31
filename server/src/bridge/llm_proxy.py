@@ -7,8 +7,9 @@ The owner does not need an API key: the Smara app's default model profile points
 says where a button is, for the app's screen control), and anything else is "smara", the server's own pick (the model the chat
 uses). Pictures reach a model that reads text only as written readings (see pictures.py). Usage, readings included, is
 recorded in llm_usage like any chat run, so it shares the owner's one daily token budget (OWNER_DAILY_TOKENS), and one PC
-can have only a couple of calls in flight so a looping run cannot starve the shops' chats.
+can have only a couple of calls in flight (more wait their turn) so a looping run cannot starve the shops' chats.
 Streaming requests are answered with the whole reply as one event (enough for every OpenAI-compatible client)."""
+import asyncio
 import json
 import logging
 import time
@@ -25,6 +26,8 @@ router = APIRouter(prefix="/bridge/llm/v1")
 
 MAX_BODY = 12_000_000         # bytes; room for the pictures Smara for Windows resends with each step (it keeps only the latest)
 IN_FLIGHT = 2                 # calls one shop may have running at the same time
+MAX_WAITING = 6               # calls from one shop that may wait for a free turn; more are refused
+QUEUE_WAIT_S = 120            # how long one waits for its turn
 MODEL_NAME = "smara"
 PICTURE_MODELS = {"gemma4"}   # asked for by name; the same provider and key as the chat's model
 PICTURE_TOKENS = 800          # where a button is, in a few words: no room for a long answer
@@ -67,8 +70,21 @@ async def chat_completions(request: Request, authorization: str | None = Header(
             return _error(429, "Today's Smara usage limit is reached (shared with your WhatsApp/Telegram chat). It resets over "
                                "the next 24 hours, or add your own API key under Settings > Models > Advanced.", "rate_limit_error")
     busy = app.state.__dict__.setdefault("desktop_llm_busy", {})
+    waiting = app.state.__dict__.setdefault("desktop_llm_waiting", {})
+    # 31 Dec 2026: three employees working at once on one PC; the third call was turned away at once, the engine's quick retries
+    # met the same answer and a whole job ended as failed. A call now waits its turn for a while; only a long queue is refused.
     if busy.get(tid, 0) >= IN_FLIGHT:
-        return _error(429, "Smara is already answering two requests from this PC; try again in a moment.", "rate_limit_error")
+        if waiting.get(tid, 0) >= MAX_WAITING:
+            return _error(429, "Smara is already answering several requests from this PC; try again in a moment.", "rate_limit_error")
+        waiting[tid] = waiting.get(tid, 0) + 1
+        try:
+            deadline = time.monotonic() + QUEUE_WAIT_S
+            while busy.get(tid, 0) >= IN_FLIGHT and time.monotonic() < deadline:
+                await asyncio.sleep(0.25)
+        finally:
+            waiting[tid] -= 1
+        if busy.get(tid, 0) >= IN_FLIGHT:
+            return _error(429, "Smara is still answering other requests from this PC; try again in a moment.", "rate_limit_error")
     busy[tid] = busy.get(tid, 0) + 1
     try:
         if picture:

@@ -81,7 +81,7 @@ def _tool_approval(tool, params, server="smara_readers", description="Upload one
 
 def test_an_upload_approval_says_what_leaves_the_pc_and_where_it_goes():
     picture = _tool_approval("image_analyze", {"path": "pdf-previews/UDYAM/page-001.png", "question": "What is this?"})
-    for words in ("UPLOAD A PICTURE", "Sarvam", "pdf-previews/UDYAM/page-001.png", "private details", "charge", "What is this?"):
+    for words in ("PICTURE", "Gemma 4", "pdf-previews/UDYAM/page-001.png", "private details", "What is this?"):
         assert words in picture
     whole = _tool_approval("document_ocr", {"path": "bill.pdf"})
     assert "UPLOAD A FILE" in whole and "Sarvam" in whole and "bill.pdf" in whole and "whole document" in whole

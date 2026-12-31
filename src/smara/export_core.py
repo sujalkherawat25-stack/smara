@@ -51,6 +51,20 @@ def gstin_ok(value) -> bool:
         x = _GST_ALPHABET.index(ch) * (1 if i % 2 == 0 else 2)
         total += x // 36 + x % 36
     return _GST_ALPHABET[(36 - total % 36) % 36] == g[14]
+def gstin_problem(value) -> str:
+    """"" for a GSTIN that passes, else what is wrong in words: its shape, or which last character the check digit should be."""
+    g = str(value or "").strip().upper()
+    if not GSTIN.match(g):
+        return "not a GSTIN (2-digit state, 10-character PAN, entity number, Z, check character)"
+    if gstin_ok(g):
+        return ""
+    total = 0
+    for i, ch in enumerate(g[:14]):
+        x = _GST_ALPHABET.index(ch) * (1 if i % 2 == 0 else 2)
+        total += x // 36 + x % 36
+    return f"wrong check character: the 15th should be {_GST_ALPHABET[(36 - total % 36) % 36]}, not {g[14]}"
+
+
 B2CL_ABOVE = 100_000          # an inter-state sale to an unregistered buyer above this goes to B2C (Large), from Aug 2024
 FEE_SHARE = Decimal("0.08")   # a payment short of the invoice by at most this share is the bank's or platform's charges
 
