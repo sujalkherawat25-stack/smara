@@ -74,7 +74,7 @@ def page(request: Request, title: str, body: str, *, home: bool = False) -> HTML
 <a class="btn btn-primary{way_in['kind']}" href="{way_in['href']}"{way_in['target']}>{CHAT_ICON}<span>{way_in['short']}</span></a></div></header>
 <main id="main">{body}</main>
 <footer class="foot"><div class="wrap"><p>Smara is a product of <a href="https://www.syntarus.com/pages/contact">Syntarus</a>. Questions: <a href="mailto:{EMAIL}">{EMAIL}</a></p>
-<nav aria-label="Policies"><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="data-deletion">Delete your data</a></nav></div></footer>
+<nav aria-label="Policies"><a href="/smara/windows">Windows app</a><a href="/smara/android">Android app</a><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="data-deletion">Delete your data</a></nav></div></footer>
 </body></html>""")
 
 

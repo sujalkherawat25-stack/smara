@@ -13,7 +13,7 @@ from src.ingest.site_pages import EMAIL
 
 router = APIRouter()
 CONTACT = "Message 'delete my data' to Smara on WhatsApp (or Telegram, if you use Smara there), then confirm with DELETE MY ACCOUNT"
-UPDATED = "21 December 2026"
+UPDATED = "31 December 2026"
 
 
 def _doc(request: Request, title: str, content: str) -> HTMLResponse:
@@ -40,7 +40,8 @@ async def windows(request: Request):
     button = ('<p><a class="btn" href="desktop/windows" download>Download for Windows</a></p>' if manifest(request.app) else
               "<p><strong>The Windows app is not ready to download yet.</strong> Please check again in a few days.</p>")
     return _doc(request, "Smara for Windows", """
-<p>Smara for Windows lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally.
+<p>Smara for Windows lets Smara work on your own Windows PC: open a folder, use a browser where your logins stay on that PC, sync open bills from Tally,
+keep a client desk that emails your clients from your own Gmail once you approve, connect your Odoo, and talk with you out loud.
 It is a <strong>beta</strong> and runs on <strong>Windows only</strong>.</p>
 <h2>Easiest: the Microsoft Store</h2>
 <p>No Windows warning, and the Store keeps it up to date.</p>
@@ -67,10 +68,10 @@ pays, deletes or submits. See the <a href="privacy">privacy policy</a> for what 
 @router.get("/privacy", response_class=HTMLResponse)
 async def privacy(request: Request):
     return _doc(request, "Smara Privacy Policy", """
-<div class="glance"><div style="--i:0"><b>You decide what goes out</b><span>A customer is messaged only after you approve that message.</span></div>
+<div class="glance"><div style="--i:0"><b>You decide what goes out</b><span>A customer is messaged only with your approval: of that message, or of a routine that covers it.</span></div>
 <div style="--i:1"><b>We do not sell your data</b><span>And we do not use it for advertising.</span></div>
 <div style="--i:2"><b>You can erase it</b><span>Send "delete my data" to Smara and confirm.</span></div></div>
-<p>Smara is an AI assistant that works on WhatsApp and Telegram. Anyone can use it, for work or personal tasks: business owners, professionals and other knowledge workers.
+<p>Smara is an AI assistant that works on WhatsApp and Telegram, on your own Windows PC through Smara for Windows, and in the Smara app for Android. Anyone can use it, for work or personal tasks: business owners, professionals and other knowledge workers.
 Businesses can also use it to follow up on invoices their own customers have not paid, and to keep track of what they owe. It is not a debt collection service. This page says what we keep and why.</p>
 <h2>Who is responsible for what</h2>
 <p>The business that uses Smara decides which customer and supplier details to share, and is responsible to its own customers for that.
@@ -100,7 +101,16 @@ myaccount.google.com/permissions) and the token is revoked and deleted.</li>
 <li><strong>Jobs on the owner's PC (through Smara for Windows):</strong> the words of a job given from the chat, its result, and the short description shown with
 each approval pass through and are kept on our server, so the owner can answer from their chat. If a job needs a one-time code, Smara may ask the owner to
 reply with it: the reply is passed to the PC, is not added to Smara's chat history, and is cleared from the request on our server once delivered. It
-remains a message in the owner's own chat app.</li>
+remains a message in the owner's own chat app. A short report the PC sends about its day (what its client desk or a routine did, or what it
+needs) goes only to the owner's own chat and is kept there like Smara's other messages.</li>
+<li><strong>Smara for Windows, on the owner's PC:</strong> the app's chats, its client desk (clients, leads, the messages it sent, fees), the
+employees and routines the owner sets up, and its record of what it did are kept on that PC. To do a step, the app sends the AI model the
+chat and what it is working with: the text of files, emails and web pages it reads, and pictures of the windows it works in. Through Smara's
+own model these pass through our server, which keeps only how much was used, not the text or the pictures (the memory described next is separate). In Talk, what the owner says is
+sent through our server to be turned into text, and Smara's answer to be spoken; neither the sound nor the words are kept there, only a count.
+If the owner adds their own AI model or speech key instead, in the app's Settings, these go from the PC straight to the provider they chose,
+under that provider's terms. A Gmail app password, an Odoo key and the access keys of other connected services are kept on the PC, encrypted by
+Windows for that user, and are never sent to our server or to the AI model.</li>
 <li><strong>Memory from the Smara app, on once the owner signs in to Smara for Windows:</strong> each finished Desktop chat turn is stored with the
 owner's Smara memory, after secrets, card numbers, OTPs and PINs that Smara recognises are removed, so Smara can recall it later on the PC and in the
 chat. The owner can turn this off in the Smara app (Settings, Memory) or by sending "stop sharing desktop memory", and have those notes erased. The Smara app's record of
@@ -119,17 +129,20 @@ customers send to the shop's Smara number.</li></ul>
 <h2>What we do with it</h2>
 <ul><li>Answer the owner's questions, prepare statements, reports and reminders (including as PDF or Word files), and remember promises and
 notes so the owner does not have to.</li>
-<li>Customers are messaged only after the owner approves each message, only about an unpaid invoice they have with that business, and only if
-they have agreed to hear from the business on WhatsApp. A customer can reply STOP at any time and will not be messaged again by that shop.</li>
+<li>Customers and clients are messaged only with the owner's approval: of that message, or of a routine the owner approved once, which names
+who it may write to and what it may say. Messages are only about their own dealings with that business, such as an unpaid invoice, a fee or a
+document it needs. On WhatsApp, only those who have agreed to hear from the business are messaged, and a customer can reply STOP at any time and
+will not be messaged again by that shop. Smara for Windows does not send WhatsApp messages itself: it opens them in the owner's own WhatsApp.
+Its emails go from the owner's own Gmail.</li>
 <li>We never move money and never store bank passwords, card numbers, UPI PINs or OTPs. Please do not send them to Smara. If you send the
 password of a protected statement so Smara can open that file, your message is part of your chat history like any other.</li>
 <li>When Smara looks around websites on our server, it does not sign in to your accounts there.</li>
 <li>We do not use customer details for anything other than the business's own messages: no marketing, no sharing between businesses.</li></ul>
 <h2>Who processes it</h2>
-<p>Our server in India; an AI model provider (Sarvam), which reads message text and the text of files and photos, and turns voice notes into text,
-to answer; Syntarus's own memory service, which keeps notes and promises; WhatsApp (Meta), which delivers messages and files; Telegram, which delivers messages and files when the owner
-chats with Smara there; and, when you ask Smara to look something up, web search engines and the websites it opens, which receive the search words.
-Customers of a business are only ever messaged on WhatsApp.
+<p>Our server in India; an AI model provider (Sarvam), which reads message text, the text of files and photos and, for Smara for Windows, pictures
+of the windows it works in, turns voice notes and Talk into text, and turns Smara's spoken answers into speech; Syntarus's own memory service, which keeps notes and promises; WhatsApp (Meta), which delivers messages and files; Telegram, which delivers messages and files when the owner
+chats with Smara there; and, when you ask Smara to look something up, web search engines and the websites it opens, which receive the search words; Google, for an owner who connects their Gmail; and Microsoft, which delivers Smara for Windows through
+its Store. Customers of a business are messaged on WhatsApp, or by email from the owner's own Gmail.
 We do not sell data or use it for advertising.</p>
 <h2>These web pages</h2>
 <p>These pages set no cookies and have no ads or tracking scripts. Like most websites, our server may keep ordinary technical logs, such as your internet
@@ -150,14 +163,15 @@ async def terms(request: Request):
 <p>By using Smara you agree to these terms.</p>
 <h2>What Smara is</h2>
 <p>An assistant that reads your business records and the files you send, answers questions, and drafts reminders, statements and reports.
-It can make mistakes: check amounts before you approve anything. Smara never sends a message to your customers or changes an invoice without your approval. It can browse
+It can make mistakes: check amounts before you approve anything. Smara never sends a message to your customers or clients or changes an invoice without your approval, given for that message or for a
+routine you approved that covers it. With Smara for Windows it can also work in the folders and apps on your PC that you let it use. It can browse
 websites on its own to find things out (opening pages and links, using menus, searching and filling in boxes), and asks you before
 it takes a step meant to send, buy, pay, book, sign up or delete. It can make mistakes in telling these apart.
 If you go quiet after chatting with it, Smara may send you one short follow-up about that chat within 24 hours; reply
 "follow-up off" to stop these.</p>
 <h2>Your responsibilities</h2>
-<ul><li>Share only customer information you are allowed to share, and message customers only about unpaid invoices they have with you.</li>
-<li>Message only customers who have given you their number and agreed to hear from you on WhatsApp, and stop when they ask you to.</li>
+<ul><li>Share only customer information you are allowed to share, and message customers only about their own dealings with you, such as unpaid invoices.</li>
+<li>Message only customers who have given you their number or email and agreed to hear from you, and stop when they ask you to.</li>
 <li>Use Smara for your own business's invoices only, not to collect debts for anyone else, and never to threaten or pressure anyone.</li>
 <li>Do not use Smara to harass anyone or to send misleading messages.</li>
 <li>Keep your own phone and accounts secure.</li>
