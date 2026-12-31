@@ -14,9 +14,11 @@ type Question = NonNullable<ReturnType<typeof requestQuestions>>[number];
  */
 export default function NativeAskCard({ request, waiting, relevant, agentName, onDecide, onAnswer, onOpenOwner }: {
   request: Request; waiting: number; relevant: boolean; agentName: string;
-  onDecide: (allow: boolean) => void; onAnswer: (answers: Record<string, string>) => void; onOpenOwner?: () => void;
+  onDecide: (allow: boolean, extras?: { pictures?: string[] }) => void; onAnswer: (answers: Record<string, string>) => void; onOpenOwner?: () => void;
 }) {
   const [showDetail, setShowDetail] = useState(false);
+  /** An app-access card's own tick: also let Smara send these apps' screenshots to the picture model. Never ticked by itself. */
+  const [pictures, setPictures] = useState(false);
   const card = useRef<HTMLElement>(null);
   useEffect(() => { card.current?.focus({ preventScroll: true }); }, [request.id]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -51,8 +53,10 @@ export default function NativeAskCard({ request, waiting, relevant, agentName, o
     <p className="ask-summary">{view.summary}</p>
     {view.detail && <><button type="button" className="text-button ask-toggle" aria-expanded={showDetail} onClick={() => setShowDetail(value => !value)}>{showDetail ? "Hide details" : "Show details"}</button>
       {showDetail && <pre className="ask-detail">{view.detail}</pre>}</>}
+    {canAnswer && !!view.pictures?.length && <label className="ask-pictures"><input type="checkbox" checked={pictures} onChange={event => setPictures(event.target.checked)} />
+      {" "}Also let Smara send a screenshot of {view.pictures.join(", ")} to Gemma 4 when it can't find a button by name (uses your Sarvam key)</label>}
     <div className="ask-actions">
-      {canAnswer ? <><button className="primary" onClick={() => onDecide(true)}>{view.allow ?? "Allow"}</button><button onClick={() => onDecide(false)}>{view.deny ?? "Don't allow"}</button></>
+      {canAnswer ? <><button className="primary" onClick={() => onDecide(true, pictures && view.pictures ? { pictures: view.pictures } : undefined)}>{view.allow ?? "Allow"}</button><button onClick={() => onDecide(false)}>{view.deny ?? "Don't allow"}</button></>
         : <><p>This kind of request can't be approved from Smara.</p><button onClick={() => onDecide(false)}>Decline</button></>}
     </div>
   </section>;

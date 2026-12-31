@@ -8,7 +8,7 @@ import { ToolGroup } from "./ui/ToolCard";
 import NativeFiles from "./ui/NativeFiles";
 import HostedPanel from "./ui/HostedPanel";
 import WelcomeSignIn from "./ui/WelcomeSignIn";
-import { LOOK_ONLY_REASON, MODES, engineModeRequest, loadMode, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
+import { LOOK_ONLY_REASON, MENTIONS_ASKING, MODES, engineModeRequest, loadMode, lookOnlyNote, midTurnModeNote, ownerWordsRequest, planDeclines, saveMode, turnOverrides, type PermissionMode } from "./permissionMode";
 import UpdateBanner from "./ui/UpdateBanner";
 import LearnedPanel from "./ui/LearnedPanel";
 import RoutinesPanel from "./ui/RoutinesPanel";
@@ -148,11 +148,27 @@ export default function NativeApp() {
   const modeRef = useRef(mode); modeRef.current = mode;
   /** The browser helper reads the mode from this PC, not from the window: the owner's choice counts only once it is saved there. */
   const [modePending, setModePending] = useState(false);
+  /** The owner hid the Look only note; it comes back when the mode changes. */
+  const [lookOnlyHidden, setLookOnlyHidden] = useState(false);
+  /** What the owner said this chat (or the job shown in it) is not to ask about, in their own words: the note above the message box. */
+  const [dontAsk, setDontAsk] = useState<{ key: string; note: string }>({ key: "", note: "" });
+  /** The owner typed or said `text` here: code on this PC reads it for "don't ask me before …" before the message goes to Smara, so
+   *  the cards it raises already follow it. Never called for a teammate's report or a button's own words. */
+  const noteOwnerWords = async (key: string, text: string) => {
+    if (!MENTIONS_ASKING.test(text)) return;                      // nothing about asking in it: what was said before still holds
+    try {
+      const view = await invoke<{ note?: string }>("native_manage", { request: ownerWordsRequest(key, text) });
+      setDontAsk({ key, note: view.note || "" });
+    } catch { /* without it the cards ask, as before */ }
+  };
+  // The mode can be changed while Smara works (31 Dec 2026: the menu was locked during a job that Look only kept refusing):
+  // screen and browser steps read it before every step, so a waiting step goes ahead on Switch to Auto.
   const changeMode = async (next: PermissionMode) => {
     setModePending(true);
     try {
       await invoke("native_manage", { request: engineModeRequest(next) });
-      setMode(next); saveMode(window.localStorage, next);
+      setMode(next); saveMode(window.localStorage, next); setLookOnlyHidden(false);
+      if (busyRef.current) setStatus(midTurnModeNote(next));
     } catch (reason) { setError("The mode was not changed (Smara could not save it on this PC): " + String(reason)); }
     finally { setModePending(false); }
   };
@@ -282,6 +298,14 @@ export default function NativeApp() {
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_WINDOW);
   useEffect(() => { setVisibleLimit(INITIAL_WINDOW); }, [threadId]);
   useEffect(() => { setEarlier([]); setEarlierState("none"); }, [threadId]);
+  // What the owner said this chat is not to ask about, shown again when they open it.
+  useEffect(() => {
+    if (!threadId) { setDontAsk({ key: "", note: "" }); return; }
+    let live = true;
+    invoke<{ note?: string }>("native_manage", { request: { operation: "browser_control", action: "dont_ask_view", thread_id: threadId } })
+      .then(view => { if (live) setDontAsk({ key: threadId, note: view.note || "" }); }, () => undefined);
+    return () => { live = false; };
+  }, [threadId]);
   // Helper status for the hosted chip and panel. Read on start and every 30 s; the helper itself is never touched here.
   useEffect(() => {
     const load = () => { void invoke<HelperSnapshot>("bridge_state").then(value => setHelper(value)).catch(() => setHelper(null)); };
@@ -1066,8 +1090,9 @@ export default function NativeApp() {
     const client = connected ? clientRef.current : await connect();
     if (client) await loadThread(client, id);
   };
-  const send = async (overrideText?: string) => {
+  const send = async (overrideText?: string, spoken = false) => {
     const textToSend = overrideText ?? draft;
+    const ownWords = overrideText === undefined || spoken;        // the message box or Talk: the owner's own words
     if (threadRef.current) lastSentRef.current[threadRef.current] = Date.now() / 1000;
     // Pictures belong to the message the owner is writing, never to a button that sends its own words.
     const added = overrideText === undefined ? [...pictures] : [];
@@ -1082,6 +1107,7 @@ export default function NativeApp() {
     }
     if (guiding && overrideText === undefined && textToSend.trim() && !textToSend.trim().startsWith("/")) {
       if (added.length) { setError("A running task cannot take pictures yet. Remove them, or send them after it finishes."); return; }
+      await noteOwnerWords(`job:${shownTask!.id}`, textToSend);
       if (await goalAction("feedback", { id: shownTask!.id, text: textToSend.trim() })) { setDraft(""); setTaskRevision(value => value + 1); }
       return;
     }
@@ -1099,6 +1125,7 @@ export default function NativeApp() {
       // reads it at its next step, so the owner can steer without stopping it.
       const files = [...contextFiles], id = threadRef.current, expected = activeTurnRef.current;
       try {
+        if (ownWords) await noteOwnerWords(id, words);
         await clientRef.current!.request("turn/steer", { threadId: id, expectedTurnId: expected, input: await messageInput(words, files, added) });
         stickRef.current = true;
         setDraft(current => current === textToSend ? "" : current);
@@ -1160,6 +1187,7 @@ export default function NativeApp() {
       }
       // Keep the draft until native confirms acceptance. A timeout is not
       // permission to repeat a potentially accepted turn automatically.
+      if (ownWords) await noteOwnerWords(id, words);
       await clientRef.current!.request("turn/start", { threadId: id, input, ...turnOverrides(modeRef.current) });
       accepted();
     } catch (reason) {
@@ -1223,9 +1251,11 @@ export default function NativeApp() {
       if (input) { input.focus(); input.setSelectionRange(value.length, value.length); }
     });
   };
-  const decide = async (approval: Approval, allow: boolean) => {
+  const decide = async (approval: Approval, allow: boolean, extras?: { pictures?: string[] }) => {
     try {
       if (allow && !approvalRelevant(approval)) throw new Error("Open the requesting conversation before approving; this chat does not own the request.");
+      // The access card's tick: saved before the yes, so the very next look at the app may use the picture model.
+      if (allow && extras?.pictures?.length) await invoke("native_manage", { request: { operation: "computer_control", action: "save_picture_apps", workspace, apps: extras.pictures, add: true } });
       await clientRef.current!.respond(approval.id, approvalResponse(approval.method, approval.params, allow));
       setApprovals(current => current.filter(item => item.id !== approval.id)); setStatus("Working");
     } catch (reason) { setError(String(reason)); }
@@ -1381,6 +1411,7 @@ export default function NativeApp() {
   const shownTask = chatTask(teamGoals, { threadId, agentId: selectedAgent || roster.default, defaultAgent: roster.default, opened: openedTask, lastSent: lastSentRef.current[threadId] }, Date.now() / 1000);
   const waitingOnYou = needsYou(teamGoals.filter(goal => goal.id !== shownTask?.id), Date.now() / 1000, hiddenWaiting, id => agentById(roster, id || "")?.name || "Smara");
   // A job shown as waiting is not also shown as a passing "needs attention" note.
+  const lookNote = lookOnlyHidden ? "" : lookOnlyNote(mode, busy, teamGoals.map(goal => goal.state));
   const finishedShown = finishedNotes.filter(note => note.tone !== "attention" || !waitingOnYou.some(item => item.goalId === note.goalId));
   const guiding = !!shownTask && !busy && takesGuidance(shownTask);
   const transcriptItems: Item[] = [...earlier, ...items].filter(item => !shownTask || (item.id !== `goal-user-${shownTask.id}` && item.id !== `goal-start-${shownTask.id}`));
@@ -1389,7 +1420,7 @@ export default function NativeApp() {
   const agentThreads = chatsForAgent(threads, roster, selectedAgent || roster.default);
   const currentAgent = agentById(roster, selectedAgent || roster.default);
   const askCard = mineApprovals[0] ? <NativeAskCard key={String(mineApprovals[0].id)} request={mineApprovals[0]} waiting={mineApprovals.length} relevant={approvalRelevant(mineApprovals[0])} agentName={currentAgent?.name ?? "Smara"}
-          onDecide={allow => void decide(mineApprovals[0], allow)} onAnswer={given => void answerQuestions(mineApprovals[0], given)}
+          onDecide={(allow, extras) => void decide(mineApprovals[0], allow, extras)} onAnswer={given => void answerQuestions(mineApprovals[0], given)}
           onOpenOwner={typeof mineApprovals[0].params.threadId === "string" && threads.some(thread => thread.id === mineApprovals[0].params.threadId) && mineApprovals[0].params.threadId !== threadId ? () => void selectThread(String(mineApprovals[0].params.threadId)) : undefined} /> : null;
   const avatarInitial = currentAgent?.id === MANAGER_ID ? "S" : currentAgent ? initials(currentAgent.name) : "S";
   const avatarTone = !currentAgent || currentAgent.id === MANAGER_ID ? "manager" : agentTone(currentAgent);
@@ -1701,6 +1732,11 @@ export default function NativeApp() {
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
+        {lookNote && <div className="job-notes" role="status" aria-label="Look only"><div className="job-note" data-tone="attention"><span>{lookNote}</span>
+          <button type="button" disabled={modePending} onClick={() => void changeMode("normal")}>Switch to Auto</button>
+          <button type="button" aria-label="Dismiss" title="Hide" onClick={() => setLookOnlyHidden(true)}>×</button></div></div>}
+        {dontAsk.note && mode !== "plan" && mode !== "full" && (dontAsk.key === threadId || dontAsk.key === `job:${shownTask?.id}`) && <div className="job-notes" role="status" aria-label="Not asking"><div className="job-note"><span>{dontAsk.note}</span>
+          <button type="button" onClick={() => { const key = dontAsk.key; setDontAsk({ key: "", note: "" }); void invoke("native_manage", { request: { operation: "browser_control", action: "dont_ask_forget", thread_id: key } }).catch(() => undefined); }}>Ask me again</button></div></div>}
         {waitingOnYou.length > 0 && <div className="job-notes" role="status" aria-label="Waiting for you">{waitingOnYou.slice(0, 3).map(item => { const goal = teamGoals.find(entry => entry.id === item.goalId); return <div key={item.key} className="job-note" data-tone="attention"><span>{item.text}</span><button type="button" disabled={goalPending || !goal} onClick={() => { if (item.action === "open") openTask(goal!); else void goalAction(item.action, { id: item.goalId }); }}>{item.label}</button>{item.action !== "open" && goal && <button type="button" onClick={() => openTask(goal)}>View</button>}{goal?.state !== "awaiting_approval" && <button type="button" aria-label="Dismiss" onClick={() => hideWaiting(item.key)}>×</button>}</div>; })}{waitingOnYou.length > 3 && <button type="button" className="text-button" onClick={() => setPanel("board")}>{waitingOnYou.length - 3} more waiting for you</button>}</div>}
         {finishedShown.length > 0 && <div className="job-notes" role="status" aria-label="Finished jobs">{finishedShown.map(note => <div key={note.id} className="job-note" data-tone={note.tone}><span>{note.text}</span><button type="button" onClick={() => { const goal = teamGoals.find(item => item.id === note.goalId); if (goal) openTask(goal); else setPanel("board"); setFinishedNotes(current => current.filter(old => old.id !== note.id)); }}>{note.tone === "phone" ? "Open" : "View"}</button><button type="button" aria-label="Dismiss" onClick={() => setFinishedNotes(current => current.filter(old => old.id !== note.id))}>×</button></div>)}</div>}
         {editingPrompt && <div className="composer-edit-notice">Sending this edited text adds a follow-up; the original stays in chat history. <button type="button" onClick={() => { setEditingPrompt(false); setDraft(""); }}>Cancel edit</button></div>}
@@ -1717,7 +1753,7 @@ export default function NativeApp() {
         <div className="composer-toolbar"><div className="composer-context"><div className="plus-menu"><button type="button" className="plus-button" aria-haspopup="menu" aria-expanded={plusOpen} aria-label="Add to message" title="Add files or pictures" disabled={navigationLocked || !workspace} onClick={() => setPlusOpen(value => !value)}>+</button>
           {plusOpen && <div className="plus-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setPlusOpen(false); }}><button type="button" role="menuitem" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => { setPlusOpen(false); setContextOpen(true); }}>Attach files</button><button type="button" role="menuitem" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => { setPlusOpen(false); pictureInputRef.current?.click(); }}>Add a picture</button></div>}
           <input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /></div>
-          <select className="mode-picker chip" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={busy || modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+          <select className="mode-picker chip" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           {showModelPicker(advanced, profile, profiles) && <select className="chip" aria-label="Model" title="Choose a model" value={profile} disabled={workLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
 <small className="composer-note">{connecting ? "Preparing project…" : ""}</small></div><div className="composer-actions">
           {canContinueTurn && !busy && <button type="button" className="continue-button" disabled={goalWorking || connecting || loadingThread} title="Start a fresh turn in this conversation; previous tools will not replay" onClick={() => void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions.")}>Continue</button>}
@@ -1731,7 +1767,7 @@ export default function NativeApp() {
       {/* Talk lives in the chat, as in other voice assistants: the whole conversation stays on screen above it, and its bar
           takes the message box's place. A card that asks for an OK shows above the bar, as it does when typing. */}
       {talkOpen && <NativeTalk key={workspace} agentName={currentAgent?.name ?? "Smara"} voice={currentAgent?.voice} items={items} busy={busy} asking={Boolean(mineApprovals[0])} approvalTitle={mineApprovals[0] ? askView(mineApprovals[0]).title : ""}
-        onSend={text => void send(text)} onStop={() => void stopTurn()} onClose={() => setTalkOpen(false)} />}<div className="composer-status">{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
+        onSend={text => void send(text, true)} onStop={() => void stopTurn()} onClose={() => setTalkOpen(false)} />}<div className="composer-status">{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
       {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={workLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
       {panel === "browser" && <NativeBrowser locked={workLocked} />}

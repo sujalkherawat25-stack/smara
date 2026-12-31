@@ -115,6 +115,13 @@ test("asking for app access in chat names the apps, the time and the safety limi
   assert.match(view.detail, /Pause or Stop/);
   assert.match(view.detail, /never types passwords/i);
   assert.equal(view.kind, "computer");
+  // The card may also allow screenshots of exactly these apps for the picture model; nothing else offers it.
+  assert.deepEqual([...view.pictures], ["chrome", "tally"]);
+  const none = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_computer", message: "Allow the smara_computer MCP server to run tool \"computer_request_access\"?",
+    _meta: { tool_name: "computer_request_access", tool_params: { minutes: 30 } } } });
+  assert.equal(none.pictures, undefined);
+  const step = askView({ method: "item/commandExecution/requestApproval", params: { command: "dir" } });
+  assert.equal(step.pictures, undefined);
 });
 
 test("a watch asks in plain words and says it stays quiet", () => {

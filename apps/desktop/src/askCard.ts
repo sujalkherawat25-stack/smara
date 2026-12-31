@@ -13,7 +13,9 @@ export const toolWords = (tool: string) => tool.replace(/^mcp__conn_[a-z0-9_]+__
 /** Plain-language wording for the approval card that takes the composer's place while Smara waits for the owner. */
 export type AskView = { title: string; summary: string; detail: string; kind: "command" | "files" | "browser" | "computer" | "access" | "tool" | "team"; risky: boolean;
   /** Button words when "Allow" and "Don't allow" would not fit (a plan says Go, a skill says Save it). */
-  allow?: string; deny?: string };
+  allow?: string; deny?: string;
+  /** The apps an app-access card may also allow screenshots for (sent to Sarvam's Gemma 4 when a button has no name). */
+  pictures?: string[] };
 
 const RISKY = /\b(send|submit|pay|payment|delete|remove|publish|post|transfer|upload|sign in|login|log in|purchase|buy|confirm)\b/i;
 
@@ -214,7 +216,8 @@ function accessView(params: Record<string, unknown>): AskView {
   return { kind: "computer", title: `Let Smara use ${apps.length ? apps.join(", ") : "your apps"} for ${minutes} minutes?`,
     summary: str(params.reason) || "Smara needs to open and use an app on this PC to do this.",
     detail: "It stops by itself after the time, or when you press Pause or Stop on the bar at the top of the screen (or Ctrl+Alt+Esc). "
-      + "Sending, paying, deleting and signing in still ask you each time. It never types passwords, OTPs or card numbers.", risky: false };
+      + "Sending, paying, deleting and signing in still ask you each time. It never types passwords, OTPs or card numbers.", risky: false,
+    ...(apps.length ? { pictures: apps } : {}) };
 }
 
 // A command word counts only on its own, not as part of a name such as ".reading-copy" or "notes.md".

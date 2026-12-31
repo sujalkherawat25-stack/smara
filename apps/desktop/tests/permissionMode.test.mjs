@@ -85,3 +85,47 @@ test("the Memory page says in one line whether memory is on and how", () => {
   assert.equal(memoryLine({ via: "", account: { signed_in: true, on: false, shop: "" } }).on, false);
   assert.match(memoryLine(undefined).text, /Sign in to Smara/);
 });
+
+test("Look only says so above the message box, with Switch to Auto, while Smara or a teammate works", () => {
+  // 31 Dec 2026: the PC was left in Look only and a LinkedIn job was refused click after click; the mode menu was locked meanwhile.
+  assert.match(modes.lookOnlyNote("plan", true, []), /Look only is on/);
+  assert.match(modes.lookOnlyNote("plan", false, ["completed", "running"]), /click, type/);
+  assert.match(modes.lookOnlyNote("plan", false, ["awaiting_approval"]), /Look only/);
+  assert.equal(modes.lookOnlyNote("plan", false, ["completed", "stopped", "paused"]), "");    // nothing is working: nothing to say
+  assert.equal(modes.lookOnlyNote("normal", true, ["running"]), "");
+  assert.equal(modes.lookOnlyNote("ask", true, ["running"]), "");
+});
+
+test("a mode changed while Smara works says what changes at once and what waits for the next message", () => {
+  assert.match(modes.midTurnModeNote("normal"), /^Auto: clicks and typing go ahead now/);
+  assert.match(modes.midTurnModeNote("plan"), /^Look only: clicks and typing stop now/);
+  assert.match(modes.midTurnModeNote("ask"), /each click asks you now/);
+  for (const mode of ["ask", "normal", "plan"]) assert.match(modes.midTurnModeNote(mode), /next message/);
+});
+
+test("when Look only stops a step, Smara is told about the button and not to try again", () => {
+  assert.match(modes.LOOK_ONLY_REASON, /Switch to Auto/);
+  assert.match(modes.LOOK_ONLY_REASON, /Do not try this again/);
+});
+
+test("Full auto is a mode of its own that still names what always asks", () => {
+  // 31 Dec 2026, the owner: "add a permission mode where it will ask for no permission". They chose that paying or ordering,
+  // passwords and codes, and deleting or overwriting their files still ask.
+  assert.ok(modes.isMode("full"));
+  const full = modes.MODES.find(item => item.id === "full");
+  assert.equal(full.label, "Full auto");
+  for (const words of [/no cards/, /paying or ordering/, /password, OTP or PIN/, /deleting or overwriting your files/]) assert.match(full.note, words);
+  assert.deepEqual(modes.turnOverrides("full"), modes.turnOverrides("normal"));          // the same safe area as Auto
+  assert.equal(modes.planDeclines("full", "item/commandExecution/requestApproval", {}), false);
+  assert.match(modes.midTurnModeNote("full"), /^Full auto: .*paying, passwords and deleting still ask/);
+  assert.equal(modes.lookOnlyNote("full", true, ["running"]), "");
+});
+
+test("the owner's own words go to code on this PC, capped, for one chat", () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(modes.ownerWordsRequest("t1", "don't ask before sending"))),
+    { operation: "browser_control", action: "dont_ask_said", thread_id: "t1", text: "don't ask before sending" });
+  assert.equal(modes.ownerWordsRequest("t1", "x".repeat(9000)).text.length, 4000);
+  // Only a message about asking makes the trip; an ordinary one goes out at once.
+  for (const text of ["don't ask before sending", "bina puche post karo", "no more approvals", "मत पूछो", "ask me again"]) assert.match(text, modes.MENTIONS_ASKING);
+  for (const text of ["thanks", "check my LinkedIn feed", "send the invoice"]) assert.doesNotMatch(text, modes.MENTIONS_ASKING);
+});

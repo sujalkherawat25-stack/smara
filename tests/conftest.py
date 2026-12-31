@@ -20,3 +20,13 @@ os.environ["SMARA_DOCUMENTS_DIR"] = str(_home / "Documents")   # a new person's 
 for _name in ("SMARA_DESKTOP_STATE", "SMARA_DESKTOP_CREDENTIALS", "SMARA_AUDIT_DIR", "SMARA_NATIVE_HOME", "SMARA_CONNECTORS_FILE",
               "SMARA_CRM_DIR", "SMARA_ROUTINES_DB", "SMARA_CRM_FAKE_SEND", "SMARA_CRM_FAKE_REPORT"):
     os.environ.pop(_name, None)        # a developer's own setting must not aim the tests at real data
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_wait_for_switch_to_auto(monkeypatch):
+    """Nobody presses Switch to Auto in a test: a step that Look only stops is refused at once (tests that wait set their own)."""
+    from smara import native_browser_control
+    monkeypatch.setattr(native_browser_control, "LOOK_ONLY_WAIT_S", 0)

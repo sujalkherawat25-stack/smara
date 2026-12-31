@@ -369,3 +369,30 @@ def test_the_drive_picker_is_not_taken_for_a_sign_in_frame():
     assert bridge.secret_field(picker) is False
     assert bridge.secret_field({**picker, "frame": "https://accounts.google.com/signin/v2"}) is True
     assert bridge.secret_field({**picker, "frame": "https://shop.example/auth/login"}) is True
+
+
+def test_full_auto_sends_with_no_card_but_a_delete_the_page_makes_still_asks(browser):
+    # 31 Dec 2026, the owner's choice: Full auto asks for nothing except money, passwords and codes, and deleting.
+    from smara import native_full_auto
+    from smara.native_ask_policy import auto_answer
+    set_mode("full")
+    page = open_shop(browser)
+    act(browser, page, "Send message")                                                    # "send": goes ahead with its POST
+    for _ in range(40):
+        if browser.shop["posts"]: break
+        __import__("time").sleep(.05)
+    assert browser.shop["posts"] == ["/api/send"]
+    act(browser, open_shop(browser), "Save my note")                                      # a form that posts: goes ahead too
+    assert "/contact" in browser.shop["posts"]
+    for label in ("Tidy", "Clean up"):                                                    # unnamed deletes: stopped, and the card asks
+        out = act(browser, open_shop(browser), label)
+        assert out["stopped_before_sending"] and "always asked" in out["message"]
+        card = {"id": 3, "method": "mcpServer/elicitation/request",
+                "params": {"threadId": "t", "serverName": "smara_browser", "mode": "form", "requestedSchema": {"type": "object", "properties": {}},
+                           "_meta": {"codex_approval_kind": "mcp_tool_call",
+                                     "tool_params": {"observation_id": out["observation_id"], "ref": ref(out, label), "action": "click"}}}}
+        assert auto_answer(card, "full", None, skips=native_full_auto.skips()) is None
+    assert not any(path.startswith("/api/session") for path in browser.shop["posts"])
+    with pytest.raises(ValueError, match="password"):
+        act(browser, open_shop(browser), "Your password", "fill", "x")                     # passwords are never typed
+    assert not browser.allow_writes

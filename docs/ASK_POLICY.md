@@ -2,13 +2,36 @@
 
 Owner's rule (15 Dec 2026): "the permission safety is too much, it should be reduced". The line stays the one from "approval, not limits": **one plain question for a step that goes outward or cannot be undone, nothing for the rest.** No site lists, no command lists that block anything, and never anything about money movement, bank passwords, card numbers, UPI PINs or one-time codes (Smara never types those; the owner does).
 
-This applies in the owner's **Auto** mode (the default). **Ask every step** keeps asking about everything it asked before; **Look only** still refuses every change. A lost or unreadable mode file counts as Ask every step.
+This applies in the owner's **Auto** mode (the default) and in **Full auto**, which also skips outward cards (below). **Ask every step** keeps asking about everything it asked before; **Look only** still refuses every change. A lost or unreadable mode file counts as Ask every step.
 
 **Look only** (30 Dec 2026). It refuses every change and lets Smara look. Before this date the app refused every step in this mode, in 0 ms and with no card, so "open my Instagram page" failed and Smara told the owner they had said No. Now:
 - A step that only looks reaches the owner as in the other modes (`native_views.looks_only`, marked `smara_looks` on the card). Looking means opening or reading a page, or asking to see their apps. A page whose address could carry the owner's text shows its card; any other page opens with no card.
 - The browser and screen tools themselves refuse every click, keypress, typed word, file save and file pick in this mode (`native_browser.CHANGING`, `native_computer.CHANGING`).
 - Every other step the app refuses itself, without a card. With the refusal it sends Smara the reason, `LOOK_ONLY_REASON` in `_meta.smara_reason`, which the engine passes on (`mcp_tool_call.rs`, `declined_reason`). Smara is told the mode is on, that the owner was not asked, and that Auto lets it act. It is never told "the user rejected".
 - Commands and file changes are still refused with the engine's own "rejected by user" words.
+
+**Full auto, and "don't ask" in the owner's own words** (31 Dec 2026, `native_full_auto`). The owner asked for a mode that asks for nothing, and for "don't ask me before …" in their instructions to be taken at its word. Their choices:
+- **Full auto** (mode id `full`) asks for nothing except these, which ask in every mode:
+  - money: paying, buying, ordering, a refund or transfer, a tax, bank or payment page, and confirming, posting, paying, billing or cancelling in Smara's books, the export desk or Odoo;
+  - a password, OTP or PIN, and credential or key stores;
+  - deleting or overwriting the owner's own files.
+- Sending, posting, submitting, opening any page, using a new app, saving new files in the project, and Smara's other tool cards all go ahead with no card.
+- The screen and browser tools let such a step run at once (logged as `full_auto`), so no extra turn is spent. A web page may send what the step makes it send, but a delete or a payment the page makes by itself (`DELETE`, or an address naming delete, pay, order, checkout …) is still stopped. The card for that step then asks.
+- Commands and requests for wider file or network access still ask. In this engine they are exactly the requests that would run something outside the sandbox (or delete), and the owner's standing rule is that nothing bypasses the sandbox.
+- A hidden web request (`fetch_url`) that would carry text read from the PC still asks. Unlike a page opened in the owner's browser, nobody sees it, and it is how a poisoned page or file would leak the owner's files.
+- **The owner's own words.** "Don't ask me before sending" (or posting, opening pages, clicks, apps, files; "don't ask for anything" means all of them) counts only where the owner wrote or said it:
+  - the message box and Talk (the app sends those words to code before the message goes to the model);
+  - the job's own chat;
+  - an employee's Job & rules that the owner saved in Settings or the Job panel.
+
+  A job handed over from a chat follows what was said in that chat. Code reads the engine's record of the hand-over for this, never the model's words. Words on a site, in an email, a file, a skill or a teammate's report never count, and the model's team tools cannot set them.
+- The note above the message box says what won't be asked, with **Ask me again**. "Ask me again before posting" takes one kind back. What always asks is the same as in Full auto. Look only skips nothing.
+
+**Leaving Look only with one tap** (31 Dec 2026). The PC was left in Look only. An employee's LinkedIn job was refused click after click and kept trying. It asked for Brave three times in seven minutes, opened page after page by address instead of clicking (a card each), and the mode menu could not be changed while it worked. Now:
+- While Look only is on and Smara or a teammate is working, a note above the message box says so, with **Switch to Auto** (`permissionMode.lookOnlyNote`).
+- The mode menu can be changed while Smara works. Screen and browser steps read the mode before every step; files and commands follow it from the next message (`midTurnModeNote`).
+- The first click or typed word that Look only stops in a chat or job waits up to 25 seconds for that tap, then goes ahead (`native_browser_control.LookOnlyWait`). Every later one in that chat or job is refused at once, and the refusal says so, so Smara stops instead of looping or working around it by opening pages.
+- In Look only, the same apps the owner allowed a short while ago are allowed again with no card, as in Auto. Access only lets Smara look; clicks stay refused.
 
 ## What the owner saw (their own log, 10-14 Dec)
 90 approval cards in the activity log plus 9 command cards in the background-job table. By kind:

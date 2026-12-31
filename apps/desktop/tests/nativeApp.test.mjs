@@ -759,7 +759,7 @@ test("the composer is one box: plus for files and pictures, quiet mode and model
   await f.plus();
   assert.ok(f.button("Add project files")); assert.ok(f.button("Add pictures"));
   const mode = f.modePicker();
-  assert.deepEqual(Array.from(mode.props.children, option => option.props.children), ["Ask every step", "Auto", "Look only"], "the three modes keep their ids and have plain names");
+  assert.deepEqual(Array.from(mode.props.children, option => option.props.children), ["Ask every step", "Auto", "Full auto", "Look only"], "the four modes keep their ids and have plain names");
   assert.match(mode.props.className, /chip/);
   assert.equal(buttonsNamed(f, "Send message").length, 0, "nothing to send yet");
   const voice = f.nodes().find(node => node.props?.hidden === false && typeof node.props?.onTranscript === "function");
@@ -773,7 +773,10 @@ test("the simple view keeps approvals, secret paths and mode rules where they we
   const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
   assert.match(app, /<NativeAskCard /, "the approval card still replaces the composer while a request waits");
   assert.match(app, /approvals\.length > 0/);
-  assert.match(app, /disabled=\{busy \|\| modePending\}/, "the mode picker is still locked while a reply runs");
+  // 31 Dec 2026: the mode can be changed while a reply runs (screen and browser steps read it before every step); only a save in
+  // progress locks it, and Look only offers Switch to Auto above the message box.
+  assert.match(app, /className="mode-picker chip".{0,200}? disabled=\{modePending\} onChange/, "the mode picker is only locked while the mode is being saved");
+  assert.match(app, /onClick=\{\(\) => void changeMode\("normal"\)\}>Switch to Auto</);
   assert.match(app, /onChange=\{event => void changeMode\(/);
 });
 
@@ -934,4 +937,17 @@ test("a card never puts the keyboard on Allow, and Talk does not drop words said
   assert.match(card, /<section ref=\{card\} tabIndex=\{-1\}/, "the card itself takes the focus");
   assert.match(card, /card\.current\?\.focus\(\{ preventScroll: true \}\); \}, \[request\.id\]\)/);
   assert.match(talk, /if \(approvalRef\.current\) \{ setNote\("Answer the card first, then say that again\."\); move\("approval"\); return; \}/);
+});
+
+test("only the owner's own words are read for 'don't ask', before the message reaches Smara", () => {
+  // The message box and Talk are the owner's words; a teammate's report and a button's own text never are (31 Dec 2026).
+  const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /const ownWords = overrideText === undefined \|\| spoken;/);
+  assert.match(app, /onSend=\{text => void send\(text, true\)\}/);
+  assert.match(app, /void send\(reportBackText\(next\)\)/);                       // a report: not the owner's words
+  assert.match(app, /if \(ownWords\) await noteOwnerWords\(id, words\);\s+await clientRef\.current!\.request\("turn\/start"/);
+  assert.match(app, /if \(ownWords\) await noteOwnerWords\(id, words\);\s+await clientRef\.current!\.request\("turn\/steer"/);
+  assert.match(app, /await noteOwnerWords\(`job:\$\{shownTask!\.id\}`, textToSend\);/);
+  assert.match(app, />Ask me again</);
+  assert.match(app, /if \(!MENTIONS_ASKING\.test\(text\)\) return;/);              // an ordinary message is not held back
 });

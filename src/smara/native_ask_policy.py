@@ -170,7 +170,7 @@ def open_target(statement: str) -> str:
 
 def routine_command(command, mode: str = "normal") -> str:
     """"look" or "open" when this command needs no card, "" when the owner has to be asked."""
-    if mode != "normal":
+    if mode not in ("normal", "full"):
         return ""
     body = _body(_flatten(command))
     if not body or len(body) > 2500:
@@ -605,7 +605,7 @@ def opened_page(message: dict, addresses):
     return ""
 
 
-def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None, mandate=None):
+def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None, mandate=None, skips=frozenset()):
     """``(the engine's answer, what it was)`` for a request the owner need not see, or None to show the card as before.
 
     A command that is a plain look at the PC or opens an app, file, folder or page; a screen step that code finds nothing outward
@@ -614,8 +614,15 @@ def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=
 
     ``mandate`` (native_mandates.JobSkill) is a job's skill and the routine the owner approved for it on one card, if any: a card
     these rules would show is answered only when code finds the step inside that routine's scope (docs/MANDATES.md). A page that
-    could carry the owner's text, a browser or screen click, a public post and the never-covered kinds still ask."""
+    could carry the owner's text, a browser or screen click, a public post and the never-covered kinds still ask.
+
+    ``skips`` (native_full_auto.skips) are the kinds of card Full auto, or the owner's own "don't ask" words for this chat, employee
+    or job, leave out. Paying or ordering, passwords and codes, deleting or overwriting the owner's files, and anything that would run
+    outside the sandbox still ask. Look only skips nothing."""
     answered = _general_answer(message, mode, workspace, codes, addresses)
+    if answered is None and skips and mode != "plan":
+        from .native_full_auto import answer as skipped
+        answered = skipped(message, skips, workspace, full=mode == "full")
     if answered is not None or mandate is None or "id" not in message:
         return answered
     if message.get("method") == "mcpServer/elicitation/request" and addresses is not None:
@@ -644,7 +651,17 @@ def _general_answer(message: dict, mode: str, workspace=None, codes=None, addres
             return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "page_opened"
     if message.get("method") == "mcpServer/elicitation/request" and refused_access(message.get("params") or {}):
         return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "access_that_cannot_be_given"
-    if mode != "normal":
+    if mode == "plan":
+        # Look only: the same apps the owner allowed a short while ago, again. It only lets Smara look at their windows: every click
+        # or typed word is still refused in Look only (31 Dec 2026: Brave was asked for three times in seven minutes).
+        params = message.get("params") or {}
+        try:
+            renewed = (message.get("method") == "mcpServer/elicitation/request" and params.get("serverName") == "smara_computer"
+                       and _plain_tool_request(params) and asked_tool(params) == "computer_request_access" and renewable_access(params, workspace))
+        except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
+            renewed = ""
+        return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "computer_request_access_renewed") if renewed else None
+    if mode not in ("normal", "full"):
         return None
     method, params = message.get("method"), message.get("params") or {}
     try:

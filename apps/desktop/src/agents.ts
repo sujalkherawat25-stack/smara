@@ -1,7 +1,7 @@
 /** Agent roster helpers. The executor stores agents and chat assignments (src/smara/native_agents.py). */
 /** What an agent is: a name, a role line, an icon and its instructions. Permissions stay with the project. */
 export type SkillSummary = { name: string; when: string; steps: number; version: number; uses: number };
-export type AgentRecord = { id: string; name: string; role: string; icon: string; instructions: string; preset: boolean;
+export type AgentRecord = { id: string; not_asking?: string; name: string; role: string; icon: string; instructions: string; preset: boolean;
   /** Workflows the owner taught this employee, and what each chat is told about them (from native_skills). */
   skills?: SkillSummary[]; skills_brief?: string;
   /** Hire-page entry this employee came from, the extra tools they may use, and the engine settings that enforce it. */

@@ -15,7 +15,7 @@ const ACTION_WORDS: Record<string, string> = {
   navigate: "Opened a page", read: "Read the page", text: "Read the page text", click: "Clicked", fill: "Typed",
   select: "Chose an option", press: "Pressed a key", scroll: "Scrolled", back: "Went back", hover: "Pointed at",
   tabs: "Listed tabs", tab: "Switched tab", close_tab: "Closed a tab", download: "Downloaded a file", upload: "Uploaded a file",
-  computer_windows: "Listed app windows", computer_launch: "Started an app", computer_observe: "Looked at an app",
+  computer_windows: "Listed app windows", computer_launch: "Started an app", computer_observe: "Looked at an app", computer_look: "Sent a screenshot to the picture model",
   computer_act: "Acted in an app", computer_steps: "Did several steps in an app", computer_act_confirmed: "Acted in an app (approved)", computer_open_url: "Opened a page",
   excel_live: "Worked in Excel", excel_save: "Saved an Excel file", tally_read: "Read from Tally",
   command: "Ran a command", file_change: "Changed files",

@@ -433,6 +433,24 @@ def launch_options(adapter: ResponsesAdapter, *, home: Path, workspace: Path, to
     return argv, environment
 
 
+def handed_over(message) -> None:
+    """A chat handed a job to an employee (team_delegate finished): the job follows what the owner said not to be asked about
+    in that chat (native_full_auto). Read from the engine's own record of the tool call, never from what the model says."""
+    try:
+        params = message.get("params") or {}
+        item = params.get("item") or {}
+        if (message.get("method") != "item/completed" or item.get("type") != "mcpToolCall" or item.get("server") != "smara_team"
+                or item.get("tool") != "team_delegate" or not params.get("threadId")):
+            return
+        from .native_outcomes import payloads
+        from . import native_full_auto
+        for value in payloads(item):
+            if value.get("task_id"):
+                native_full_auto.job_started(str(value["task_id"]), str(params["threadId"]))
+    except Exception:  # noqa: BLE001 - a job without it asks as before
+        return
+
+
 def runtime_home() -> Path:
     explicit = os.getenv("SMARA_NATIVE_HOME")
     if explicit:
@@ -627,6 +645,7 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                 auditor.from_runtime(message)
                 addresses.observe(message)
                 native_originals.observe(message)
+                handed_over(message)
                 with activity_lock:
                     project_activity.observe(message)
                     if not project_activity.busy:
@@ -634,7 +653,9 @@ def serve_bootstrap(input_stream=None, output_stream=None) -> int:
                 # A command that only looks at the PC or opens an app, and a screen step with nothing outward about it, are answered here: no card (docs/ASK_POLICY.md).
                 from .native_ask_policy import auto_answer
                 from .native_browser_control import current_mode
-                answered = auto_answer(message, current_mode(), workspace, codes, addresses)
+                from . import native_full_auto
+                answered = auto_answer(message, current_mode(), workspace, codes, addresses,
+                                       skips=native_full_auto.skips(thread_id=str((message.get("params") or {}).get("threadId") or "")))
                 if answered:
                     response, kind = answered
                     auditor.auto_approved(message, kind)

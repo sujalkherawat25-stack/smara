@@ -2,22 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 type Browser = { options: { visible: boolean; transfers: boolean; max_actions: number; seconds: number }; sessions: { id: string; paused: boolean; stopped: boolean; alive?: boolean }[] };
 type Computer = { selected: { target: { title: string }; expires: number } | null; targets: { id: string; title: string; exe: string; app?: string }[]; detail: string;
-  control?: { paused: boolean }; apps?: string[]; known_apps?: Record<string, string>; hotkey?: string };
+  control?: { paused: boolean }; apps?: string[]; picture_apps?: string[]; known_apps?: Record<string, string>; hotkey?: string };
 const SUGGESTED_APPS = ["excel.exe", "tallyprime.exe", "tally.exe", "busywin.exe", "explorer.exe", "notepad.exe", "calc.exe", "winword.exe"];
 export default function NativeAutomation({ workspace, locked, onPendingChange, onSelectionChange }: { workspace: string; locked: boolean; onPendingChange: (value: boolean) => void; onSelectionChange?: () => Promise<void> }) {
   const busy = useRef(false);
   const [browser, setBrowser] = useState<Browser | null>(null), [computer, setComputer] = useState<Computer | null>(null), [error, setError] = useState(""), [pending, setPending] = useState(false);
   const [apps, setApps] = useState<string[] | null>(null);
+  /** The apps whose screenshots Smara may send to Sarvam's Gemma 4 when their list of controls does not name what it needs. */
+  const [pictureApps, setPictureApps] = useState<string[] | null>(null);
   const request = async (operation: "browser_control" | "computer_control", action = "status", values: Record<string, unknown> = {}) => {
     if (busy.current) return; busy.current = true; setPending(true); onPendingChange(true); setError("");
     try {
       const result = await invoke<Browser | Computer>("native_manage", { request: { operation, action, workspace, ...values } });
       if (operation === "browser_control") { const value = result as Partial<Browser>; setBrowser({ options: value.options ?? { visible: true, transfers: false, max_actions: 80, seconds: 900 }, sessions: value.sessions ?? [] }); }
-      else { const value = result as Computer; setComputer(value); if (value.apps) setApps(value.apps); if (onSelectionChange) await onSelectionChange(); }
+      else { const value = result as Computer; setComputer(value); if (value.apps) setApps(value.apps); if (value.picture_apps) setPictureApps(value.picture_apps); if (onSelectionChange) await onSelectionChange(); }
     } catch (reason) { setError(String(reason)); } finally { busy.current = false; setPending(false); onPendingChange(false); }
   };
   useEffect(() => { void request("browser_control"); }, [workspace]);
   const disabled = locked || pending;
+  const choices = apps ? [...new Set([...SUGGESTED_APPS, ...apps, ...(computer?.targets ?? []).map(item => (item.app ?? item.exe.split(/[\\/]/).pop() ?? "").toLowerCase()).filter(Boolean)])] : [];
   return <section className="settings-card settings-form"><h2>Windows apps & owned browser</h2>{error && <p role="alert">{error}</p>}
     <p>Smara can drive a fresh browser window of its own (never your personal profile) and Windows apps such as Tally and Excel. Sites follow the website setting above.</p>
     {browser && <><label><input type="checkbox" disabled={disabled} checked={browser.options.visible} onChange={event => setBrowser({ ...browser, options: { ...browser.options, visible: event.target.checked } })} /> Show Smara's browser window while it works</label>
@@ -38,9 +41,15 @@ export default function NativeAutomation({ workspace, locked, onPendingChange, o
       <button disabled={pending} onClick={() => void request("computer_control", "stop")}>Stop computer control</button>
       {computer.control && <button disabled={pending} onClick={() => void request("computer_control", computer.control?.paused ? "resume" : "pause")}>{computer.control.paused ? "Resume app control" : "Pause app control"}</button>}
       {apps && <fieldset className="app-allow-list"><legend>Apps Smara may control</legend>
-        {[...new Set([...SUGGESTED_APPS, ...apps, ...(computer.targets ?? []).map(item => (item.app ?? item.exe.split(/[\\/]/).pop() ?? "").toLowerCase()).filter(Boolean)])].map(app =>
+        {choices.map(app =>
           <label key={app}><input type="checkbox" disabled={disabled} checked={apps.includes(app)} onChange={event => setApps(event.target.checked ? [...apps, app] : apps.filter(item => item !== app))} /> {computer.known_apps?.[app] ?? app}</label>)}
         <button disabled={disabled || apps.length === 0} onClick={() => void request("computer_control", "save_apps", { apps })}>Save allowed apps</button>
+      </fieldset>}
+      {apps && pictureApps && <fieldset className="app-allow-list"><legend>Apps whose screenshots Smara may send to Gemma 4</legend>
+        <small>Only when the app's list of buttons does not name what Smara needs (an X with no label, a chart). That one screenshot goes to Sarvam with your Sarvam key, which may cost a little. Off for every app until you tick it.</small>
+        {[...new Set([...choices, ...pictureApps])].map(app =>
+          <label key={app}><input type="checkbox" disabled={disabled} checked={pictureApps.includes(app)} onChange={event => setPictureApps(event.target.checked ? [...pictureApps, app] : pictureApps.filter(item => item !== app))} /> {computer.known_apps?.[app] ?? app}</label>)}
+        <button disabled={disabled} onClick={() => void request("computer_control", "save_picture_apps", { apps: pictureApps })}>Save screenshot apps</button>
       </fieldset>}
       <button disabled={disabled || pending || (apps !== null && apps.length === 0)} onClick={() => { if (window.confirm("Let Smara control your allowed apps for 30 minutes? Approved observations may send on-screen text to your model. Routine clicks and typing run without asking; send, submit, pay and delete steps still ask you. Pause or Stop any time on the Smara bar.")) void request("computer_control", "grant_desktop", { minutes: 30 }); }}>Allow my apps for 30 minutes</button>
       <button disabled={disabled || pending} onClick={() => { if (window.confirm("Let Smara control ANY app window (not only your allowed apps) for 30 minutes? Terminals, security dialogs and password managers stay blocked. Only do this when a task needs an app you have not listed.")) void request("computer_control", "grant_desktop", { minutes: 30, any_app: true }); }}>Any app for 30 minutes</button>
