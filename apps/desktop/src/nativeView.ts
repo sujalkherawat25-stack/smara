@@ -125,6 +125,9 @@ export function routeMessage(message: { id?: number | string; method?: string; p
   return thread && thread !== selectedThread ? "ignore" : "notification";
 }
 /** Matches jobNotices.reportBackText; keep the two in step. */
+/** Start of a note the app itself adds to a running reply (Look only stopped a step). It is for the model: the chat shows a quiet
+ * line, not words the owner typed (1 Jan 2027: it showed as the owner's own message, with Edit). */
+export const APP_NOTE = "[Smara app note, not the owner's words] ";
 const REPORT_BACK = /^(.{1,60}) is (done|stuck) \(task [A-Za-z0-9_-]{1,64}\)\. Read the report and (?:give me the answer I asked for|tell me what is needed to finish it)\.$/;
 export function displayItem(item: Record<string, unknown>): ViewItem {
   const kind = String(item.type ?? "tool");
@@ -161,6 +164,7 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
   // The message the app sends for the owner when a teammate's job finishes: shown as a quiet line, not as words the owner typed.
   const finished = kind === "userMessage" && typeof value === "string" ? REPORT_BACK.exec(value.trim()) : null;
   if (finished) return { id: String(item.id), kind: "separator", text: finished[2] === "stuck" ? `${finished[1]} is stuck on the job` : `${finished[1]} finished the job` };
+  if (kind === "userMessage" && typeof value === "string" && value.startsWith(APP_NOTE)) return { id: String(item.id), kind: "separator", text: "Look only stopped a step" };
   const spoken = kind === "userMessage" && typeof value === "string" ? splitSkillBlock(value) : null;
   return { id: String(item.id), kind: kind === "agentMessage" ? "assistant" : kind === "userMessage" ? "user" : kind,
     text: spoken ? spoken.text : typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,

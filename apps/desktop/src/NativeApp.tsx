@@ -54,7 +54,7 @@ import JobPanel from "./ui/JobPanel";
 import { nativeAccountMemory, nativeSettings, nativeStartupSettings, sameWorkspace, type NativeSetup } from "./nativeApi";
 import { NativeRpc, RpcOutcomeUnknown, type RpcMessage } from "./nativeRpc";
 import { appendTerminalOutput, decodeTerminalOutput, encodeTerminalInput, terminalExecParams, type TerminalSession } from "./terminalProtocol";
-import { activeTurn, approvalResponse, displayItem, displayRuntimeError, mergeItem, mergeWorkers, workerActivity, workerOutstanding, workerSnapshot, resumeStatus, routeMessage, supportsApproval, threadLabel, type NativeTurn, type ViewItem, type WorkerView } from "./nativeView";
+import { APP_NOTE, activeTurn, approvalResponse, displayItem, displayRuntimeError, mergeItem, mergeWorkers, workerActivity, workerOutstanding, workerSnapshot, resumeStatus, routeMessage, supportsApproval, threadLabel, type NativeTurn, type ViewItem, type WorkerView } from "./nativeView";
 import type { LocalModelProfile } from "./types";
 import packageInfo from "../package.json";
 import "./native-shell.css";
@@ -799,7 +799,7 @@ export default function NativeApp() {
         const turnId = typeof params.turnId === "string" ? params.turnId : activeTurnRef.current;
         if (!message.method!.startsWith("mcpServer/") && stoppedIn && turnId)
           void clientRef.current?.request("turn/steer", { threadId: stoppedIn, expectedTurnId: turnId,
-            input: [textInput("[Smara app note, not the owner's words] " + LOOK_ONLY_REASON)] }).catch(() => undefined);
+            input: [textInput(APP_NOTE + LOOK_ONLY_REASON)] }).catch(() => undefined);
         setStatus("Look only: Smara suggested a change and did not make it");
         return;
       }

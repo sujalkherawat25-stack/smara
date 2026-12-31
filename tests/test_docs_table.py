@@ -157,6 +157,36 @@ def test_a_typed_figure_no_calculation_or_file_gave_is_named_even_after_other_ca
     assert "D2 = -5,725" in bad["check_first"] and "94,845" not in bad["check_first"] and "formula" in bad["check_first"]
 
 
+def test_a_typed_cell_that_breaks_its_columns_rule_is_named_with_the_right_value(tmp_path):
+    """1 Jan 2027, rerun of the break test on 0.2.90: an employee saved a reconciliation where every row had Owes us = Invoiced -
+    Received except one (-5,725 where the rule gives -4,725), and reported it although the typed-figure note named it."""
+    head = ["Customer", "Invoiced net", "Received", "Owes us"]
+    rows = [["Indigo", 94845, 99570, -5725], ["Marigold", 139020, 0, 139020], ["Kaveri", 241500, 252200, -10700],
+            ["Narmada", 186375, 39900, 146475], ["Counter", 13125, 13125, 0], ["Total", "=SUM(B2:B6)", "=SUM(C2:C6)", "=SUM(D2:D6)"]]
+    wrong = nd.call("doc_make_xlsx", {"path": "reco.xlsx", "sheets": [{"name": "Reco", "header": head, "rows": rows}]}, tmp_path)
+    assert next(iter(wrong)) == "wrong_figures" and (tmp_path / "reco.xlsx").is_file()
+    assert "Reco!D2 is -5,725" in wrong["wrong_figures"] and "D (Owes us) = B (Invoiced net) - C (Received)" in wrong["wrong_figures"]
+    assert "which here is -4,725" in wrong["wrong_figures"] and wrong["next"].startswith("Fix")
+    rows[0][3] = -4725
+    assert "wrong_figures" not in nd.call("doc_make_xlsx", {"path": "ok.xlsx", "sheets": [{"header": head, "rows": rows}]}, tmp_path)
+    lines = [["a", 10, 450, 4500], ["b", 3, 1200, 3600], ["c", 7, 99.5, 696.5], ["d", 12, 250, 3200]]
+    bill = nd.call("doc_make_xlsx", {"path": "bill.xlsx", "sheets": [{"name": "Lines", "header": ["Item", "Qty", "Rate", "Amount"], "rows": lines}]}, tmp_path)
+    assert "Lines!D5 is 3,200" in bill["wrong_figures"] and "B (Qty) x C (Rate)" in bill["wrong_figures"] and "3,000" in bill["wrong_figures"]
+    months = [["x", 1200, 1500, 900], ["y", 800, 950, 1100], ["z", 400, 300, 700], ["w", 100, 200, 300]]
+    assert "wrong_figures" not in nd.call("doc_make_xlsx", {"path": "m.xlsx", "sheets": [{"header": ["Name", "Jan", "Feb", "Mar"], "rows": months}]}, tmp_path)
+
+
+def test_figures_worked_out_before_a_restart_are_still_known(tmp_path):
+    """1 Jan 2027: after a restart every figure an employee had worked out the day before was named as typed, so the one real slip
+    was lost in the list."""
+    (tmp_path / "s.csv").write_text("Party,Amount\nIndigo,99570\nIndigo,-4725\nKaveri,1200\n", encoding="utf-8")
+    nd.call("table_calc", {"path": "s.csv", "group_by": ["Party"], "totals": [{"column": "Amount", "op": "sum", "as": "Net"}]}, tmp_path)
+    (tmp_path / "s.csv").unlink()
+    nd._SEEN.clear()                                                   # what a restart of the tool server forgets
+    made = nd.call("doc_make_xlsx", {"path": "n.xlsx", "sheets": [{"header": ["Party", "Net"], "rows": [["Indigo", 94845], ["X", 777777]]}]}, tmp_path)
+    assert "94,845" not in made["check_first"] and "777,777" in made["check_first"]
+
+
 def test_a_sum_that_already_takes_off_minus_rows_says_so(tmp_path):
     (tmp_path / "s.csv").write_text("Doc,Total\nINV1,1000\nINV2,500\nCN1,-200\n", encoding="utf-8")
     net = nd.call("table_calc", {"path": "s.csv", "totals": [{"column": "Total", "op": "sum", "as": "Net"}]}, tmp_path)
