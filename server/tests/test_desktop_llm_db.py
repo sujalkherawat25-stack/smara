@@ -109,3 +109,28 @@ async def test_gemma4_takes_no_tools_and_any_other_name_is_smaras_own_model(env)
         assert r.status_code == 400 and llm.looked == []
         r = await http.post(URL, json={**BODY, "model": "gpt-9"}, headers={"Authorization": f"Bearer {token}"})
         assert r.json()["model"] == "smara" and r.json()["choices"][0]["message"]["content"] == "Namaste" and llm.looked == []
+
+
+async def test_a_third_call_at_once_waits_its_turn_instead_of_failing(env):
+    """31 Dec 2026: three employees on one PC; the third call got 429 at once and a whole job ended as failed."""
+    import asyncio
+
+    from src.bridge import llm_proxy
+
+    class SlowLLM(ScriptLLM):
+        async def chat(self, *args, **kwargs):
+            await asyncio.sleep(0.4)
+            return await super().chat(*args, **kwargs)
+
+    async with api(env) as http:
+        token, _ = await owner_token(env, http)
+        env.app.state.llm = SlowLLM(say("one"), say("two"), say("three"))
+        headers = {"Authorization": f"Bearer {token}"}
+        answers = await asyncio.gather(*(http.post(URL, json=BODY, headers=headers) for _ in range(3)))
+        assert [a.status_code for a in answers] == [200, 200, 200], [a.text for a in answers]
+        assert env.app.state.desktop_llm_busy[str(env.t.id)] == 0
+
+        env.app.state.desktop_llm_busy[str(env.t.id)] = llm_proxy.IN_FLIGHT     # a full house that never frees up
+        env.app.state.desktop_llm_waiting[str(env.t.id)] = llm_proxy.MAX_WAITING
+        r = await http.post(URL, json=BODY, headers=headers)
+        assert r.status_code == 429 and "several requests" in r.json()["error"]["message"]

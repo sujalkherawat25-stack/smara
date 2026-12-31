@@ -298,3 +298,21 @@ def test_a_workbook_excel_saved_for_smara_can_be_saved_again_without_a_card(stat
     assert save(workbook=str(target))[1] == "excel_save_own_file"
     native_office.save({"workbook": str(target)}, workspace)
     assert save(workbook=str(target))[1] == "excel_save_own_file"                # still Smara's after its own save
+
+
+def test_a_page_smaras_browser_will_refuse_gets_no_card_in_any_mode(state):
+    """31 Dec 2026: the owner tapped Allow for a local file, then the browser said it opens public sites only."""
+    from smara.native_addresses import KnownAddresses
+    for url in ("file:///C:/Users/x/lab_portal.html", "http://localhost:8080/", "http://192.168.1.5/admin", "http://127.0.0.1:9/"):
+        for mode in ("ask", "normal", "plan", "full"):
+            answered = auto_answer(ask("browser_open", {"url": url}, server="smara_browser"), mode, addresses=KnownAddresses())
+            assert answered and answered[1] == "page_opened", (url, mode)
+
+
+def test_importing_clients_into_smaras_own_book_needs_no_card_in_auto(state):
+    request = ask("crm_import", {"path": "clients.xlsx"}, server="smara_crm")
+    for mode in ("normal", "full"):
+        assert auto_answer(request, mode)[1] == "crm_crm_import"
+    assert auto_answer(request, "ask") is None and auto_answer(request, "plan") is None
+    for tool in ("crm_send", "crm_payment", "crm_merge", "crm_contact"):
+        assert auto_answer(ask(tool, {}, server="smara_crm"), "normal") is None

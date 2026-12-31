@@ -7,6 +7,12 @@ import httpx
 from smara.native_tools import NativeTools, PAGE_CHARS, MAX_BYTES, page, serve
 
 
+@pytest.fixture(autouse=True)
+def picture_tools_can_work(monkeypatch):
+    """The picture and OCR tools are offered only when a route exists (a Sarvam key, or this PC signed in to Smara)."""
+    monkeypatch.setattr("smara.native_documents.has_sarvam_key", lambda: True)
+
+
 def call(tools, name, **kwargs):
     return asyncio.run(tools.call(name, kwargs))
 
@@ -213,3 +219,17 @@ def test_http_error_does_not_leak_response_or_credential_url(tmp_path, monkeypat
     assert "HTTP 403" in reader_error(caught.value)
     assert "synthetic-secret" not in reader_error(caught.value)
     asyncio.run(client.aclose())
+
+
+def test_picture_and_ocr_tools_are_offered_only_when_they_can_work(tmp_path, monkeypatch):
+    """31 Dec 2026: with no Sarvam key the owner was asked twice to allow an upload, and both failed."""
+    from smara import native_documents, native_look
+    from smara.native_tools import NativeTools
+    names = lambda: {spec["name"] for spec in NativeTools(tmp_path, context_only=True).tool_specs}
+    monkeypatch.setattr(native_documents, "has_sarvam_key", lambda: False)
+    monkeypatch.setattr(native_look, "route", lambda: None)
+    assert not {"image_analyze", "document_ocr"} & names()
+    monkeypatch.setattr(native_look, "route", lambda: ("https://smara.example", {"Authorization": "Bearer t"}))
+    assert "image_analyze" in names() and "document_ocr" not in names()
+    monkeypatch.setattr(native_documents, "has_sarvam_key", lambda: True)
+    assert {"image_analyze", "document_ocr"} <= names()

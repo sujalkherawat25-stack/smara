@@ -590,6 +590,24 @@ def routine_shop_step(params: dict) -> str:
     return "look"
 
 
+def _web_address(url: str) -> bool:
+    """A public http(s) address by its look alone (no name lookup): not a file, not localhost, not a private or loopback number."""
+    import ipaddress
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url.strip())
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not host or host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".localhost")):
+        return False
+    try:
+        number = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return not (number.is_private or number.is_loopback or number.is_link_local)
+
+
 def opened_page(message: dict, addresses):
     """An address about to be opened: "carries" when the owner decides (native_addresses), "free" when it needs no card, "" for
     anything else. The same in every mode: reading a page never needed a card, sending the owner's text with it does."""
@@ -597,6 +615,11 @@ def opened_page(message: dict, addresses):
     method, params = message.get("method"), message.get("params") or {}
     if method == "mcpServer/elicitation/request" and _plain_tool_request(params) and (params.get("serverName"), asked_tool(params)) in OPENS_A_PAGE:
         url = ((params.get("_meta") or {}).get("tool_params") or {}).get("url")
+        # Smara's own browser opens public web addresses only. A local file, localhost or a private address is refused by the tool
+        # itself, so nothing leaves the PC and a card would only be tapped for nothing (31 Dec 2026: Allow, then "outside approved
+        # public origins"). It runs and says why at once.
+        if asked_tool(params) == "browser_open" and isinstance(url, str) and not _web_address(url):
+            return "free"
         return "free" if isinstance(url, str) and not addresses.carries(params.get("threadId"), url) else "carries"
     if method == "item/commandExecution/requestApproval":
         command = params.get("command")
@@ -635,6 +658,9 @@ def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=
         return mandate.answer(message, mode)
     except Exception:  # noqa: BLE001 - a failing judgement must only mean "ask"
         return None
+
+
+OWN_BOOK_STEPS = frozenset({"crm_import"})     # client desk steps that only fill Smara's own book on this PC
 
 
 def _general_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None):
@@ -684,6 +710,11 @@ def _general_answer(message: dict, mode: str, workspace=None, codes=None, addres
             kind = routine_shop_step(params)
             tool = asked_tool(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "swiggy_" + tool) if kind else None
+        if (method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_crm" and _plain_tool_request(params)
+                and asked_tool(params) in OWN_BOOK_STEPS):
+            # Reading the owner's client file into Smara's own book: new clients are added, a detail that differs is kept as a
+            # conflict for the owner, nothing is sent or overwritten (31 Dec 2026: Auto asked for it in a break test).
+            return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "crm_" + asked_tool(params)
         if method == "mcpServer/elicitation/request" and params.get("serverName") == ODOO_SERVER and _plain_tool_request(params):
             tool = asked_tool(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "odoo_" + tool) if tool in ODOO_DRAFTS else None

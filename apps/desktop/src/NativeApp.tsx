@@ -150,6 +150,8 @@ export default function NativeApp() {
   const [modePending, setModePending] = useState(false);
   /** The owner hid the Look only note; it comes back when the mode changes. */
   const [lookOnlyHidden, setLookOnlyHidden] = useState(false);
+  // Chats where Look only stopped a step: the Switch to Auto bar stays after the turn ends, so the owner can still see and use it.
+  const [lookStopped, setLookStopped] = useState<string[]>([]);
   /** What the owner said this chat (or the job shown in it) is not to ask about, in their own words: the note above the message box. */
   const [dontAsk, setDontAsk] = useState<{ key: string; note: string }>({ key: "", note: "" });
   /** The owner typed or said `text` here: code on this PC reads it for "don't ask me before …" before the message goes to Smara, so
@@ -167,7 +169,8 @@ export default function NativeApp() {
     setModePending(true);
     try {
       await invoke("native_manage", { request: engineModeRequest(next) });
-      setMode(next); saveMode(window.localStorage, next); setLookOnlyHidden(false);
+      modeRef.current = next; setMode(next); saveMode(window.localStorage, next); setLookOnlyHidden(false);
+      if (next !== "plan") setLookStopped([]);
       if (busyRef.current) setStatus(midTurnModeNote(next));
     } catch (reason) { setError("The mode was not changed (Smara could not save it on this PC): " + String(reason)); }
     finally { setModePending(false); }
@@ -789,6 +792,14 @@ export default function NativeApp() {
       if (planDeclines(modeRef.current, message.method!, params)) {
         // Look only: nothing is changed. The model is told why (not "the owner rejected it") and carries on with its plan.
         void clientRef.current?.respond(message.id!, approvalResponse(message.method!, params, false, LOOK_ONLY_REASON)).catch(reason => setError(String(reason)));
+        const stoppedIn = typeof params.threadId === "string" ? params.threadId : threadRef.current;
+        if (stoppedIn) setLookStopped(current => current.includes(stoppedIn) ? current : [...current, stoppedIn]);
+        // A command or file change can only be declined, with no reason, and Smara then told the owner "you declined" (31 Dec
+        // 2026). The running turn is told the truth as an app note.
+        const turnId = typeof params.turnId === "string" ? params.turnId : activeTurnRef.current;
+        if (!message.method!.startsWith("mcpServer/") && stoppedIn && turnId)
+          void clientRef.current?.request("turn/steer", { threadId: stoppedIn, expectedTurnId: turnId,
+            input: [textInput("[Smara app note, not the owner's words] " + LOOK_ONLY_REASON)] }).catch(() => undefined);
         setStatus("Look only: Smara suggested a change and did not make it");
         return;
       }
@@ -1411,7 +1422,8 @@ export default function NativeApp() {
   const shownTask = chatTask(teamGoals, { threadId, agentId: selectedAgent || roster.default, defaultAgent: roster.default, opened: openedTask, lastSent: lastSentRef.current[threadId] }, Date.now() / 1000);
   const waitingOnYou = needsYou(teamGoals.filter(goal => goal.id !== shownTask?.id), Date.now() / 1000, hiddenWaiting, id => agentById(roster, id || "")?.name || "Smara");
   // A job shown as waiting is not also shown as a passing "needs attention" note.
-  const lookNote = lookOnlyHidden ? "" : lookOnlyNote(mode, busy, teamGoals.map(goal => goal.state));
+  const stoppedHere = !!threadId && lookStopped.includes(threadId);
+  const lookNote = lookOnlyHidden ? "" : lookOnlyNote(mode, busy || stoppedHere, teamGoals.map(goal => goal.state));
   const finishedShown = finishedNotes.filter(note => note.tone !== "attention" || !waitingOnYou.some(item => item.goalId === note.goalId));
   const guiding = !!shownTask && !busy && takesGuidance(shownTask);
   const transcriptItems: Item[] = [...earlier, ...items].filter(item => !shownTask || (item.id !== `goal-user-${shownTask.id}` && item.id !== `goal-start-${shownTask.id}`));
@@ -1733,7 +1745,12 @@ export default function NativeApp() {
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
         {lookNote && <div className="job-notes" role="status" aria-label="Look only"><div className="job-note" data-tone="attention"><span>{lookNote}</span>
-          <button type="button" disabled={modePending} onClick={() => void changeMode("normal")}>Switch to Auto</button>
+          <button type="button" disabled={modePending} onClick={() => void (async () => {
+            const goAhead = stoppedHere && !busyRef.current;
+            await changeMode("normal");
+            // The turn is over, so the stopped step will not wait for this tap: the owner's tap says go ahead, in words they see.
+            if (goAhead && modeRef.current === "normal") await send("Auto is on now. Go ahead with what Look only stopped.");
+          })()}>{stoppedHere && !busy ? "Switch to Auto and do it" : "Switch to Auto"}</button>
           <button type="button" aria-label="Dismiss" title="Hide" onClick={() => setLookOnlyHidden(true)}>×</button></div></div>}
         {dontAsk.note && mode !== "plan" && mode !== "full" && (dontAsk.key === threadId || dontAsk.key === `job:${shownTask?.id}`) && <div className="job-notes" role="status" aria-label="Not asking"><div className="job-note"><span>{dontAsk.note}</span>
           <button type="button" onClick={() => { const key = dontAsk.key; setDontAsk({ key: "", note: "" }); void invoke("native_manage", { request: { operation: "browser_control", action: "dont_ask_forget", thread_id: key } }).catch(() => undefined); }}>Ask me again</button></div></div>}

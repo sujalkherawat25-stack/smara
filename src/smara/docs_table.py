@@ -389,6 +389,15 @@ class _Formula:
             if node.func.id == "_c":
                 return number(row.get(self.names[node.args[0].value]))
             name = node.func.id.upper()
+            if name == "GSTIN_CHECK":       # 31 Dec 2026: employees wrote their own check digit code, got it wrong and blamed the data
+                arg = node.args[0] if len(node.args) == 1 else None
+                if not (isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) and arg.func.id == "_c"):
+                    raise TableError("GSTIN_CHECK takes one column: GSTIN_CHECK([Customer GSTIN])")
+                raw = row.get(self.names[arg.args[0].value])
+                if _blank(raw):
+                    return "blank"
+                from .export_core import gstin_problem
+                return "invalid: " + problem if (problem := gstin_problem(_text(raw))) else "valid"
             args = [self._eval(a, row) for a in node.args]
             if name == "ROUND" and args and args[0] is not None:
                 places = int(args[1]) if len(args) > 1 and args[1] is not None else 0
@@ -404,7 +413,7 @@ class _Formula:
                     return None
                 return (args[0] / args[1]).to_integral_value(rounding=ROUND_CEILING) * args[1]
         raise TableError("Formulas may use column names, numbers, + - * /, comparisons (< <= > >= == !=), IF(test, yes, no), "
-                         "ROUND(x, places), ABS(x), MIN(a, b), MAX(a, b) and CEILING(x, multiple)")
+                         "ROUND(x, places), ABS(x), MIN(a, b), MAX(a, b), CEILING(x, multiple) and GSTIN_CHECK([column])")
 
 
 # ------------------------------------------------------------------------------------------------ the calculation
@@ -647,7 +656,7 @@ def calculate(root: Path, spec: dict, inside) -> dict:
             groups.setdefault(tuple(plain(row.get(c)) for c in group_by), []).append(row)
         if not group_by and not groups:
             groups[()] = []
-        result = []
+        result, below_zero = [], {}
         for key, members in groups.items():
             line = dict(zip(group_by, key))
             for op, column, label in plan:
@@ -664,6 +673,7 @@ def calculate(root: Path, spec: dict, inside) -> dict:
                 values = [v for v in values if v is not None]
                 if op == "sum":
                     line[label] = sum(values, Decimal(0))
+                    below_zero[label] = below_zero.get(label, 0) + sum(1 for v in values if v < 0)
                 elif not values:
                     line[label] = None
                 elif op in {"avg", "average", "mean"}:
@@ -673,6 +683,11 @@ def calculate(root: Path, spec: dict, inside) -> dict:
             result.append(line)
         rows = result
         out_columns = group_by + [label for _, _, label in plan]
+        # 31 Dec 2026: credit notes stood in the register as minus rows, so the sum was already net; the model took them off again.
+        if below := {label: n for label, n in below_zero.items() if n}:
+            notes.append("Already net: " + "; ".join(f"{label} includes {n} row{'s' if n > 1 else ''} below zero (credit notes, "
+                                                       f"returns or reversals) that it has already taken off" for label, n in below.items())
+                         + ". Do not subtract them again.")
 
     if unread.cells and not spec.get("skip_unread"):
         raise TableError(f"No total given: some cells are not numbers I can read, and leaving them out would make the figure wrong. {unread.words()}. "

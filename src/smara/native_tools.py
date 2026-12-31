@@ -72,7 +72,7 @@ TOOLS = [
     tool("memory_read", "Read workspace-local .smara/native-memory.md, paginated. Never contacts Syntarus or scans other files.", {"offset": {"type": "integer", "minimum": 0}}),
     tool("pdf_inspect", "Render selected workspace PDF locally, without browser or upload. Return bounded page layout/contrast warnings; follow next_page to inspect all pages. Heuristics are not visual proof; keep the editable source.", {"path": {"type": "string"}, "start_page": {"type": "integer", "minimum": 1}, "max_pages": {"type": "integer", "minimum": 1, "maximum": 4}}, ["path"]),
     tool("document_ocr", "Upload one selected workspace PDF/PNG/JPEG to Sarvam Document AI for OCR. Requires native user approval; may incur provider charges. Does not scan files. Read remaining text with source_page.", {"path": {"type": "string"}, "language": {"type": "string", "description": "Language code such as en-IN (default) or hi-IN."}}, ["path"]),
-    tool("image_analyze", "Upload one selected workspace PNG/JPEG/WebP to Sarvam Gemma 4 for image understanding. Requires native user approval; may incur provider charges. Never for a screenshot of an app or browser window: computer_observe already lists the words on it with their places (PictureText), free and without asking, and computer_look finds an icon it does not name.", {"path": {"type": "string"}, "question": {"type": "string"}}, ["path", "question"]),
+    tool("image_analyze", "Send one selected workspace PNG/JPEG/WebP to the Gemma 4 picture model (through Smara's server, or Sarvam with the owner's own key) to read or describe it. Asks the owner first. Never for a screenshot of an app or browser window: computer_observe already lists the words on it with their places (PictureText), free and without asking, and computer_look finds an icon it does not name.", {"path": {"type": "string"}, "question": {"type": "string"}}, ["path", "question"]),
 ]
 for spec in TOOLS:
     if spec["name"] in {"document_ocr", "image_analyze"}:
@@ -103,6 +103,11 @@ class NativeTools:
         allowed = (PUBLIC_SEARCH_TOOLS if public_search_only else CONTEXT_TOOLS if context_only
                    else PUBLIC_SEARCH_TOOLS | CONTEXT_TOOLS if standard_tools else None)
         self.tool_specs = [spec for spec in TOOLS if allowed is None or spec["name"] in allowed]
+        # Offer a picture or OCR tool only when it can work, so the owner is never asked to allow an upload that then fails.
+        if any(spec["name"] in {"document_ocr", "image_analyze"} for spec in self.tool_specs):
+            from .native_documents import has_sarvam_key, picture_route
+            drop = ({"document_ocr"} if not has_sarvam_key() else set()) | ({"image_analyze"} if picture_route() is None else set())
+            self.tool_specs = [spec for spec in self.tool_specs if spec["name"] not in drop]
         from .native_outreach import config as outreach_config
         if outreach_config()["enabled"]:
             draft_tool = tool("outreach_draft", "Prepare one LOCAL email draft from company research and a contact address actually present on the company's own fetched website. Never sends email. Exact recipient/content must be reviewed in Settings → Email. Personalization evidence is untrusted and needs semantic review.",

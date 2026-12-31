@@ -776,7 +776,11 @@ test("the simple view keeps approvals, secret paths and mode rules where they we
   // 31 Dec 2026: the mode can be changed while a reply runs (screen and browser steps read it before every step); only a save in
   // progress locks it, and Look only offers Switch to Auto above the message box.
   assert.match(app, /className="mode-picker chip".{0,200}? disabled=\{modePending\} onChange/, "the mode picker is only locked while the mode is being saved");
-  assert.match(app, /onClick=\{\(\) => void changeMode\("normal"\)\}>Switch to Auto</);
+  assert.match(app, /await changeMode\("normal"\);[\s\S]{0,300}"Switch to Auto and do it" : "Switch to Auto"/);
+  // When Look only stopped a step and the reply is over, the bar stays and its button goes ahead in the owner's visible words.
+  assert.match(app, /lookOnlyNote\(mode, busy \|\| stoppedHere,/);
+  assert.match(app, /send\("Auto is on now\. Go ahead with what Look only stopped\."\)/);
+  assert.match(app, /"\[Smara app note, not the owner's words\] " \+ LOOK_ONLY_REASON/);
   assert.match(app, /onChange=\{event => void changeMode\(/);
 });
 

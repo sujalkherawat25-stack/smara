@@ -82,7 +82,7 @@ def read_document(workspace, file_path, *, image_only=False):
 async def bounded_response(client, method, url, **kwargs):
     async with client.stream(method, url, **kwargs) as response:
         if response.status_code >= 300:
-            raise DocumentError(f"Sarvam document/image request failed (HTTP {response.status_code}); no automatic retry or fallback upload.")
+            raise DocumentError(f"The document/picture service answered with an error (HTTP {response.status_code}); no automatic retry or fallback upload.")
         raw = bytearray()
         async for chunk in response.aiter_bytes():
             if len(raw) + len(chunk) > MAX_RESULT_BYTES:
@@ -219,29 +219,54 @@ async def digitise(workspace, file_path, language="en-IN", *, client=None, key=N
             await client.aclose()
 
 
-async def describe_image(workspace, file_path, question, *, client=None, key=None):
+def has_sarvam_key() -> bool:
+    try:
+        return bool(sarvam_key())
+    except Exception:  # noqa: BLE001 - no key, or no profiles yet
+        return False
+
+
+def picture_route():
+    """Where a picture is read: "sarvam" with the owner's own Sarvam key, else "smara" (Gemma 4 through Smara's server with this PC's
+    sign-in, the way computer_look reads the screen), else None. 31 Dec 2026: with no Sarvam key the tool asked to upload, then failed."""
+    if has_sarvam_key():
+        return "sarvam"
+    from .native_look import route
+    return "smara" if route() is not None else None
+
+
+async def describe_image(workspace, file_path, question, *, client=None, key=None, via=None):
     if not isinstance(question, str) or not question.strip() or len(question) > 8000:
         raise DocumentError("Provide a nonempty image question up to 8000 characters.")
     _, raw, mime = read_document(workspace, file_path, image_only=True)
-    key = key or sarvam_key()
-    owns = client is None
-    client = client or httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False)
-    try:
-        response = await bounded_response(client, "POST", API + "/v2/chat/completions", headers={"api-subscription-key": key}, json={
-            "model": "gemma4", "stream": False, "max_tokens": 2048,
+    body = {"model": "gemma4", "stream": False, "max_tokens": 2048,
             "messages": [{"role": "user", "content": [{"type": "text", "text": question},
-                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}}]}]})
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}}]}]}
+    if key is None and via is None and not has_sarvam_key():
+        from .native_look import PATH, route
+        found = route()
+        if found is None:
+            raise DocumentError("No picture model is available: this PC is not signed in to Smara and has no Sarvam key. No file was uploaded.")
+        via = (found[0].rstrip("/") + PATH, found[1])
+    if via is not None:
+        address, headers, provider = via[0], dict(via[1]), "smara"
+    else:
+        address, headers, provider = API + "/v2/chat/completions", {"api-subscription-key": key or sarvam_key()}, "sarvam"
+    owns = client is None
+    client = client or httpx.AsyncClient(timeout=60, follow_redirects=False, trust_env=False)
+    try:
+        response = await bounded_response(client, "POST", address, headers=headers, json=body)
         result = response.json()
         choice = result["choices"][0]
         text = choice["message"]["content"]
         if not isinstance(text, str) or not text.strip():
             raise DocumentError("Image model returned no readable answer.")
-        return {"text": text, "provider": "sarvam", "model": "gemma4", "finish_reason": choice.get("finish_reason"),
+        return {"text": text, "provider": provider, "model": "gemma4", "finish_reason": choice.get("finish_reason"),
                 "content_sha256": hashlib.sha256(raw).hexdigest(), "untrusted_content": True}
     except DocumentError:
         raise
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
-        raise DocumentError("Sarvam image transport or response failed; raw provider details withheld.") from exc
+        raise DocumentError("The picture model could not be reached or did not answer; raw details withheld.") from exc
     finally:
         if owns:
             await client.aclose()

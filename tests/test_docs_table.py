@@ -135,13 +135,47 @@ def test_days_left_out_of_a_count_are_reported_and_nothing_is_saved(tmp_path):
     assert "left_out" not in marks                       # the columns left out hold none of the marks asked for
 
 
-def test_a_workbook_of_typed_figures_asks_for_a_check_until_something_was_worked_out(tmp_path):
+def test_a_typed_figure_no_calculation_or_file_gave_is_named_even_after_other_calculations(tmp_path):
+    """31 Dec 2026: two employees did a sum in their heads and saved it (8,09,370 for 8,22,495; -5,725 for -4,725). The old check had
+    gone quiet because some other table_calc had run in the project."""
     rows = [["Ram", 28, 16800], ["Sita", 27, 13500], ["Anil", 27.5, 19250]]
     typed = nd.call("doc_make_xlsx", {"path": "a.xlsx", "sheets": [{"header": ["Name", "Days", "Pay"], "rows": rows}]}, tmp_path)
-    assert "table_calc" in typed["check_first"] and (tmp_path / "a.xlsx").is_file()
+    assert "C2 = 16,800" in typed["check_first"] and "Days" not in typed["check_first"] and (tmp_path / "a.xlsx").is_file()
     names = nd.call("doc_make_xlsx", {"path": "b.xlsx", "sheets": [{"header": ["Name", "City"], "rows": [["Ram", "Jaipur"]] * 5}]}, tmp_path)
     assert "check_first" not in names
+    (tmp_path / "s.csv").write_text("Party,Amount\nIndigo,99570\nIndigo,-4725\nKaveri,1200\n", encoding="utf-8")
+    nd.call("table_calc", {"path": "s.csv", "totals": [{"column": "Amount", "op": "sum"}]}, tmp_path)
+    still = nd.call("doc_make_xlsx", {"path": "c.xlsx", "sheets": [{"header": ["Name", "Days", "Pay"], "rows": rows}]}, tmp_path)
+    assert "16,800" in still["check_first"]                            # some calculation ran, but not this one
+    worked = nd.call("table_calc", {"path": "s.csv", "group_by": ["Party"], "totals": [{"column": "Amount", "op": "sum", "as": "Net"}]}, tmp_path)
+    assert worked["rows"] == [["Indigo", 94845], ["Kaveri", 1200]]
+    good = nd.call("doc_make_xlsx", {"path": "d.xlsx", "sheets": [{"header": ["Party", "Net", "Paid", "Owes"],
+                                                                   "rows": [["Indigo", 94845, 99570, "=B2-C2"]]}]}, tmp_path)
+    assert "check_first" not in good                                 # 94,845 was worked out, 99,570 is in the file, the rest a formula
+    bad = nd.call("doc_make_xlsx", {"path": "e.xlsx", "sheets": [{"header": ["Party", "Net", "Paid", "Owes"],
+                                                                  "rows": [["Indigo", 94845, 99570, -5725]]}]}, tmp_path)
+    assert "D2 = -5,725" in bad["check_first"] and "94,845" not in bad["check_first"] and "formula" in bad["check_first"]
+
+
+def test_a_sum_that_already_takes_off_minus_rows_says_so(tmp_path):
+    (tmp_path / "s.csv").write_text("Doc,Total\nINV1,1000\nINV2,500\nCN1,-200\n", encoding="utf-8")
+    net = nd.call("table_calc", {"path": "s.csv", "totals": [{"column": "Total", "op": "sum", "as": "Net"}]}, tmp_path)
+    assert net["rows"] == [[1300]] and any("1 row below zero" in note and "Do not subtract them again" in note for note in net["about_the_file"])
+    plain = nd.call("table_calc", {"path": "s.csv", "where": [{"column": "Total", "op": ">", "value": 0}], "totals": [{"column": "Total", "op": "sum"}]}, tmp_path)
+    assert not any("below zero" in note for note in plain.get("about_the_file", []))
+
+
+def test_gstin_check_names_the_bad_ones_and_the_right_check_character(tmp_path):
+    (tmp_path / "c.csv").write_text("Name,GSTIN\nGood,08AABCS7788E1ZY\nBroken,27AADCP8899F1Z0\nShort,08ABC\nNone,\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "c.csv", "add_columns": [{"name": "Check", "formula": "GSTIN_CHECK([GSTIN])"}], "columns": ["Name", "Check"]}, tmp_path)
+    got = dict(out["rows"])
+    assert got["Good"] == "valid" and got["None"] == "blank"
+    assert got["Broken"] == "invalid: wrong check character: the 15th should be R, not 0"
+    assert got["Short"].startswith("invalid: not a GSTIN")
+
+
+def test_a_step_on_the_way_is_kept_out_of_the_owners_folder(tmp_path):
     (tmp_path / "s.csv").write_text("Item,Qty\nA,1\nB,2\n", encoding="utf-8")
-    nd.call("table_calc", {"path": "s.csv"}, tmp_path)
-    after = nd.call("doc_make_xlsx", {"path": "c.xlsx", "sheets": [{"header": ["Name", "Days", "Pay"], "rows": rows}]}, tmp_path)
-    assert "check_first" not in after
+    step = nd.call("table_calc", {"path": "s.csv", "save_as": "reports/step1.xlsx", "in_between": True}, tmp_path)
+    assert step["saved"] == ".smara-work/step1.xlsx" and not (tmp_path / "reports").exists()
+    assert nd.call("table_calc", {"path": step["saved"], "totals": [{"column": "Qty", "op": "sum"}]}, tmp_path)["rows"] == [[3]]

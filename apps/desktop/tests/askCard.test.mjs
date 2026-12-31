@@ -137,7 +137,8 @@ test("an upload says what leaves the PC and where it goes, on the PC as on the p
   const file = uploadWarning(request("document_ocr", "bill.pdf"));
   assert.match(file, /UPLOAD A FILE[\s\S]*Sarvam[\s\S]*bill\.pdf[\s\S]*whole document[\s\S]*charge/);
   const view = askView(request("image_analyze", "pdf-previews/bill/page-001.png"));
-  assert.equal(view.title, "Upload a picture to Sarvam?");
+  assert.equal(view.title, "Send a picture to be read?");
+  assert.match(view.summary, /Gemma 4[\s\S]*Smara's server/);
   assert.equal(view.risky, true);
   assert.match(view.summary, /UPLOAD A PICTURE[\s\S]*page-001\.png[\s\S]*private details/);
   assert.equal(uploadWarning(request("pdf_inspect", "bill.pdf")), "");

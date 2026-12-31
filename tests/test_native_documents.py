@@ -152,3 +152,26 @@ def test_smaras_own_screenshot_can_be_looked_at_but_nothing_else_inside_its_fold
     for hidden in (".smara/secret.png", ".smara/computer/deep/x.png"):
         with pytest.raises(DocumentError, match="internal state"):
             read_document(tmp_path, hidden, image_only=True)
+
+
+def test_a_picture_is_read_through_smaras_server_when_there_is_no_sarvam_key(tmp_path, monkeypatch):
+    import asyncio
+    import json as _json
+
+    import httpx
+    from smara import native_documents, native_look
+    (tmp_path / "bill.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+    monkeypatch.setattr(native_documents, "has_sarvam_key", lambda: False)
+    monkeypatch.setattr(native_look, "route", lambda: ("https://smara.example", {"Authorization": "Bearer owner"}))
+    seen = {}
+
+    def answer(request):
+        seen["url"], seen["auth"], seen["body"] = str(request.url), request.headers.get("authorization"), _json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "MEWAR SPICE TRADERS, Rs. 47,250.00"}, "finish_reason": "stop"}]})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await native_documents.describe_image(tmp_path, "bill.png", "Read the total", client=client)
+    out = asyncio.run(run())
+    assert seen["url"] == "https://smara.example" + native_look.PATH and seen["auth"] == "Bearer owner"
+    assert seen["body"]["model"] == "gemma4" and out["provider"] == "smara" and "47,250" in out["text"]

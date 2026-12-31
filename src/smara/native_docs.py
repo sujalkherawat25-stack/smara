@@ -23,6 +23,7 @@ MAX_BYTES = 256 * 1024
 MAX_FILE = 25 * 1024 * 1024
 READ_LIMIT = 24_000
 INTERNAL = {".git", ".smara", ".codex", ".aws", ".ssh", "node_modules"}
+WORK = ".smara-work"     # table_calc's steps on the way to a result: readable by the next calculation, kept apart from the owner's files
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
 
 
@@ -118,7 +119,7 @@ TOOLS = [
                            "{name, lookup: {column: 'Stage', values: {'New': 0.1, 'Won': 1}, default?}} or {name, phone10: 'Mobile'} or "
                            "{name, count: {value: 'P' or ['P', 'WO']}} (how many cells in the row hold that value, e.g. days present in an "
                            "attendance row; leave columns out to count the whole row, or list every column to count, with partial: true when some are left out on purpose)]. Put [brackets] around column names in formulas; + - * / < <= > >= == != IF(test, yes, no) ROUND(x, places) "
-                           "ABS MIN(a, b) MAX(a, b) CEILING(x, multiple)."},
+                           "ABS MIN(a, b) MAX(a, b) CEILING(x, multiple), and GSTIN_CHECK([GSTIN column]) (valid, or what is wrong: shape or check character)."},
            "where": {"type": "array", "items": {"type": "object"}, "description": "[{column, op, value}], all must hold. op: = != > >= < <= "
                      "contains, not contains, starts with, not starts with, in, not in (value a list), empty, not empty. "
                      "Dates compare as dates however the file writes them (Last contact <= 2026-12-14; 14/12/2026 is day first). value '[Reorder level]' compares with that column."},
@@ -132,7 +133,9 @@ TOOLS = [
            "columns": {"type": "array", "items": {"type": "string"}, "description": "Which columns to keep, in order"},
            "skip_unread": {"type": "boolean", "description": "A total is refused when cells such as '2 kg' cannot be read as numbers. true leaves "
                            "them out: only after checking they should not count, and the answer must say so"},
-           "save_as": {"type": "string", "description": "Optional new .xlsx or .csv file for the whole result, e.g. crm/leads_clean.xlsx"}},
+           "save_as": {"type": "string", "description": "Optional new .xlsx or .csv file for the whole result, e.g. crm/leads_clean.xlsx"},
+           "in_between": {"type": "boolean", "description": "true when the saved result only feeds another table_calc (a step on the way): it "
+                          "goes in .smara-work/ instead of among the owner's files; use the path it returns in the next call"}},
           ["path"], readonly=True),
     _tool("sheet_edit", "Change cells in an Excel file that is already there and keep everything else in it: look, widths, formulas, charts, other "
           "sheets. No Excel or screen access needed. Use it instead of making the workbook again. For a rule over many rows (10% up on "
@@ -318,20 +321,93 @@ def _table_note(spec: dict) -> dict:
 
 
 _CALCULATED: set[str] = set()       # projects where table_calc has worked something out since this tool server started
+_SEEN: dict[str, set] = {}          # per project: every figure table_calc or doc_read has handed out since this tool server started
+_FILE_FIGURES: dict[str, tuple] = {}   # path -> (mtime, size, figures in it)
+_GROUPED = re.compile(r"(?<![\w.])-?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?(?![\w])")     # 1,23,900 or 822,495
+_PLAIN = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])")                            # 99570, and each value of 100,200 in a CSV
+TYPED_FLOOR = 100                    # smaller figures (days, counts, rates, percents) are left alone
 
 
-def _typed_note(root: Path, spec: dict) -> dict:
-    """A workbook full of typed figures with nothing worked out in code: ask for a check, because counting by eye goes wrong."""
-    if str(root) in _CALCULATED:
-        return {}
-    typed = lambda cell: isinstance(cell, (int, float)) and not isinstance(cell, bool)
+def _figure(value) -> str | None:
+    from decimal import Decimal, InvalidOperation
+    try:
+        number = Decimal(str(value).replace(",", ""))
+    except InvalidOperation:
+        return None
+    return str(abs(number).quantize(Decimal("0.01")))
+
+
+def _figures(text: str) -> set:
+    return {f for f in map(_figure, _GROUPED.findall(text) + _PLAIN.findall(text)) if f is not None}
+
+
+def _saw(root: Path, *things) -> None:
+    import json
+    seen = _SEEN.setdefault(str(root), set())
+    for thing in things:
+        seen |= _figures(thing if isinstance(thing, str) else json.dumps(thing, default=str, ensure_ascii=False))
+
+
+def _project_figures(root: Path, skip: Path | None = None) -> set:
+    """Figures in the owner's own tables and text files, so one copied from a file read some other way (a command) is known."""
+    found, looked = set(), 0
+    for path in sorted(root.rglob("*")):
+        if looked >= 300:
+            break
+        if (path == skip or not path.is_file() or path.suffix.lower() not in {".csv", ".txt", ".md", ".xlsx", ".tsv"} or path.name.startswith(("~$", "."))
+                or any(part.startswith(".") for part in path.relative_to(root).parts)):
+            continue
+        looked += 1
+        try:
+            if _ours_and_untouched(root, path):      # what Smara itself wrote is no source: a wrong figure saved once stays suspect
+                continue
+            stat = path.stat()
+            if stat.st_size > 5_000_000:
+                continue
+            cached = _FILE_FIGURES.get(str(path))
+            if not cached or cached[:2] != (stat.st_mtime, stat.st_size):
+                text = "\n".join(_read_xlsx(path)) if path.suffix.lower() == ".xlsx" else path.read_text(encoding="utf-8-sig", errors="replace")
+                cached = _FILE_FIGURES[str(path)] = (stat.st_mtime, stat.st_size, _figures(text))
+            found |= cached[2]
+        except Exception:
+            continue
+    return found
+
+
+def _typed_note(root: Path, spec: dict, made: Path | None = None) -> dict:
+    """Name every typed figure in a new workbook that no calculation, read or project file gave. 31 Dec 2026: two employees did a
+    subtraction in their heads and saved it (8,09,370 for 8,22,495; -5,725 for -4,725); the old check had gone quiet because some
+    other table_calc had run in the project. A figure worked out from others belongs in a formula or in table_calc."""
+    typed = []
     for sheet in spec.get("sheets") or []:
-        rows = sheet.get("rows") if isinstance(sheet, dict) else None
-        if sum(1 for row in rows or [] if isinstance(row, list) and sum(map(typed, row)) >= 2) >= 3:
-            return {"check_first": "These figures were typed, not worked out in code. If any of them was counted or worked out from a file, "
-                                   "work it out now with table_calc and compare every row; make the file again if one differs, before you "
-                                   "tell the owner it is done."}
-    return {}
+        if not isinstance(sheet, dict):
+            continue
+        for r, row in enumerate(sheet.get("rows") or [], start=2):
+            for c, cell in enumerate(row if isinstance(row, list) else []):
+                if isinstance(cell, (int, float)) and not isinstance(cell, bool) and abs(cell) >= TYPED_FLOOR:
+                    typed.append((f"{sheet.get('name') or 'Sheet'}!{_letter(c)}{r}", cell))
+    if not typed:
+        return {}
+    known = _SEEN.get(str(root), set())
+    odd = [(where, cell) for where, cell in typed if _figure(cell) not in known]
+    if odd:
+        files = _project_figures(root, made)
+        odd = [(where, cell) for where, cell in odd if _figure(cell) not in files]
+    if not odd:
+        return {}
+    shown = ", ".join(f"{where} = {cell:,}" for where, cell in odd[:8]) + (f" and {len(odd) - 8} more" if len(odd) > 8 else "")
+    return {"check_first": f"Typed, and not from any calculation or file: {shown}. If you worked any of these out yourself, it may be "
+                           "wrong: make the file again with that cell as a formula (like =B2-C2; this tool works it out and returns it) or "
+                           "work it out with table_calc. Only a figure the owner gave you can stay typed. Do not report the file before this."}
+
+
+def _letter(index: int) -> str:
+    name = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        name = chr(65 + rest) + name
+    return name
 
 
 def _sheet_edit(root: Path, spec: dict) -> dict:
@@ -381,7 +457,7 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         spec = _spec(arguments, {"path", "sheets", "theme", "replace"})
         path, replacing = _target(root, spec, ".xlsx")
         info = _make(path, replacing, lambda out: build.build_xlsx(out, spec))
-        return _finish(root, path, {**info, **_typed_note(root, spec), "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
+        return _finish(root, path, {**info, **_typed_note(root, spec, path), "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
     if name == "sheet_edit":
         return _sheet_edit(root, _spec(arguments, {"path", "cells", "columns", "sheet", "save_as"}))
     if name == "doc_make_pptx":
@@ -402,16 +478,19 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
     if name == "table_calc":
         from . import docs_table
         spec = _spec(arguments, {"path", "sheet", "combine", "join", "source_column", "add_columns", "where", "dedupe", "group_by", "totals", "sort",
-                                 "limit", "columns", "save_as", "skip_unread"})
+                                 "limit", "columns", "save_as", "skip_unread", "in_between"})
         try:
             answer, header, table = docs_table.calculate(root, spec, lambda value, must: _inside(root, value, must))
         except docs_table.TableError as exc:
             raise DocsError(str(exc)) from None
         _CALCULATED.add(str(root))
+        _saw(root, answer, table)
         if spec.get("save_as") and answer.get("left_out"):
             answer["saved"] = "Not saved: read left_out first, then call again."
         elif spec.get("save_as"):
             wanted = str(spec["save_as"])
+            if spec.get("in_between"):       # 31 Dec 2026: step1.xlsx, step2.xlsx and two more were left in the owner's folder
+                wanted = WORK + "/" + Path(wanted.replace("\\", "/")).name
             suffix = ".csv" if wanted.lower().endswith(".csv") else ".xlsx"
             table = [["" if cell is None else cell for cell in row] for row in table]
             if suffix == ".xlsx" and (len(table) > build.MAX_ROWS or len(header) > build.MAX_COLS):
@@ -456,7 +535,9 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
                 **({"removed": new.relative_to(root).as_posix()} if moved else {})}
     if name == "doc_read":
         spec = _spec(arguments, {"path", "offset"})
-        return read_file(_inside(root, spec["path"], True), int(spec.get("offset") or 0))
+        read = read_file(_inside(root, spec["path"], True), int(spec.get("offset") or 0))
+        _saw(root, read)
+        return read
     raise DocsError("Unknown document tool")
 
 

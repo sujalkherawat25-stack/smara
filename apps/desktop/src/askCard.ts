@@ -264,7 +264,7 @@ export function uploadWarning(request: { method: string; params: Record<string, 
   const given = (meta.tool_params && typeof meta.tool_params === "object" ? meta.tool_params : {}) as Record<string, unknown>;
   const path = str(given.path).slice(0, 300) || "an unnamed file";
   return tool === "image_analyze"
-    ? `UPLOAD A PICTURE from your PC to Sarvam, an outside AI service, to read it: ${path}\nThe whole picture is sent, including any names, numbers or other private details on it. Sarvam may charge for this.`
+    ? `UPLOAD A PICTURE from your PC to the Gemma 4 picture model, through Smara's server (or Sarvam, if you saved your own Sarvam key), to read it: ${path}\nThe whole picture is sent, including any names, numbers or other private details on it.`
     : `UPLOAD A FILE from your PC to Sarvam, an outside AI service, to read its text: ${path}\nThe whole document is sent, including any private details in it. Sarvam may charge for this.`;
 }
 
@@ -320,7 +320,7 @@ export function askView(request: { method: string; params: Record<string, unknow
   const meta = (p._meta && typeof p._meta === "object" ? p._meta : {}) as Record<string, unknown>;
   const params = (meta.tool_params && typeof meta.tool_params === "object" ? meta.tool_params : {}) as Record<string, unknown>;
   const upload = uploadWarning(request);
-  if (upload) return { kind: "tool", title: /A PICTURE/.test(upload) ? "Upload a picture to Sarvam?" : "Upload a file to Sarvam?",
+  if (upload) return { kind: "tool", title: /A PICTURE/.test(upload) ? "Send a picture to be read?" : "Upload a file to Sarvam?",
     summary: upload, detail: str(params.question).slice(0, 2000), risky: true };
   const team = teamView(server, str(meta.tool_name) || toolFromTitle(str(meta.tool_title)), params);
   if (team) return team;
