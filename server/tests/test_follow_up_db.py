@@ -11,7 +11,9 @@ from src.ingest.dispatch import dispatch
 from src.loop import checkin, scheduler
 
 ASK = "Do you want the plan comparison as a PDF too?"
-NOON = datetime(2026, 12, 2, 12, 0, tzinfo=clock.IST).astimezone(timezone.utc)
+# Yesterday at noon, India time. It must stay recent: the follow-up reads the last 30 days of chat by the database's own
+# clock (chatlog.recent), so a fixed date made these tests fail once it was 30 days old.
+NOON = (datetime.now(clock.IST) - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
 
 
 def ist(day, hour, minute=0):
