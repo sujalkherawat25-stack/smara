@@ -7,6 +7,8 @@ movement and typing:
   Written by the on-screen Smara bar (Rust, atomic rename), the Ctrl+Alt+Esc hotkey and Settings. Stop revokes every
   grant made before ``stop_at``; Pause holds every agent until Resume. An unreadable file counts as paused.
 * ``computer-apps.json``  ``{"apps": ["excel.exe", ...]}``: the apps a grant may control (process file names).
+* ``computer-pictures.json``  ``{"apps": [...]}``: the apps whose screenshots Smara may send to Sarvam's Gemma 4 (native_look) when
+  a window's list of controls does not name what it needs. None until the owner ticks one.
 * ``computer-activity.json``  the last step (app, window title, action, time), shown on the bar.
 
 None of these files ever holds a credential.
@@ -50,6 +52,10 @@ def apps_path() -> Path:
 
 def activity_path() -> Path:
     return _folder() / "computer-activity.json"
+
+
+def pictures_path() -> Path:
+    return _folder() / "computer-pictures.json"
 
 
 def _write(path: Path, value: dict) -> None:
@@ -198,6 +204,28 @@ def save_apps(values) -> list[str]:
     return apps
 
 
+def picture_apps() -> list[str]:
+    """The apps whose screenshots may go to the picture model. Unreadable means none: nothing is sent unless the owner said so."""
+    value = _read(pictures_path())
+    try:
+        return clean_apps(value.get("apps")) if isinstance(value, dict) and isinstance(value.get("apps"), list) else []
+    except ValueError:
+        return []
+
+
+def save_picture_apps(values, add: bool = False) -> list[str]:
+    """Save the owner's ticks. ``values`` may be everyday names (brave, excel) or program names; with ``add`` they join the list
+    (the access card's tick) instead of replacing it (Settings). What is never controlled is never added."""
+    if not isinstance(values, list) or len(values) > 40:
+        raise ValueError("Give up to 40 app names")
+    wanted, _never, ignored = grantable([str(v) for v in values]) if values else ([], [], [])
+    if ignored:
+        raise ValueError("Not an app Smara knows: " + ", ".join(ignored)[:120])
+    apps = clean_apps(list(dict.fromkeys((picture_apps() if add else []) + wanted)))
+    _write(pictures_path(), {"apps": apps})
+    return apps
+
+
 # ---- last action (for the bar) ------------------------------------------------------------------------------------
 def note_activity(app: str, title: str, action: str, workspace: str = "", agent: str = "") -> None:
     try:
@@ -212,8 +240,8 @@ def last_activity() -> dict:
 
 
 def view() -> dict:
-    return {"control": state(), "apps": allowed_apps(), "known_apps": KNOWN_APPS, "hotkey": HOTKEY, "last": last_activity(),
-            "input": input_holder()}
+    return {"control": state(), "apps": allowed_apps(), "picture_apps": picture_apps(), "known_apps": KNOWN_APPS, "hotkey": HOTKEY,
+            "last": last_activity(), "input": input_holder()}
 
 
 # ---- one agent on the mouse and keyboard at a time ----------------------------------------------------------------

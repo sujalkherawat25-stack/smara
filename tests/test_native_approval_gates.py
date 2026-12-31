@@ -41,7 +41,8 @@ AUTO_APPROVED = {
     "smara_video": {"video_new", "video_voices", "video_stills", "video_render"},
     "smara_team": {"team_list", "team_delegate", "team_result", "team_routines", "team_routine_pause", "skill_list", "skill_read", "team_tasks",
                    "skill_routine"},          # a routine's card, or narrower, paused or stopped: never wider (docs/MANDATES.md)
-    "smara_computer": {"computer_windows", "computer_launch", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read"},
+    "smara_computer": {"computer_windows", "computer_launch", "computer_observe", "computer_act", "computer_steps", "excel_live", "tally_read",
+                       "computer_look"},   # one screenshot to Sarvam's Gemma 4, only for an app the owner ticked (their choice, 31 Dec 2026)
     "smara_crm": {"crm_find", "crm_client", "crm_add", "crm_note", "crm_deal", "crm_follow_up", "crm_invoice", "crm_filings", "crm_filed",
                   "crm_sweep", "crm_outbox", "crm_pipeline", "crm_plan", "crm_quote", "crm_duplicates", "crm_inbox",
                   "routine_learn", "routine_list", "routine_pause"},

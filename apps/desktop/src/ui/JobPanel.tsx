@@ -53,6 +53,7 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster }: { agent: 
     <h4>{manager ? "What Smara does" : "Job"}</h4>
     <p>{job || "No job written yet. Tell them in chat what they should do."}</p>
     <h4>Standing rules</h4>
+    {agent.not_asking && <p className="job-not-asking">{agent.not_asking.replace("Smara won't", `${agent.name} won't`)}</p>}
     {rules.length ? <ul>{rules.map(rule => <li key={rule}>{locked.includes(rule) ? "🔒 " : ""}{rule}</li>)}</ul> : <p className="job-empty">None yet. Say “from now on …” in this chat and {agent.name} will ask to remember it.</p>}
     {!manager && <>
       <h4>Can use</h4>

@@ -827,7 +827,7 @@ class JobSkill:
     def judge(self, step: dict, mode: str) -> tuple[str, str, str]:
         """("ok" | "ask" | "never", why, the ledger's item key)."""
         mandate = self.store.get(self.mandate["id"])               # read fresh: a pause or a narrower scope applies at once
-        if mode != "normal":
+        if mode not in ("normal", "full"):
             return "ask", "you have Smara set to ask every step", ""
         if mandate["state"] != "active" or mandate["approved_hash"] != _hash(mandate["scope"], mandate["skill_hash"]):
             return "ask", "the routine is " + ("not approved in this form" if mandate["state"] == "active" else mandate["state"]), ""

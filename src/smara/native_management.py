@@ -452,13 +452,28 @@ def manage(request):
             if not saved.get("active_model") and len(saved["model_profiles"]) == 1:
                 saved["active_model"] = identity
         elif operation == "agents":
+            before = {item.get("id") for item in saved.get("agents", []) if isinstance(item, dict)}
             native_agents.apply(saved, request)
+            if request.get("action") == "save" and isinstance(request.get("agent"), dict):
+                # The owner saved this employee's Job & rules themselves (this window, never the model's team tools): their own
+                # "don't ask me before …" in it is taken at its word (native_full_auto).
+                wanted = str(request["agent"].get("id") or "").strip().lower()
+                agent = next((item for item in saved.get("agents", []) if isinstance(item, dict)
+                              and (item.get("id") == wanted if wanted else item.get("id") not in before)), None)
+                if agent:
+                    from .native_full_auto import employee_saved
+                    employee_saved(str(agent["id"]), str(agent.get("instructions") or ""))
         elif operation == "hire":
             from . import native_hire
             if request.get("action") == "hire":
                 native_hire.hire(saved, request)
             elif request.get("action") == "set_rules":
                 native_hire.set_rules(saved, request)
+                # The owner typed these rules in the Job panel themselves: their "don't ask me before …" counts (native_full_auto).
+                agent = next((item for item in saved.get("agents", []) if isinstance(item, dict) and item.get("id") == request.get("agent_id")), None)
+                if agent:
+                    from .native_full_auto import employee_saved
+                    employee_saved(str(agent["id"]), str(agent.get("instructions") or ""))
             else:
                 raise ValueError("Unsupported hire action")
         else:

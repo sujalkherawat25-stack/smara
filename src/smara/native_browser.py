@@ -25,7 +25,8 @@ import uuid
 
 from .managed_browser import KEEP_LOOKS, ManagedBrowser, StaleObservation, WindowClosed
 from . import native_views
-from .native_browser_policy import ENTRY_ROLES, host_of, refusal, site_of
+from .native_browser_policy import ENTRY_ROLES, FINANCE_HOST, host_of, refusal, site_of
+from .native_full_auto import still_asks
 from .native_computer import redact
 from .native_tools import MAX_BYTES, page, tool
 from .research import _is_public_http_url
@@ -51,8 +52,9 @@ CHANGING = ACT_TOOLS | {"browser_login", "browser_fill_code", "browser_upload", 
 
 
 PLAN_ONLY = ("The owner has Smara in Look only mode, so nothing may be clicked, typed, sent or changed in the browser. Opening and "
-             "reading pages still works. The owner did not refuse this step. Tell them what you would do, and that they can switch the "
-             "mode to Auto (the mode menu under the message box) to let you do it.")
+             "reading pages still works. The owner did not refuse this step: Smara shows them a Switch to Auto button above the message "
+             "box. Until they press it, every click or typed word in this chat is refused at once, so do not try again or work around "
+             "it by opening pages. Tell them in one line what you would do.")
 ASK_FIRST = ("The owner chose Ask first, so every browser step needs their OK. Call browser_act_confirmed with the same arguments "
              "(and keep using it for the rest of this chat): the owner sees an approval card for each step.")
 
@@ -139,6 +141,14 @@ def unchanged(shown, now):
     return bool(now) and now.get("role") == shown.get("role") and (now.get("name") == shown.get("name") or now.get("role") in ENTRY_ROLES)
 
 
+FULL_AUTO_HOLDS = re.compile(r"delete|remove|erase|destroy|wipe|pay|checkout|order|purchase|refund|transfer|billing|subscri", re.I)
+
+
+def full_auto_holds(method, url) -> bool:
+    """In Full auto a page may send what a step makes it send, except a delete or a payment: those still wait for the owner."""
+    return method == "DELETE" or bool(FULL_AUTO_HOLDS.search(urlsplit(str(url or "")).path))
+
+
 class NativeBrowser:
     def __init__(self, workspace, origins, options=None, control=None):
         self.origins = configured_origins(origins)
@@ -158,6 +168,8 @@ class NativeBrowser:
         self.latest = None
         self.looks = {}            # observation id -> {"url", "elements"} of the last looks: what an older ref was
         self.ran = []              # (observation id, ref, action) of steps already done: the same call again must not do them twice
+        from .native_browser_control import LookOnlyWait
+        self.look_only = LookOnlyWait(lambda: owner_mode())    # read through this module, where the mode is looked up
         self.allow_writes = False
         self.actions = 0
         self.deadline = None
@@ -178,8 +190,11 @@ class NativeBrowser:
         request = route.request
         human = bool(self.control and self.options["visible"] and self.control.state().get("paused"))
         if self.allowed(request.url):
-            if request.method in {"GET", "HEAD"} or self.allow_writes or human:
+            if request.method in {"GET", "HEAD"} or self.allow_writes is True or human:
                 await route.continue_()
+                return
+            if self.allow_writes == "full" and not full_auto_holds(request.method, request.url):
+                await route.continue_()            # Full auto: sending goes ahead; a delete or a payment the page makes does not
                 return
             verdict = self.judge_request(request)
             if verdict == "background":
@@ -359,7 +374,7 @@ class NativeBrowser:
             return self.steps(arguments)
         if name in ACT_TOOLS:
             return self.act(name, arguments)
-        if name in CHANGING and owner_mode() == "plan":
+        if name in CHANGING and not self.look_only.allows():
             raise ValueError(PLAN_ONLY)
         if not self.latest or arguments["observation_id"] != self.latest["observation"]["observation_id"]:
             raise StaleObservation("Observation expired; observe again")
@@ -517,6 +532,8 @@ class NativeBrowser:
         owner's activity log with the control's name and the site, whether they ran or were refused."""
         confirmed = name == "browser_act_confirmed"
         mode = owner_mode()
+        if mode == "plan" and self.look_only.allows():     # the owner pressed Switch to Auto while this step waited
+            mode = owner_mode()
         seen = (self.latest or {}).get("observation") or {}
         element = (seen.get("elements") or {}).get(str(arguments["ref"])) or {}
         note = {"server": "smara_browser", "action": arguments["action"], "ref": arguments["ref"], "mode": mode, "approval": "asked" if confirmed else "auto",
@@ -533,7 +550,7 @@ class NativeBrowser:
     def run_act(self, arguments, confirmed, mode, note, quick=False):
         if mode == "plan":
             raise ValueError(PLAN_ONLY)
-        if not confirmed and mode != "normal":
+        if not confirmed and mode not in ("normal", "full"):
             raise ValueError(ASK_FIRST)
         arguments, key = self.step_on(arguments, confirmed)
         observed = self.latest["observation"]
@@ -551,6 +568,11 @@ class NativeBrowser:
             self.latest = None
             raise self.with_page(exc)
         found = refusal(action, value, note["label"], facts, note["host"])
+        # Full auto: the owner chose not to be asked about sending, posting or submitting. Money (a pay, buy or order step, a tax,
+        # bank or payment site, a card number), passwords and codes, and deletes still go to the confirmed tool, which asks.
+        if (found and not confirmed and mode == "full" and found[0] in {"critical", "form", "line_break"}
+                and not FINANCE_HOST.search(note["host"] or "") and not still_asks(note["label"], found[1].split("(“")[-1])):
+            note["approval"], note["full_auto"], found = "full_auto", found[0], None
         # A file box and a password box are never driven by either tool; the rest is only for the routine tool, because the owner
         # is shown the step before the confirmed one runs.
         if found and (not confirmed or found[0] in {"file", "password"}):
@@ -563,7 +585,10 @@ class NativeBrowser:
                 self.typed = (self.typed + [typed])[-30:]
         self.blocked_writes = []
         self.page_site = site_of(note["host"])
-        self.allow_writes = confirmed  # Writes only during a step the owner approved; a routine step cannot send anything.
+        # Writes only during a step the owner approved; a routine step cannot send anything. In Full auto the owner chose not to be
+        # asked about sending, so a routine step may send too, except on a tax, bank, payment, checkout or cart page.
+        self.allow_writes = True if confirmed else "full" if (mode == "full" and not FINANCE_HOST.search(note["host"] or "")
+                                                              and not re.search(r"checkout|payment|/pay\b|billing|/cart\b|/order", note["page"] or "", re.I)) else False
         self.latest = None  # A failure cannot leave a reusable observation.
         self.actions += 1
         self.ran = (self.ran + [key, (observed["observation_id"], arguments["ref"], action)])[-60:]
@@ -580,6 +605,17 @@ class NativeBrowser:
         else:
             result = self.present(seen)
         sent = sorted({item["host"] for item in self.blocked_writes})
+        if sent and not confirmed and mode == "full":
+            # The owner is always asked about deleting and paying, Full auto or not: the card for the confirmed step must ask too.
+            note["outcome"] = "stopped: the page tried to delete or pay on " + ", ".join(sent)
+            note["stopped"] = list(self.blocked_writes)
+            view = native_views.load(result.get("observation_id")) or {}
+            if view:
+                native_views.save(result["observation_id"], {**view, "still_asks": sorted(set(view.get("still_asks") or []) | {note["label"]})})
+            return {"stopped_before_sending": True,
+                    "message": f"Nothing was sent. After this {action} the page tried to delete something or pay on {', '.join(sent)}, which the "
+                               "owner is always asked about, even in Full auto. If it should go ahead, call browser_act_confirmed with the same "
+                               "ref on this new observation: the owner is asked first.", **result}
         if sent and not confirmed:
             where = ", ".join(sent)
             note["outcome"] = "stopped: the page tried to send data to " + where

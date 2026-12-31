@@ -100,3 +100,11 @@ Found from a real run: the managed browser (`browser_open`, Playwright) is block
 * **The owner comes first.** A hand on the mouse makes Smara let go and wait until it is still; Esc twice stops it (the Esc key is polled only while Smara works; there is no keyboard hook).
 
 Ideas came from reading OpenSky, openSkydive, OpenDive and Windows-MCP (reading controls in bulk, pressing by control, chained actions, yielding to the owner). No code was copied.
+
+## Screenshots read by Gemma 4, for apps the owner ticks (31 Dec 2026)
+Some things a window shows are in neither the list of controls nor the words read off the picture on this PC, such as an icon-only button (a popup's X, a send arrow), a canvas or a chart. `computer_look(window_id, find)` sends that one window's screenshot to Sarvam's Gemma 4 and gets back where the thing is, on a 0-1000 grid (`native_look`).
+- **Off for every app until the owner ticks it.** The ticks are in Settings > Windows apps, and on the card that lets Smara use an app ("Also let Smara send a screenshot…"). They are kept in `computer-pictures.json`. An app that is not ticked is refused with nothing sent. The tool needs no card of its own: the tick is the owner's OK. It runs in Look only too, because it changes nothing.
+- **Code decides what the place is.** A place inside a listed control is that control, so a click is checked against the control's own name. Otherwise it becomes words-on-the-picture (`PictureText`), named by what the model saw and clicked only where the picture still looks the same. A Send or Pay icon is checked like any other: the real model named a paper-plane icon "Send", and that click still asks.
+- Real Gemma 4 try on made-up screens: it found a popup's drawn X, a search icon and a send arrow in about a second each, and said a button that was not there was not there.
+- The screenshot is made at most 1280 pixels on its longest side before it is sent. It uses the owner's Sarvam key (`native_documents.sarvam_key`); without one, nothing is sent.
+

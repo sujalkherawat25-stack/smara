@@ -31,9 +31,10 @@ def test_presets_carry_only_the_fields_that_do_something(setup):
     for agent in value["agents"]["roster"]:
         # Stored fields, plus the read-only skills view (the employee's learned workflows) and the engine settings that
         # enforce what they may use (empty for built-ins: they keep every tool until the owner changes it), and the voice
-        # they speak in.
+        # they speak in, and what the owner's own saved words say not to ask them about (native_full_auto).
         assert set(agent) == {"id", "name", "role", "icon", "instructions", "preset", "skills", "skills_brief", "engine_config",
-                              "voice", "voice_gender"}, agent
+                              "voice", "voice_gender", "not_asking"}, agent
+        assert agent["not_asking"] == ""
         assert agent["engine_config"] == {}
 
 

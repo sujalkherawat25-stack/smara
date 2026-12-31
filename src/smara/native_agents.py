@@ -183,8 +183,13 @@ def view(saved: dict) -> dict:
         except (OSError, ValueError):
             skills = []
         from .native_hire import engine_config
+        try:
+            from .native_full_auto import view as not_asking
+            quiet = not_asking(agent_id=agent["id"])["note"]
+        except (OSError, ValueError):
+            quiet = ""
         team.append({**agent, "skills": [native_skills.summary(s) for s in skills], "skills_brief": native_skills.brief(agent["id"]),
-                     "engine_config": engine_config(agent)})
+                     "engine_config": engine_config(agent), "not_asking": quiet})
     return {"roster": team, "default": DEFAULT_AGENT, "assignments": assignments,
             "voices": {"female": list(FEMALE_VOICES), "male": list(MALE_VOICES)}}
 

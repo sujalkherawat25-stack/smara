@@ -554,6 +554,7 @@
 .native-app .ask-more { font-size: var(--smara-meta); color: var(--smara-muted); }
 .native-app .ask-card h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--smara-ink); }
 .native-app .ask-card .ask-summary { margin: 0; color: var(--smara-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.native-app .ask-card .ask-pictures { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: var(--smara-ink); }
 .native-app .ask-toggle { align-self: flex-start; padding: 0; font-size: var(--smara-meta); color: var(--smara-muted); background: none; border: 0; }
 .native-app .ask-detail { margin: 0; max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--smara-bg);
   border: 1px solid var(--smara-line); font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -624,6 +625,7 @@
 .native-app .job-panel p { margin: 0; white-space: pre-wrap; color: var(--smara-ink); }
 .native-app .job-panel ul { margin: 0; padding-left: 18px; }
 .native-app .job-panel .job-empty, .native-app .job-panel .job-hint { color: var(--smara-muted); font-size: 13px; }
+.native-app .job-panel .job-not-asking { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: var(--smara-soft, rgba(0,0,0,.04)); font-size: 13px; }
 .native-app .job-panel .job-hint { margin: 14px 0 10px; }
 
 /* ===================== Chat: Smara's own look ===================== */

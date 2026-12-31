@@ -11,7 +11,10 @@ from .native_goals import workspace_key
 DEFAULTS = {"visible": True, "transfers": False, "max_actions": 80, "seconds": 900}
 
 
-MODES = ("ask", "normal", "plan")
+MODES = ("ask", "normal", "plan", "full")
+# Auto and Full auto: routine steps run on their own. Full auto also lets outward steps go ahead, except money, passwords and codes,
+# and deleting or overwriting the owner's files (native_full_auto).
+AUTO = ("normal", "full")
 
 
 def mode_path():
@@ -19,7 +22,7 @@ def mode_path():
 
 
 def current_mode():
-    """The mode the owner chose in the app (Ask first, Normal or Plan only), read fresh by the browser helper on every step.
+    """The mode the owner chose in the app (Ask every step, Auto, Full auto or Look only), read fresh by the browser helper on every step.
 
     The app writes it whenever the owner changes it. A missing, unreadable or unknown value counts as "ask": the helper
     then sends every step through the confirmed tool, which always asks, so a lost file can only make it more careful."""
@@ -32,9 +35,40 @@ def current_mode():
 
 def set_mode(value):
     if value not in MODES:
-        raise ValueError("Choose Ask first, Normal or Plan only")
+        raise ValueError("Choose Ask every step, Auto, Full auto or Look only")
     write_object(mode_path(), {"mode": value, "updated": time.time()})
     return value
+
+
+LOOK_ONLY_WAIT_S = 25     # inside the 45 seconds a browser step and the 60 a screen step may take
+
+
+class LookOnlyWait:
+    """Look only stopped a click or a typed word. While Look only is on and Smara is working, the app shows a Switch to Auto
+    button above the message box; the first step it stops in this chat or job (one tool server) waits a little for that tap,
+    so one tap lets that same step go ahead. Every later one is refused at once while Look only stays on: no loop of tries,
+    no long waits.
+
+    31 Dec 2026: the PC was left in Look only, an employee's LinkedIn job was refused click after click and kept trying, and
+    the mode menu could not be changed while it worked."""
+
+    def __init__(self, mode, seconds=None):
+        self.mode, self.seconds = mode, seconds          # None: LOOK_ONLY_WAIT_S as it is when a step waits
+        self.waited = False
+
+    def allows(self) -> bool:
+        """True when the owner is (now) not in Look only, so the step may go ahead."""
+        if self.mode() != "plan":
+            self.waited = False      # Look only switched on again later is a new stretch, with its own one wait
+            return True
+        if self.waited:
+            return False
+        self.waited = True
+        for _ in range(int((LOOK_ONLY_WAIT_S if self.seconds is None else self.seconds) * 2)):
+            time.sleep(.5)
+            if self.mode() != "plan":
+                return True
+        return False
 
 
 def options(workspace):
@@ -103,6 +137,14 @@ def clear_browser_data():
 
 
 def manage(request):
+    if str(request.get("action") or "").startswith("dont_ask"):
+        # The owner's own typed or spoken words (the app sends them; the model cannot), or the × that takes them back.
+        from . import native_full_auto as words
+        action, thread, agent = request["action"], str(request.get("thread_id") or ""), str(request.get("agent_id") or "")
+        if action == "dont_ask_said": return words.owner_said(str(request.get("text") or ""), thread)
+        if action == "dont_ask_forget": return words.forget(thread, agent)
+        if action == "dont_ask_view": return words.view(thread, agent)
+        raise ValueError("Invalid request")
     if request.get("action") == "mode":
         # Not about one project: the mode applies to every chat in this window. The app asks for it with no "mode" to read it.
         if set(request) - {"operation", "action", "mode"}: raise ValueError("Invalid mode request")

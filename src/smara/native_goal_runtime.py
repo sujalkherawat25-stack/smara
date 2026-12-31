@@ -301,6 +301,8 @@ class NativeGoalSession:
         self.changed_files = ChangedFiles()
         from .native_ask_policy import NewFolders, OwnFiles
         self.own_files = OwnFiles(store, goal["id"], workspace)
+        # Whose job this is, for what the owner said not to be asked about (native_full_auto): their employee, and the chat it came from.
+        self.goal_id, self.agent_id = str(goal["id"]), str((goal.get("spec") or {}).get("agent_id") or "")
         self.new_folders = NewFolders(workspace)
         # The skill this job runs, chosen by code, and the routine the owner approved for it on one card (docs/MANDATES.md).
         try:
@@ -360,7 +362,9 @@ class NativeGoalSession:
         """A command that only looks at the PC or opens an app, or a screen step with nothing outward about it, needs no card (docs/ASK_POLICY.md). True when it was answered here."""
         from .native_ask_policy import auto_answer
         from .native_browser_control import current_mode
-        answered = auto_answer(message, current_mode(), self.workspace, self.codes, self.addresses, mandate=self.skill_job)
+        from . import native_full_auto
+        answered = auto_answer(message, current_mode(), self.workspace, self.codes, self.addresses, mandate=self.skill_job,
+                               skips=native_full_auto.skips(agent_id=self.agent_id, goal_id=self.goal_id))
         if not answered:
             return False
         response, kind = answered
@@ -374,7 +378,7 @@ class NativeGoalSession:
     def answer_own_edit(self, message):
         """A change to files this job made itself needs no card in Auto mode (docs/ASK_POLICY.md). True when it was answered here."""
         from .native_browser_control import current_mode
-        if current_mode() != "normal" or not self.own_files.covers(message.get("params") or {}):
+        if current_mode() not in ("normal", "full") or not self.own_files.covers(message.get("params") or {}):
             return False
         self.auditor.auto_approved(message, "own_file_edit")
         self.send({"id": message["id"], "result": approval_response(message["method"], message.get("params") or {}, True)})
