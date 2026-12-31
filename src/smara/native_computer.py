@@ -258,6 +258,20 @@ def _finance(app, title):
     return bool(FINANCE_APPS.match(app or "") or app in BROWSER_EXES and FINANCE_PAGE.search(title or ""))
 
 
+def private_screen(app, seen) -> str:
+    """Why a screenshot of this window may not leave the PC even for an app the owner ticked for computer_look, or "": a money,
+    tax or payment page (also in a ticked browser), a file picker (the owner's file names), or a password, OTP, PIN or card field."""
+    title = seen.get("title") or ""
+    if _finance(app, title) or full_auto.still_asks(title) in ("money", "codes"):
+        return "a money, tax, payment or sign-in code page"
+    if seen.get("file_window"):
+        return "a file picker with your file names"
+    if (seen.get("focused") or {}).get("sensitive") or any((e.get("sensitive") or e.get("password")) and is_shown(e)
+                                                            for e in seen.get("elements") or []):
+        return "a password, code or card field"
+    return ""
+
+
 def _goes_ahead(item):
     """A plain go-ahead button ("Proceed", "Yes") or one with no name, on a page or program about money or tax."""
     if not item: return False
@@ -711,6 +725,10 @@ class Computer:
                              "which control you could not find.")
         self.observe(window["id"], screenshot=True, text=True)
         latest = self.latest
+        private = private_screen(window["app"], latest)
+        if private:
+            raise ValueError(f"This window shows {private}: a screenshot of it is never sent, even for an app the owner ticked. Nothing "
+                             "was sent. Use the list from computer_observe, or tell the owner in one line which control you could not find.")
         if not latest.get("image"): raise ValueError("No picture of this window could be taken; nothing was sent.")
         from . import native_look
         try:
@@ -924,7 +942,7 @@ class Computer:
         if reason: raise ValueError("Refused: " + reason + ".")
         why = critical_reason(prior["window"]["app"], prior["title"], prior["blob"], prior["elements"], args, focused, dialog)
         full = owner_mode() == "full"
-        if why and not confirmed and (not full or full_auto.still_asks(why, (target_element(prior["elements"], args) or {}).get("name") if "element_index" in args else "")):
+        if why and not confirmed and (not full or full_auto.still_asks(why, (target_element(prior["elements"], args) or {}).get("name"))):
             raise ValueError("Critical action (" + why + "): call computer_act_confirmed with the same arguments so the owner can approve it.")
         went_ahead = why if why and not confirmed else ""            # Full auto: the owner chose not to be asked about this kind of step
         if action in {"click", "double_click", "right_click", "set_value", "type_text"} and "element_index" in args:
