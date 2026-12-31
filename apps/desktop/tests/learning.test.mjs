@@ -80,3 +80,11 @@ test("the gallery has jobs for each kind of work, a safe default, and no engine 
   const words = GALLERY.flatMap(role => [role.label, ...role.jobs]).join(" ");
   assert.doesNotMatch(words, /\b(model|MCP|token|thread|sandbox|API|prompt|JSON)\b/i);
 });
+
+test("the note the app adds when Look only stops a step shows as a quiet line, not as the owner's words", () => {
+  const { APP_NOTE } = load("nativeView.ts");
+  const note = displayItem({ id: "n1", type: "userMessage", content: [{ type: "text", text: APP_NOTE + "Not run: the owner has Smara in Look only mode." }] });
+  assert.deepEqual(plain(note), { id: "n1", kind: "separator", text: "Look only stopped a step" });
+  const owner = displayItem({ id: "n2", type: "userMessage", content: [{ type: "text", text: "Smara app note: please check this" }] });
+  assert.equal(owner.kind, "user");
+});

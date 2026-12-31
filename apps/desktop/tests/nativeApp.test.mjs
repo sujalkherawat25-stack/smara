@@ -780,7 +780,7 @@ test("the simple view keeps approvals, secret paths and mode rules where they we
   // When Look only stopped a step and the reply is over, the bar stays and its button goes ahead in the owner's visible words.
   assert.match(app, /lookOnlyNote\(mode, busy \|\| stoppedHere,/);
   assert.match(app, /send\("Auto is on now\. Go ahead with what Look only stopped\."\)/);
-  assert.match(app, /"\[Smara app note, not the owner's words\] " \+ LOOK_ONLY_REASON/);
+  assert.match(app, /textInput\(APP_NOTE \+ LOOK_ONLY_REASON\)/);
   assert.match(app, /onChange=\{event => void changeMode\(/);
 });
 

@@ -321,11 +321,12 @@ def _table_note(spec: dict) -> dict:
 
 
 _CALCULATED: set[str] = set()       # projects where table_calc has worked something out since this tool server started
-_SEEN: dict[str, set] = {}          # per project: every figure table_calc or doc_read has handed out since this tool server started
+_SEEN: dict[str, set] = {}          # per project: every figure table_calc or doc_read has handed out (kept on disk, see _known)
 _FILE_FIGURES: dict[str, tuple] = {}   # path -> (mtime, size, figures in it)
 _GROUPED = re.compile(r"(?<![\w.])-?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?(?![\w])")     # 1,23,900 or 822,495
 _PLAIN = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])")                            # 99570, and each value of 100,200 in a CSV
 TYPED_FLOOR = 100                    # smaller figures (days, counts, rates, percents) are left alone
+KEPT_FIGURES_BYTES = 1_000_000        # the record of worked-out figures starts again past this
 
 
 def _figure(value) -> str | None:
@@ -341,11 +342,43 @@ def _figures(text: str) -> set:
     return {f for f in map(_figure, _GROUPED.findall(text) + _PLAIN.findall(text)) if f is not None}
 
 
+def _kept(root: Path) -> Path:
+    """Smara's own record of the figures its calculations and reads gave in one project. 1 Jan 2027: after a restart the figures an
+    employee had worked out the day before were forgotten, every figure in its next file was named as typed, and a list that long
+    was passed over together with the one real slip in it. The record sits among Smara's own files, which commands cannot write."""
+    import hashlib
+    from .native_profiles import state_path
+    return state_path().parent / "figures" / f"{hashlib.sha256(str(root).lower().encode()).hexdigest()[:20]}.txt"
+
+
+def _known(root: Path) -> set:
+    key = str(root)
+    if key not in _SEEN:
+        try:
+            _SEEN[key] = set(_kept(root).read_text(encoding="utf-8").split())
+        except OSError:
+            _SEEN[key] = set()
+    return _SEEN[key]
+
+
 def _saw(root: Path, *things) -> None:
     import json
-    seen = _SEEN.setdefault(str(root), set())
+    seen = _known(root)
+    new = set()
     for thing in things:
-        seen |= _figures(thing if isinstance(thing, str) else json.dumps(thing, default=str, ensure_ascii=False))
+        new |= _figures(thing if isinstance(thing, str) else json.dumps(thing, default=str, ensure_ascii=False))
+    new -= seen
+    if not new:
+        return
+    seen |= new
+    try:
+        record = _kept(root)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        start_again = record.exists() and record.stat().st_size > KEPT_FIGURES_BYTES
+        with open(record, "w" if start_again else "a", encoding="utf-8") as out:
+            out.write("\n".join(sorted(new)) + "\n")
+    except OSError:
+        pass
 
 
 def _project_figures(root: Path, skip: Path | None = None) -> set:
@@ -388,7 +421,7 @@ def _typed_note(root: Path, spec: dict, made: Path | None = None) -> dict:
                     typed.append((f"{sheet.get('name') or 'Sheet'}!{_letter(c)}{r}", cell))
     if not typed:
         return {}
-    known = _SEEN.get(str(root), set())
+    known = _known(root)
     odd = [(where, cell) for where, cell in typed if _figure(cell) not in known]
     if odd:
         files = _project_figures(root, made)
@@ -399,6 +432,52 @@ def _typed_note(root: Path, spec: dict, made: Path | None = None) -> dict:
     return {"check_first": f"Typed, and not from any calculation or file: {shown}. If you worked any of these out yourself, it may be "
                            "wrong: make the file again with that cell as a formula (like =B2-C2; this tool works it out and returns it) or "
                            "work it out with table_calc. Only a figure the owner gave you can stay typed. Do not report the file before this."}
+
+
+_RULES = (("+", lambda a, b: a + b, True), ("-", lambda a, b: a - b, False), ("x", lambda a, b: a * b, True))
+
+
+def _pattern_breaks(spec: dict) -> list[str]:
+    """Typed cells that break the rule the rest of their column keeps, the way Excel marks an inconsistent formula. 1 Jan 2027: in a
+    customer reconciliation every row had Owes us = Invoiced - Received except one, typed as -5,725 where the rule gives -4,725; the
+    employee saved it and reported it although the general typed-figure note named it. A result column sits right of what it is
+    worked out from, so only that reading is tried, and a row counts for a rule only when it is not all zeros."""
+    found: list[str] = []
+    number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
+    for sheet in spec.get("sheets") or []:
+        if not isinstance(sheet, dict):
+            continue
+        rows = [row for row in sheet.get("rows") or [] if isinstance(row, list)]
+        header = sheet.get("header") if isinstance(sheet.get("header"), list) else []
+        name = sheet.get("name") or "Sheet"
+        title = lambda c: f"{_letter(c)} ({header[c]})" if c < len(header) and str(header[c] or "").strip() else _letter(c)
+        width = max((len(row) for row in rows), default=0)
+        told: set[int] = set()
+        for t in range(2, width):
+            best = None
+            for a in range(t):
+                for b in range(t):
+                    for sign, rule, either_way in _RULES:
+                        if a == b or (either_way and a > b):
+                            continue
+                        live = [(i, row) for i, row in enumerate(rows) if len(row) > t and number(row[t]) and number(row[a])
+                                and number(row[b]) and (row[t] or row[a] or row[b])]
+                        slack = 0.51 if sign == "x" else 0.011
+                        bad = [(i, row) for i, row in live if abs(row[t] - rule(row[a], row[b])) > slack]
+                        kept = len(live) - len(bad)
+                        if kept >= 3 and bad and len(bad) * 3 <= kept and (best is None or kept > best[0]):
+                            best = (kept, a, b, sign, rule, bad)
+            if not best:
+                continue
+            _, a, b, sign, rule, bad = best
+            for i, row in bad[:5]:
+                if i in told:
+                    continue
+                told.add(i)
+                should = rule(row[a], row[b])
+                found.append(f"{name}!{_letter(t)}{i + 2} is {row[t]:,} but every other row has {title(t)} = {title(a)} {sign} {title(b)}, "
+                             f"which here is {should:,}")
+    return found
 
 
 def _letter(index: int) -> str:
@@ -457,7 +536,13 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         spec = _spec(arguments, {"path", "sheets", "theme", "replace"})
         path, replacing = _target(root, spec, ".xlsx")
         info = _make(path, replacing, lambda out: build.build_xlsx(out, spec))
-        return _finish(root, path, {**info, **_typed_note(root, spec, path), "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
+        done = _finish(root, path, {**info, **_typed_note(root, spec, path), "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
+        breaks = _pattern_breaks(spec)
+        if not breaks:
+            return done
+        return {"wrong_figures": "Saved, with a wrong figure: " + "; ".join(breaks) + ". Make the file again with that column as formulas "
+                                 "(like =B2-C2) and correct anything you already told the owner from it. Do not report the file as right.",
+                **done, "next": "Fix the wrong figures above first."}
     if name == "sheet_edit":
         return _sheet_edit(root, _spec(arguments, {"path", "cells", "columns", "sheet", "save_as"}))
     if name == "doc_make_pptx":
@@ -485,6 +570,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             raise DocsError(str(exc)) from None
         _CALCULATED.add(str(root))
         _saw(root, answer, table)
+        if spec.get("in_between") and not spec.get("save_as"):
+            spec["save_as"] = "step.xlsx"     # 1 Jan 2027: a step on the way with no name was not saved, and the next call looked for it
         if spec.get("save_as") and answer.get("left_out"):
             answer["saved"] = "Not saved: read left_out first, then call again."
         elif spec.get("save_as"):
@@ -495,7 +582,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             table = [["" if cell is None else cell for cell in row] for row in table]
             if suffix == ".xlsx" and (len(table) > build.MAX_ROWS or len(header) > build.MAX_COLS):
                 raise DocsError(f"An Excel result holds up to {build.MAX_ROWS:,} rows and {build.MAX_COLS} columns; save it as .csv instead")
-            path = _new_path(root, wanted, suffix)
+            # A step on the way takes the place of Smara's own earlier one of that name, so the next call reads what this one worked out.
+            path = _new_path(root, wanted, suffix, replace=bool(spec.get("in_between")))
             if suffix == ".csv":
                 import csv
                 with path.open("w", newline="", encoding="utf-8-sig") as handle:
