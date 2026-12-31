@@ -209,3 +209,14 @@ def test_a_step_on_the_way_is_kept_out_of_the_owners_folder(tmp_path):
     step = nd.call("table_calc", {"path": "s.csv", "save_as": "reports/step1.xlsx", "in_between": True}, tmp_path)
     assert step["saved"] == ".smara-work/step1.xlsx" and not (tmp_path / "reports").exists()
     assert nd.call("table_calc", {"path": step["saved"], "totals": [{"column": "Qty", "op": "sum"}]}, tmp_path)["rows"] == [[3]]
+    # 1 Jan 2027: a step with no name was not saved, and a step done again under its name came out as "step1 (2).xlsx" while the
+    # next call still read the old one.
+    (tmp_path / "s.csv").write_text("Item,Qty\nA,5\nB,5\n", encoding="utf-8")
+    again = nd.call("table_calc", {"path": "s.csv", "save_as": "step1.xlsx", "in_between": True}, tmp_path)
+    assert again["saved"] == ".smara-work/step1.xlsx"
+    assert nd.call("table_calc", {"path": again["saved"], "totals": [{"column": "Qty", "op": "sum"}]}, tmp_path)["rows"] == [[10]]
+    nameless = nd.call("table_calc", {"path": "s.csv", "in_between": True}, tmp_path)
+    assert nameless["saved"].startswith(".smara-work/") and (tmp_path / nameless["saved"]).is_file()
+    (tmp_path / "mine.xlsx").write_bytes((tmp_path / again["saved"]).read_bytes())
+    owners = nd.call("table_calc", {"path": "s.csv", "save_as": "mine.xlsx"}, tmp_path)
+    assert owners["saved"] == "mine (2).xlsx"                           # the owner's own file is never replaced

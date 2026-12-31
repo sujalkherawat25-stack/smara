@@ -570,6 +570,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             raise DocsError(str(exc)) from None
         _CALCULATED.add(str(root))
         _saw(root, answer, table)
+        if spec.get("in_between") and not spec.get("save_as"):
+            spec["save_as"] = "step.xlsx"     # 1 Jan 2027: a step on the way with no name was not saved, and the next call looked for it
         if spec.get("save_as") and answer.get("left_out"):
             answer["saved"] = "Not saved: read left_out first, then call again."
         elif spec.get("save_as"):
@@ -580,7 +582,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             table = [["" if cell is None else cell for cell in row] for row in table]
             if suffix == ".xlsx" and (len(table) > build.MAX_ROWS or len(header) > build.MAX_COLS):
                 raise DocsError(f"An Excel result holds up to {build.MAX_ROWS:,} rows and {build.MAX_COLS} columns; save it as .csv instead")
-            path = _new_path(root, wanted, suffix)
+            # A step on the way takes the place of Smara's own earlier one of that name, so the next call reads what this one worked out.
+            path = _new_path(root, wanted, suffix, replace=bool(spec.get("in_between")))
             if suffix == ".csv":
                 import csv
                 with path.open("w", newline="", encoding="utf-8-sig") as handle:
