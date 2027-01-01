@@ -122,6 +122,31 @@ TOOLS = [
            "times": {"type": "integer", "description": "Stop after this many runs (default 30, at most 100)"}},
           ["employee", "task", "every"], title="Set up a routine"),
     _tool("team_routines", "List routines: employee, schedule, next run, runs so far and whether paused.", title="See routines"),
+    _tool("team_trigger", "Start an employee's job whenever something ARRIVES, instead of on a clock: a new file in a folder on this PC, a new "
+          "email (from a sender, with subject words, with a PDF or other file attached), or a new record in the owner's Odoo (a vendor bill, "
+          "customer invoice, quotation or sales order, purchase order, lead or payment). Use it for 'when a bill lands in D:\\Bills, enter it', "
+          "'when the GST portal mails me, check it', 'when a new order comes in Odoo, make the invoice draft'. Code on this PC looks every "
+          "15 seconds (files), 2 minutes (email) or 5 minutes (Odoo) at no model cost; only something new starts a job, with everything "
+          "that arrived in it. What was there before is left alone. Each job is like team_delegate: every outward step still asks the owner "
+          "unless a routine they approved covers it. Prefer this over team_routine with watch_for when the thing to wait for is a file, an "
+          "email or an Odoo record. The owner confirms in an approval card.",
+          {"employee": _EMP, "kind": {"type": "string", "enum": ["folder", "email", "odoo"]},
+           "task": {"type": "string", "description": "What to do with each new item, with the details the owner gave"},
+           "name": {"type": "string", "description": "Short name, e.g. New purchase bills"},
+           "folder": {"type": "string", "description": "For folder: the full path, e.g. D:\\Bills"},
+           "subfolders": {"type": "boolean", "description": "For folder: also files in folders inside it"},
+           "file_types": {"type": "array", "items": {"type": "string"}, "description": "Only these file types, e.g. [\"pdf\", \"xlsx\"] (folder, or email attachments)"},
+           "from": {"type": "string", "description": "For email: the sender's address or part of it, e.g. gst.gov.in"},
+           "subject": {"type": "string", "description": "For email: words that must be in the subject"},
+           "attachments_only": {"type": "boolean", "description": "For email: only mail with a file attached"},
+           "odoo_record": {"type": "string", "enum": ["bill", "invoice", "sale", "purchase", "lead", "payment"]},
+           "skill": {"type": "string", "description": "The employee's saved skill to follow for each job, if one fits"},
+           "done_when": {"type": "string", "description": "What a good report contains"},
+           "per_day": {"type": "integer", "description": "At most this many jobs a day (default 20)"}},
+          ["employee", "kind", "task"], title="Start a job when something arrives"),
+    _tool("team_triggers", "List the triggers: who, what starts a job, how many jobs it started, what waits.", title="See triggers"),
+    _tool("team_trigger_pause", "Pause, resume or stop for good a trigger by its id from team_triggers.",
+          {"id": {"type": "string"}, "action": {"type": "string", "enum": ["pause", "resume", "stop"]}}, ["id", "action"], title="Pause a trigger"),
     _tool("team_routine_pause", "Pause or resume a routine by its id from team_routines.",
           {"id": {"type": "string"}, "resume": {"type": "boolean", "description": "true to resume; default pauses"}},
           ["id"], title="Pause a routine"),
@@ -144,6 +169,11 @@ TOOLS = [
            "never": {"type": "array", "items": {"type": "string"}, "description": "What never to do in this job"},
            "change_note": {"type": "string", "description": "For an update: what changed and why"}},
           ["employee", "name", "when_to_use", "steps"], title="Save a skill"),
+    _tool("skill_share", "Give a skill to another employee (to: their id or name; they get their own copy) or share it with everyone "
+          "(to: everyone; every employee can use it, and a correction reaches all of them). Use when the owner says another employee "
+          "should do a job the same way. The owner confirms in an approval card.",
+          {"employee": _EMP, "name": {"type": "string"}, "to": {"type": "string", "description": "An employee's id or name, or everyone"}},
+          ["employee", "name", "to"], title="Share a skill"),
     _tool("skill_forget", "Forget a skill when the owner asks. The owner confirms in an approval card.",
           {"employee": _EMP, "name": {"type": "string"}}, ["employee", "name"], title="Forget a skill"),
     _tool("skill_routine", "A skill that ran cleanly a few times in a row can run as a routine the owner approves once. action card: "
@@ -160,9 +190,9 @@ TOOLS = [
     _tool("team_tasks", "What each employee is doing: their background tasks with state and latest progress.",
           {"employee": {"type": "string", "description": "Optional: only this employee"}}, title="See the team's work"),
 ]
-PROMPTED = {"team_hire", "team_update", "team_remember", "team_routine", "team_remove", "skill_save", "skill_forget", "job_plan",
+PROMPTED = {"team_hire", "team_update", "team_remember", "team_routine", "team_trigger", "team_remove", "skill_save", "skill_forget", "skill_share", "job_plan",
             "skill_routine_approve"}
-READONLY = {"team_list", "team_tasks", "team_result", "team_routines", "skill_list", "skill_read"}
+READONLY = {"team_list", "team_tasks", "team_result", "team_routines", "team_triggers", "skill_list", "skill_read"}
 for _entry in TOOLS:
     _entry["annotations"].update(readOnlyHint=_entry["name"] in READONLY, destructiveHint=False,
                                  idempotentHint=_entry["name"] in READONLY, openWorldHint=False)
@@ -732,12 +762,33 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
             return _skill_routine(name, agent, native_skills.find(agent["id"], args.get("name")), args, workspace)
         if name == "skill_forget":
             return {"forgot": native_skills.forget(agent["id"], args.get("name")), "employee": agent["name"]}
+        if name == "skill_share":
+            to = str(args.get("to") or "").strip()
+            target = "everyone" if to.lower() in ("everyone", "all", "team", "the team") else _find(_settings(), to)["id"]
+            shared = native_skills.share(agent["id"], args.get("name"), target)
+            who = "everyone on the team" if target == "everyone" else _find(_settings(), target)["name"]
+            return {"shared": shared["name"], "with": who, "tell_the_owner": f"\"{shared['name']}\" is now a skill of {who}."}
     if name == "job_plan":
         return _plan(args, workspace)
     if name == "team_routine":
         return _routine(args, workspace)
     if name == "team_routines":
         return {"routines": _routines()}
+    if name in ("team_trigger", "team_triggers", "team_trigger_pause"):
+        from . import native_triggers
+        store = native_triggers.TriggerStore()
+        if name == "team_trigger":
+            agent = _find(_settings(), args.get("employee"))
+            made = native_triggers.create(args, agent, workspace, store)
+            return {"trigger_id": made["id"], "tell_the_owner": f"From now on, when {made['when']}, {agent['name']} starts on it by itself "
+                    f"(at most {made['per_day']} jobs a day). What was already there is left alone. Anything that sends, pays or posts still "
+                    "asks you, unless a routine you approved covers it. Smara must be running on this PC. You can pause or stop it in Automations."}
+        if name == "team_triggers":
+            names = native_triggers._names()
+            return {"triggers": [{k: v for k, v in native_triggers.view(t, store, names).items() if k not in ("source", "recent")}
+                                 for t in store.all()]}
+        changed = store.set_state(str(args.get("id") or ""), {"pause": "paused", "resume": "active", "stop": "stopped"}.get(str(args.get("action")), ""))
+        return {"id": changed["id"], "state": changed["state"]}
     if name == "team_routine_pause":
         from . import native_background
         from .native_goals import GoalStore

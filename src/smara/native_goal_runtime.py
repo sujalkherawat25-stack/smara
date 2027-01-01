@@ -442,35 +442,24 @@ class NativeGoalSession:
                     self.skill_job.went_to_owner(request_id, message)
                 self.pending_requests.append(request_id)
             elif method == "turn/started":
-                self.store.progress(self.goal, "Model is working on this cycle")
+                self.store.progress(self.goal, "Working out the next steps")
             elif method == "turn/completed":
-                self.store.progress(self.goal, "Cycle response received; checking evidence and outcome")
+                self.store.progress(self.goal, "Checking the result")
             elif method in {"item/started", "item/completed"}:
                 item = message.get("params", {}).get("item", {})
                 if method == "item/completed" and message.get("params", {}).get("threadId") == self.root_thread_id:
                     self.observed_items[str(item.get("id"))] = item
                     while len(self.observed_items) > 500:
                         self.observed_items.popitem(last=False)
-                kind = item.get("type")
-                verb = "Started" if method == "item/started" else "Finished"
-                labels = {
-                    "commandExecution": "project command",
-                    "fileChange": "project file update",
-                    "mcpToolCall": "connected tool action",
-                    "webSearch": "web search",
-                    "webFetch": "source page read",
-                    "browser": "browser action",
-                    "collabAgentToolCall": "parallel worker coordination",
-                }
-                summary = f"{verb} {labels.get(kind, 'agent step')}"
-                if kind == "mcpToolCall" and item.get("tool"):
-                    summary = f"{verb} {str(item['tool']).replace('_', ' ')[:60]}"
-                self.store.progress(self.goal, summary)
+                from .native_activity import step_line
+                summary = step_line(item, started=method == "item/started")
+                if summary:
+                    self.store.progress(self.goal, summary)
             elif method == "item/agentMessage/delta":
                 now = time.monotonic()
                 if now - self.last_progress_write >= 8:
                     self.last_progress_write = now
-                    self.store.progress(self.goal, "Smara is preparing a progress update")
+                    self.store.progress(self.goal, "Writing the report")
             return message
 
     def rpc(self, method, params=None):
@@ -990,6 +979,24 @@ def run_client_desk(stop: threading.Event, beat: float = CLIENT_DESK_BEAT) -> No
         stop.wait(beat)
 
 
+TRIGGER_BEAT = 15            # seconds between two looks for triggers (each kind keeps its own pace: native_triggers.EVERY)
+
+
+def run_triggers(stop: threading.Event, beat: float = TRIGGER_BEAT) -> None:
+    """Event triggers (native_triggers): new files, mail and Odoo records start an employee's job. Looked for in code, no model;
+    a failure is logged and the next beat tries again."""
+    while not stop.is_set():
+        try:
+            from .native_triggers import tick as trigger_tick
+            trigger_tick()
+        except Exception as exc:  # noqa: BLE001 - one bad beat must not end the background worker
+            try:
+                print(f"triggers: {type(exc).__name__}: {ascii(str(exc)[:200])}", file=sys.stderr, flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+        stop.wait(beat)
+
+
 def run(store):
     from .native_schedule import supervisor_lock
     stop = threading.Event()
@@ -1015,6 +1022,8 @@ def run(store):
         hosted.start()
         desk = threading.Thread(target=run_client_desk, args=(stop,), daemon=True, name="smara-client-desk")
         desk.start()
+        triggers = threading.Thread(target=run_triggers, args=(stop,), daemon=True, name="smara-triggers")
+        triggers.start()
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_GOALS, thread_name_prefix="smara-goal") as workers:
             futures = {}
             next_schedule_check, next_tell, online = 0., 0., True
@@ -1065,6 +1074,7 @@ def run(store):
                 telegram.join(timeout=3)
                 hosted.join(timeout=3)
                 desk.join(timeout=3)
+                triggers.join(timeout=3)
                 with store.connect() as db:
                     store.set_meta(db, "service", {"pid": os.getpid(), "heartbeat": 0})
     return 0

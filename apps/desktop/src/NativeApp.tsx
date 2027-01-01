@@ -12,6 +12,7 @@ import { LOOK_ONLY_REASON, MENTIONS_ASKING, MODES, engineModeRequest, loadMode, 
 import UpdateBanner from "./ui/UpdateBanner";
 import LearnedPanel from "./ui/LearnedPanel";
 import RoutinesPanel from "./ui/RoutinesPanel";
+import AutomationsPanel from "./ui/AutomationsPanel";
 import "./ui/learning.css";
 import { SKILL_OFFER_MESSAGE, skillOffer } from "./learning";
 import { plainError, type FixKind } from "./plainError";
@@ -109,7 +110,7 @@ function readStored<T>(key: string, fallback: T): T {
 function writeStored(key: string, value: unknown) {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage may be blocked */ }
 }
-type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned" | "hire" | "routines";
+type Pane = "changes" | "terminal" | "browser" | "tasks" | "files" | "hosted" | "board" | "inbox" | "teach" | "learned" | "hire" | "routines" | "automations";
 const PANE_KEY = "smara.lastPane";
 /** Work that is not needed to show the first screen or send the first message (saving the mode, checking the sign-in, the first
  * task-list read) waits this long. Each of those starts a whole Python program on this PC, and starting them together with the
@@ -1683,6 +1684,7 @@ export default function NativeApp() {
               <button role="menuitem" disabled={navigationLocked} onClick={() => { setMorePanesOpen(false); openPane("hire"); }}>Hire an employee</button>
               <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach an employee</button>
               <button role="menuitem" aria-pressed={panel === "learned"} onClick={() => { setMorePanesOpen(false); openPane("learned"); }}>What Smara has learned</button>
+              <button role="menuitem" aria-pressed={panel === "automations"} onClick={() => { setMorePanesOpen(false); openPane("automations"); }}>Automations</button>
               <button role="menuitem" aria-pressed={panel === "routines"} onClick={() => { setMorePanesOpen(false); openPane("routines"); }}>Client desk &amp; routines</button>
               <button role="menuitem" onClick={() => { setMorePanesOpen(false); openPane("hosted"); }}>{hosted.label}</button>
               {voiceAuto && <button role="menuitem" onClick={() => { saveVoiceAuto(window.localStorage, false); setVoiceAuto(false); setMorePanesOpen(false); }}>Ask before sending voice notes</button>}
@@ -1711,12 +1713,12 @@ export default function NativeApp() {
         </div>;
       })()}
       {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} onSignedIn={() => void afterSignIn()} /> : <>
-      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" || panel === "hire" || panel === "routines" ? "with-board" : ""}`}>
+      <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" || panel === "hire" || panel === "routines" || panel === "automations" ? "with-board" : ""}`}>
       <div className="native-chat-area">
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
       {uncertain && <div className="native-warning"><button onClick={() => void checkStatus()}>Check response status</button><button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Recover chat</button> The request may have been accepted. Your message will not be resent automatically.</div>}
-      {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} onRoster={setRoster} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
+      {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} team={roster.roster} onRoster={setRoster} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
       {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit agent" : "New agent"}><AgentForm draft={agentDraft} voices={roster.voices} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
         <div className="native-transcript" aria-live="off" onScroll={event => { const pane = event.currentTarget; followRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80; }}>
         {!!workers.length && <section className="native-workers"><strong>Workers · {workers.filter(worker => worker.status === "completed").length}/{workers.length} complete · changes are not auto-merged</strong>{liveWorkers && <button disabled={connecting || loadingThread} title="Stops this chat's native runtime and all its workers; saved history is kept" onClick={() => void stopWorkers()}>Stop workers</button>}{workers.map(worker => <div key={worker.id}><code>{worker.id}</code> · {worker.status}{worker.activity && <span> · {worker.activity}{worker.lastActivityAt && ` · ${Math.max(0, Math.floor((activityClock - worker.lastActivityAt) / 1000))}s ago`}</span>} <button disabled={!connected || connecting || loadingThread} onClick={() => void inspectWorker(worker.id)}>Check status & checkout</button>{worker.cwd && <pre>{worker.cwd}</pre>}</div>)}</section>}
@@ -1794,6 +1796,7 @@ export default function NativeApp() {
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
       {panel === "learned" && <LearnedPanel onClose={() => setPanel(null)} />}
       {panel === "routines" && <RoutinesPanel onClose={() => setPanel(null)} onHire={() => setPanel("hire")} />}
+      {panel === "automations" && <AutomationsPanel roster={roster} workspace={workspace} onClose={() => setPanel(null)} onDesk={() => setPanel("routines")} />}
       {panel === "hire" && <HirePanel roster={roster} locked={workLocked} onRoster={setRoster} onHired={(id, firstJob) => { setPanel(null); teachInChat(id, firstJob); }} onCustom={() => { setPanel(null); hireInChat(); }} onOpen={id => { setPanel(null); openAgent(id); }} onClose={() => setPanel(null)} />}
       {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
       {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}

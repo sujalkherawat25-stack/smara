@@ -1,0 +1,52 @@
+/* The Automations page (on top of the client desk's look) and the live line on job cards. Colours come from the app's tokens. */
+.native-app .automations-avatar { background: var(--smara-accent); font-size: 20px; }
+.native-app .automations-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.native-app .automations-head .desk-section-title { margin-bottom: 0; }
+.native-app .automations-note { margin: 0; padding: 10px 14px; border-radius: 12px; font-size: 13px;
+  background: color-mix(in srgb, var(--smara-ok) 14%, var(--smara-surface)); }
+.native-app .automations-item { display: grid; gap: 6px; }
+.native-app .automations-item[data-state="paused"] .automations-main strong { color: var(--smara-muted); }
+.native-app .automations-icon { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-size: 17px;
+  background: color-mix(in srgb, var(--smara-accent) 12%, var(--smara-surface)); }
+.native-app .automations-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.native-app .automations-main strong { font-weight: 600; font-size: 14px; line-height: 1.35; }
+.native-app .automations-status { font-size: 12px; color: var(--smara-muted); display: flex; align-items: center; gap: 6px; }
+.native-app .automations-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--smara-muted); flex: 0 0 auto; }
+.native-app .automations-status[data-tone="ok"]::before { background: var(--smara-ok); animation: automations-pulse 2.4s ease-in-out infinite; }
+.native-app .automations-status[data-tone="warn"] { color: var(--smara-warn); }
+.native-app .automations-status[data-tone="warn"]::before { background: var(--smara-warn); }
+.native-app .automations-actions { padding-left: 46px; gap: 16px; }
+.native-app .automations-actions .desk-link.danger { margin-top: 0; }
+.native-app .automations-recent { padding-left: 46px; font-size: 12px; }
+.native-app .automations-recent summary { cursor: pointer; color: var(--smara-muted); }
+.native-app .automations-recent ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.native-app .automations-recent li { display: flex; justify-content: space-between; gap: 12px; }
+.native-app .automations-recent li small { color: var(--smara-muted); flex: 0 0 auto; }
+
+.native-app .automations-form { gap: 12px; }
+.native-app .automations-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.native-app .automations-form label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.native-app .automations-form input:not([type="checkbox"]), .native-app .automations-form select, .native-app .automations-form textarea {
+  font: 400 13px/1.4 var(--smara-font); padding: 8px 10px; border-radius: 10px; border: 1px solid var(--smara-line); background: var(--smara-bg); color: var(--smara-ink); }
+.native-app .automations-form fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.native-app .automations-form legend { font-size: 13px; font-weight: 600; margin-bottom: 6px; padding: 0; width: 100%; }
+.native-app .automations-kind { border: 0; border-radius: 12px; padding: 10px 14px; display: flex; align-items: center; gap: 8px; cursor: pointer;
+  font: 600 13px var(--smara-font); background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .automations-kind[aria-pressed="true"] { background: color-mix(in srgb, var(--smara-accent) 18%, var(--smara-surface)); box-shadow: inset 0 0 0 1.5px var(--smara-accent); }
+.native-app .automations-perday { display: flex !important; align-items: center; gap: 8px; }
+.native-app .automations-perday input { width: 72px; }
+
+/* The live line on a working job card: what it is doing now, when it last moved, and the steps before. */
+.native-app .task-live { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 8px; margin: 6px 0 2px;
+  padding: 8px 10px; border-radius: 10px; font-size: 12.5px; background: color-mix(in srgb, var(--smara-accent) 7%, var(--smara-surface)); }
+.native-app .task-live[data-tone="waiting"] { background: color-mix(in srgb, var(--smara-warn) 13%, var(--smara-surface)); }
+.native-app .task-live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--smara-accent); animation: automations-pulse 1.4s ease-in-out infinite; }
+.native-app .task-live[data-tone="waiting"] .task-live-dot { background: var(--smara-warn); animation: none; }
+.native-app .task-live[data-tone="quiet"] .task-live-dot { background: var(--smara-muted); animation-duration: 3s; }
+.native-app .task-live-now { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-app .task-live small { color: var(--smara-muted); white-space: nowrap; }
+.native-app .task-live-earlier { grid-column: 2 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; color: var(--smara-muted); font-size: 12px; }
+.native-app .task-live-earlier li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-app .task-live-earlier li::before { content: "✓ "; }
+@keyframes automations-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .native-app .task-live-dot, .native-app .automations-status::before { animation: none !important; } }

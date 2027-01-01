@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentRecord, AgentRoster } from "../agents";
 import { canUseLine, ownRules, type HireCatalog } from "../hire";
-type SkillDetail = { name: string; when: string; steps: number; version: number; uses: number; steps_text: string[]; checks: string[]; output: string; never: string[]; built_in?: boolean };
+type SkillDetail = { name: string; when: string; steps: number; version: number; uses: number; steps_text: string[]; checks: string[]; output: string; never: string[]; built_in?: boolean; shared?: boolean };
 import { MANAGER_ID, splitJob, routinesFor, routineLine, type Routine } from "../team";
 
 /** An employee's job and the standing rules the owner gave them. Changing them is done by just saying so in chat. */
-export default function JobPanel({ agent, onEdit, onClose, onRoster }: { agent: AgentRecord; onEdit: () => void; onClose: () => void; onRoster?: (roster: AgentRoster) => void }) {
+export default function JobPanel({ agent, onEdit, onClose, onRoster, team = [] }: { agent: AgentRecord; onEdit: () => void; onClose: () => void; onRoster?: (roster: AgentRoster) => void; team?: AgentRecord[] }) {
   const { job, rules } = splitJob(agent.instructions);
   const manager = agent.id === MANAGER_ID;
   // Rules and tools set from here (native_hire.set_rules). Locked rules are shown but never edited.
@@ -34,12 +34,18 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster }: { agent: 
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [skills, setSkills] = useState<SkillDetail[]>([]);
   const [openSkill, setOpenSkill] = useState("");
-  const loadSkills = async (action = "skills", name = "") => {
+  const [skillNote, setSkillNote] = useState("");
+  const [giving, setGiving] = useState("");
+  const loadSkills = async (action = "skills", name = "", extra: Record<string, unknown> = {}) => {
+    setSkillNote("");
     try {
-      const value = await invoke<{ skills?: SkillDetail[] }>("native_manage", { request: { operation: "agents", action, agent_id: agent.id, name } });
+      const value = await invoke<{ skills?: SkillDetail[]; task_id?: string }>("native_manage", { request: { operation: "agents", action, agent_id: agent.id, name, ...extra } });
+      if (action === "run_skill") { setSkillNote(`${agent.name} started “${name}”. Follow it on the task board.`); return; }
+      if (action === "share_skill") setSkillNote(extra.to === "everyone" ? `Everyone on the team can now use “${name}”.` : `${team.find(a => a.id === extra.to)?.name ?? "They"} now has “${name}” too.`);
       setSkills(value.skills ?? []);
-    } catch { setSkills([]); }
+    } catch (reason) { setSkillNote(String(reason).replace(/^Error:\s*/, "")); if (action === "skills") setSkills([]); }
   };
+  const others = team.filter(member => member.id !== agent.id && member.id !== MANAGER_ID);
   useEffect(() => { void loadSkills(); }, [agent.id, agent.skills?.length]);
   const load = async (action = "status", values: Record<string, unknown> = {}) => {
     try {
@@ -74,19 +80,28 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster }: { agent: 
     {skills.length ? <ul className="job-skills">{skills.map(skill => <li key={skill.name}>
       <button className="skill-head" aria-expanded={openSkill === skill.name} onClick={() => setOpenSkill(current => current === skill.name ? "" : skill.name)}>
         <strong>{skill.name}</strong><small>{skill.when}</small>
-        <span className="skill-meta">{skill.built_in ? `${skill.steps} steps · built in` : `${skill.steps} steps · v${skill.version} · used ${skill.uses}×`}</span>
+        <span className="skill-meta">{skill.built_in ? `${skill.steps} steps · built in` : `${skill.steps} steps · v${skill.version} · used ${skill.uses}×${skill.shared ? " · shared with everyone" : ""}`}</span>
       </button>
       {openSkill === skill.name && <div className="skill-body">
         <ol>{skill.steps_text.map((step, i) => <li key={i}>{step}</li>)}</ol>
         {!!skill.checks.length && <p><b>Checks:</b> {skill.checks.join("; ")}</p>}
         {skill.output && <p><b>Output:</b> {skill.output}</p>}
         {!!skill.never.length && <p><b>Never:</b> {skill.never.join("; ")}</p>}
-        {skill.built_in
-          ? <p className="job-empty">Comes with {agent.name}. To change it, tell {agent.name} in chat how you want it done.</p>
-          : <button className="text-button" onClick={() => { if (window.confirm(`Forget “${skill.name}”? ${agent.name} will stop doing it this way.`)) void loadSkills("forget_skill", skill.name); }}>Forget</button>}
+        <div className="skill-actions">
+          {!manager && <button className="text-button" onClick={() => void loadSkills("run_skill", skill.name)}>Run it now</button>}
+          {!skill.built_in && !skill.shared && others.length > 0 && (giving === skill.name
+            ? <select autoFocus aria-label={`Give “${skill.name}” to`} defaultValue="" onChange={event => { setGiving(""); if (event.target.value) void loadSkills("share_skill", skill.name, { to: event.target.value }); }} onBlur={() => setGiving("")}>
+                <option value="" disabled>Give to…</option>{others.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select>
+            : <button className="text-button" onClick={() => setGiving(skill.name)}>Give to…</button>)}
+          {!skill.built_in && !skill.shared && <button className="text-button" onClick={() => { if (window.confirm(`Share “${skill.name}” with everyone? Every employee can then use it, and a change to it reaches all of them.`)) void loadSkills("share_skill", skill.name, { to: "everyone" }); }}>Share with everyone</button>}
+          {!skill.built_in && !skill.shared && <button className="text-button" onClick={() => { if (window.confirm(`Forget “${skill.name}”? ${agent.name} will stop doing it this way.`)) void loadSkills("forget_skill", skill.name); }}>Forget</button>}
+        </div>
+        {skill.built_in && <p className="job-empty">Comes with {agent.name}. To change it, tell {agent.name} in chat how you want it done.</p>}
+        {skill.shared && <p className="job-empty">Shared with the whole team. Remove it on the Automations page.</p>}
       </div>}
     </li>)}</ul>
       : <p className="job-empty">None yet. Show {agent.name} how a job is done once (“this is how I want …”) and they will ask to save it as a skill.</p>}
+    {skillNote && <p className="job-not-asking" role="status">{skillNote}</p>}
     <h4>Routines</h4>
     {routines.length ? <ul className="job-routines">{routines.map(item => <li key={item.id}><span>{routineLine(item)}</span>
       <button className="text-button" onClick={() => void load(item.enabled ? "pause" : "enable", { id: item.id })}>{item.enabled ? "Pause" : "Resume"}</button></li>)}</ul>

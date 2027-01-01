@@ -215,6 +215,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/JobPanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/LearnedPanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/RoutinesPanel")) return { default: () => null, __esModule: true };
+    if (name.endsWith("ui/AutomationsPanel")) return { default: () => null, __esModule: true };
     if (name === "./learning") return learningModule;
     if (name === "./plainError") return plainErrorModule;
     if (name.endsWith("NativeVoice")) return { default: () => null, ReadAloud: () => null, __esModule: true };

@@ -385,7 +385,7 @@ def set_rules(saved: dict, request: dict) -> dict:
     return next(a for a in native_agents.roster(saved) if a["id"] == identity)
 
 
-HANDS_ON = ("team_delegate", "team_hire", "team_update", "team_remove", "team_routine", "job_plan")
+HANDS_ON = ("team_delegate", "team_hire", "team_update", "team_remove", "team_routine", "team_trigger", "job_plan")
 
 
 def engine_config(agent: dict | None) -> dict[str, object]:

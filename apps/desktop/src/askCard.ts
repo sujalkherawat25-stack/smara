@@ -37,7 +37,7 @@ function parseToolMessage(message: string): { tool: string; target: string } | n
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget", "Plan a job": "job_plan" };
+const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Start a job when something arrives": "team_trigger", "Share a skill": "skill_share", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget", "Plan a job": "job_plan" };
 function toolFromTitle(title: string): string { return TEAM_TITLES[title] ?? ""; }
 
 /** Ready-made employees Smara can hire by `template` (native_hire.CATALOG; tests/test_native_hire.py keeps the two the same). */
@@ -82,6 +82,15 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
   if (tool === "team_hire") return { kind: "team", title: `Hire ${who || "a new employee"}${str(params.role) ? ` as ${str(params.role)}` : ""}?`,
     summary: str(params.job), detail: "", risky: false };
   if (tool === "team_remember") return { kind: "team", title: `Should ${who || "this employee"} remember this from now on?`, summary: str(params.rule), detail: "", risky: false };
+  if (tool === "skill_share") {
+    const named = (value: string) => { const id = value.replace(/-[0-9a-f]{6}$/, ""); return id ? id.charAt(0).toUpperCase() + id.slice(1) : ""; };
+    const to = named(str(params.to));
+    const owner = named(str(params.employee));
+    const everyone = /^(everyone|all|team|the team)$/i.test(to);
+    return { kind: "team", title: everyone ? `Share “${str(params.name)}” with everyone?` : `Give “${str(params.name)}” to ${to || "them"}?`,
+      summary: everyone ? `Every employee can use ${owner ? `${owner}'s` : "this"} skill, and a change to it reaches all of them.` : `${to || "They"} get their own copy of ${owner ? `${owner}'s` : "the"} skill and can change it without changing ${owner ? `${owner}'s` : "the original"}.`,
+      detail: "", risky: false };
+  }
   if (tool.startsWith("skill_")) {
     // Skill tools name the employee by id ("kiran", "zoya-1a2b3c"); show it as a name.
     const id = str(params.employee).replace(/-[0-9a-f]{6}$/, "");
@@ -104,6 +113,18 @@ Checks every ${gap}.`,
     const when = { hour: "every hour", day: `every day at ${str(params.at) || "09:00"}`, week: `every ${day ?? "week"} at ${str(params.at) || "09:00"}` }[str(params.every) as "hour"] ?? str(params.every);
     return { kind: "team", title: `Let ${who || "this employee"} do this ${when}?`, summary: str(params.task),
       detail: "Each run is read-only and reports back. Anything that sends, pays or posts still asks you.", risky: false };
+  }
+  if (tool === "team_trigger") {
+    const kind = str(params.kind);
+    const types = Array.isArray(params.file_types) && params.file_types.length ? params.file_types.map(t => String(t).toUpperCase()).join("/") : "";
+    const what = kind === "folder" ? `a new ${types || ""} file lands in ${str(params.folder) || "the folder"}`.replace(/\s+/g, " ")
+      : kind === "email" ? `a new email arrives${str(params.from) ? ` from ${str(params.from)}` : ""}${str(params.subject) ? ` about “${str(params.subject)}”` : ""}${params.attachments_only === false ? "" : " with a file"}`
+      : kind === "odoo" ? `a new ${str(params.odoo_record) || "record"} appears in your Odoo` : "something new arrives";
+    const look = { folder: "every few seconds", email: "every 2 minutes", odoo: "every 5 minutes" }[kind] ?? "regularly";
+    const perDay = Number(params.per_day) > 0 ? Number(params.per_day) : 20;
+    return { kind: "team", title: `Whenever ${what}, let ${str(params.employee) || "this employee"} start on it?`,
+      summary: `${str(params.task)}${str(params.skill) ? `\n\nFollows the skill “${str(params.skill)}”.` : ""}`,
+      detail: `Smara looks ${look} without using AI, and starts a job only when something new comes. What is there already is left alone. At most ${perDay} jobs a day. Anything that sends, pays or deletes still asks you. Pause or stop it any time in Automations.`, risky: false };
   }
   if (tool === "team_update") {
     const changes = [str(params.name) && `name → ${str(params.name)}`, str(params.role) && `role → ${str(params.role)}`].filter(Boolean).join(", ");
