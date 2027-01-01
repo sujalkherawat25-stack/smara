@@ -1,6 +1,6 @@
 [package]
 name = "smara-desktop"
-version = "0.2.91"
+version = "0.2.92"
 description = "Smara's lightweight local executor companion"
 authors = ["Syntarus"]
 edition = "2021"
