@@ -5,7 +5,9 @@ export type ViewItem = { id: string; kind: string; text: string; status?: string
   /** A tool call's own name (never shown), the name of the saved skill a message was answered with, and the id of a plan a tool call started. */
   tool?: string; skill?: string; plan?: string;
   /** A connector step's server ("conn_swiggy_food"), and for Swiggy its whole answer, so the order card can show Swiggy's own cart. */
-  server?: string; raw?: string };
+  server?: string; raw?: string;
+  /** The message was only a job's end-of-round record: the job card already says it, so a job's chat leaves it out. */
+  report?: boolean };
 export type NativeTurn = { id: string; status: string; items: Record<string, unknown>[] };
 export type WorkerView = { id: string; status: string; cwd?: string; activity?: string; lastActivityAt?: number; observedItems?: number };
 /** Unknown child state is not proof of completion or permission to unlock writes. */
@@ -171,10 +173,35 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
   if (finished) return { id: String(item.id), kind: "separator", text: finished[2] === "stuck" ? `${finished[1]} is stuck on the job` : `${finished[1]} finished the job` };
   if (kind === "userMessage" && typeof value === "string" && value.startsWith(APP_NOTE)) return { id: String(item.id), kind: "separator", text: "Look only stopped a step" };
   const spoken = kind === "userMessage" && typeof value === "string" ? splitSkillBlock(value) : null;
+  const answer = kind === "agentMessage" && typeof value === "string" ? withoutCheckpoint(value) : null;
   return { id: String(item.id), kind: kind === "agentMessage" ? "assistant" : kind === "userMessage" ? "user" : kind,
-    text: spoken ? spoken.text : typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,
-    ...(pictures.length ? { pictures } : {}), ...(spoken?.skill ? { skill: spoken.skill } : {}) };
+    text: spoken ? spoken.text : answer ? answer.text : typeof value === "string" ? value : JSON.stringify(value, null, 2), status: typeof item.status === "string" ? item.status : undefined,
+    ...(pictures.length ? { pictures } : {}), ...(spoken?.skill ? { skill: spoken.skill } : {}), ...(answer?.report ? { report: true } : {}) };
 }
+/** A job's record at the end of a round (JSON with "decision" and "summary"), found where it starts a line, to the end of the text. */
+function checkpointAt(text: string): { at: number; summary: string } | null {
+  const body = text.trimEnd().replace(/```\s*$/, "").trimEnd();
+  if (!body.endsWith("}")) return null;
+  for (const match of body.matchAll(/(^|\n)[ \t]*(?:```(?:json)?[ \t]*\n[ \t]*)?\{/g)) {
+    const start = (match.index ?? 0) + match[0].length - 1;
+    try {
+      const value = JSON.parse(body.slice(start)) as Record<string, unknown>;
+      if (value && typeof value === "object" && "decision" in value && "summary" in value)
+        return { at: (match.index ?? 0) + match[1].length, summary: typeof value.summary === "string" ? value.summary : "" };
+    } catch { /* not the record: a brace inside the answer */ }
+  }
+  return null;
+}
+
+/** A job's answer without the engine's record after it. The job card says the record in words; left in, the owner read a block of
+ *  raw JSON under Isha's bill check (1 Jan 2027). A message that is only the record becomes its summary, marked as the report. */
+export function withoutCheckpoint(text: string): { text: string; report: boolean } {
+  const found = checkpointAt(text);
+  if (!found) return { text, report: false };
+  const words = text.slice(0, found.at).trimEnd();
+  return words ? { text: words, report: false } : { text: found.summary || text, report: true };
+}
+
 export function mergeItem(items: ViewItem[], next: ViewItem, append = false, started = false): ViewItem[] {
   const index = items.findIndex(item => item.id === next.id);
   if (index < 0) return [...items, next];

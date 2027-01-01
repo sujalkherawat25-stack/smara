@@ -47,8 +47,11 @@ def _tool(name, description, properties=None, required=None, title=""):
 
 _EMP = {"type": "string", "description": "The employee's id from team_list (or their name)"}
 TOOLS = [
-    _tool("team_list", "List the owner's team: Smara (the manager) and every employee with id, name, role, job and standing rules, "
-          "plus what each one is working on now. Read this before hiring, changing or handing out work.", title="Look at the team"),
+    _tool("team_list", "List the owner's team: Smara (the manager) and every employee with id, name, role, the start of their job, "
+          "how many standing rules they have and what each one is working on now. Read this before hiring, changing or handing out "
+          "work. Give employee to read one person's whole job and every rule.",
+          {"employee": {"type": "string", "description": "One employee's id or name: returns their whole job and all their rules"}},
+          title="Look at the team"),
     _tool("team_hire", "Hire a new employee once the owner has said what the job is. When a ready-made employee in team_list's "
           "can_hire fits, give only template (and name if the owner chose one): their job, rules and tools come with them. "
           "Otherwise write the job with safe defaults (draft, never send, pay, post or delete without the owner's OK). Ask first "
@@ -116,6 +119,7 @@ TOOLS = [
            "every": {"type": "string", "enum": ["once", "15min", "30min", "hour", "day", "week"], "description": "How often (15min and 30min only with watch_for; once runs a single time on the date in on)"},
            "on": {"type": "string", "description": "For once: the local date as YYYY-MM-DD"},
            "watch_for": {"type": "string", "description": "What to wait for, in the owner's words. Makes this a watch that only reports when it finds it"},
+           "same_files": {"type": "boolean", "description": "Only when the owner wants the very same dated file (e.g. a name ending 30Dec2026) read on every run"},
            "at": {"type": "string", "description": "Local time of day as HH:MM, for once, day or week (default 09:00)"},
            "weekday": {"type": "string", "enum": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
                        "description": "For week: the day it runs on. Give it whenever the owner names a day"},
@@ -255,6 +259,21 @@ def _clean_text(value, field: str, limit: int) -> str:
     if len(text) > limit:
         raise ValueError(f"Keep the {field} under {limit} characters")
     return text
+
+
+LIST_JOB_CHARS = 200     # team_list shows the start of each job: the whole team must fit in one tool answer, which is cut in the middle when long
+
+
+def _listed_view(agent: dict) -> dict:
+    """One line per employee for team_list. With every job in full, a team of 16 ran past what one tool answer may hold: the middle
+    was cut and Smara, not seeing Isha, offered to hire her again (1 Jan 2027). The whole job is one team_list(employee) away."""
+    view = _employee_view(agent)
+    job = view["job"]
+    if len(job) > LIST_JOB_CHARS:
+        cut = job[:LIST_JOB_CHARS]
+        end = cut.rfind(". ")
+        job = (cut[:end + 1] if end > 60 else cut.rstrip()) + " …"
+    return {**{k: v for k, v in view.items() if k != "rules"}, "job": job, "standing_rules": len(view["rules"])}
 
 
 def _employee_view(agent: dict) -> dict:
@@ -426,10 +445,27 @@ def native_background_weekday(weekday: int | None) -> str:
     return native_background.WEEKDAYS[weekday] if weekday is not None else ""
 
 
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+_DATED_FILE = re.compile(r"[\w.\-]*?(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-_]\d{1,2}[-_]\d{2,4}|\d{1,2}[-_ ]?" + _MONTH + r"[-_ ]?\d{2,4}|"
+                         + _MONTH + r"[-_ ]?\d{4}|\d{8}|(?<!\d)(?:(?:0[1-9]|1[0-2])20\d{2}|20\d{2}(?:0[1-9]|1[0-2]))(?!\d))[\w.\-]*?\.(?:csv|xlsx|xls|xlsm|pdf|txt|json|xml|docx)\b", re.IGNORECASE)
+
+
+def dated_files(text: str) -> list[str]:
+    """File names in a task that carry a date, like Bills_Receivable_as_on_30Dec2026.csv."""
+    return sorted({m.group(0) for m in _DATED_FILE.finditer(text or "")})
+
+
 def _routine(args: dict, workspace: str) -> dict:
     saved = _settings()
     agent = _find(saved, args.get("employee"))
     task = _clean_text(args.get("task"), "task", 4000)
+    dated = dated_files(task) if str(args.get("every") or "") != "once" else []
+    if dated and args.get("same_files") is not True:
+        # A routine written from today's files named today's export; tomorrow's run would have read the same old file (1 Jan 2027).
+        return {"check_first": "Not set up yet. This routine runs again on later days, but its task names a file with a date in it: "
+                + ", ".join(dated) + ". Every run would read that same file. If a new file comes each time, call team_routine again "
+                "and describe it by folder and kind (for example: the newest bills receivable export in 10_Daily_Ops). If this exact "
+                "file is right on every run, call it again with same_files true."}
     done = str(args.get("done_when") or "").strip() or "A short, clear report of what was found and what needs the owner."
     watch = str(args.get("watch_for") or "").strip()
     once = str(args.get("every") or "") == "once"
@@ -606,8 +642,11 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
             if task["state"] in {"queued", "running", "awaiting_approval", "blocked", "paused"}:
                 working.setdefault(task["employee"], []).append(task["task"][:120])
         from .native_hire import view as hire_view
+        if str(args.get("employee") or "").strip():
+            one = _find(saved, args["employee"])
+            return {"employee": {**_employee_view(one), "working_on": working.get(one["id"], [])}}
         ready = [{"template": e["id"], "role": e["role"], "does": e["pitch"]} for e in hire_view(saved)["employees"] if not e["on_team"]]
-        return {"team": [{**_employee_view(a), "working_on": working.get(a["id"], [])} for a in native_agents.roster(saved)],
+        return {"team": [{**_listed_view(a), "working_on": working.get(a["id"], [])} for a in native_agents.roster(saved)],
                 "can_hire": ready}
     if name == "team_tasks":
         who = ""
@@ -757,7 +796,12 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
             except (OSError, ValueError, RuntimeError):
                 pass
             return {"saved": native_skills.summary(saved), "tell_the_owner": f"{agent['name']} {verb} \"{saved['name']}\" "
-                    f"({len(saved['steps'])} steps) and will do it this way every time.{waiting}"}
+                    f"({len(saved['steps'])} steps) and follows it whenever this job is asked for.{waiting}",
+                    # A skill is how a job is done, not a reason to start it. Told "will do it every time", a model promised the owner
+                    # that bills landing in a folder would be checked, and nothing watched the folder (1 Jan 2027).
+                    "starts_by_itself": False,
+                    "to_start_it_by_itself": "Only if the owner wants it: team_trigger (with this skill) starts it when a file, email or "
+                                             "Odoo record arrives; team_routine starts it on a clock. Until then, do not say it will run on its own."}
         if name in ("skill_routine", "skill_routine_approve"):
             return _skill_routine(name, agent, native_skills.find(agent["id"], args.get("name")), args, workspace)
         if name == "skill_forget":

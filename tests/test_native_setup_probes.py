@@ -150,3 +150,17 @@ def test_search_probe_uses_protected_provider_and_only_returns_result_count(monk
     assert payload["query"] == "Smara web search connectivity test"
     assert payload["max_results"] == 1
     assert "private-looking snippet" not in json.dumps(result)
+
+
+def test_smara_model_refused_says_signed_out_not_api_key():
+    """Smara's own model uses the account's sign-in, so a refusal means this PC is signed out, not that a key is wrong."""
+    def unauthorized(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="refused")
+
+    smara = ChatEndpoint("https://smara.example/munim/bridge/llm/v1", "smara", "synthetic-token")
+    other = ChatEndpoint("https://model.example/v1", "synthetic-model", "synthetic-secret")
+    assert smara.is_smara and not other.is_smara
+    with httpx.Client(transport=httpx.MockTransport(unauthorized), trust_env=False) as client:
+        with pytest.raises(ValueError, match="signed out of your Smara account") as error:
+            probe_endpoint(smara, client=client)
+    assert "API key" not in str(error.value) and "synthetic-token" not in str(error.value)

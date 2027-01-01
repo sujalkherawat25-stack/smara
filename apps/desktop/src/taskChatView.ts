@@ -15,7 +15,7 @@ export function taskSteps(turns: NativeTurn[]): ViewItem[] {
   for (const turn of turns) for (const entry of turn.items) {
     const item = displayItem(entry);
     if (item.kind === "user" || item.kind === "reasoning" || item.kind === "plan") continue;
-    if (item.kind === "assistant" && (!item.text.trim() || isCheckpointText(item.text))) continue;
+    if (item.kind === "assistant" && (!item.text.trim() || item.report || isCheckpointText(item.text))) continue;
     out.push({ ...item, id: `task-${turn.id ?? ""}-${item.id}` });
   }
   return out;

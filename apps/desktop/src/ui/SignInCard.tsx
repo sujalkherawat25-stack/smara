@@ -7,7 +7,8 @@ const login = (action: string) => invoke<SignIn>("native_manage", { request: { o
 const POLL_MS = 3000;
 
 /** One place to connect this PC to Smara: Sign in, tap a link in your own chat, say YES. No codes to paste. */
-export default function SignInCard({ helperLabel, onChange, locked }: { helperLabel: string; onChange: () => void; locked: boolean }) {
+/** onChange hears every change; "approved" means a sign-in just finished, so the account's token is new. */
+export default function SignInCard({ helperLabel, onChange, locked }: { helperLabel: string; onChange: (event?: "approved") => void; locked: boolean }) {
   const [state, setState] = useState<SignIn>(EMPTY_SIGN_IN);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,7 +32,7 @@ export default function SignInCard({ helperLabel, onChange, locked }: { helperLa
         const next = await login("poll");
         if (!alive.current) return;
         setState(next);
-        if (next.state === "approved") { await bridgeEnsure().catch(() => undefined); changed.current(); }
+        if (next.state === "approved") { await bridgeEnsure().catch(() => undefined); changed.current("approved"); }
       } catch (reason) { if (alive.current) setError(String(reason)); }
     }, POLL_MS);
     return () => window.clearInterval(timer);

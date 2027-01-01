@@ -16,6 +16,7 @@ import AutomationsPanel from "./ui/AutomationsPanel";
 import "./ui/learning.css";
 import { SKILL_OFFER_MESSAGE, skillOffer } from "./learning";
 import { plainError, type FixKind } from "./plainError";
+import { isSmaraModel } from "./settingsModel";
 import BrowserHandoff from "./ui/BrowserHandoff";
 import { handoffsAsked, waitingBrowsers, type BrowserSessions } from "./handoff";
 import { nothingRunning, whileClosing } from "./chatRelease";
@@ -1226,6 +1227,7 @@ export default function NativeApp() {
   const fixError = (kind: FixKind) => {
     setError("");
     if (kind === "settings") void toggleSettings("models");
+    else if (kind === "signin") { void refreshSignIn(); setSettingsOpen(false); setPanel("hosted"); }
     else if (kind === "newchat") newConversation();
     else if (kind === "reconnect" || !connected) void recoverSession();
     else if (kind === "again") { if (draft.trim()) void send(); else if (canContinueTurn) void send("Continue from where you left off. First inspect the current state and completed tool results so you do not repeat actions."); }
@@ -1351,9 +1353,12 @@ export default function NativeApp() {
     });
     if (setup.profiles.length) setTimeout(check, SETTLE_BEFORE_BACKGROUND_WORK_MS); else check();
   }, [setup, refreshSignIn]);
+  /** Set by a new sign-in: the running engine still holds the old token, so it restarts (see the effect below). */
+  const [restartForSignIn, setRestartForSignIn] = useState(false);
   /** After a sign-in: Smara's own model was installed and memory switched on by the engine; pick them up here. */
-  const afterSignIn = useCallback(async () => {
+  const afterSignIn = useCallback(async (event?: "approved") => {
     if (!(await refreshSignIn())) return;
+    if (event === "approved") setRestartForSignIn(true);
     try {
       const value = await nativeSettings();
       setSetup(value); setProfiles(value.profiles);
@@ -1361,6 +1366,17 @@ export default function NativeApp() {
       if (value.profiles.some(model => model.id === active)) { setProfile(active); setStatus("Ready"); }
     } catch { /* Settings shows the reason. */ }
   }, [refreshSignIn]);
+  // Smara's own model signs in with the account's token, which the engine reads once when it starts. After a new sign-in
+  // every message would still go out with the old, refused token, so the engine restarts once nothing is working
+  // (a chat that is working is being refused anyway and stops soon). Not connected: the next start reads the new token.
+  useEffect(() => {
+    if (!restartForSignIn) return;
+    const active = setup?.profiles.find(item => item.id === profile);
+    if (!connected || !active || !isSmaraModel(active)) { setRestartForSignIn(false); return; }
+    if (busyRef.current || lifecycleRef.current || settingsPendingRef.current || workingElsewhere(runsRef.current, threadRef.current).length) return;
+    setRestartForSignIn(false);
+    void (async () => { if (await disconnect(true, "Restarting Smara…")) await connect(); })();
+  }, [restartForSignIn, connected, profile, setup, busy, runs]);
   const memoryRepaired = useRef(false);
   useEffect(() => {
     const memory = setup?.memory;
@@ -1485,6 +1501,7 @@ export default function NativeApp() {
   const toggleSettings = async (section: "models" | "memory" | "tools" | "browser" = "models") => {
     if (navigationLocked || lifecycleRef.current || settingsPendingRef.current) return;
     if (settingsOpen) { setSettingsOpen(false); return; }
+    void refreshSignIn();   // the Models page says whether Smara's own model is ready, so it needs the current answer
     // Opening Settings no longer stops the chat runtime (that wait used to freeze the window). Only a change
     // that needs a restart stops it, and only at save time: see settingsCall.
     setSettingsTab(section); setSettingsOpen(true);
@@ -1724,7 +1741,7 @@ export default function NativeApp() {
           {!!plain.details && plain.details !== plain.text && <details><summary>Details</summary>{plain.details}</details>}
         </div>;
       })()}
-      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} onSignedIn={() => void afterSignIn()} /> : <>
+      {settingsOpen && setup ? <NativeSettings initialTab={settingsTab} archived={archivedActions} advanced={advanced} onAdvancedChange={chooseAdvanced} setup={setup} locked={connecting || loadingThread} call={settingsCall} onUpdate={updateSetup} onClose={() => void closeSettings()} onPendingChange={pending => { settingsPendingRef.current = pending; setSettingsSaving(pending); }} version={packageInfo.version} runtimeBuilt={built === true} toolsEnabled={toolsEnabled} workersEnabled={workersEnabled} browserOrigins={browserOrigins} onToolsChange={setToolsEnabled} onWorkersChange={setWorkersEnabled} onOriginsChange={setBrowserOrigins} onSignedIn={event => void afterSignIn(event)} signedOut={signedIn === false} /> : <>
       <div className={`native-work-area ${panel ? "with-panel" : ""} ${panel === "board" || panel === "inbox" || panel === "hosted" || panel === "teach" || panel === "learned" || panel === "hire" || panel === "routines" || panel === "automations" ? "with-board" : ""}`}>
       <div className="native-chat-area">
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
@@ -1811,7 +1828,7 @@ export default function NativeApp() {
       {panel === "automations" && <AutomationsPanel roster={roster} workspace={workspace} onClose={() => setPanel(null)} onDesk={() => setPanel("routines")} onOpenAgent={openAgent} />}
       {panel === "hire" && <HirePanel roster={roster} locked={workLocked} onRoster={setRoster} onHired={(id, firstJob) => { setPanel(null); teachInChat(id, firstJob); }} onCustom={() => { setPanel(null); hireInChat(); }} onOpen={id => { setPanel(null); openAgent(id); }} onClose={() => setPanel(null)} />}
       {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
-      {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}
+      {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={event => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(event); }} />}
       {panel === "terminal" && <NativeTerminal workspace={workspace} connected={connected} session={terminalSession} interactiveSupported={terminalPlatformSupported} onConnect={() => { void connect(); }} onStart={() => startTerminal()} onInput={value => { void writeTerminal(value); }} onInterrupt={interruptTerminal} onStop={() => { void stopTerminal(); }} onResize={resizeTerminal} onClear={() => setTerminalSession(current => current ? { ...current, output: "", truncated: false } : current)} onClose={() => setPanel(null)} />}
       </div>
       </>}

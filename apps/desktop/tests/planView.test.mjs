@@ -52,6 +52,7 @@ test("errors become one plain sentence and one fix; the exact message stays as d
     ["stream disconnected before completion: Incomplete response returned, reason: max_output_tokens", /ran out of room/, "again"],
     ["This conversation filled the model's context window.", /too long/, "newchat"],
     ["HTTP 401 Unauthorized: invalid api key", /sign in to the AI service/, "settings"],
+    ["unexpected status 401 Unauthorized: This PC is signed out of your Smara account, so Smara's own model cannot answer. Sign in again.", /signed out of your Smara account/, "signin"],
     ["429 Too Many Requests", /busy/, "again"],
     ["request timed out after 120s", /too long/, "again"],
     ["error sending request: connection refused (os error 10061)", /reach the internet/, "again"],

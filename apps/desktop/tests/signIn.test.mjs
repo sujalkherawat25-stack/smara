@@ -52,9 +52,22 @@ test("the sign-in check keeps running while the window redraws (it must not rest
 
 test("someone who skipped sign-in can still sign in from Settings > Models, where every hint points", () => {
   const settings = readFileSync(new URL("../src/NativeSettings.tsx", import.meta.url), "utf8");
-  assert.match(settings, /: <SignInCard helperLabel="" locked=\{disabled\} onChange=\{\(\) => onSignedIn\?\.\(\)\} \/>\}/);
+  assert.match(settings, /: <SignInCard helperLabel="" locked=\{disabled\} onChange=\{event => onSignedIn\?\.\(event\)\} \/>\}/);
   const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
-  assert.match(app, /<NativeSettings [^\n]*onSignedIn=\{\(\) => void afterSignIn\(\)\}/);
+  assert.match(app, /<NativeSettings [^\n]*onSignedIn=\{event => void afterSignIn\(event\)\} signedOut=\{signedIn === false\}/);
   const empty = readFileSync(new URL("../src/ui/EmptyChat.tsx", import.meta.url), "utf8");
   assert.match(empty, /Sign in to Smara, or add your own AI service, in Settings > Models to get started\./);
+});
+
+test("a PC the server signed out is not shown as ready, and a new sign-in restarts the engine that holds the old token", () => {
+  const settings = readFileSync(new URL("../src/NativeSettings.tsx", import.meta.url), "utf8");
+  assert.match(settings, /\{smaraModel && !signedOut\n/);
+  const card = readFileSync(new URL("../src/ui/SignInCard.tsx", import.meta.url), "utf8");
+  assert.match(card, /next\.state === "approved"\) \{ await bridgeEnsure\(\)\.catch\(\(\) => undefined\); changed\.current\("approved"\); \}/);
+  const app = readFileSync(new URL("../src/NativeApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /if \(event === "approved"\) setRestartForSignIn\(true\);/);
+  assert.match(app, /if \(!connected \|\| !active \|\| !isSmaraModel\(active\)\) \{ setRestartForSignIn\(false\); return; \}/);
+  assert.match(app, /if \(await disconnect\(true, "Restarting Smara…"\)\) await connect\(\);/);
+  assert.match(app, /<HostedPanel [^\n]*void afterSignIn\(event\);/);
+  assert.match(app, /else if \(kind === "signin"\) \{ void refreshSignIn\(\); setSettingsOpen\(false\); setPanel\("hosted"\); \}/);
 });
