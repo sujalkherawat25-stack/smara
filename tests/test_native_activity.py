@@ -30,3 +30,18 @@ def test_a_step_without_a_named_target_still_reads_plainly():
     assert step_line({"type": "reasoning"}) == "Thinking it through"
     assert step_line({"type": "userMessage"}) == ""
     assert step_line(mcp("read_document", path="D:\\a.pdf"), started=False) == "Thinking about the next step"
+
+
+def test_business_book_and_export_desk_steps_read_as_the_owner_says_them():
+    """Isha's, Yash's and Anya's jobs read "Books report" and "Export gstr1" on the board (1 Jan 2027 audit)."""
+    assert step_line(mcp("books_report", report="gstr1", month="2026-12")) == "Making the GSTR-1 report"
+    assert step_line(mcp("books_report", report="sales_register")) == "Making the sales register report"
+    assert step_line(mcp("books_order", kind="purchase_order", party="Test Supplier")) == "Drafting the purchase order"
+    assert step_line(mcp("books_bill", bill_no="GTP/26-27/8841", party="Test Supplier")) == "Recording supplier bill GTP/26-27/8841"
+    assert step_line(mcp("books_reorder")) == "Drafting reorder purchase orders"
+    assert step_line(mcp("export_gstr1", month="2026-12")) == "Making the GSTR-1 file for 2026-12"
+    assert step_line(mcp("export_invoice", client="Test Client LLC", currency="USD", amount=1200)) == "Making an export invoice for Test Client LLC"
+    # Nothing to name: the word that only leads to it goes too.
+    assert step_line(mcp("export_invoice")) == "Making an export invoice"
+    assert step_line(mcp("team_delegate")) == "Handing a job"
+    assert step_line(mcp("books_order")) == "Drafting"
