@@ -327,3 +327,30 @@ test("an automation card says what starts it, who does it and what still asks", 
   assert.equal(share.title, "Share “Monthly GST summary” with everyone?");
   assert.match(share.summary, /Kiran's skill/);
 });
+
+test("export desk, skill routine and merge cards show the PC's own words; a settings call that only reads says nothing changes", () => {
+  const ask = (server, tool, summary, params = {}) => askView({ method: "mcpServer/elicitation/request", params: { serverName: server,
+    message: `Allow the ${server} MCP server to run tool "${tool}"?`, _meta: { tool_name: tool, tool_params: params, ...(summary ? { smara_summary: summary } : {}) } } });
+  const setup = ask("smara_export", "export_setup", "Save these details on your export desk? They go on every export invoice from now on.\nGSTIN: 08AAAAA0000A1Z5", { gstin: "08AAAAA0000A1Z5" });
+  assert.equal(setup.title, "Save your export details?");
+  assert.match(setup.summary, /GSTIN/);
+  assert.doesNotMatch(setup.summary, /MCP server/);
+  assert.equal(ask("smara_export", "export_setup", "", {}).title, "Read your export desk's details?");
+  const cancel = ask("smara_export", "export_cancel", "Cancel export invoice EXP-7? Its number stays used.", { number: "EXP-7" });
+  assert.equal(cancel.risky, true);
+  assert.equal(cancel.allow, "Cancel it");
+  assert.match(ask("smara_export", "export_match", "").summary, /could not show the details/);
+  const card = 'Isha can run "Bill check" as a routine. It has run cleanly 3 times in a row.';
+  const routine = ask("smara_team", "skill_routine_approve", card, { employee: "isha", name: "Bill check", card_hash: "abc" });
+  assert.equal(routine.title, "Let Isha run “Bill check” by itself from now on?");
+  assert.equal(routine.summary, card);
+  assert.equal(routine.allow, "Yes, every time");
+  // The engine sometimes gives only the tool's title.
+  const titled = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "",
+    _meta: { tool_title: "Approve a skill routine", tool_params: { employee: "isha", name: "Bill check" }, smara_summary: card } } });
+  assert.equal(titled.title, routine.title);
+  assert.equal(ask("smara_crm", "crm_merge", "Merge two records into one:\nKeep: A").title, "Merge these two client records?");
+  assert.equal(ask("smara_crm", "crm_settings", "", {}).title, "Read the client desk's settings?");
+  assert.equal(ask("smara_crm", "crm_settings", "Change the client desk's settings:\nBusiness name: Test Traders", { firm_name: "Test Traders" }).title,
+    "Change the client desk's settings?");
+});

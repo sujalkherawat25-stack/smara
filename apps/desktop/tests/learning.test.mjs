@@ -88,3 +88,17 @@ test("the note the app adds when Look only stops a step shows as a quiet line, n
   const owner = displayItem({ id: "n2", type: "userMessage", content: [{ type: "text", text: "Smara app note: please check this" }] });
   assert.equal(owner.kind, "user");
 });
+
+test("a job's answer shows without the engine's record after it; a message that is only the record becomes its summary", () => {
+  const record = '{"decision":"ready_for_review","summary":"Do not pay GTP/26-27/8841: 80 over-billed, rate 108 vs 96.","plan":["Read bill"],"claims":[{"claim":"x","quote":"{not json"}]}';
+  const answer = "Do not pay: two problems on the same line.\n\nRate above the order: Rs 108 vs Rs 96.";
+  const mixed = displayItem({ type: "agentMessage", id: "m1", text: `${answer}\n\n${record}` });
+  assert.equal(mixed.text, answer); assert.equal(mixed.report, undefined);
+  const fenced = displayItem({ type: "agentMessage", id: "m2", text: `${answer}\n\`\`\`json\n${record}\n\`\`\`` });
+  assert.equal(fenced.text, answer);
+  const only = displayItem({ type: "agentMessage", id: "m3", text: record });
+  assert.equal(only.text, "Do not pay GTP/26-27/8841: 80 over-billed, rate 108 vs 96."); assert.equal(only.report, true);
+  // An answer that merely shows some JSON (no decision and summary) is left as it is.
+  const shown = 'The file has one row:\n{"party":"Narmada Agro","pending":60000}';
+  assert.equal(displayItem({ type: "agentMessage", id: "m4", text: shown }).text, shown);
+});

@@ -682,6 +682,15 @@ def auto_answer(message: dict, mode: str, workspace=None, codes=None, addresses=
 
 
 OWN_BOOK_STEPS = frozenset({"crm_import"})     # client desk steps that only fill Smara's own book on this PC
+SETTINGS_TOOLS = {("smara_crm", "crm_settings"), ("smara_export", "export_setup")}
+
+
+def reads_settings_only(params: dict) -> bool:
+    """A settings tool called with nothing to set: it only returns what is saved. Both tools ask because they can change details
+    that reach clients; called empty to look, they asked too (M2 and H3 of the 1 Jan 2027 break test). Empty means no value at
+    all: an empty list is a change (it clears the lead sheets)."""
+    args = (params.get("_meta") or {}).get("tool_params")
+    return isinstance(args, dict) and all(value is None or value == "" for value in args.values())
 
 
 def _general_answer(message: dict, mode: str, workspace=None, codes=None, addresses=None):
@@ -740,6 +749,9 @@ def _general_answer(message: dict, mode: str, workspace=None, codes=None, addres
             # Reading the owner's client file into Smara's own book: new clients are added, a detail that differs is kept as a
             # conflict for the owner, nothing is sent or overwritten (31 Dec 2026: Auto asked for it in a break test).
             return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "crm_" + asked_tool(params)
+        if (method == "mcpServer/elicitation/request" and (params.get("serverName"), asked_tool(params)) in SETTINGS_TOOLS
+                and _plain_tool_request(params) and reads_settings_only(params)):
+            return {"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "settings_read_" + asked_tool(params)
         if method == "mcpServer/elicitation/request" and params.get("serverName") == ODOO_SERVER and _plain_tool_request(params):
             tool = asked_tool(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "odoo_" + tool) if tool in ODOO_DRAFTS else None

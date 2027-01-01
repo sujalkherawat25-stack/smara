@@ -1,10 +1,11 @@
 /** Every error as one plain sentence and one button that fixes it. The exact message stays behind "Details". Pure helpers. */
-export type FixKind = "again" | "settings" | "newchat" | "reconnect" | "none";
+export type FixKind = "again" | "settings" | "signin" | "newchat" | "reconnect" | "none";
 export type PlainError = { text: string; fix: FixKind; fixLabel: string; details: string };
 
 const RULES: { match: RegExp; text: string; fix: FixKind }[] = [
   { match: /max_output_tokens|response-token limit/i, text: "Smara ran out of room to finish that answer.", fix: "again" },
   { match: /context.{0,12}(length|window)|maximum context|too many tokens|prompt is too long|exceeds? the (model|context)|filled the model/i, text: "This chat has become too long for Smara to keep going.", fix: "newchat" },
+  { match: /signed out of your Smara account/i, text: "This PC is signed out of your Smara account, so Smara can't answer. Sign in again: it takes one tap in your chat.", fix: "signin" },
   { match: /\b(401|403)\b|unauthori[sz]ed|invalid.{0,12}(api )?key|incorrect api key|authentication|permission denied by (the )?provider|forbidden/i, text: "Smara could not sign in to the AI service. The key may be wrong or have run out.", fix: "settings" },
   { match: /insufficient|quota|credit|billing|balance|payment required|\b402\b/i, text: "The AI service says the balance is used up.", fix: "settings" },
   { match: /\b429\b|rate.?limit|too many requests|overloaded|capacity/i, text: "The AI service is busy right now. Wait a minute, then try again.", fix: "again" },
@@ -14,7 +15,7 @@ const RULES: { match: RegExp; text: string; fix: FixKind }[] = [
   { match: /no (model|profile)|choose a (configured )?model|add a model/i, text: "Smara has no AI service to use yet.", fix: "settings" },
   { match: /project folder|add this project|choose a (registered )?project|unavailable project/i, text: "Smara needs a folder to work in.", fix: "settings" },
 ];
-const LABEL: Record<FixKind, string> = { again: "Try again", settings: "Open settings", newchat: "Start a new chat", reconnect: "Reconnect", none: "" };
+const LABEL: Record<FixKind, string> = { again: "Try again", settings: "Open settings", signin: "Sign in", newchat: "Start a new chat", reconnect: "Reconnect", none: "" };
 
 /** The raw text with the clutter taken off (stack lines, JSON), kept for the Details view. */
 const tidy = (raw: string) => raw.replace(/\s+/g, " ").trim().slice(0, 600);

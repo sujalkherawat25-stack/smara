@@ -121,6 +121,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   const learningModule = evaluate("../src/learning.ts", name => assert.fail(`Unexpected import ${name}`));
   const galleryModule = evaluate("../src/gallery.ts", name => assert.fail(`Unexpected import ${name}`));
   const plainErrorModule = evaluate("../src/plainError.ts", name => assert.fail(`Unexpected import ${name}`));
+  const settingsModelModule = evaluate("../src/settingsModel.ts", name => assert.fail(`Unexpected import ${name}`));
   const transcriptItem = evaluate("../src/TranscriptItem.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -218,6 +219,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/AutomationsPanel")) return { default: () => null, __esModule: true };
     if (name === "./learning") return learningModule;
     if (name === "./plainError") return plainErrorModule;
+    if (name === "./settingsModel") return settingsModelModule;
     if (name.endsWith("NativeVoice")) return { default: () => null, ReadAloud: () => null, __esModule: true };
     if (name.endsWith("NativeTalk")) return { default: () => null, __esModule: true };
     if (name.endsWith("goalApi")) return { ...goal, goalRequest: async (action, values = {}) => {

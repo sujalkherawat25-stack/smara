@@ -335,3 +335,15 @@ def test_replacing_a_file_smara_made_and_nobody_changed_needs_no_card_but_the_ow
     assert swap(made) is None
     (workspace / "mine.xlsx").write_bytes(b"owner's own workbook")
     assert swap("mine.xlsx") is None and swap("mine.xlsx", "full") is None           # the owner's file always asks
+
+
+def test_reading_saved_settings_needs_no_card_in_auto_but_changing_them_still_asks(state):
+    for server, tool, change in (("smara_crm", "crm_settings", {"firm_name": "Test Traders"}),
+                                 ("smara_export", "export_setup", {"gstin": "08AAAAA0000A1Z5"})):
+        for empty in ({}, {"firm_name": None, "pay_line": ""}):
+            assert auto_answer(ask(tool, empty, server=server), "normal")[1] == "settings_read_" + tool
+            assert auto_answer(ask(tool, empty, server=server), "full")
+        assert auto_answer(ask(tool, {}, server=server), "ask") is None          # Ask every step still asks
+        assert auto_answer(ask(tool, change, server=server), "normal") is None
+    assert auto_answer(ask("crm_settings", {"lead_sheets": []}, server="smara_crm"), "normal") is None   # clears the lead sheets
+    assert auto_answer(ask("export_cancel", {}, server="smara_export"), "normal") is None

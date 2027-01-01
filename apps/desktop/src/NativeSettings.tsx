@@ -43,10 +43,12 @@ type SettingsProps = {
   onToolsChange: (enabled: boolean) => void; onWorkersChange: (enabled: boolean) => void; onOriginsChange: (origins: string) => void;
   /** Runs one settings operation. The parent stops the chat runtime first only when the change needs it. */
   call?: (operation: string, args: Record<string, unknown>) => Promise<NativeSetup>;
-  /** After a sign-in from the Models page: the parent reloads the models so Smara's own one is ready. */
-  onSignedIn?: () => void;
+  /** After a sign-in from the Models page: the parent reloads the models so Smara's own one is ready ("approved": a new sign-in). */
+  onSignedIn?: (event?: "approved") => void;
+  /** The server no longer accepts this PC: Smara's own model is not ready, whatever profile is saved. */
+  signedOut?: boolean;
 };
-export default function NativeSettings({ setup, locked, onUpdate, onClose, onPendingChange, version, runtimeBuilt, toolsEnabled, workersEnabled, browserOrigins, onToolsChange, onWorkersChange, onOriginsChange, initialTab = "models", call, archived, advanced = false, onAdvancedChange, onSignedIn }: SettingsProps) {
+export default function NativeSettings({ setup, locked, onUpdate, onClose, onPendingChange, version, runtimeBuilt, toolsEnabled, workersEnabled, browserOrigins, onToolsChange, onWorkersChange, onOriginsChange, initialTab = "models", call, archived, advanced = false, onAdvancedChange, onSignedIn, signedOut }: SettingsProps) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [model, setModel] = useState(emptyModel);
   const [editing, setEditing] = useState(false);
@@ -105,9 +107,9 @@ export default function NativeSettings({ setup, locked, onUpdate, onClose, onPen
       {tab === "models" && <div className="set-page">
         <header><h2>Models</h2><p>Smara’s own model comes with your Smara account: nothing to set up and no API key. It shares your daily limit with your WhatsApp/Telegram chat.</p></header>
         <div className="set-group">
-          {smaraModel
+          {smaraModel && !signedOut
             ? <div className="set-row"><div><strong>Smara (included){smaraModel.id === setup.preferences.active_model && <span className="set-badge">Active</span>}</strong><small>Ready · uses your Smara account</small></div></div>
-            : <SignInCard helperLabel="" locked={disabled} onChange={() => onSignedIn?.()} />}
+            : <SignInCard helperLabel="" locked={disabled} onChange={event => onSignedIn?.(event)} />}
         </div>
         <details className="set-group set-advanced" open={editing || undefined}><summary>Advanced <small>use your own API key (BYOK)</small></summary>
           <div className="set-row"><div><small>For people who already pay for a model. Only models that read at least 1,000,000 tokens are accepted (for example Gemini 2.5 Pro, GPT-4.1 or a 1M-context Claude), because Smara’s chats, files and tool results are long. Pick the model next to the message box (it shows when Advanced controls is on). Smara never swaps your model by itself.</small></div></div>

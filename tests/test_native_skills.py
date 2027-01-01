@@ -37,6 +37,9 @@ def test_saving_and_changing_skills_asks_the_owner_and_reading_does_not():
 def test_a_skill_is_learned_per_employee_and_read_back_as_numbered_steps(setup):
     out = team.call("skill_save", SKILL)
     assert out["saved"]["version"] == 1 and "learned" in out["tell_the_owner"]
+    # A skill is how the job is done, not something that starts by itself: the reply never says it will run every time.
+    assert out["starts_by_itself"] is False and "team_trigger" in out["to_start_it_by_itself"]
+    assert "every time" not in out["tell_the_owner"]
     listed = team.call("skill_list", {"employee": "kiran"})["skills"]
     assert [s["name"] for s in listed] == ["Monthly sales summary"]
     assert team.call("skill_list", {"employee": "Rohan"})["skills"] == []           # another employee does not have it

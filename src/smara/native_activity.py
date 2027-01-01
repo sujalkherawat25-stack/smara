@@ -32,7 +32,24 @@ TOOLS: dict[str, tuple[str, tuple[str, ...]]] = {
     "odoo_find": ("Looking up {} in Odoo", ("kind",)), "odoo_get": ("Reading an Odoo record", ()),
     "odoo_draft_bill": ("Saving a draft bill in Odoo", ()), "odoo_draft_invoice": ("Saving a draft invoice in Odoo", ()),
     "odoo_draft_purchase": ("Saving a draft purchase order in Odoo", ()), "odoo_draft_quote": ("Saving a draft quotation in Odoo", ()),
+    # The business book (native_books) and the export desk (native_export): without these the board read "Books report".
+    "books_setup": ("Saving the business details", ()), "books_save": ("Saving to the business book", ()),
+    "books_rate": ("Changing the GST rate of {}", ("sku",)), "books_import": ("Reading {} into the business book", ("file",)),
+    "books_order": ("Drafting the {}", ("kind",)), "books_confirm": ("Issuing {}", ("id",)), "books_deliver": ("Making a delivery challan", ()),
+    "books_receive": ("Recording goods received", ()), "books_bill": ("Recording supplier bill {}", ("bill_no",)),
+    "books_produce": ("Recording a production run", ()), "books_payment": ("Recording a payment", ()), "books_adjust": ("Changing stock", ()),
+    "books_cancel": ("Cancelling {}", ("ref",)), "books_find": ("Looking in the business book", ()),
+    "books_review": ("Checking what needs you in the book", ()), "books_reorder": ("Drafting reorder purchase orders", ()),
+    "books_dues": ("Drafting payment reminders", ()), "books_report": ("Making the {} report", ("report",)),
+    "export_setup": ("Checking the export desk details", ()), "export_invoice": ("Making an export invoice for {}", ("client",)),
+    "export_payment": ("Recording a payment from {}", ("payer",)), "export_payment_no_document": ("Recording a payment from {}", ("payer",)),
+    "export_match": ("Matching a payment to invoices", ()), "export_review": ("Checking the export desk", ()),
+    "export_tax": ("Working out the tax to set aside", ()), "export_gstr1": ("Making the GSTR-1 file for {}", ("month",)),
+    "export_edf": ("Drafting the EDF for {}", ("month",)), "export_edf_filed": ("Marking the EDF filed for {}", ("month",)),
+    "export_list": ("Listing export invoices and payments", ()), "export_cancel": ("Cancelling export invoice {}", ("number",)),
 }
+# Argument values that are code words ("gstr1", "sales_register") said as the owner says them.
+VALUE_WORDS = {"gstr1": "GSTR-1", "gstr3b": "GSTR-3B", "einvoice": "e-invoice", "tally": "Tally import"}
 KINDS = {"commandExecution": "Running a command", "webSearch": "Searching the web", "webFetch": "Reading a web page", "imageView": "Looking at a screenshot",
          "fileChange": "Saving files", "browser": "Working in the browser", "collabAgentToolCall": "Working with a helper",
          "reasoning": "Thinking it through", "agentMessage": "Writing the answer", "contextCompaction": "Tidying its notes"}
@@ -60,7 +77,8 @@ def _argument(arguments: dict, keys: tuple[str, ...]) -> str:
             continue
         if _SECRET.search(key) or _SECRET.search(str(arguments.get("element") or "")) and key in ("text", "value"):
             return ""
-        return _short(value)
+        short = _short(value)
+        return VALUE_WORDS.get(short, short.replace("_", " ") if re.fullmatch(r"[a-z0-9]+(_[a-z0-9]+)+", short) else short)
     return ""
 
 
@@ -79,7 +97,8 @@ def step_line(item: dict, started: bool = True) -> str:
         words, keys = TOOLS.get(tool, ("", ()))
         if words:
             found = _argument(arguments, keys)
-            line = words.format(found) if "{}" in words and found else re.sub(r"\s*[“\"]?\{\}[”\"]?", "", words).strip()
+            # Nothing to name: the placeholder goes, with a word that only leads to it ("Handing a job to", "Drafting the").
+            line = words.format(found) if "{}" in words and found else re.sub(r"\s*(\b(to|for|from|of|the)\s+)?[“\"]?\{\}[”\"]?", "", words).strip()
         else:
             found = _argument(arguments, ("path", "file", "url", "name", "query"))
             line = tool.replace("_", " ").strip().capitalize() + (f": {found}" if found else "")

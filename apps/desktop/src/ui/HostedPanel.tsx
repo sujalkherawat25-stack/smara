@@ -9,7 +9,7 @@ import { overviewLines } from "../shopOverview";
 const CHANNEL_REFRESH_MS = 60_000;
 
 /** Hosted Smara: one Sign-in card on top; the shop's numbers, channels and browser helper controls sit under Details. */
-export default function HostedPanel({ snapshot, locked, onChange }: { snapshot: HelperSnapshot; locked: boolean; onChange?: () => void }) {
+export default function HostedPanel({ snapshot, locked, onChange }: { snapshot: HelperSnapshot; locked: boolean; onChange?: (event?: "approved") => void }) {
   const status = hostedStatus(snapshot);
   const server = snapshot?.server;
   const shopLines = overviewLines(snapshot?.overview, snapshot?.now ?? Date.now() / 1000);
@@ -35,7 +35,7 @@ export default function HostedPanel({ snapshot, locked, onChange }: { snapshot: 
   return (
     <div className="hosted-panel" aria-label="Hosted Smara">
       <header className="task-board-head"><div><h2>Smara account</h2><p>Connect this PC to your Smara shop.</p></div></header>
-      <SignInCard helperLabel={status.label} locked={locked} onChange={() => onChange?.()} />
+      <SignInCard helperLabel={status.label} locked={locked} onChange={event => onChange?.(event)} />
       <details className="hosted-details">
         <summary>Details and browser controls</summary>
         {(shopLines.length > 0 || channelLines(health).length > 0) && (

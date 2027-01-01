@@ -127,6 +127,11 @@ class ChatEndpoint:
         return None
 
     @property
+    def is_smara(self) -> bool:
+        """Smara's own model, reached through the owner's Smara account (the key is the sign-in, not an API key)."""
+        return urlparse(self.base_url).path.rstrip("/").endswith("/bridge/llm/v1")
+
+    @property
     def is_sarvam(self) -> bool:
         return urlparse(self.base_url).hostname == "api.sarvam.ai"
 
@@ -192,6 +197,9 @@ def probe_endpoint(endpoint: ChatEndpoint, *, client: httpx.Client | None = None
 
 def provider_status_message(status: int, endpoint: ChatEndpoint) -> str:
     """Translate provider HTTP status into safe, actionable setup guidance."""
+    if status in (401, 403) and endpoint.is_smara:
+        return ("This PC is signed out of your Smara account, so Smara's own model cannot answer. "
+                "Sign in again (Smara account, one tap in your chat), then send your message again.")
     if status in (401, 403):
         return "The model provider rejected the saved API key or this key lacks access to the selected model. Check Settings → Models and the provider's model access."
     if status == 402:

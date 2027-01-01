@@ -72,11 +72,12 @@ def test_rules_are_remembered_once_and_kept_apart_from_the_job(setup):
     assert out["employee"]["rules"] == ["Always cc the owner on replies to GST officers."]
     assert out["employee"]["job"] == "You read the shop inbox."
     listed = {e["name"]: e for e in team.call("team_list", {})["team"]}
-    assert listed["Tara"]["rules"] == ["Always cc the owner on replies to GST officers."]
+    assert listed["Tara"]["standing_rules"] == 1
+    assert team.call("team_list", {"employee": "Tara"})["employee"]["rules"] == ["Always cc the owner on replies to GST officers."]
     # Rewriting the job keeps the rules.
     team.call("team_update", {"employee": "Tara", "job": "You handle the inbox and the calendar."})
     listed = {e["name"]: e for e in team.call("team_list", {})["team"]}
-    assert listed["Tara"]["job"] == "You handle the inbox and the calendar." and len(listed["Tara"]["rules"]) == 1
+    assert listed["Tara"]["job"] == "You handle the inbox and the calendar." and listed["Tara"]["standing_rules"] == 1
 
 
 def test_the_manager_can_be_renamed_and_stays_the_manager(setup):
@@ -405,3 +406,48 @@ def test_a_weekly_routine_saved_before_weekdays_keeps_its_old_rhythm(ledger, set
     late = due + 5 * 3600
     assert len(native_background.enqueue_due(ledger, late)) == 1
     assert native_background.schedules(ledger)[0]["due"] == late + 7 * 86400
+
+
+def test_a_big_team_fits_in_one_team_list_and_one_employee_reads_in_full(setup):
+    """16 people with long jobs ran past one tool answer; the middle was cut and Smara offered to hire Isha again (1 Jan 2027)."""
+    from smara import native_hire
+    for entry in native_hire.CATALOG:
+        try:
+            team.call("team_hire", {"template": entry["id"]})
+        except ValueError:
+            pass                      # one ready-made employee per role; some roles are already built in
+    out = team.call("team_list", {})
+    hired = [e["name"] for e in out["team"]]
+    assert len(hired) >= 16 and "Isha" in hired and "Priya" in hired
+    assert all(len(e["job"]) <= team.LIST_JOB_CHARS + 2 for e in out["team"])
+    assert len(json.dumps(out)) < 9000, len(json.dumps(out))
+    isha = team.call("team_list", {"employee": "Isha"})["employee"]
+    assert len(isha["job"]) > team.LIST_JOB_CHARS and isha["rules"]
+
+
+def test_a_routine_that_names_a_dated_file_is_checked_before_it_is_set_up(ledger, setup):
+    task = "Read 10_Daily_Ops/Bills_Receivable_as_on_30Dec2026.csv and list who is overdue"
+    out = team.call("team_routine", {"employee": "Kiran", "task": task, "every": "day", "at": "09:00"}, str(setup))
+    assert "Bills_Receivable_as_on_30Dec2026.csv" in out["check_first"] and "routine_id" not in out
+    assert team.call("team_routines", {})["routines"] == []
+    out = team.call("team_routine", {"employee": "Kiran", "task": task, "every": "day", "at": "09:00", "same_files": True}, str(setup))
+    assert out["routine_id"]
+    # The newest export, described by kind, is what a daily routine should name; dates in the words are fine.
+    out = team.call("team_routine", {"employee": "Rohan", "every": "day", "at": "09:00",
+                                     "task": "Read the newest bills receivable export in 10_Daily_Ops and list who is overdue since 1 Dec 2026"}, str(setup))
+    assert out["routine_id"]
+    for name in ("Sales_Register_Dec2026.xlsx", "bank-2026-12-31.csv", "GSTR2B_122026.pdf", "daybook_31-12-2026.csv"):
+        assert team.dated_files("read " + name) == [name], name
+    assert team.dated_files("read Purchase_Orders_Open.csv and stock.xlsx") == []
+
+
+def test_team_tasks_fits_in_one_answer_with_open_work_first(setup, monkeypatch):
+    many = [{"id": f"g{i}", "employee": "kiran", "state": "completed", "task": "Check the ledger " * 40, "progress": "Done " * 100}
+            for i in range(40)]
+    many.insert(30, {"id": "open1", "employee": "rohan", "state": "running", "task": "Chase dues", "progress": ""})
+    monkeypatch.setattr(team, "_tasks", lambda employee="": many)
+    out = team.call("team_tasks", {})
+    assert out["tasks"][0]["id"] == "open1" and len(out["tasks"]) == team.TASKS_SHOWN
+    assert out["not_shown"].startswith("26 older tasks")
+    assert all(len(t["task"]) <= team.TASK_CHARS + 2 for t in out["tasks"])
+    assert len(json.dumps(out)) < 8000, len(json.dumps(out))
