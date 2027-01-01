@@ -7,6 +7,7 @@ Secrets remain in memory; a per-process bearer token protects the loopback port.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -24,6 +25,7 @@ from .native_limits import ResearchGuard, ResearchLimitError, stop_refusal_loop
 from .native_limits import research_tool
 from .native_admission import AdmissionError, OfflineError, keepalive_options, peer_context
 from .native_budget import BudgetLimitError
+from . import native_figures
 
 
 class UnsupportedWireFeature(ValueError):
@@ -515,6 +517,30 @@ def translate_request(
 COMMAND_TOOLS = {"exec_command", "shell", "shell_command", "local_shell"}
 
 
+class _Replay:
+    """A held answer played back as the provider's stream, when the recheck could not be asked."""
+    def __init__(self, lines: list[str]):
+        self.lines = lines
+
+    def iter_lines(self):
+        return iter(self.lines)
+
+
+def _plus_usage(earlier: dict | None, usage: dict) -> dict:
+    """Two provider calls of one response, counted together: a recheck is spent tokens too. Unknown stays unknown."""
+    if not earlier:
+        return usage
+    keys = ("prompt_tokens", "completion_tokens", "total_tokens")
+    if not all(isinstance(earlier.get(k), int) and isinstance(usage.get(k), int) for k in keys):
+        return {}
+    total = {k: earlier[k] + usage[k] for k in keys}
+    cached = [((u.get("prompt_tokens_details") or {}).get("cached_tokens") if isinstance(u.get("prompt_tokens_details"), dict) else None)
+              or u.get("prompt_cache_hit_tokens") or 0 for u in (earlier, usage)]
+    if any(cached):
+        total["prompt_tokens_details"] = {"cached_tokens": sum(int(c) for c in cached)}
+    return total
+
+
 def tidy_command_arguments(arguments: dict) -> bool:
     """Drop optional fields a model sends empty (or half-filled) that make the command tool refuse the whole call.
 
@@ -616,6 +642,7 @@ class ResponsesAdapter:
                             pass
                     if not is_checkpoint:
                         stop_refusal_loop(request, payload, mapping)
+                    figures_read = None if is_checkpoint else native_figures.hold(request)
                     owner.research_guard.admit(request, payload, mapping, self.headers)
                 except ResearchLimitError as exc:
                     self._json_error(400, str(exc))
@@ -635,7 +662,9 @@ class ResponsesAdapter:
                         self.end_headers()
                         stream_started = True
                         self.close_connection = True
-                        response = owner._stream(upstream, self, mapping)
+                        response = owner._stream(upstream, self, mapping, hold=figures_read)
+                        if "recheck" in response:
+                            response = owner._recheck(payload, response, self, mapping)
                         if owner.memory is not None and not is_checkpoint:
                             try:
                                 owner.memory.capture(memory_ticket, response, provider_secret=owner.endpoint.api_key)
@@ -719,11 +748,38 @@ class ResponsesAdapter:
         self.server.server_close()
         self.thread.join(timeout=5)
 
-    def _stream(self, upstream, handler, mapping):
+    def _recheck(self, payload, held, handler, mapping):
+        """Sends the model back once with the amounts its held answer stated that nothing it read gave (native_figures). What it
+        sends then, tool calls or a new answer, goes to the engine as this response. If that request cannot even start, the held
+        answer goes out as it was: the owner gets an answer either way."""
+        can_calculate = any(spec.get("name") in native_figures.CALC_TOOLS for spec in mapping.values())
+        again = dict(payload, messages=[*payload["messages"], {"role": "assistant", "content": held["recheck"]},
+                                        {"role": "system", "content": native_figures.recheck_note(held["odd"], can_calculate)}])
+        with contextlib.ExitStack() as stack:
+            try:
+                upstream = stack.enter_context(self.client.stream("POST", self.endpoint.url, headers=self.endpoint.headers(), json=again))
+            except Exception:
+                upstream = None
+            if upstream is not None and upstream.status_code == 200:
+                return self._stream(upstream, handler, mapping, created=False, earlier_usage=held["usage"])
+        lines = ["data: " + json.dumps({"choices": [{"delta": {"content": held["recheck"]}, "finish_reason": "stop"}], "usage": held["usage"] or None}),
+                 "data: [DONE]"]
+        return self._stream(_Replay(lines), handler, mapping, created=False)
+
+    def _stream(self, upstream, handler, mapping, hold=None, created=True, earlier_usage=None):
+        """hold: the figures native_figures.hold found for this turn. The answer text is then kept back until it is complete; an
+        answer stating amounts nothing gave comes back as {"recheck", "odd", "usage"} with nothing of it sent, for _recheck."""
         response = {"id": "resp_" + uuid.uuid4().hex, "object": "response", "created_at": int(time.time()), "status": "in_progress", "model": self.endpoint.model, "output": []}
-        handler._event({"type": "response.created", "response": response})
+        if created:
+            handler._event({"type": "response.created", "response": response})
         text = ""
         message_id = "msg_" + uuid.uuid4().hex
+
+        def send_text(fragment: str, first: bool) -> None:
+            if first:
+                handler._event({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": message_id, "role": "assistant", "content": [], "status": "in_progress"}})
+            handler._event({"type": "response.output_text.delta", "item_id": message_id, "output_index": 0, "content_index": 0, "delta": fragment})
+
         calls: dict[int, dict] = {}
         usage = {}
         finish = None
@@ -746,10 +802,9 @@ class ResponsesAdapter:
                 # rather than disguising it as a network/argument failure.
                 fragment = delta.get("refusal") or delta.get("content")
                 if fragment:
-                    if not text:
-                        handler._event({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": message_id, "role": "assistant", "content": [], "status": "in_progress"}})
+                    if hold is None:
+                        send_text(fragment, not text)
                     text += fragment
-                    handler._event({"type": "response.output_text.delta", "item_id": message_id, "output_index": 0, "content_index": 0, "delta": fragment})
                 for call in delta.get("tool_calls", []):
                     current = calls.setdefault(call["index"], {"id": "", "function": {"name": "", "arguments": ""}})
                     if call.get("id"):
@@ -759,6 +814,13 @@ class ResponsesAdapter:
                 finish = choice.get("finish_reason") or finish
         if not saw_done or finish not in {"stop", "tool_calls", "length", "content_filter"}:
             raise UnsupportedWireFeature("Provider stream ended without a valid terminal event")
+        if hold is not None and text:
+            if finish == "stop" and not calls:
+                odd = native_figures.unsupported(text, hold)
+                if odd:
+                    return {"recheck": text, "odd": odd, "usage": _plus_usage(earlier_usage, usage)}
+            send_text(text, True)
+        usage = _plus_usage(earlier_usage, usage)
         if finish == "content_filter":
             response["status"] = "incomplete"
             response["incomplete_details"] = {"reason": "content_filter"}

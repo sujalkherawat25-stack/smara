@@ -461,6 +461,21 @@ def _typed_note(root: Path, spec: dict, made: Path | None = None) -> dict:
                            "work it out with table_calc. Only a figure the owner gave you can stay typed. Do not report the file before this."}
 
 
+def _mixed_note(info: dict) -> dict:
+    """Says what a total down a column of mixed rows adds, kind by kind (docs_build._mixed_total), so a label that means only
+    some of them is caught before the figure is quoted."""
+    lines = []
+    for sheet in info.get("sheets") or []:
+        for total in sheet.get("mixed_totals") or []:
+            kinds = "; ".join(f"{k['kind']} x{k['rows']} = {k['sum']:,}" for k in total["adds"])
+            lines.append(f"{sheet['sheet']}!{total['cell']} ('{total['label']}') = {total['value']:,} adds {len(total['adds'])} kinds of row: "
+                         f"{kinds}. If '{total['label']}' means only some of them, make the file again with that total as "
+                         f"=SUMIF({total['kinds_in']},\"{total['adds'][0]['kind']}\",{total['range']}) (this tool works it out) or one total per kind.")
+    if not lines:
+        return {}
+    return {"check_totals": " ".join(lines) + " Do not quote such a total before you have checked it counts only what its label says."}
+
+
 _RULES = (("+", lambda a, b: a + b, True), ("-", lambda a, b: a - b, False), ("x", lambda a, b: a * b, True))
 
 
@@ -563,7 +578,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
         spec = _spec(arguments, {"path", "sheets", "theme", "replace"})
         path, replacing = _target(root, spec, ".xlsx")
         info = _make(path, replacing, lambda out: build.build_xlsx(out, spec))
-        done = _finish(root, path, {**info, **_typed_note(root, spec, path), "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
+        done = _finish(root, path, {**info, **_typed_note(root, spec, path), **_mixed_note(info),
+                                    "next": "Quote the computed values above; formulas recalculate when opened in Excel."}, replacing)
         breaks = _pattern_breaks(spec)
         if not breaks:
             return done

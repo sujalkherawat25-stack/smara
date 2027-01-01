@@ -113,9 +113,11 @@ TOOLS = [
           "card: a bill that is paid is no longer chased. A client's own word that they paid is not enough; say so to the owner.",
           {"number": _S, "received": {"type": "number"}, "note": {"type": "string", "description": "How it was paid, from where you know"}},
           ["number", "received"], title="Record a payment"),
-    _tool("crm_filings", "Filings due for one client or all clients in the next days (GST, TDS, ITR, advance tax, ROC), with the documents "
-          "still missing for each. Works them out from each client's profile first.",
-          {"client": _S, "days": {"type": "integer", "description": "How many days ahead (default 30)"},
+    _tool("crm_filings", "Filings due for one client or all clients in the next days (GST, TDS, ITR, tax audit, advance tax, ROC), with "
+          "the documents still missing for each. Works them out from each client's profile first. A long list comes grouped by form and "
+          "date with the clients on each; narrow it with form or client.",
+          {"client": _S, "days": {"type": "integer", "description": "How many days ahead (default 30; up to 400 for the year ahead)"},
+           "form": {"type": "string", "description": "Only these forms, e.g. 'TDS', 'Form 26', 'ITR', 'GSTR-3B', 'advance tax'"},
            "state": {"type": "string", "enum": ["pending", "filed", ""]}}, title="See filings"),
     _tool("crm_filed", "Mark a filing as filed, or a document as received for a client (item: e.g. 'Purchase bills').",
           {"filing": _S, "client": _S, "item": _S, "date": _S}, [], title="Mark filed or received"),
@@ -260,6 +262,60 @@ def _quote(store: CrmStore, args: dict) -> dict:
     raise ValueError("Quotation actions: create, list, accepted, declined")
 
 
+FILINGS_LISTED, FILINGS_CHARS = 25, 7000
+
+
+def filings_view(rows: list[dict], one_client: bool) -> dict:
+    """What crm_filings answers. A short list, or one client's, filing by filing; a long one grouped by form, period and date with the
+    clients on each. Nearest first, cut to fit the model's view whole (the engine cuts a long answer in the middle, losing the dates
+    that matter); what is left out is counted by form, so the model can ask again with form or client."""
+    note = "Standard due dates unless a basis is given; the government sometimes extends them (crm_due_date)."
+    if any(not r["filing"] for r in rows):
+        note += (" A filing with no id is further ahead: worked out from the client's profile, its documents are asked for nearer "
+                 "the date.")
+    if one_client or len(rows) <= FILINGS_LISTED:
+        items, key = [_filing_row(r, one_client) for r in rows], "filings"
+    else:
+        groups: dict[tuple, dict] = {}
+        for r in rows:
+            group = groups.setdefault((r["due"], r["form"], r["period"]), {"form": r["form"], "period": r["period"], "due": r["due"], "clients": []})
+            group["clients"].append(r["name"])
+            if r["missing"]:
+                group["missing_documents"] = group.get("missing_documents", 0) + 1
+        items, key = list(groups.values()), "groups"
+    shown, used = [], 0
+    for item in items:
+        used += len(json.dumps(item, ensure_ascii=False))
+        if used > FILINGS_CHARS:
+            break
+        shown.append(item)
+    out = {key: shown, "count": len(rows), "note": note}
+    if len(shown) < len(items):
+        by_form: dict[str, dict] = {}
+        for item in items[len(shown):]:
+            entry = by_form.setdefault(item["form"], {"form": item["form"], "from": item["due"], "to": item["due"], "filings": 0})
+            entry["to"] = item["due"]
+            entry["filings"] += len(item.get("clients") or [1])
+        out["not_shown"] = {"filings": sum(e["filings"] for e in by_form.values()), "by_form": list(by_form.values()),
+                            "to_see_them": "Ask again with form (e.g. 'Form 26', 'ITR')" + ("" if one_client else " or client") + "."}
+    return out
+
+
+def _filing_row(r: dict, one_client: bool) -> dict:
+    row = {"form": r["form"], "period": r["period"], "due": r["due"]}
+    if r["filing"]:
+        row["filing"] = r["filing"]
+    if not one_client:
+        row.update(client=r["client"], name=r["name"])
+    if r["basis"] != "standard due date":
+        row["basis"] = r["basis"]
+    if r["state"] != "pending":
+        row["state"] = r["state"]
+    if r["missing"]:
+        row["missing"] = r["missing"]
+    return row
+
+
 def call(name: str, args: dict, workspace: str = "", store: CrmStore | None = None, routines: RoutineStore | None = None) -> dict:
     store = store or CrmStore()
     routines = routines or RoutineStore()
@@ -365,8 +421,13 @@ def _call(name, args, workspace, store: CrmStore, routines: RoutineStore) -> dic
         return store.record_payment(str(args.get("number") or ""), args.get("received"))
     if name == "crm_filings":
         store.plan_filings()
-        return {"filings": store.filings(str(args.get("client") or ""), int(args.get("days") or 30), args.get("state", "pending") or "")[:120],
-                "note": "Standard due dates; the government sometimes extends them (crm_due_date)."}
+        days = max(1, min(int(args.get("days") or 30), 400))
+        client = str(args.get("client") or "")
+        rows = store.upcoming_filings(client, days, args.get("state", "pending") or "")
+        wanted = str(args.get("form") or "").strip().lower()
+        if wanted:
+            rows = [r for r in rows if wanted in r["form"].lower()]
+        return filings_view(rows, bool(client))
     if name == "crm_filed":
         if args.get("filing"):
             return store.mark_filed(str(args["filing"]), str(args.get("date") or ""))

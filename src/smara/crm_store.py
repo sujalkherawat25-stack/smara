@@ -105,6 +105,7 @@ ADDED_COLUMNS = {
 }
 
 KINDS = ("client", "lead")
+PLAN_DAYS = 45                                               # filings stored ahead, with the documents each needs
 OLD_PLACEHOLDER = "Your CA firm"                              # what an unnamed desk signed with up to 0.2.77
 LEAD_STAGES = ("new", "contacted", "qualified", "proposal", "negotiation", "won", "lost")
 ACTIVITY_KINDS = ("follow_up", "call", "meeting", "task", "visit")
@@ -650,7 +651,7 @@ class CrmStore:
             db.execute("UPDATE filings SET due=?, basis=? WHERE form=? AND period=? AND state='pending'", (when, "changed by the owner: " + note[:120], form, period))
         return {"form": form, "period": period, "due": when}
 
-    def plan_filings(self, days_ahead: int = 45) -> dict:
+    def plan_filings(self, days_ahead: int = PLAN_DAYS) -> dict:
         """Adds every client's filings due from today to `days_ahead` days on, with the documents each needs. Idempotent."""
         today = self.today()
         end = today + dt.timedelta(days=days_ahead)
@@ -691,6 +692,33 @@ class CrmStore:
                 out.append({"filing": r["id"], "client": r["client_id"], "name": r["name"], "form": r["form"], "period": r["period"],
                             "due": r["due"], "basis": r["basis"], "state": r["state"], "missing": missing})
         return out
+
+    def upcoming_filings(self, client_id: str = "", days_ahead: int = 30, state: str = "pending") -> list[dict]:
+        """The stored filings (`plan_filings`' window, with the documents each still needs), then, when asked further ahead, the later
+        dates worked out from each client's profile on the spot. Those are not stored: a document the client sends today must not tick
+        off a filing months away, and nobody is asked for papers that early. They carry no filing id."""
+        rows = self.filings(client_id, days_ahead, state)
+        if state not in ("pending", "") or days_ahead <= PLAN_DAYS:
+            return rows
+        today = self.today()
+        end = today + dt.timedelta(days=days_ahead)
+        with self.connect() as db:
+            known = {(r["client_id"], r["form"], r["period"]) for r in db.execute("SELECT client_id, form, period FROM filings")}
+            overrides = {(r["form"], r["period"]): r for r in db.execute("SELECT * FROM due_overrides")}
+            clients = db.execute("SELECT * FROM clients WHERE kind='client' AND active=1" + (" AND id=?" if client_id else ""),
+                                 (client_id,) if client_id else ()).fetchall()
+        later = []
+        for row in clients:
+            profile = {k: row[k] for k in ("gst", "state", "tds", "itr", "advance_tax", "entity")}
+            for item in crm_calendar.obligations(profile, today, end):
+                if (row["id"], item["form"], item["period"]) in known:
+                    continue
+                changed = overrides.get((item["form"], item["period"]))
+                later.append({"filing": "", "client": row["id"], "name": row["name"], "form": item["form"], "period": item["period"],
+                              "due": changed["due"] if changed else item["due"].isoformat(),
+                              "basis": ("changed by the owner: " + changed["note"]) if changed else item["basis"], "state": "pending",
+                              "missing": [], "documents": "asked nearer the date"})
+        return sorted(rows + later, key=lambda r: (r["due"], r["name"]))
 
     def mark_filed(self, filing_id: str, filed_on: str = "") -> dict:
         when = day(filed_on) if filed_on else self.today().isoformat()

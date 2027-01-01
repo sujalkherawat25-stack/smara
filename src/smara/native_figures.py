@@ -1,0 +1,91 @@
+"""Figures in a finished answer that no file, tool result or owner's message gave.
+
+2 Jan 2027, the fresh-install run of 0.2.93 before a CA demo: asked for a morning brief, Smara read six CSV files with a command
+and added them up in its head. Sales with GST came out as 3,63,350 where the day book adds to 3,64,350, and a bill paid the day
+before was counted as due. Nothing in the turn had calculated anything, so nothing could have caught it.
+
+The relay (native_provider) asks `hold` before a request. In a turn that read amounts from files or tools and worked nothing
+out, it keeps the answer back instead of streaming it, asks `unsupported` which amounts in it came from nowhere, and if any did,
+sends the model back once with `recheck_note` naming them, so it works them out with a tool before the owner sees them. An answer
+whose every amount is in what was read goes out as it is. A turn that calculated (table_calc) streams as before.
+"""
+from __future__ import annotations
+
+import re
+from decimal import Decimal, InvalidOperation
+
+FLOOR = Decimal(1000)          # smaller figures (days, counts, rates, quantities) are left alone
+HOLD_AFTER = 5                 # amounts from 1,000 up read in this turn before its answer is checked
+CALC_TOOLS = frozenset({"table_calc"})
+OUTPUTS = frozenset({"function_call_output", "custom_tool_call_output"})
+SHOWN = 8
+
+_GROUPED = re.compile(r"(?<![\w.])-?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?(?![\w])")      # 1,23,900 or 822,495
+_PLAIN = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])")                             # 99570, and each value in a CSV row
+_MONEY = re.compile(r"(?:₹|\bRs\.?|\bINR)\s?(-?\d[\d,]*(?:\.\d+)?)")                   # ₹3,63,350 · Rs 13,244.00 · INR 45000
+
+
+def _value(raw: str) -> Decimal | None:
+    try:
+        return abs(Decimal(raw.replace(",", ""))).quantize(Decimal("0.01"))
+    except InvalidOperation:
+        return None
+
+
+def _all(text: str) -> set[Decimal]:
+    return {v for v in map(_value, _GROUPED.findall(text) + _PLAIN.findall(text)) if v is not None}
+
+
+def _text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "\n".join(_text(part.get("text") if isinstance(part, dict) else part) for part in value)
+    if isinstance(value, dict):
+        return _text(value.get("text") or value.get("content") or "")
+    return ""
+
+
+def _stated(answer: str) -> list[tuple[str, Decimal]]:
+    """Amounts the answer states: written with a rupee sign, or with thousands separators. Plain digits are ids, years and
+    numbers (MA/2026/138, UTR261231011) more often than amounts, and are left alone."""
+    out, seen = [], set()
+    for raw in _MONEY.findall(answer) + _GROUPED.findall(answer):
+        value = _value(raw.rstrip(",."))
+        if value is not None and value >= FLOOR and value not in seen:
+            seen.add(value)
+            out.append((raw.rstrip(",."), value))
+    return out
+
+
+def hold(request: dict) -> set[Decimal] | None:
+    """Every figure the owner's messages and the tool results of this chat gave, when this turn's answer is to be checked first;
+    None when it is not: the turn read few amounts, or worked them out with a calculating tool."""
+    items = [item for item in request.get("input") or [] if isinstance(item, dict)]
+    start = max((n for n, item in enumerate(items) if item.get("type") == "message" and item.get("role") == "user"), default=-1) + 1
+    turn = items[start:]
+    if any(item.get("type") == "function_call" and str(item.get("name") or "").split("__")[-1] in CALC_TOOLS for item in turn):
+        return None
+    read = sum(1 for item in turn if item.get("type") in OUTPUTS for value in _all(_text(item.get("output"))) if value >= FLOOR)
+    if read < HOLD_AFTER:
+        return None
+    known: set[Decimal] = set()
+    for item in items:
+        if item.get("type") in OUTPUTS:
+            known |= _all(_text(item.get("output")))
+        elif item.get("type") == "message" and item.get("role") == "user":
+            known |= _all(_text(item.get("content")))
+    return known
+
+
+def unsupported(answer: str, known: set[Decimal]) -> list[str]:
+    return [raw for raw, value in _stated(answer) if value not in known]
+
+
+def recheck_note(odd: list[str], can_calculate: bool) -> str:
+    named = ", ".join(odd[:SHOWN]) + (f" and {len(odd) - SHOWN} more" if len(odd) > SHOWN else "")
+    how = ("with table_calc (it reads the files itself and filters, adds and subtracts exactly)" if can_calculate else
+           "with a command that calculates them from the files (for example Import-Csv with Measure-Object -Sum)")
+    return (f"Before this answer reaches the owner: {named} in it are in no file, tool result or message of this chat, so they "
+            f"were worked out by hand and may be wrong. Work each of them out {how}, then give the answer again with those "
+            "results. A figure the owner gave, or an estimate you call an estimate, can stay.")
