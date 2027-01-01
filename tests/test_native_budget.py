@@ -171,17 +171,29 @@ def test_targeted_claim_cannot_take_another_due_goal(tmp_path):
     assert store.claim(first) is None  # Same-project ownership remains enforced.
 
 
-def offline_client(tmp_path, monkeypatch, failures, error=None):
+class Answer(str):
+    """A provider answer: compares equal to its text, and carries an HTTP status like httpx's response."""
+    def __new__(cls, text="answer", status_code=200, headers=None):
+        answer = super().__new__(cls, text)
+        answer.status_code, answer.headers = status_code, headers or {}
+        return answer
+
+
+def offline_client(tmp_path, monkeypatch, failures, error=None, busy=()):
     import httpx
     from smara import native_admission
     waits, calls = [], []
+    busy = list(busy)
 
     @contextmanager
     def stream(**kwargs):
         calls.append(kwargs)
         if len(calls) <= failures:
             raise error or httpx.ConnectError("getaddrinfo failed")
-        yield "answer"
+        if busy:
+            yield busy.pop(0)
+            return
+        yield Answer()
     clock = [0.0]
     monkeypatch.setattr(native_admission.Cancellation, "wait", lambda self, seconds: (waits.append(seconds), clock.__setitem__(0, clock[0] + seconds)))
     monkeypatch.setattr(native_admission, "time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: 1000 + clock[0], sleep=lambda s: None))
@@ -201,6 +213,27 @@ def test_a_long_outage_ends_with_a_plain_reason(tmp_path, monkeypatch):
     with pytest.raises(OfflineError, match="No internet connection"):
         with client.stream(json={}): pass
     assert sum(waits) <= OFFLINE_WAIT_S
+
+
+def test_a_busy_provider_is_waited_for_as_it_asks_and_the_request_goes_through(tmp_path, monkeypatch):
+    # 1 Jan 2027: a rate-limited Sarvam key answered 429 a few steps into every run, and the engine ended the whole job.
+    client, calls, waits = offline_client(tmp_path, monkeypatch, failures=0, busy=[
+        Answer("busy", 429, {"retry-after": "7"}), Answer("busy", 429), Answer("busy", 503), Answer("busy", 429)])
+    with client.stream(json={}) as answer:
+        assert answer == "answer" and answer.status_code == 200
+    assert len(calls) == 5 and waits == [7.0, 14.0, 28.0, 56.0]      # the provider's own wait first, then doubling
+
+
+def test_a_provider_busy_for_too_long_hands_back_its_busy_answer(tmp_path, monkeypatch):
+    from smara.native_admission import BUSY_WAIT_S
+    client, calls, waits = offline_client(tmp_path, monkeypatch, failures=0, busy=[Answer("busy", 429)] * 50)
+    with client.stream(json={}) as answer:
+        assert answer.status_code == 429                  # the caller reports it; nothing was worked on
+    assert sum(waits) <= BUSY_WAIT_S and len(calls) < 50
+    client, calls, waits = offline_client(tmp_path, monkeypatch, failures=0, busy=[Answer("bad", 400)])
+    with client.stream(json={}) as answer:
+        assert answer.status_code == 400                  # any other refusal is handed back at once
+    assert len(calls) == 1 and waits == []
 
 
 def test_a_request_that_may_have_been_received_is_never_sent_again(tmp_path, monkeypatch):

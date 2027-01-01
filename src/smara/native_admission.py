@@ -3,7 +3,8 @@
 Admission limits concurrency and request bursts, not billing. Uncertain calls
 remain charged to the request window. A lost process lease expires; live streams
 renew it. No rejected request is sent and no provider operation is auto-retried; only
-a connection that could not be made at all (nothing sent) is tried again for a while.
+a connection that could not be made at all (nothing sent), or a provider that answered "busy" (429/503: the request
+was turned away, not worked on), is tried again for a while.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -131,6 +132,20 @@ class ProviderAdmission:
 
 # A laptop's Wi-Fi drops and comes back: on 18 Dec 2026 it was away for 81 seconds and a message sent in that gap failed after 25.
 OFFLINE_WAIT_S = 120
+# 1 Jan 2027: a Sarvam key with a low rate limit answered 429 after a few steps of every employee run; the 429 went straight
+# back to the engine, which gave up, so a whole job ended as failed. A busy answer means the provider did no work on the
+# request, so waiting (as long as it asks, within this cap) and sending it again repeats nothing.
+BUSY_STATUSES = frozenset({429, 503})
+BUSY_WAIT_S = 180
+
+
+def busy_delay(retry_after, previous):
+    """Seconds to wait after a busy answer: the provider's Retry-After (seconds) when it gives one, else doubling from 2 s."""
+    try:
+        asked = float(str(retry_after).strip())
+    except (TypeError, ValueError):
+        asked = 0.0
+    return max(1.0, min(asked if asked > 0 else (previous * 2 if previous else 2.0), 60.0))
 
 
 class OfflineError(RuntimeError):
@@ -159,22 +174,28 @@ class AdmissionClient:
             if cancelled.is_set():
                 raise AdmissionError("Provider adapter stopped before request was sent")
             deadline, delay = time.monotonic() + OFFLINE_WAIT_S, 1
+            busy_deadline, busy = time.monotonic() + BUSY_WAIT_S, 0.0
             while True:
                 connected = False
+                wait = delay
                 try:
                     with self.client.stream(*args, **kwargs) as response:
                         connected = True
-                        yield response
-                        return
+                        if response.status_code in BUSY_STATUSES:
+                            busy = busy_delay(response.headers.get("retry-after"), busy)
+                        if response.status_code not in BUSY_STATUSES or time.monotonic() + busy > busy_deadline:
+                            yield response
+                            return
+                        wait = busy
                 except (httpx.ConnectError, httpx.ConnectTimeout):
                     # No connection was made, so nothing was sent or billed: waiting and trying again repeats nothing.
                     if connected: raise
                     if time.monotonic() + delay > deadline:
                         raise OfflineError("No internet connection, so the model could not be reached") from None
-                cancelled.wait(delay)
+                    delay = min(delay * 2, 8)
+                cancelled.wait(wait)
                 if cancelled.is_set():
                     raise AdmissionError("Provider adapter stopped before request was sent")
-                delay = min(delay * 2, 8)
 
     def close(self):
         self.cancelled.set()

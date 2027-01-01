@@ -122,8 +122,8 @@ def test_only_the_latest_pictures_of_a_chat_travel_as_pictures():
 
 @pytest.mark.parametrize(("model", "context"), [
     ("glm5.3", 1_048_576), ("deepseekv4.1-flash", 1_048_576),
-    ("gemma4", 131_072), ("sarvam-105b", 131_072),
-    ("sarvam-105b-conversations", 32_768),
+    ("gemma4", 262_144), ("sarvam-105b", 128_000),
+    ("sarvam-105b-conversations", 32_000), ("deepseekv4.1-flash-1214", 1_048_576), ("qwen38-27b", 262_144),
 ])
 def test_sarvam_context_metadata_matches_current_model_ids(model, context):
     endpoint = ChatEndpoint("https://api.sarvam.ai/v2", model, "") if model != "sarvam-105b-conversations" else ChatEndpoint("https://api.sarvam.ai/v1", model, "")
@@ -132,7 +132,7 @@ def test_sarvam_context_metadata_matches_current_model_ids(model, context):
 
 def test_sarvam_context_override_cannot_exceed_published_model_limit():
     endpoint = ChatEndpoint("https://api.sarvam.ai/v2", "sarvam-105b", "", context_window=500_000)
-    assert endpoint.effective_context_window == 131_072
+    assert endpoint.effective_context_window == 128_000
     assert ChatEndpoint("https://api.sarvam.ai/v2", "deepseekv4-flash", "").model == "deepseekv4.1-flash"
     assert ChatEndpoint("https://api.sarvam.ai/v2", "deepseekv4-flash", "").effective_context_window == 1_048_576
 
@@ -144,8 +144,17 @@ def test_sarvam_routes_and_models_are_exact_and_conversation_v1_is_preserved():
         ChatEndpoint("https://api.sarvam.ai/v2", "sarvam-105b-conversations", "")
     with pytest.raises(ValueError, match="exact Sarvam Chat Completions base URL"):
         ChatEndpoint("https://api.sarvam.ai/v2/proxy", "deepseekv4.1-flash", "")
-    with pytest.raises(ValueError, match="not available on /v2"):
-        ChatEndpoint("https://api.sarvam.ai/v2", "glm5.2", "")
+    with pytest.raises(ValueError, match="not available on /v1"):
+        ChatEndpoint("https://api.sarvam.ai/v1", "a-model-added-next-month", "")
+
+
+def test_a_model_sarvam_offers_on_v2_today_is_not_refused_before_sarvam_is_asked():
+    # 1 Jan 2027: Settings refused deepseekv4.1-flash-1214, which Sarvam lists and answers on /v2.
+    for model in ("deepseekv4.1-flash-1214", "qwen38-27b", "kimi-k3.1-pro", "a-model-added-next-month"):
+        endpoint = ChatEndpoint("https://api.sarvam.ai/v2", model, "")
+        assert endpoint.url == "https://api.sarvam.ai/v2/chat/completions"
+        assert endpoint.default_max_output_tokens == 16_384          # not Sarvam's short 2,048 default
+    assert ChatEndpoint("https://api.sarvam.ai/v2", "a-model-added-next-month", "").effective_context_window is None   # not made up
 
 
 @pytest.mark.parametrize(("base_url", "model", "message"), [
