@@ -3,7 +3,9 @@
 export type SentPicture = { path?: string; url?: string };
 export type ViewItem = { id: string; kind: string; text: string; status?: string; command?: string; cwd?: string; exitCode?: number; durationMs?: number; pictures?: SentPicture[];
   /** A tool call's own name (never shown), the name of the saved skill a message was answered with, and the id of a plan a tool call started. */
-  tool?: string; skill?: string; plan?: string };
+  tool?: string; skill?: string; plan?: string;
+  /** A connector step's server ("conn_swiggy_food"), and for Swiggy its whole answer, so the order card can show Swiggy's own cart. */
+  server?: string; raw?: string };
 export type NativeTurn = { id: string; status: string; items: Record<string, unknown>[] };
 export type WorkerView = { id: string; status: string; cwd?: string; activity?: string; lastActivityAt?: number; observedItems?: number };
 /** Unknown child state is not proof of completion or permission to unlock writes. */
@@ -109,10 +111,10 @@ function planIdOf(result: string): { plan?: string } {
     return typeof value.plan_id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(value.plan_id) ? { plan: value.plan_id } : {};
   } catch { return {}; }
 }
-function toolResultText(result: unknown): string {
+function toolResultText(result: unknown, limit = 4000): string {
   const content = result && typeof result === "object" ? (result as { content?: unknown }).content : undefined;
   if (!Array.isArray(content)) return "";
-  return content.map(part => part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "").join("\n").slice(0, 4000);
+  return content.map(part => part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "").join("\n").slice(0, limit);
 }
 export function answerKey(requestId: number | string, questionId: string): string {
   return JSON.stringify([requestId, questionId]);
@@ -147,8 +149,11 @@ export function displayItem(item: Record<string, unknown>): ViewItem {
     const error = item.error && typeof item.error === "object" ? String((item.error as { message?: unknown }).message ?? "") : "";
     const detail = error || toolResultText(item.result);
     const tool = String(item.tool ?? "");
+    const server = typeof item.server === "string" ? item.server : "";
+    const raw = /^conn_swiggy_(?:food|instamart)$/.test(server) && !error ? toolResultText(item.result, 200_000) : "";      // see swiggy.ts
     return { id: String(item.id), kind, text: detail ? `${title}\n\n${detail}` : title, status: typeof item.status === "string" ? item.status : undefined,
-      durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined, tool, ...(tool === "job_plan" && !error ? planIdOf(detail) : {}) };
+      durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined, tool, ...(tool === "job_plan" && !error ? planIdOf(detail) : {}),
+      ...(server ? { server } : {}), ...(raw ? { raw } : {}) };
   }
   const pictures: SentPicture[] = [];
   const value = kind === "userMessage" && Array.isArray(content)

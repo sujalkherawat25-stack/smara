@@ -420,3 +420,17 @@ def test_the_window_of_another_project_sees_phone_tasks_but_they_never_become_it
     seen = _real_operate({"action": "list", "workspace": str(own), "with_phone": True}, store=store)
     assert [g["id"] for g in seen["goals"]] == [phone["id"]] and seen["goals"][0]["spec"]["from_phone"] is True
     assert seen["current_goal"] is None                        # it never holds this window's chat
+
+
+def test_a_job_that_used_swiggy_says_powered_by_in_its_phone_reply(tmp_path, monkeypatch):
+    from smara import native_hosted
+    monkeypatch.setenv("SMARA_NATIVE_HOME", str(tmp_path))
+    day = tmp_path / "sessions" / "2027" / "01" / "01"
+    day.mkdir(parents=True)
+    session = "01a2cfc0-0000-7000-8000-000000000001"
+    (day / f"rollout-2027-01-01T10-00-00-{session}.jsonl").write_text(
+        '{"type":"function_call","namespace":"mcp__conn_swiggy_instamart","name":"get_cart"}\n'
+        '{"type":"function_call","namespace":"mcp__conn_swiggy_food","name":"get_food_cart"}\n', encoding="utf-8")
+    assert native_hosted.swiggy_brands(session) == ["Powered by Swiggy", "Powered by Instamart"]
+    assert native_hosted.swiggy_brands("01a2cfc0-0000-7000-8000-000000000002") == []
+    assert native_hosted.swiggy_brands("../../etc") == [] and native_hosted.swiggy_brands("") == []

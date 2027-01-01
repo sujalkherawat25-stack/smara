@@ -151,10 +151,12 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   });
   const teamModule = evaluate("../src/team.ts", () => assert.fail("Team helpers must have no side-effect imports"));
   const askCardModule = evaluate("../src/askCard.ts", () => assert.fail("Ask card wording must have no side-effect imports"));
+  const swiggyModule = evaluate("../src/swiggy.ts", () => assert.fail("Swiggy wording must have no side-effect imports"));
   const askCard = evaluate("../src/NativeAskCard.tsx", name => {
     if (name === "react") return hooks;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (name.endsWith("askCard")) return askCardModule;
+    if (name.endsWith("/swiggy")) return swiggyModule;
     if (name.endsWith("nativeView")) return view;
     if (name.endsWith("chatStatus")) return chatStatus;
     assert.fail(`Unexpected import ${name}`);
@@ -168,6 +170,7 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
   function TaskChat() {}
   const App = evaluate("../src/NativeApp.tsx", name => {
     if (name === "react") return hooks;
+    if (name.endsWith("/swiggy")) return swiggyModule;
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (name === "@tauri-apps/api/core") return { invoke: async (command, args) => {
       if (command === "native_save_picture") { calls.push({ method: command, workspace: args.workspace, picture: args.picture }); return "Smara pictures/picture-1.png"; }
