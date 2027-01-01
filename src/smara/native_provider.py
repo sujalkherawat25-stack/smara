@@ -30,16 +30,26 @@ class UnsupportedWireFeature(ValueError):
     pass
 
 
+# Sarvam's published windows (https://api.sarvam.ai/v2/models). 1 Jan 2027: the list only had the first names, so a model
+# Sarvam offers on /v2 today (deepseekv4.1-flash-1214, qwen38-27b, kimi-k3.1-pro) was refused in Settings before Sarvam was
+# even asked. /v2 now takes any model name and lets Sarvam say if it is unknown; this table only supplies the window.
 SARVAM_CONTEXT_WINDOWS = {
     "glm5.3": 1_048_576,
     "deepseekv4.1-flash": 1_048_576,
-    "gemma4": 131_072,
-    "sarvam-105b": 131_072,
-    "sarvam-105b-conversations": 32_768,
+    "deepseekv4.1-flash-1017": 1_048_576,
+    "deepseekv4.1-flash-1017-interactive": 1_048_576,
+    "deepseekv4.1-flash-1214": 1_048_576,
+    "deepseekv4-pro": 1_000_000,
+    "kimi-k3.1-pro": 1_048_576,
+    "qwen38-27b": 262_144,
+    "gemma4": 262_144,
+    "sarvam-105b": 128_000,
+    "sarvam-105b-conversations": 32_000,
 }
-SARVAM_V2_MODELS = frozenset({"glm5.3", "deepseekv4.1-flash", "gemma4", "sarvam-105b"})
+SARVAM_V2_MODELS = frozenset(SARVAM_CONTEXT_WINDOWS) - {"sarvam-105b-conversations"}   # known names; /v2 accepts others too
 SARVAM_V1_MODELS = frozenset({"sarvam-105b", "sarvam-105b-conversations"})
-SARVAM_REASONING_MODELS = frozenset({"glm5.3", "deepseekv4.1-flash"})
+SARVAM_REASONING_MODELS = frozenset({"glm5.3", "deepseekv4.1-flash", "deepseekv4.1-flash-1017", "deepseekv4.1-flash-1017-interactive",
+                                     "deepseekv4.1-flash-1214", "deepseekv4-pro"})
 SARVAM_MODEL_ALIASES = {
     "glm5.3-flash": "glm5.3",
     "deepseekv4-flash": "deepseekv4.1-flash",
@@ -80,11 +90,10 @@ class ChatEndpoint:
                 raise ValueError("This Sarvam open-weight model requires the /v2 Chat Completions API. Set the base URL to https://api.sarvam.ai/v2.")
             if route_version == "v2" and self.model == "sarvam-105b-conversations":
                 raise ValueError("Sarvam 105B Conversations is available on /v1 only. Set the base URL to https://api.sarvam.ai/v1.")
-            allowed_models = SARVAM_V1_MODELS if route_version == "v1" else SARVAM_V2_MODELS
-            if self.model not in allowed_models:
-                route = "https://api.sarvam.ai/v1" if route_version == "v1" else "https://api.sarvam.ai/v2"
-                accepted = ", ".join(sorted(allowed_models))
-                raise ValueError(f"Sarvam model '{self.model}' is not available on /{route_version}. Use {route} with one of: {accepted}.")
+            if route_version == "v1" and self.model not in SARVAM_V1_MODELS:
+                accepted = ", ".join(sorted(SARVAM_V1_MODELS))
+                raise ValueError(f"Sarvam model '{self.model}' is not available on /v1. Use https://api.sarvam.ai/v1 with one of: {accepted}, "
+                                 "or https://api.sarvam.ai/v2 for the open-weight models.")
         if self.auth_header.lower() not in {"authorization", "api-subscription-key"}:
             raise ValueError("Unsupported credential header")
         if self.context_window is not None and (isinstance(self.context_window, bool) or not isinstance(self.context_window, int) or self.context_window < 4096):
@@ -108,7 +117,7 @@ class ChatEndpoint:
         # endpoint has no default. Give this adapter a bounded, useful budget
         # instead of silently inheriting the chat endpoint's short default.
         parsed = urlparse(self.base_url)
-        if parsed.hostname == "api.sarvam.ai" and parsed.path.startswith("/v2") and self.model in SARVAM_V2_MODELS:
+        if parsed.hostname == "api.sarvam.ai" and parsed.path.startswith("/v2"):
             # Sarvam-105B has a documented Starter plan ceiling of 4,096;
             # use that safe floor even on its V2 route. The open-weight V2
             # model pages document larger token windows and support long turns.
@@ -775,6 +784,15 @@ class ResponsesAdapter:
         reported_usage = None
         if all(isinstance(usage.get(key), int) and usage[key] >= 0 for key in ("prompt_tokens", "completion_tokens", "total_tokens")):
             reported_usage = {"input_tokens": usage["prompt_tokens"], "output_tokens": usage["completion_tokens"], "total_tokens": usage["total_tokens"]}
+            # 1 Jan 2027: the part served from the provider's cache and the thinking tokens were dropped here, so every Desktop
+            # run looked 0% cached and cost could not be worked out. Both shapes providers use are read, as the server does.
+            prompt_details, completion_details = usage.get("prompt_tokens_details") or {}, usage.get("completion_tokens_details") or {}
+            cached = (prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None) or usage.get("prompt_cache_hit_tokens")
+            thinking = completion_details.get("reasoning_tokens") if isinstance(completion_details, dict) else None
+            if isinstance(cached, int) and 0 < cached <= usage["prompt_tokens"]:
+                reported_usage["input_tokens_details"] = {"cached_tokens": cached}
+            if isinstance(thinking, int) and 0 < thinking <= usage["completion_tokens"]:
+                reported_usage["output_tokens_details"] = {"reasoning_tokens": thinking}
         response.update(status="completed", output=items, usage=reported_usage)
         handler._event({"type": "response.completed", "response": response})
         return response

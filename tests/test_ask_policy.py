@@ -316,3 +316,22 @@ def test_importing_clients_into_smaras_own_book_needs_no_card_in_auto(state):
     assert auto_answer(request, "ask") is None and auto_answer(request, "plan") is None
     for tool in ("crm_send", "crm_payment", "crm_merge", "crm_contact"):
         assert auto_answer(ask(tool, {}, server="smara_crm"), "normal") is None
+
+
+def test_replacing_a_file_smara_made_and_nobody_changed_needs_no_card_but_the_owners_file_asks(state):
+    """1 Jan 2027: an employee asked to replace Reports/Dec_Summary.xlsx, made a minute earlier in the same chat."""
+    from smara import native_docs as nd
+    workspace = state / "project"
+    (workspace / "Reports").mkdir(parents=True)
+    (workspace / "s.csv").write_text("Item,Qty\nA,1\n", encoding="utf-8")
+    made = nd.call("table_calc", {"path": "s.csv", "save_as": "Reports/Dec_Summary.xlsx"}, workspace)["saved"]
+    version = nd.call("table_calc", {"path": "s.csv", "save_as": "Reports/Dec_Summary_v2.xlsx"}, workspace)["saved"]
+    swap = lambda path, mode="normal": auto_answer(ask("file_replace", {"path": path, "new_version": version}, "smara_docs"), mode, workspace)
+    answered = swap(made)
+    assert answered[0]["result"]["action"] == "accept" and answered[1] == "file_replace_own_file"
+    assert swap(made, "full")[1] == "file_replace_own_file"
+    assert swap(made, "ask") is None and swap(made, "plan") is None                  # Ask every step and Look only still ask
+    (workspace / made).write_bytes(b"the owner changed it since")                     # no longer only Smara's
+    assert swap(made) is None
+    (workspace / "mine.xlsx").write_bytes(b"owner's own workbook")
+    assert swap("mine.xlsx") is None and swap("mine.xlsx", "full") is None           # the owner's file always asks

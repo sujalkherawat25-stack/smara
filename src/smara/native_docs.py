@@ -135,7 +135,8 @@ TOOLS = [
                            "them out: only after checking they should not count, and the answer must say so"},
            "save_as": {"type": "string", "description": "Optional new .xlsx or .csv file for the whole result, e.g. crm/leads_clean.xlsx"},
            "in_between": {"type": "boolean", "description": "true when the saved result only feeds another table_calc (a step on the way): it "
-                          "goes in .smara-work/ instead of among the owner's files; use the path it returns in the next call"}},
+                          "goes in .smara-work/ instead of among the owner's files; use the path it returns in the next call"},
+           "replace": _REPLACE},
           ["path"], readonly=True),
     _tool("sheet_edit", "Change cells in an Excel file that is already there and keep everything else in it: look, widths, formulas, charts, other "
           "sheets. No Excel or screen access needed. Use it instead of making the workbook again. For a rule over many rows (10% up on "
@@ -162,6 +163,32 @@ TOOLS = [
           {"path": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}}, ["path"], readonly=True),
 ]
 READONLY = {"doc_read", "table_calc"}
+LOOK_ONLY_NOT_SAVED = ("Not saved: the owner has Smara in Look only mode, which lets Smara read and work things out but not save or change "
+                       "files. The owner did not refuse: Smara shows them a Switch to Auto button above the message box. Give the figures in "
+                       "your reply and say in one line which file you would save; do not try to save it another way.")
+
+
+def _owner_mode():
+    from .native_browser_control import current_mode
+    return current_mode()
+
+
+def _look_only_wait():
+    from .native_browser_control import LookOnlyWait
+    return LookOnlyWait(lambda: _owner_mode())
+
+
+class _LazyLookOnly:
+    """One Look only wait per tool server (a chat or a job), made on first use so importing this module reads no state."""
+    wait = None
+
+    def allows(self):
+        if self.wait is None:
+            self.wait = _look_only_wait()
+        return self.wait.allows()
+
+
+_LOOK_ONLY = _LazyLookOnly()
 FORMAT_KEYS = ("style", "accent_color", "letterhead", "letterhead_line", "footer_text", "landscape")
 
 
@@ -563,7 +590,7 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
     if name == "table_calc":
         from . import docs_table
         spec = _spec(arguments, {"path", "sheet", "combine", "join", "source_column", "add_columns", "where", "dedupe", "group_by", "totals", "sort",
-                                 "limit", "columns", "save_as", "skip_unread", "in_between"})
+                                 "limit", "columns", "save_as", "skip_unread", "in_between", "replace"})
         try:
             answer, header, table = docs_table.calculate(root, spec, lambda value, must: _inside(root, value, must))
         except docs_table.TableError as exc:
@@ -574,6 +601,10 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             spec["save_as"] = "step.xlsx"     # 1 Jan 2027: a step on the way with no name was not saved, and the next call looked for it
         if spec.get("save_as") and answer.get("left_out"):
             answer["saved"] = "Not saved: read left_out first, then call again."
+        elif spec.get("save_as") and not spec.get("in_between") and not _LOOK_ONLY.allows():
+            # 1 Jan 2027: in Look only an employee saved Top3_Leads.xlsx through table_calc's save_as: the engine lets a tool marked as
+            # reading run in Look only, and this one can also write. Working the figures out stays allowed; saving them waits for Auto.
+            answer["saved"] = LOOK_ONLY_NOT_SAVED
         elif spec.get("save_as"):
             wanted = str(spec["save_as"])
             if spec.get("in_between"):       # 31 Dec 2026: step1.xlsx, step2.xlsx and two more were left in the owner's folder
@@ -583,7 +614,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             if suffix == ".xlsx" and (len(table) > build.MAX_ROWS or len(header) > build.MAX_COLS):
                 raise DocsError(f"An Excel result holds up to {build.MAX_ROWS:,} rows and {build.MAX_COLS} columns; save it as .csv instead")
             # A step on the way takes the place of Smara's own earlier one of that name, so the next call reads what this one worked out.
-            path = _new_path(root, wanted, suffix, replace=bool(spec.get("in_between")))
+            # 1 Jan 2027: a redo of its own result under the same name left "(2)" and "(3)" copies in the owner's folder.
+            path = _new_path(root, wanted, suffix, replace=bool(spec.get("in_between") or spec.get("replace")))
             if suffix == ".csv":
                 import csv
                 with path.open("w", newline="", encoding="utf-8-sig") as handle:

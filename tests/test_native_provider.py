@@ -122,8 +122,8 @@ def test_only_the_latest_pictures_of_a_chat_travel_as_pictures():
 
 @pytest.mark.parametrize(("model", "context"), [
     ("glm5.3", 1_048_576), ("deepseekv4.1-flash", 1_048_576),
-    ("gemma4", 131_072), ("sarvam-105b", 131_072),
-    ("sarvam-105b-conversations", 32_768),
+    ("gemma4", 262_144), ("sarvam-105b", 128_000),
+    ("sarvam-105b-conversations", 32_000), ("deepseekv4.1-flash-1214", 1_048_576), ("qwen38-27b", 262_144),
 ])
 def test_sarvam_context_metadata_matches_current_model_ids(model, context):
     endpoint = ChatEndpoint("https://api.sarvam.ai/v2", model, "") if model != "sarvam-105b-conversations" else ChatEndpoint("https://api.sarvam.ai/v1", model, "")
@@ -132,7 +132,7 @@ def test_sarvam_context_metadata_matches_current_model_ids(model, context):
 
 def test_sarvam_context_override_cannot_exceed_published_model_limit():
     endpoint = ChatEndpoint("https://api.sarvam.ai/v2", "sarvam-105b", "", context_window=500_000)
-    assert endpoint.effective_context_window == 131_072
+    assert endpoint.effective_context_window == 128_000
     assert ChatEndpoint("https://api.sarvam.ai/v2", "deepseekv4-flash", "").model == "deepseekv4.1-flash"
     assert ChatEndpoint("https://api.sarvam.ai/v2", "deepseekv4-flash", "").effective_context_window == 1_048_576
 
@@ -144,8 +144,17 @@ def test_sarvam_routes_and_models_are_exact_and_conversation_v1_is_preserved():
         ChatEndpoint("https://api.sarvam.ai/v2", "sarvam-105b-conversations", "")
     with pytest.raises(ValueError, match="exact Sarvam Chat Completions base URL"):
         ChatEndpoint("https://api.sarvam.ai/v2/proxy", "deepseekv4.1-flash", "")
-    with pytest.raises(ValueError, match="not available on /v2"):
-        ChatEndpoint("https://api.sarvam.ai/v2", "glm5.2", "")
+    with pytest.raises(ValueError, match="not available on /v1"):
+        ChatEndpoint("https://api.sarvam.ai/v1", "a-model-added-next-month", "")
+
+
+def test_a_model_sarvam_offers_on_v2_today_is_not_refused_before_sarvam_is_asked():
+    # 1 Jan 2027: Settings refused deepseekv4.1-flash-1214, which Sarvam lists and answers on /v2.
+    for model in ("deepseekv4.1-flash-1214", "qwen38-27b", "kimi-k3.1-pro", "a-model-added-next-month"):
+        endpoint = ChatEndpoint("https://api.sarvam.ai/v2", model, "")
+        assert endpoint.url == "https://api.sarvam.ai/v2/chat/completions"
+        assert endpoint.default_max_output_tokens == 16_384          # not Sarvam's short 2,048 default
+    assert ChatEndpoint("https://api.sarvam.ai/v2", "a-model-added-next-month", "").effective_context_window is None   # not made up
 
 
 @pytest.mark.parametrize(("base_url", "model", "message"), [
@@ -615,3 +624,23 @@ def test_a_chat_with_the_owner_always_has_the_browser_without_any_setting(tmp_pa
         assert "mcp_servers.playwright.enabled=true" not in background             # unattended work does not get one by default
     finally:
         adapter.server.server_close(); adapter.client.close()
+
+
+def test_cached_and_thinking_tokens_reach_the_engine_in_both_provider_shapes():
+    # 1 Jan 2027: they were dropped, so every Desktop run looked 0% cached and its cost could not be worked out.
+    for usage in ({"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "prompt_tokens_details": {"cached_tokens": 60},
+                   "completion_tokens_details": {"reasoning_tokens": 15}},
+                  {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "prompt_cache_hit_tokens": 60,
+                   "completion_tokens_details": {"reasoning_tokens": 15}}):
+        with ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "test", "")) as adapter:
+            events = []
+            adapter._stream(stream_chunks({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}, {"choices": [], "usage": usage}),
+                            SimpleNamespace(_event=events.append), {})
+            got = events[-1]["response"]["usage"]
+            assert got["input_tokens_details"] == {"cached_tokens": 60} and got["output_tokens_details"] == {"reasoning_tokens": 15}
+    with ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "test", "")) as adapter:     # a provider that says nothing: no made-up zeros
+        events = []
+        adapter._stream(stream_chunks({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]},
+                                      {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}}),
+                        SimpleNamespace(_event=events.append), {})
+        assert set(events[-1]["response"]["usage"]) == {"input_tokens", "output_tokens", "total_tokens"}

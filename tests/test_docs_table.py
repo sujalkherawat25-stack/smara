@@ -220,3 +220,28 @@ def test_a_step_on_the_way_is_kept_out_of_the_owners_folder(tmp_path):
     (tmp_path / "mine.xlsx").write_bytes((tmp_path / again["saved"]).read_bytes())
     owners = nd.call("table_calc", {"path": "s.csv", "save_as": "mine.xlsx"}, tmp_path)
     assert owners["saved"] == "mine (2).xlsx"                           # the owner's own file is never replaced
+
+
+def test_look_only_works_figures_out_but_saves_no_file(tmp_path, monkeypatch):
+    # 1 Jan 2027: in Look only an employee saved Top3_Leads.xlsx through table_calc's save_as (the engine lets a reading tool run).
+    from smara.native_browser_control import LookOnlyWait
+    mode = ["plan"]
+    monkeypatch.setattr(nd, "_LOOK_ONLY", nd._LazyLookOnly())
+    monkeypatch.setattr(nd, "_look_only_wait", lambda: LookOnlyWait(lambda: mode[0], seconds=0))
+    (tmp_path / "s.csv").write_text("Item,Qty\nA,1\nB,2\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "s.csv", "totals": [{"column": "Qty", "op": "sum"}], "save_as": "top.xlsx"}, tmp_path)
+    assert out["rows"] == [[3]] and out["saved"] == nd.LOOK_ONLY_NOT_SAVED and not (tmp_path / "top.xlsx").exists()
+    step = nd.call("table_calc", {"path": "s.csv", "in_between": True}, tmp_path)      # Smara's own step on the way, not the owner's folder
+    assert step["saved"].startswith(".smara-work/")
+    mode[0] = "normal"                                                                 # the owner pressed Switch to Auto
+    assert nd.call("table_calc", {"path": "s.csv", "save_as": "top.xlsx"}, tmp_path)["saved"] == "top.xlsx"
+
+
+def test_a_result_made_again_replaces_smaras_own_file_not_the_owners(tmp_path):
+    # 1 Jan 2027: redoing Customer_Outstanding.xlsx left "(2)" and "(3)" copies in the owner's folder.
+    (tmp_path / "s.csv").write_text("Item,Qty\nA,1\nB,2\n", encoding="utf-8")
+    first = nd.call("table_calc", {"path": "s.csv", "save_as": "out.xlsx"}, tmp_path)["saved"]
+    again = nd.call("table_calc", {"path": "s.csv", "save_as": "out.xlsx", "replace": True}, tmp_path)["saved"]
+    assert first == again == "out.xlsx" and not (tmp_path / "out (2).xlsx").exists()
+    (tmp_path / "mine.xlsx").write_bytes((tmp_path / "out.xlsx").read_bytes())      # the owner's own file
+    assert nd.call("table_calc", {"path": "s.csv", "save_as": "mine.xlsx", "replace": True}, tmp_path)["saved"] == "mine (2).xlsx"
