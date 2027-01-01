@@ -5,6 +5,7 @@ export type Trigger = {
   id: string; name: string; employee: string; employee_name: string; kind: TriggerKind; when: string; task: string; skill: string;
   state: "active" | "paused" | "stopped"; per_day: number; fires: number; last_fired: number | null; last_check: number | null;
   error: string; waiting: string; last_job: string; last_job_state: string; recent: { label: string; goal_id: string; at: number }[];
+  source?: { folder?: string; subfolders?: boolean; types?: string[] };
 };
 
 export const KIND_WORDS: Record<TriggerKind, { icon: string; title: string }> = {
@@ -37,6 +38,43 @@ export function triggerStatus(trigger: Trigger, now = Date.now() / 1000): { text
   return { text: `Watching · ${jobs} so far · last ${ago(trigger.last_fired, now)}`, tone: "ok" };
 }
 
+/** "1 job", "3 jobs". */
+export const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The trigger's "when" with its folder named by its last part; the full path goes in the tooltip. */
+export function triggerWhen(trigger: Pick<Trigger, "kind" | "when" | "source">): string {
+  const folder = trigger.kind === "folder" ? trigger.source?.folder : "";
+  if (!folder || !trigger.when.includes(folder)) return trigger.when;
+  const name = folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || folder;
+  return trigger.when.replace(folder, `“${name}”`);
+}
+
+/** The owner's task for one trigger, as a line under its "when". */
+export function triggerTask(trigger: Pick<Trigger, "task" | "employee_name">): string {
+  const task = trigger.task.replace(/\s+/g, " ").trim();
+  return `${trigger.employee_name}: ${task.length > 180 ? `${task.slice(0, 179)}…` : task}`;
+}
+
+/** What came in, by file name: "File C:\\Bills\\inv-203.pdf (2 KB)" -> "inv-203.pdf (2 KB)". Emails and records keep their words. */
+export function arrivalName(label: string): string {
+  const match = /^File (.+?)( \([^()]*\))?$/.exec(label);
+  if (!match) return label;
+  return `${match[1].split(/[\\/]/).pop() || match[1]}${match[2] ?? ""}`;
+}
+
+/** The kinds of file the owner picks from, as a few plain groups instead of fourteen extensions. */
+export const FILE_GROUPS: { label: string; types: string[] }[] = [
+  { label: "PDF", types: ["pdf"] }, { label: "Excel", types: ["xlsx", "xls", "xlsm"] }, { label: "CSV", types: ["csv"] },
+  { label: "Word", types: ["docx", "doc"] }, { label: "Pictures", types: ["jpg", "jpeg", "png"] }, { label: "XML or JSON", types: ["xml", "json"] },
+  { label: "Text", types: ["txt"] }, { label: "ZIP", types: ["zip"] },
+];
+
+/** Turns one group on or off in the list of picked file types. */
+export function toggleGroup(picked: string[], group: string[]): string[] {
+  const on = group.every(type => picked.includes(type));
+  return on ? picked.filter(type => !group.includes(type)) : [...picked, ...group.filter(type => !picked.includes(type))];
+}
+
 /** The sentence on the card: "When a new PDF file lands in D:\Bills, Isha enters each bill". */
 export function triggerSentence(trigger: Trigger): string {
   const task = trigger.task.replace(/\s+/g, " ").trim();
@@ -58,12 +96,17 @@ type GoalLike = { state: string; detail?: string; updated?: number;
 
 const STALE_S = 90;
 
+/** Lines a job writes between real steps ("Checking the result"). Right while it works, but they say nothing afterwards.
+ *  "Working on the next step" is what jobs before 0.2.91 wrote. */
+const FILLER = /^(Thinking about the next step|Working out the next steps|Working on the next step|Checking the result|Writing the report)$/;
+export const isFiller = (line: string) => FILLER.test(line.trim());
+
 /** What a job card shows while it works: the live line, how long ago it last moved, and a few earlier steps. A job that waits
  * for the owner says what it waits for (`ask`, the card's own words), so the owner sees a card stopped it, not a fault. */
 export function liveLine(goal: GoalLike, now = Date.now() / 1000, ask = ""):
   { now: string; tone: "working" | "waiting" | "quiet" | "idle"; since: string; earlier: string[] } {
   const steps = (goal.events ?? []).filter(e => e.kind === "activity" && e.body?.summary).map(e => e.body!.summary as string);
-  const earlier = [...new Set(steps.slice(0, -1).reverse())].filter(s => s !== goal.detail && !/^(Thinking about the next step|Working out the next steps|Checking the result)$/.test(s)).slice(0, 3);
+  const earlier = [...new Set(steps.slice(0, -1).reverse())].filter(s => s !== goal.detail && !isFiller(s)).slice(0, 3);
   if (goal.state === "awaiting_approval") {
     const first = ask.split("\n").find(line => line.trim()) ?? "";
     const words = first.length > 120 ? `${first.slice(0, 119)}…` : first;

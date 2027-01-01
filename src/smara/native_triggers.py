@@ -164,6 +164,15 @@ def describe(trigger: dict) -> str:
     return ODOO_RECORDS[source["record"]][3] + " appears in your Odoo"
 
 
+def default_name(trigger: dict) -> str:
+    """A name the owner did not give: the trigger's 'when', with a folder named by its last part so a long path is not cut."""
+    words = describe(trigger)
+    folder = str(trigger["source"].get("folder") or "") if trigger["kind"] == "folder" else ""
+    if folder:
+        words = words.replace(folder, re.split(r"[\\/]", folder.rstrip("\\/"))[-1] or folder)
+    return (words[:1].upper() + words[1:])[:80]
+
+
 # ---------------------------------------------------------------------------------------------------------- the store
 class TriggerStore:
     def __init__(self, path: Path | None = None, clock=time.time):
@@ -701,7 +710,7 @@ def create(request: dict, employee: dict, workspace: str = "", store: TriggerSto
     if not workspace:
         raise ValueError("Open a project first: jobs save their work there")
     draft = {"kind": kind, "source": source}
-    name = _words(request.get("name"), "the name", 80) or (describe(draft)[:1].upper() + describe(draft)[1:])[:80]
+    name = _words(request.get("name"), "the name", 80) or default_name(draft)
     cursor, items = baseline_for(kind, source)
     return store.add(name=name, employee=employee["id"], kind=kind, source=source, task=task, done_when=_words(request.get("done_when"), "done when", 400),
                      skill=skill, workspace=workspace, per_day=per_day, baseline=cursor, items=items)

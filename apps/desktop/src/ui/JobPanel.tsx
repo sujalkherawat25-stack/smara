@@ -4,9 +4,10 @@ import type { AgentRecord, AgentRoster } from "../agents";
 import { canUseLine, ownRules, type HireCatalog } from "../hire";
 type SkillDetail = { name: string; when: string; steps: number; version: number; uses: number; steps_text: string[]; checks: string[]; output: string; never: string[]; built_in?: boolean; shared?: boolean };
 import { MANAGER_ID, splitJob, routinesFor, routineLine, type Routine } from "../team";
+import { counted, triggerWhen, type Trigger } from "../automations";
 
 /** An employee's job and the standing rules the owner gave them. Changing them is done by just saying so in chat. */
-export default function JobPanel({ agent, onEdit, onClose, onRoster, team = [] }: { agent: AgentRecord; onEdit: () => void; onClose: () => void; onRoster?: (roster: AgentRoster) => void; team?: AgentRecord[] }) {
+export default function JobPanel({ agent, onEdit, onClose, onRoster, onAutomations, team = [] }: { agent: AgentRecord; onEdit: () => void; onClose: () => void; onRoster?: (roster: AgentRoster) => void; onAutomations?: () => void; team?: AgentRecord[] }) {
   const { job, rules } = splitJob(agent.instructions);
   const manager = agent.id === MANAGER_ID;
   // Rules and tools set from here (native_hire.set_rules). Locked rules are shown but never edited.
@@ -54,6 +55,12 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster, team = [] }
     } catch { setRoutines([]); }
   };
   useEffect(() => { void load(); }, [agent.id]);
+  // What starts this employee's work by itself (a new file, email or Odoo record). Changed on the Automations page.
+  const [starts, setStarts] = useState<Trigger[]>([]);
+  useEffect(() => {
+    void invoke<{ triggers?: Trigger[] }>("native_manage", { request: { operation: "triggers", action: "list" } })
+      .then(value => setStarts((value.triggers ?? []).filter(item => item.employee === agent.id && item.state !== "stopped"))).catch(() => setStarts([]));
+  }, [agent.id]);
   return <section className="job-panel" aria-label={`${agent.name}'s job`}>
     <header><div><strong>{agent.name}</strong>{!manager && <small>{agent.role}</small>}</div><button className="text-button" onClick={onClose} aria-label="Close">Close</button></header>
     <h4>{manager ? "What Smara does" : "Job"}</h4>
@@ -80,7 +87,7 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster, team = [] }
     {skills.length ? <ul className="job-skills">{skills.map(skill => <li key={skill.name}>
       <button className="skill-head" aria-expanded={openSkill === skill.name} onClick={() => setOpenSkill(current => current === skill.name ? "" : skill.name)}>
         <strong>{skill.name}</strong><small>{skill.when}</small>
-        <span className="skill-meta">{skill.built_in ? `${skill.steps} steps · built in` : `${skill.steps} steps · v${skill.version} · used ${skill.uses}×${skill.shared ? " · shared with everyone" : ""}`}</span>
+        <span className="skill-meta">{skill.built_in ? `${skill.steps} steps · built in` : `${skill.steps} steps${skill.version > 1 ? ` · changed ${counted(skill.version - 1, "time", "times")}` : ""} · ${skill.uses ? `used ${counted(skill.uses, "time", "times")}` : "not used yet"}${skill.shared ? " · shared with everyone" : ""}`}</span>
       </button>
       {openSkill === skill.name && <div className="skill-body">
         <ol>{skill.steps_text.map((step, i) => <li key={i}>{step}</li>)}</ol>
@@ -106,9 +113,15 @@ export default function JobPanel({ agent, onEdit, onClose, onRoster, team = [] }
     {routines.length ? <ul className="job-routines">{routines.map(item => <li key={item.id}><span>{routineLine(item)}</span>
       <button className="text-button" onClick={() => void load(item.enabled ? "pause" : "enable", { id: item.id })}>{item.enabled ? "Pause" : "Resume"}</button></li>)}</ul>
       : <p className="job-empty">None. Say “every morning at 9, check …” and {agent.name} will ask to set it up.</p>}
+    {!manager && <>
+      <h4>Starts when something arrives</h4>
+      {starts.length ? <ul className="job-routines">{starts.map(item => <li key={item.id}><span title={item.source?.folder || undefined}>When {triggerWhen(item)}{item.state === "paused" ? " · paused" : ""}</span></li>)}</ul>
+        : <p className="job-empty">None. A new file, email or Odoo record can start {agent.name}'s work by itself.</p>}
+      {onAutomations && <button className="text-button" onClick={onAutomations}>Open Automations</button>}
+    </>}
     <p className="job-hint">{manager
-      ? "Ask Smara to hire someone, rename itself, or hand a job to an employee. Team changes always ask you first."
-      : `To change ${agent.name}'s job, tell ${agent.name} or Smara in chat. You confirm every change.`}</p>
+      ? "Ask Smara to hire someone, rename itself, or hand a job to an employee. Team changes ask you first, unless you chose Full auto."
+      : `To change ${agent.name}'s job, tell ${agent.name} or Smara in chat. You confirm each change, unless you chose Full auto.`}</p>
     <button onClick={onEdit}>Edit by hand</button>
   </section>;
 }

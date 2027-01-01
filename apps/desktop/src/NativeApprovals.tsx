@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { goalRequest, type Goal, type GoalList } from "./goalApi";
 import { supportsApproval } from "./nativeView";
 import { approvalText } from "./taskBoardView";
-import { commandWarning, uploadWarning } from "./askCard";
+import { STILL_ASKS, commandWarning, uploadWarning } from "./askCard";
 import { askedLabel, codeLooksRight, outcomeText, sharingText, toolLabel, type HostedList, type HostedStatus, type Outcome, type SharingStatus } from "./approvalsView";
 
 const sharing = <T,>(action: string, values: Record<string, unknown> = {}) =>
@@ -56,7 +56,7 @@ export default function NativeApprovals({ chatWaiting, onShowChat, onCount }: { 
   const total = (link?.approvals.length ?? 0) + tasks.length + chatWaiting;
 
   return <section className="approvals-inbox" aria-label="Approvals">
-    <header className="task-board-head"><div><h2>Approvals</h2><p>Everything that waits for you, in one place. Send, pay, submit, delete and sign-in steps always stop here or in chat until you answer.</p></div></header>
+    <header className="task-board-head"><div><h2>Approvals</h2><p>Everything that waits for you, in one place. A step that needs your OK waits here or in the chat until you answer. {STILL_ASKS}</p></div></header>
     {error && <p className="native-error" role="alert">{error}</p>}
     {notice && <p className="native-notice" role="status">{notice}</p>}
     {total === 0 && link && <p className="inbox-empty">Nothing is waiting for you.</p>}

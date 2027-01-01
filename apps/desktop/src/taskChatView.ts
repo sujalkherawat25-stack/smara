@@ -26,7 +26,38 @@ export function taskSteps(turns: NativeTurn[]): ViewItem[] {
 export function askedWords(goal: Pick<Goal, "spec">): string {
   const objective = String(goal.spec.objective || "");
   const cut = objective.indexOf("\n\n(Sent by the owner from their phone.");
-  return (cut >= 0 ? objective.slice(0, cut) : objective).trim();
+  const asked = (cut >= 0 ? objective.slice(0, cut) : objective).trim();
+  // A job an automation started: the owner reads their own task and what arrived, not the rules the employee is given.
+  return asked
+    .replace(/\n\nDo it with your skill "([^"]+)": call skill_read and follow its steps\./, "\n\nWith the skill “$1”.")
+    .replace(/\n\nThis job was started by the trigger "([^"]*)" the owner approved:[\s\S]*?\n\nWhat arrived:\n/,
+      (_all, name: string) => `\n\nStarted by your automation “${shortPaths(name)}”.\n\nWhat arrived:\n`)
+    // What arrived, by file name: the full path is in the job's own files and steps.
+    .replace(/(\n\nStarted by your automation “[^”]*”\.\n\nWhat arrived:\n)([\s\S]*)$/, (_all, head: string, items: string) => head + shortPaths(items));
+}
+
+/** A folder named by its last part: older automations were named with the whole path ("…lands in C:\\Users\\…\\Bills"). */
+export const shortPaths = (text: string) => text.replace(/[A-Za-z]:\\(?:[^\\"”]*\\)*([^\\"”]+)/g, "$1");
+
+/** Why a job stopped, for the owner. The job runner writes its reason for a log ("Cycle interrupted while waiting for the
+ *  model turn (RuntimeError) …"); jobs saved before now keep that wording, so it is read here rather than changed there. */
+export function plainDetail(detail: string | undefined | null): string {
+  const text = String(detail || "").trim();
+  if (!text.startsWith("Cycle interrupted")) return text;
+  if (/HTTP 429|RateLimit/i.test(text)) return "The AI model was busy, so the job stopped. Wait a few minutes, then press Resume.";
+  if (/project folder is unavailable/i.test(text)) return "The project folder is not there any more, so the job stopped.";
+  if (/native executable is unavailable|native runtime file/i.test(text)) return "A part of Smara could not start, so the job stopped. Restart Smara, then press Resume.";
+  if (/Timeout/i.test(text)) return "The AI model took too long to answer, so the job stopped. Press Resume to try again.";
+  if (/model turn|model profile/i.test(text)) return "The AI model did not answer, so the job stopped. Press Resume to try again.";
+  return "The job stopped before finishing. Press Resume to try again.";
+}
+
+/** The job's last report, for the owner: an interrupted step writes a placeholder for the runner, not an answer. */
+export function plainReport(summary: string | undefined | null): string {
+  const text = String(summary || "").trim();
+  return text.startsWith("Cycle interrupted before the final checkpoint")
+    ? "I stopped before finishing, so this job is not done yet. The steps I finished are kept."
+    : text;
 }
 
 export const taskEnded = (goal: Pick<Goal, "state">) => goal.state === "completed" || goal.state === "stopped";

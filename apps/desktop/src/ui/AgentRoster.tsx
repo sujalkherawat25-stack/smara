@@ -19,7 +19,7 @@ type Props = {
 
 /** The form to create or edit an agent. It opens as a dialog over the chat; Escape or Cancel closes it. */
 export function AgentForm({ draft, voices, problem, disabled, onChange, onSubmit, onCancel }: Props) {
-  const title = draft.id ? "Edit agent" : "New agent";
+  const title = draft.id ? "Edit employee" : "New employee";
   const [hearing, setHearing] = useState(false), [voiceProblem, setVoiceProblem] = useState("");
   const hear = async () => {
     if (!draft.voice || hearing) return;
@@ -43,10 +43,10 @@ export function AgentForm({ draft, voices, problem, disabled, onChange, onSubmit
         <button type="button" className="text-button" disabled={!draft.voice || hearing} onClick={() => void hear()}>{hearing ? "Playing…" : "Hear it"}</button>
         {voiceProblem && <small role="alert">{voiceProblem}</small>}
       </div>}
-      <small>Instructions guide this agent in new chats. They cannot change Smara's rules or what the project allows.</small>
+      <small>Instructions guide this employee in new chats. They cannot change Smara's rules or what the project allows.</small>
       {problem && <p role="alert">{problem}</p>}
       <div className="agent-form-actions">
-        <button type="submit" className="primary" disabled={disabled}>Save agent</button>
+        <button type="submit" className="primary" disabled={disabled}>Save</button>
         <button type="button" onClick={onCancel}>Cancel</button>
       </div>
     </form>

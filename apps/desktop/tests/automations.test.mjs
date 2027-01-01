@@ -44,3 +44,23 @@ test("elapsed and ago read plainly", () => {
   assert.equal(a.ago(null, NOW), "never");
   assert.equal(a.ago(NOW - 90000, NOW), "yesterday");
 });
+
+test("the page names a folder by its last part, a file by its name, and counts in words", () => {
+  const item = trigger({ when: "a new PDF file lands in D:\\Office\\Bills (or a folder inside it)", source: { folder: "D:\\Office\\Bills", subfolders: true } });
+  assert.equal(a.triggerWhen(item), "a new PDF file lands in “Bills” (or a folder inside it)");
+  assert.equal(a.triggerWhen(trigger({ kind: "email", when: "a new email arrives from gst.gov.in" })), "a new email arrives from gst.gov.in");
+  assert.equal(a.triggerTask(trigger({ task: "Read  each\nbill" })), "Isha: Read each bill");
+  assert.equal(a.arrivalName("File D:\\Office\\Bills\\inv-203.pdf (2 KB)"), "inv-203.pdf (2 KB)");
+  assert.equal(a.arrivalName("Email from gst.gov.in: Notice"), "Email from gst.gov.in: Notice");
+  assert.equal(a.counted(1, "job", "jobs"), "1 job");
+  assert.equal(a.counted(3, "time", "times"), "3 times");
+});
+
+test("a kind of file is picked as a group: Excel is xlsx, xls and xlsm together", () => {
+  const excel = a.FILE_GROUPS.find(group => group.label === "Excel").types;
+  assert.deepEqual([...a.toggleGroup(["pdf"], excel)], ["pdf", "xlsx", "xls", "xlsm"]);
+  assert.deepEqual([...a.toggleGroup(["pdf", "xlsx", "xls", "xlsm"], excel)], ["pdf"]);
+  assert.deepEqual([...a.toggleGroup(["pdf", "xls"], excel)], ["pdf", "xls", "xlsx", "xlsm"]);        // part picked: the rest is added
+  assert.deepEqual([...a.FILE_GROUPS.flatMap(group => group.types)].sort(),
+    ["csv", "doc", "docx", "jpeg", "jpg", "json", "pdf", "png", "txt", "xls", "xlsm", "xlsx", "xml", "zip"]);   // every kind the PC accepts
+});

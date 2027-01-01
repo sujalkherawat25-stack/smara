@@ -219,3 +219,12 @@ def test_the_trigger_tool_is_one_the_owner_approves_and_employees_with_limits_do
     assert native_team.approval_mode("team_triggers") == "approve"
     assert "team_trigger" in native_hire.HANDS_ON
     assert {"team_trigger", "team_triggers", "team_trigger_pause"} <= {tool["name"] for tool in native_team.TOOLS}
+
+
+def test_a_trigger_the_owner_did_not_name_is_named_by_its_folder_not_its_whole_path(env):
+    made = t.create({"kind": "folder", "folder": str(env["bills"]), "file_types": ["pdf"], "task": "Enter it"}, ISHA, str(env["project"]), env["store"])
+    assert made["name"] == f"A new PDF file lands in {env['bills'].name}"
+    deep = {"kind": "folder", "source": {"folder": "D:\\Office\\Accounts 2026\\Supplier bills\\", "types": ["pdf", "xlsx"], "subfolders": True}}
+    assert t.default_name(deep) == "A new PDF/XLSX file lands in Supplier bills (or a folder inside it)"
+    named = t.create({"kind": "folder", "folder": str(env["bills"]), "task": "Enter it", "name": "Bills in"}, ISHA, str(env["project"]), env["store"])
+    assert named["name"] == "Bills in"

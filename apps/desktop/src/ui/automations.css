@@ -10,6 +10,8 @@
   background: color-mix(in srgb, var(--smara-accent) 12%, var(--smara-surface)); }
 .native-app .automations-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .native-app .automations-main strong { font-weight: 600; font-size: 14px; line-height: 1.35; }
+.native-app .automations-task { font-size: 13px; line-height: 1.45; color: var(--smara-ink); opacity: .86; }
+.native-app .automations-status .desk-link.inline { padding: 0; margin: 0; font-size: inherit; }
 .native-app .automations-status { font-size: 12px; color: var(--smara-muted); display: flex; align-items: center; gap: 6px; }
 .native-app .automations-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--smara-muted); flex: 0 0 auto; }
 .native-app .automations-status[data-tone="ok"]::before { background: var(--smara-ok); animation: automations-pulse 2.4s ease-in-out infinite; }
@@ -33,6 +35,9 @@
 .native-app .automations-kind { border: 0; border-radius: 12px; padding: 10px 14px; display: flex; align-items: center; gap: 8px; cursor: pointer;
   font: 600 13px var(--smara-font); background: var(--smara-hover); color: var(--smara-ink); }
 .native-app .automations-kind[aria-pressed="true"] { background: color-mix(in srgb, var(--smara-accent) 18%, var(--smara-surface)); box-shadow: inset 0 0 0 1.5px var(--smara-accent); }
+.native-app .automations-type { border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; font: 500 12.5px var(--smara-font);
+  background: var(--smara-hover); color: var(--smara-ink); }
+.native-app .automations-type[aria-pressed="true"] { background: color-mix(in srgb, var(--smara-accent) 18%, var(--smara-surface)); box-shadow: inset 0 0 0 1.5px var(--smara-accent); }
 .native-app .automations-perday { display: flex !important; align-items: center; gap: 8px; }
 .native-app .automations-perday input { width: 72px; }
 
@@ -47,6 +52,6 @@
 .native-app .task-live small { color: var(--smara-muted); white-space: nowrap; }
 .native-app .task-live-earlier { grid-column: 2 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; color: var(--smara-muted); font-size: 12px; }
 .native-app .task-live-earlier li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.native-app .task-live-earlier li::before { content: "✓ "; }
+.native-app .task-live-earlier li::before { content: "· "; }   /* a step it took, not a promise that it worked */
 @keyframes automations-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .native-app .task-live-dot, .native-app .automations-status::before { animation: none !important; } }
