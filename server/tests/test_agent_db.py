@@ -105,7 +105,8 @@ async def env(tmp_path):
     t = await tenants.create(pool, name="Shop", owner_phone=OWNER, upi_vpa="shop@upi")
     other = await tenants.create(pool, name="Other", owner_phone="919000000002")
     await import_rows(pool, t.id, [SheetRow("Ravi", DEBTOR, "INV-1", 1_000_000, date(2026, 11, 1))])
-    await import_rows(pool, other.id, [SheetRow("Secret", "919111111111", "SECRET-9", 99_900_000, date(2027, 1, 1))])
+    # Not due while any test runs: a fixed date (it was 1 Jan 2027) ran out, and every reminder tick then found one more.
+    await import_rows(pool, other.id, [SheetRow("Secret", "919111111111", "SECRET-9", 99_900_000, date.today() + timedelta(days=60))])
     async with pool.connection() as c:
         o = await (await c.execute("SELECT o.id, o.party_id FROM obligations o WHERE invoice_ref = 'INV-1'")).fetchone()
     app = SimpleNamespace(state=SimpleNamespace(pool=pool, settings=Settings(reminder_send_mode="smara", owner_files_dir=str(tmp_path / "owner-files")),
