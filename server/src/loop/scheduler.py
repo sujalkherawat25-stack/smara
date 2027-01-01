@@ -47,6 +47,11 @@ async def tick(app, now: datetime) -> int:
         await redeliver.retry_pass(app, now)
     except Exception:
         log.exception("refused-reply retry pass failed")
+    try:                                  # routines the owner's PC missed because it was off (held at night like any note)
+        from src.bridge import pc_schedule
+        await pc_schedule.alert_missed(app, now)
+    except Exception:
+        log.exception("missed-routine pass failed")
     if clock.is_quiet(app.state.settings, now):
         # Nothing proactive at night: no check-ins, digests, held cards or customer messages. The reminders the owner asked
         # for are not proactive: they still run at their time (run_due holds every other task while it is quiet).

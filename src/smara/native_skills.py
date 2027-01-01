@@ -37,10 +37,21 @@ def slug(name: str) -> str:
     return _SLUG.sub("-", name.lower()).strip("-")[:60]
 
 
+SHARED = "_shared"          # skills the owner shared with the whole team; not an employee id (those never start with "_")
+
+
 def _folder(agent_id: str) -> Path:
+    if agent_id == SHARED:
+        return root() / SHARED
     if not isinstance(agent_id, str) or not _ID.fullmatch(agent_id):
         raise ValueError("Say which employee")
     return root() / agent_id
+
+
+def shared() -> list[dict]:
+    """Skills shared with every employee. An employee's own skill with the same name comes first for that employee."""
+    folder = _folder(SHARED)
+    return [{**s, "shared": True} for s in (_read(p) for p in sorted(folder.glob("*.json"))) if s] if folder.is_dir() else []
 
 
 def _text(value, field: str, limit: int, required: bool = True) -> str:
@@ -108,8 +119,20 @@ def all_for(agent_id: str) -> list[dict]:
     folder = _folder(agent_id)
     skills = [s for s in (_read(p) for p in sorted(folder.glob("*.json"))) if s] if folder.is_dir() else []
     own = {slug(s["name"]) for s in skills}
-    skills += [s for s in built_in(agent_id) if slug(s["name"]) not in own]
+    for extra in ([] if agent_id == SHARED else shared()) + built_in(agent_id):
+        if slug(extra["name"]) not in own:
+            skills.append(extra)
+            own.add(slug(extra["name"]))
     return sorted(skills, key=lambda s: s["name"].lower())
+
+
+def _home(agent_id: str, skill: dict) -> str:
+    """Where this skill is kept: the shared folder for a shared skill, else the employee's own."""
+    return SHARED if skill.get("shared") else agent_id
+
+
+def _stored(skill: dict) -> dict:
+    return {k: v for k, v in skill.items() if k != "shared"}
 
 
 def find(agent_id: str, name: str) -> dict:
@@ -126,11 +149,11 @@ def find(agent_id: str, name: str) -> dict:
 
 
 def _write(agent_id: str, record: dict) -> None:
-    folder = _folder(agent_id)
+    folder = _folder(_home(agent_id, record))
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{slug(record['name'])}.json"
     temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    temp.write_text(json.dumps(_stored(record), ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(temp, path)
 
 
@@ -147,6 +170,8 @@ def save(agent_id: str, request: dict) -> dict:
     history = list((existing or {}).get("history") or [])
     history.append({"version": record["version"], "at": now, "note": note or ("Learned" if not existing else "Updated")})
     record["history"] = history[-20:]
+    if (existing or {}).get("shared"):
+        record["shared"] = True           # a correction to a shared skill changes it for the whole team
     _write(agent_id, record)
     return record
 
@@ -222,13 +247,17 @@ def learned(settings: dict) -> list[dict]:
     out = []
     for agent in roster(settings):
         try:
-            skills = [s for s in all_for(agent["id"]) if not s.get("built_in")]
+            skills = [s for s in all_for(agent["id"]) if not s.get("built_in") and not s.get("shared")]
         except (OSError, ValueError):
             continue
         for skill in skills:
             out.append({"agent_id": agent["id"], "agent_name": agent["name"], "name": skill["name"], "when": skill["when"],
                         "steps": skill["steps"], "version": skill.get("version", 1), "uses": skill.get("uses", 0),
                         "successes": skill.get("successes", 0), "updated": skill.get("updated"), "last_used": skill.get("last_used")})
+    for skill in shared():
+        out.append({"agent_id": SHARED, "agent_name": "Everyone", "name": skill["name"], "when": skill["when"], "steps": skill["steps"],
+                    "version": skill.get("version", 1), "uses": skill.get("uses", 0), "successes": skill.get("successes", 0),
+                    "updated": skill.get("updated"), "last_used": skill.get("last_used"), "shared": True})
     return sorted(out, key=lambda item: item.get("updated") or 0, reverse=True)
 
 
@@ -237,8 +266,39 @@ def forget(agent_id: str, name: str) -> str:
     if skill.get("built_in"):
         raise ValueError(f"\"{skill['name']}\" comes built in and cannot be forgotten. To change how it is done, save a skill with the "
                          "same name; forgetting that one brings the built-in steps back.")
-    (_folder(agent_id) / f"{slug(skill['name'])}.json").unlink(missing_ok=True)
+    if skill.get("shared") and agent_id != SHARED:
+        raise ValueError(f"\"{skill['name']}\" is shared with the whole team. The owner removes it on the Automations page, under "
+                         "Skills everyone can use.")
+    (_folder(_home(agent_id, skill)) / f"{slug(skill['name'])}.json").unlink(missing_ok=True)
     return skill["name"]
+
+
+def share(agent_id: str, name: str, to: str) -> dict:
+    """The owner's own click (or card): give one employee's skill to another employee (`to` = their id), or to everyone
+    (`to` = "everyone"). Given to one, it is a copy that employee can change on their own; shared with everyone, it moves to the
+    shared folder so a correction reaches the whole team. A skill the other employee already has under that name is not touched."""
+    skill = find(agent_id, name)
+    if skill.get("built_in"):
+        raise ValueError(f"\"{skill['name']}\" comes built in with this employee; save it as your own skill first")
+    record = _stored(skill)
+    if to == "everyone":
+        if skill.get("shared"):
+            return {**skill, "shared": True}
+        _write(SHARED, record)
+        (_folder(agent_id) / f"{slug(skill['name'])}.json").unlink(missing_ok=True)
+        return {**record, "shared": True}
+    if to == agent_id:
+        raise ValueError("Pick someone else")
+    target = _folder(to)
+    if (target / f"{slug(skill['name'])}.json").exists():
+        raise ValueError(f"They already have a skill called \"{skill['name']}\"")
+    if len([s for s in all_for(to) if not s.get("shared") and not s.get("built_in")]) >= MAX_SKILLS:
+        raise ValueError(f"They already have {MAX_SKILLS} skills. Forget one first.")
+    now = time.time()
+    copy = {**record, "version": 1, "created": now, "updated": now, "uses": 0, "successes": 0, "last_used": None,
+            "history": [{"version": 1, "at": now, "note": f"Given by the owner from {agent_id}"}]}
+    _write(to, copy)
+    return copy
 
 
 def render(skill: dict) -> str:
@@ -313,6 +373,20 @@ def manage(request: dict) -> dict:
             store.approve(found["id"], str(request.get("card_hash") or ""), find(found["employee"], found["skill_name"]))
         return {"mandates": [view(m) for m in store.all(agent_id if request.get("agent_id") else "")]}
     if action == "forget_skill":
-        forget(agent_id, str(request.get("name") or ""))
+        forget(agent_id if agent_id else SHARED, str(request.get("name") or ""))
+        if request.get("agent_id") == SHARED or not agent_id:
+            return {"ok": True}
+    if action == "share_skill":
+        share(agent_id, str(request.get("name") or ""), str(request.get("to") or ""))
+    if action == "run_skill":
+        # The owner's "Run it now": one job for this employee that follows the skill, like handing it over in chat.
+        from . import native_team
+        skill = find(agent_id, str(request.get("name") or ""))
+        extra = str(request.get("details") or "").strip()[:1500]
+        result = native_team.call("team_delegate", {"employee": agent_id, "task": f"Do the job \"{skill['name']}\" now with your skill of that "
+                                                    f"name: call skill_read and follow its steps in order, exactly.{' Details for this time: ' + extra if extra else ''}",
+                                                    "done_when": skill.get("output") or "The job is done as the skill says and reported."})
+        return {"task_id": result.get("task_id"), "skills": []}
     return {"skills": [{**summary(s), "steps_text": s["steps"], "checks": s.get("checks", []), "output": s.get("output", ""),
-                        "never": s.get("never", []), "updated": s.get("updated"), "built_in": bool(s.get("built_in"))} for s in all_for(agent_id)]}
+                        "never": s.get("never", []), "updated": s.get("updated"), "built_in": bool(s.get("built_in")),
+                        "shared": bool(s.get("shared"))} for s in all_for(agent_id)]}

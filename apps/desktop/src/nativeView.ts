@@ -84,7 +84,7 @@ function readablePreview(preview: string): string {
 }
 const TOOL_TITLES: Record<string, string> = {
   team_list: "Looked at the team", team_hire: "Hired an employee", team_update: "Changed an employee", team_remember: "Saved a standing rule",
-  team_delegate: "Handed a job to an employee", team_tasks: "Checked the team's work", team_routine: "Set up a routine",
+  team_delegate: "Handed a job to an employee", team_tasks: "Checked the team's work", team_routine: "Set up a routine", team_trigger: "Set up an automation", team_triggers: "Checked automations", team_trigger_pause: "Paused or resumed an automation", skill_share: "Shared a skill",
   team_routines: "Checked routines", team_routine_pause: "Paused or resumed a routine", team_remove: "Removed an employee",
   job_plan: "Planned a job", computer_request_access: "Asked to use your apps", skill_list: "Checked skills", skill_read: "Followed a skill", skill_save: "Saved a skill", skill_forget: "Forgot a skill",
 };

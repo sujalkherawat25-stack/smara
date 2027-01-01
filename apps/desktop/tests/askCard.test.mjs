@@ -314,3 +314,16 @@ test("a file-change card names the files, and a deletion comes first and is mark
   assert.equal(one.risky, false);
   assert.equal(askView({ method: "item/fileChange/requestApproval", params: {} }).title, "Change files in this project?");
 });
+
+test("an automation card says what starts it, who does it and what still asks", () => {
+  const view = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "Start a job when something arrives",
+    _meta: { tool_title: "Start a job when something arrives", tool_params: { employee: "Isha", kind: "folder", folder: "D:\\Bills", file_types: ["pdf"],
+      task: "Enter each bill as a draft in Odoo", per_day: 15 } } } });
+  assert.match(view.title, /^Whenever a new PDF file lands in D:\\Bills, let Isha start on it\?$/);
+  assert.match(view.detail, /At most 15 jobs a day/);
+  assert.match(view.detail, /still asks you/);
+  const share = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "Share a skill",
+    _meta: { tool_title: "Share a skill", tool_params: { employee: "Kiran", name: "Monthly GST summary", to: "everyone" } } } });
+  assert.equal(share.title, "Share “Monthly GST summary” with everyone?");
+  assert.match(share.summary, /Kiran's skill/);
+});

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
+import { liveLine } from "./automations";
+import "./ui/automations.css";
 import type { AgentRoster } from "./agents";
 import { supportsApproval } from "./nativeView";
 import { commandWarning, uploadWarning, askView, changedFiles, filesText } from "./askCard";
@@ -40,8 +42,8 @@ export default function NativeTaskBoard({ projects, workspace, profile, roster, 
   const refresh = async () => {
     const result = await goalRequest<GoalList>("list");
     setList(result);
-    // Approvals come with the full record; fetch it only for the tasks that are waiting for one.
-    const wanted = result.goals.filter(goal => goal.state === "awaiting_approval");
+    // Approvals and the recent steps come with the full record; fetch it only for the tasks that are working or waiting.
+    const wanted = result.goals.filter(goal => goal.state === "awaiting_approval" || goal.state === "running");
     const fetched = await Promise.all(wanted.map(goal => goalRequest<Goal>("get", { id: goal.id }).catch(() => null)));
     setDetails(Object.fromEntries(fetched.filter((goal): goal is Goal => !!goal).map(goal => [goal.id, goal])));
   };
@@ -73,18 +75,26 @@ export default function NativeTaskBoard({ projects, workspace, profile, roster, 
     if (ok) { receipt.current = crypto.randomUUID().replaceAll("-", ""); setCreating(false); setForm(current => ({ ...current, objective: "", criteria: "" })); }
   };
   const agentOf = (goal: Goal) => roster.roster.find(agent => agent.id === goal.spec.agent_id);
-  const columns = byColumn(list.goals.map(goal => details[goal.id] ? { ...goal, approvals: details[goal.id].approvals } : goal));
+  const columns = byColumn(list.goals.map(goal => details[goal.id] ? { ...goal, approvals: details[goal.id].approvals, events: details[goal.id].events } : goal));
   const limit = list.parallel_limit ?? 4;
 
   const card = (goal: Goal) => {
     const agent = agentOf(goal);
     const full = details[goal.id];
-    const line = canKeepGoing(goal) ? "Not finished yet. It saved what it found and can carry on." : goal.detail;
-    return <article key={goal.id} className="task-card">
+    const working = goal.state === "running" || goal.state === "awaiting_approval";
+    const live = working ? liveLine(goal, Date.now() / 1000, full?.approvals?.[0] ? (uploadWarning(full.approvals[0]) || commandWarning(full.approvals[0]) || boardAsk(full.approvals[0])) : "") : null;
+    const line = canKeepGoing(goal) ? "Not finished yet. It saved what it found and can carry on." : working ? "" : goal.detail;
+    return <article key={goal.id} className="task-card" data-live={live?.tone}>
       <button type="button" className="task-open" onClick={() => onOpen(goal)} title="Open this task as a chat">
         <strong>{title(goal)}</strong>
         <small>{agent ? agent.name : "Smara"} · {goalLabel(goal.state)}{line ? ` · ${line}` : ""}</small>
       </button>
+      {live && live.now && <div className="task-live" data-tone={live.tone} aria-live="polite">
+        <span className="task-live-dot" aria-hidden="true" />
+        <span className="task-live-now">{live.now}</span>
+        {live.since && <small title="When it last moved">{live.tone === "quiet" ? `no new step since ${live.since}` : live.since}</small>}
+        {!!live.earlier.length && <ul className="task-live-earlier" aria-label="Earlier steps">{live.earlier.map(step => <li key={step}>{step}</li>)}</ul>}
+      </div>}
       <div className="task-actions">
         {canKeepGoing(goal) && <button className="primary" disabled={pending} onClick={() => void act("keep_going", { id: goal.id })}>Keep going</button>}
         {goal.state === "ready_for_review" && <button className="primary" disabled={pending} onClick={() => void act("accept", { id: goal.id })}>Accept result</button>}

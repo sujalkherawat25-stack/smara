@@ -28,10 +28,13 @@ def test_changing_the_team_always_asks_the_owner_and_reading_does_not():
     assert {t["name"] for t in team.TOOLS} == {"team_list", "team_hire", "team_update", "team_remember", "team_delegate", "team_tasks",
                                            "team_routine", "team_routines", "team_routine_pause", "team_remove", "team_result",
                                            "skill_list", "skill_read", "skill_save", "skill_forget", "job_plan",
-                                           "skill_routine", "skill_routine_approve"}
-    for name in ("team_hire", "team_update", "team_remember", "team_routine", "team_remove", "skill_routine_approve"):
+                                           "skill_routine", "skill_routine_approve", "team_trigger", "team_triggers",
+                                           "team_trigger_pause", "skill_share"}
+    for name in ("team_hire", "team_update", "team_remember", "team_routine", "team_trigger", "team_remove", "skill_routine_approve",
+                 "skill_share"):
         assert team.approval_mode(name) == "prompt"
-    for name in ("team_list", "team_tasks", "team_delegate", "team_routines", "team_routine_pause", "team_result", "skill_routine"):
+    for name in ("team_list", "team_tasks", "team_delegate", "team_routines", "team_routine_pause", "team_result", "skill_routine",
+                 "team_triggers", "team_trigger_pause"):
         assert team.approval_mode(name) == "approve"
 
 
@@ -118,7 +121,7 @@ def test_the_server_speaks_mcp_and_reports_refusals_as_tool_errors(setup, monkey
     team.main([])
     replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert replies[0]["result"]["serverInfo"]["name"] == "smara-team"
-    assert len(replies[1]["result"]["tools"]) == 18
+    assert len(replies[1]["result"]["tools"]) == 22
     assert replies[2]["result"]["isError"] is True and "Team change refused" in replies[2]["result"]["content"][0]["text"]
 
 

@@ -109,3 +109,17 @@ def test_the_page_script_never_reads_secret_fields():
     js = teach.RECORDER_JS
     assert 'el.type === "password"' in js and "isTrusted" in js
     assert "value: secret(el) ? null" in js
+
+
+def test_what_the_page_showed_becomes_a_check_the_lesson_asks_to_keep():
+    feed({"kind": "go", "what": "gst.example/returns", "page": "gst.example/returns"},
+         {"kind": "click", "what": "Submit", "role": "button", "page": "gst.example/returns"},
+         teach.clean_event({"kind": "shows", "what": "Return filed successfully"}),
+         teach.clean_event({"kind": "shows", "what": ""}))
+    assert [s["text"] for s in teach.status()["steps"]] == ["Open gst.example/returns", "Click the button “Submit”",
+                                                  "Check: the page shows “Return filed successfully”"]
+    teach._write_session({"state": "stopped", "url": "https://gst.example/returns"})
+    text = teach.lesson("Dev")
+    assert "3. Check: the page shows “Return filed successfully”" in text
+    assert "put them in the skill's checks" in text and "stop and tell me" in text
+    assert 'send({ kind: "shows"' in teach.RECORDER_JS

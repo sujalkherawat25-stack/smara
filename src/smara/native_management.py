@@ -220,7 +220,7 @@ def manage(request):
         from .native_memory import status as memory_status
         return {"search": search_status(protected_only=True), "memory": memory_status(workspace),
                 "network_probes": 0, "detail": "Local configuration and sync receipts only; not a live connectivity test"}
-    if operation == "agents" and request.get("action") in {"skills", "forget_skill", "skills_learned", "skills_match", "skill_success",
+    if operation == "agents" and request.get("action") in {"skills", "forget_skill", "share_skill", "run_skill", "skills_learned", "skills_match", "skill_success",
                                                                     "mandates", "mandate_state", "mandate_approve"}:
         from .native_skills import manage as skills
         return skills(request)
@@ -254,6 +254,9 @@ def manage(request):
     if operation == "teach":
         from .native_teach import manage as teach
         return teach(request)
+    if operation == "triggers":
+        from .native_triggers import manage as triggers
+        return triggers(request)
     if operation == "hosted_login":
         from .hosted_login import manage as hosted_login
         return hosted_login(request)

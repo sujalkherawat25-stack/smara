@@ -850,6 +850,8 @@ def run_connector(store, stop) -> None:
             with httpx.Client(timeout=httpx.Timeout(POLL_S + 15, connect=10), follow_redirects=False) as http:
                 connector = HostedConnector(store, http, server, token)
                 overview_at = 0.0
+                from .native_pc_schedule import Sender
+                schedule = Sender()
                 while not stop.is_set() and credentials() == creds:
                     connector.relay()
                     connector.apply_answers()
@@ -859,6 +861,7 @@ def run_connector(store, stop) -> None:
                     else:
                         connector.pick_up(wait=5)
                     overview_at = refresh_overview(connector, overview_at)
+                    schedule.maybe_send(connector, store)
                     link_status(online=True, last_poll_at=time.time(), signed_out=False, link="desktop")
                     with store.connect() as db:
                         store.set_meta(db, "hosted_health", {"status": "connected", "last_poll": time.time()})
