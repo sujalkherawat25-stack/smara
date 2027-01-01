@@ -1,5 +1,6 @@
 """table_calc: exact figures from the project's CSV/Excel files (no Python on a shop PC, no adding up in the model's head)."""
 import csv
+from pathlib import Path
 
 import pytest
 
@@ -245,3 +246,17 @@ def test_a_result_made_again_replaces_smaras_own_file_not_the_owners(tmp_path):
     assert first == again == "out.xlsx" and not (tmp_path / "out (2).xlsx").exists()
     (tmp_path / "mine.xlsx").write_bytes((tmp_path / "out.xlsx").read_bytes())      # the owner's own file
     assert nd.call("table_calc", {"path": "s.csv", "save_as": "mine.xlsx", "replace": True}, tmp_path)["saved"] == "mine (2).xlsx"
+
+
+def test_a_grand_total_names_the_rows_it_counts(ws):
+    """2 Jan 2027: the total came from the tool, the names beside it from the model's own reading, one of them wrong."""
+    Path(ws, "dues.csv").write_text("Party,Bill No,Due Date,Pending INR\nNarmada Agro,MA/140,2026-11-04,60000\nAravali Traders,MA/160,2026-11-25,44100\n"
+                                 "Haldighati Mart,MA/149,2026-11-11,19950\nKaveri Foods,MA/170,2026-12-30,147000\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "dues.csv", "where": [{"column": "Due Date", "op": "<", "value": "2026-11-16"}],
+                    "totals": [{"column": "Pending INR", "op": "sum"}]}, ws)
+    assert out["rows"] == [[79950]]
+    assert out["counted_rows"] == {"column": "Party", "rows": ["Narmada Agro", "Haldighati Mart"]}
+    grouped = nd.call("table_calc", {"path": "dues.csv", "group_by": ["Party"], "totals": [{"column": "Pending INR", "op": "sum"}]}, ws)
+    assert "counted_rows" not in grouped                       # the groups already name themselves
+    deals = nd.call("table_calc", {"path": "pipeline.xlsx", "where": [{"column": "Stage", "op": "=", "value": "Proposal sent"}], "totals": [{"column": "Value (Rs)", "op": "sum"}]}, ws)
+    assert deals["counted_rows"]["column"] == "Customer"       # a name, not the Deal ID

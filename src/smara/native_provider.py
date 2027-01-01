@@ -585,6 +585,7 @@ class ResponsesAdapter:
     def __init__(self, endpoint: ChatEndpoint):
         self.endpoint = endpoint
         self.research_guard = ResearchGuard()
+        self.kept = native_figures.Kept()
         self.token = secrets.token_urlsafe(32)
         from .native_admission import AdmissionClient, provider_admission
         self.client = AdmissionClient(httpx.Client(timeout=httpx.Timeout(300, connect=15), follow_redirects=False, trust_env=False,
@@ -643,6 +644,8 @@ class ResponsesAdapter:
                     if not is_checkpoint:
                         stop_refusal_loop(request, payload, mapping)
                     figures_read = None if is_checkpoint else native_figures.hold(request)
+                    if not is_checkpoint:
+                        owner.kept.put_back(thread_id, request, payload["messages"])
                     owner.research_guard.admit(request, payload, mapping, self.headers)
                 except ResearchLimitError as exc:
                     self._json_error(400, str(exc))
@@ -664,7 +667,7 @@ class ResponsesAdapter:
                         self.close_connection = True
                         response = owner._stream(upstream, self, mapping, hold=figures_read)
                         if "recheck" in response:
-                            response = owner._recheck(payload, response, self, mapping)
+                            response = owner._recheck(payload, response, self, mapping, thread_id)
                         if owner.memory is not None and not is_checkpoint:
                             try:
                                 owner.memory.capture(memory_ticket, response, provider_secret=owner.endpoint.api_key)
@@ -748,20 +751,22 @@ class ResponsesAdapter:
         self.server.server_close()
         self.thread.join(timeout=5)
 
-    def _recheck(self, payload, held, handler, mapping):
+    def _recheck(self, payload, held, handler, mapping, thread_id=None):
         """Sends the model back once with the amounts its held answer stated that nothing it read gave (native_figures). What it
         sends then, tool calls or a new answer, goes to the engine as this response. If that request cannot even start, the held
         answer goes out as it was: the owner gets an answer either way."""
         can_calculate = any(spec.get("name") in native_figures.CALC_TOOLS for spec in mapping.values())
-        again = dict(payload, messages=[*payload["messages"], {"role": "assistant", "content": held["recheck"]},
-                                        {"role": "system", "content": native_figures.recheck_note(held["odd"], can_calculate)}])
+        note = native_figures.recheck_note(held["odd"], can_calculate)
+        again = dict(payload, messages=[*payload["messages"], {"role": "assistant", "content": held["recheck"]}, {"role": "system", "content": note}])
         with contextlib.ExitStack() as stack:
             try:
                 upstream = stack.enter_context(self.client.stream("POST", self.endpoint.url, headers=self.endpoint.headers(), json=again))
             except Exception:
                 upstream = None
             if upstream is not None and upstream.status_code == 200:
-                return self._stream(upstream, handler, mapping, created=False, earlier_usage=held["usage"])
+                response = self._stream(upstream, handler, mapping, created=False, earlier_usage=held["usage"])
+                self.kept.keep(thread_id, held["recheck"], note, response)
+                return response
         lines = ["data: " + json.dumps({"choices": [{"delta": {"content": held["recheck"]}, "finish_reason": "stop"}], "usage": held["usage"] or None}),
                  "data: [DONE]"]
         return self._stream(_Replay(lines), handler, mapping, created=False)

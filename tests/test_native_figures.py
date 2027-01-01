@@ -122,3 +122,20 @@ def test_a_turn_that_is_not_held_streams_as_it_comes():
         events, _ = run(adapter, stream({"choices": [{"delta": {"content": "₹9,99,999 "}}]},
                                         {"choices": [{"delta": {"content": "made up"}, "finish_reason": "stop"}]}), None)
     assert [e["delta"] for e in events if e["type"] == "response.output_text.delta"] == ["₹9,99,999 ", "made up"] and sent == []
+
+
+def test_the_held_draft_stays_in_front_of_the_model_for_the_rest_of_the_turn_and_no_longer():
+    from smara.native_provider import translate_request
+    kept = native_figures.Kept()
+    response = {"output": [{"type": "function_call", "call_id": "call-9", "name": "table_calc", "arguments": "{}"}]}
+    kept.keep("chat-1", "Overdue after the 31 Dec payments: ₹1,94,650", "Before this answer reaches the owner: ...", response)
+    follow = request(*read(DAY_BOOK), {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Working them out."}]},
+                     *read('{"rows": [[194650]]}', name="table_calc", call="call-9"))
+    payload, _ = translate_request(follow, "test")
+    assert kept.put_back("chat-1", follow, payload["messages"])
+    roles = [(m["role"], native_figures._text(m.get("content"))[:20], bool(m.get("tool_calls"))) for m in payload["messages"]]
+    at = roles.index(("assistant", "Overdue after the 31", False))
+    assert roles[at + 1][0] == "system" and roles[at + 2] == ("assistant", "Working them out.", False) and roles[at + 3][2]
+    assert not kept.put_back("chat-2", follow, translate_request(follow, "test")[0]["messages"])     # another chat is untouched
+    later = {"input": [*follow["input"], {"type": "message", "role": "user", "content": "thanks"}]}
+    assert not kept.put_back("chat-1", later, translate_request(later, "test")[0]["messages"]) and "chat-1" not in kept.by_thread

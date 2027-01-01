@@ -8,6 +8,10 @@ The relay (native_provider) asks `hold` before a request. In a turn that read am
 out, it keeps the answer back instead of streaming it, asks `unsupported` which amounts in it came from nowhere, and if any did,
 sends the model back once with `recheck_note` naming them, so it works them out with a tool before the owner sees them. An answer
 whose every amount is in what was read goes out as it is. A turn that calculated (table_calc) streams as before.
+
+The engine never sees the held draft, so the relay puts the draft and the note back in front of the model (`Kept.put_back`) for
+the rest of that turn: in the first live try the model ran the calculations, then wrote the brief again from nothing and lost what
+the draft had worked out (which customers paid on the day).
 """
 from __future__ import annotations
 
@@ -62,8 +66,7 @@ def hold(request: dict) -> set[Decimal] | None:
     """Every figure the owner's messages and the tool results of this chat gave, when this turn's answer is to be checked first;
     None when it is not: the turn read few amounts, or worked them out with a calculating tool."""
     items = [item for item in request.get("input") or [] if isinstance(item, dict)]
-    start = max((n for n, item in enumerate(items) if item.get("type") == "message" and item.get("role") == "user"), default=-1) + 1
-    turn = items[start:]
+    turn = _turn(request)
     if any(item.get("type") == "function_call" and str(item.get("name") or "").split("__")[-1] in CALC_TOOLS for item in turn):
         return None
     read = sum(1 for item in turn if item.get("type") in OUTPUTS for value in _all(_text(item.get("output"))) if value >= FLOOR)
@@ -78,6 +81,39 @@ def hold(request: dict) -> set[Decimal] | None:
     return known
 
 
+def _turn(request: dict) -> list[dict]:
+    items = [item for item in request.get("input") or [] if isinstance(item, dict)]
+    start = max((n for n, item in enumerate(items) if item.get("type") == "message" and item.get("role") == "user"), default=-1) + 1
+    return items[start:]
+
+
+class Kept:
+    """Per chat: the held draft and its note, for the rest of the turn the recheck started."""
+
+    def __init__(self):
+        self.by_thread: dict[str, dict] = {}
+
+    def keep(self, thread: str | None, draft: str, note: str, response: dict) -> None:
+        calls = {item.get("call_id") for item in response.get("output") or [] if item.get("type") in ("function_call", "custom_tool_call")}
+        if thread and calls:
+            self.by_thread[thread] = {"draft": draft, "note": note, "calls": calls}
+
+    def put_back(self, thread: str | None, request: dict, messages: list[dict]) -> bool:
+        kept = self.by_thread.get(thread) if thread else None
+        if not kept:
+            return False
+        if not kept["calls"] & {item.get("call_id") for item in _turn(request) if item.get("type") in ("function_call", "custom_tool_call")}:
+            self.by_thread.pop(thread, None)          # a new turn: the draft has served
+            return False
+        for n, message in enumerate(messages):
+            if {call.get("id") for call in message.get("tool_calls") or []} & kept["calls"]:
+                while n and messages[n - 1].get("role") == "assistant" and not messages[n - 1].get("tool_calls"):
+                    n -= 1                                # before the recheck's own opening words
+                messages[n:n] = [{"role": "assistant", "content": kept["draft"]}, {"role": "system", "content": kept["note"]}]
+                return True
+        return False
+
+
 def unsupported(answer: str, known: set[Decimal]) -> list[str]:
     return [raw for raw, value in _stated(answer) if value not in known]
 
@@ -88,4 +124,5 @@ def recheck_note(odd: list[str], can_calculate: bool) -> str:
            "with a command that calculates them from the files (for example Import-Csv with Measure-Object -Sum)")
     return (f"Before this answer reaches the owner: {named} in it are in no file, tool result or message of this chat, so they "
             f"were worked out by hand and may be wrong. Work each of them out {how}, then give the answer again with those "
-            "results. A figure the owner gave, or an estimate you call an estimate, can stay.")
+            "results, keeping the rest of what you worked out above. A figure the owner gave, or an estimate you call an "
+            "estimate, can stay.")
