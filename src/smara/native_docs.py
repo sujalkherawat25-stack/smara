@@ -162,6 +162,32 @@ TOOLS = [
           {"path": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}}, ["path"], readonly=True),
 ]
 READONLY = {"doc_read", "table_calc"}
+LOOK_ONLY_NOT_SAVED = ("Not saved: the owner has Smara in Look only mode, which lets Smara read and work things out but not save or change "
+                       "files. The owner did not refuse: Smara shows them a Switch to Auto button above the message box. Give the figures in "
+                       "your reply and say in one line which file you would save; do not try to save it another way.")
+
+
+def _owner_mode():
+    from .native_browser_control import current_mode
+    return current_mode()
+
+
+def _look_only_wait():
+    from .native_browser_control import LookOnlyWait
+    return LookOnlyWait(lambda: _owner_mode())
+
+
+class _LazyLookOnly:
+    """One Look only wait per tool server (a chat or a job), made on first use so importing this module reads no state."""
+    wait = None
+
+    def allows(self):
+        if self.wait is None:
+            self.wait = _look_only_wait()
+        return self.wait.allows()
+
+
+_LOOK_ONLY = _LazyLookOnly()
 FORMAT_KEYS = ("style", "accent_color", "letterhead", "letterhead_line", "footer_text", "landscape")
 
 
@@ -574,6 +600,10 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             spec["save_as"] = "step.xlsx"     # 1 Jan 2027: a step on the way with no name was not saved, and the next call looked for it
         if spec.get("save_as") and answer.get("left_out"):
             answer["saved"] = "Not saved: read left_out first, then call again."
+        elif spec.get("save_as") and not spec.get("in_between") and not _LOOK_ONLY.allows():
+            # 1 Jan 2027: in Look only an employee saved Top3_Leads.xlsx through table_calc's save_as: the engine lets a tool marked as
+            # reading run in Look only, and this one can also write. Working the figures out stays allowed; saving them waits for Auto.
+            answer["saved"] = LOOK_ONLY_NOT_SAVED
         elif spec.get("save_as"):
             wanted = str(spec["save_as"])
             if spec.get("in_between"):       # 31 Dec 2026: step1.xlsx, step2.xlsx and two more were left in the owner's folder
