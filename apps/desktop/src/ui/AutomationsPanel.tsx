@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentRoster } from "../agents";
-import { ago, KIND_WORDS, triggerSentence, triggerStatus, type Trigger, type TriggerKind } from "../automations";
+import { ago, arrivalName, counted, FILE_GROUPS, KIND_WORDS, toggleGroup, triggerStatus, triggerTask, triggerWhen, type Trigger, type TriggerKind } from "../automations";
 import { MANAGER_ID, routineLine, type Routine } from "../team";
 import "./desk.css";
 import "./automations.css";
+import { STILL_ASKS } from "../askCard";
 
 type TriggerList = { triggers: Trigger[]; odoo_records: Record<string, string>; file_types: string[] };
 type Mandate = { id: string; employee: string; skill_name: string; state: string; card: string; card_hash: string; approved_at?: number | null };
@@ -24,7 +25,7 @@ const EMPTY_FORM = { kind: "folder" as TriggerKind, employee: "", folder: "", su
 
 /** Automations: everything the team does by itself, in one place. What starts a job when something arrives, what runs on a
  * clock, the skills that became routines, and the skills everyone shares. Every switch here is the owner's own tap. */
-export default function AutomationsPanel({ roster, workspace, onClose, onDesk }: { roster: AgentRoster; workspace: string; onClose: () => void; onDesk: () => void }) {
+export default function AutomationsPanel({ roster, workspace, onClose, onDesk, onOpenAgent }: { roster: AgentRoster; workspace: string; onClose: () => void; onDesk: () => void; onOpenAgent: (id: string) => void }) {
   const [triggers, setTriggers] = useState<TriggerList | null>(null);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [mandates, setMandates] = useState<Mandate[]>([]);
@@ -82,6 +83,7 @@ export default function AutomationsPanel({ roster, workspace, onClose, onDesk }:
   const live = (triggers?.triggers ?? []).filter(item => item.state !== "stopped");
   const clock = routines.filter(item => item.max_runs !== 1 || item.watch);
   const started = live.reduce((sum, item) => sum + item.fires, 0);
+  const running = mandates.filter(item => item.state === "active").length;
   const types = triggers?.file_types ?? ["pdf", "xlsx", "csv", "docx", "jpg", "png"];
 
   return <section className="desk-page automations-page" aria-label="Automations">
@@ -90,7 +92,7 @@ export default function AutomationsPanel({ roster, workspace, onClose, onDesk }:
         <span className="desk-avatar automations-avatar" aria-hidden="true">⚡</span>
         <div className="desk-title">
           <h2>Automations</h2>
-          <p>What your team does by itself. It all runs while Smara is open on this PC; if the PC is off when something is due, Smara tells you on your phone. Sending, paying and deleting still ask you.</p>
+          <p>What your team does by itself, while Smara is open on this PC. If the PC is off when a routine is due, Smara on your phone tells you it did not run, as long as this PC is connected to it. {STILL_ASKS}</p>
         </div>
         <button className="desk-btn" onClick={onClose}>Done</button>
       </header>
@@ -98,8 +100,8 @@ export default function AutomationsPanel({ roster, workspace, onClose, onDesk }:
       <div className="desk-tiles">
         <div className="desk-tile"><strong>{live.filter(item => item.state === "active").length}</strong><span>watching for something</span></div>
         <div className="desk-tile"><strong>{clock.filter(item => item.enabled).length}</strong><span>on a schedule</span></div>
-        <div className="desk-tile"><strong>{mandates.filter(item => item.state === "active").length}</strong><span>skills that run by themselves</span></div>
-        <div className="desk-tile"><strong>{started}</strong><span>jobs started by something arriving</span></div>
+        <div className="desk-tile"><strong>{running}</strong><span>{running === 1 ? "skill that runs by itself" : "skills that run by themselves"}</span></div>
+        <div className="desk-tile"><strong>{started}</strong><span>{started === 1 ? "job" : "jobs"} started by something arriving</span></div>
       </div>
 
       {error && <p className="native-error" role="alert">{error}</p>}
@@ -129,8 +131,11 @@ export default function AutomationsPanel({ roster, workspace, onClose, onDesk }:
             <label className="check"><input type="checkbox" checked={form.attachments_only} onChange={event => setForm({ ...form, attachments_only: event.target.checked })} />Only emails with a file attached</label>
           </>}
           {(form.kind === "folder" || (form.kind === "email" && form.attachments_only)) && <fieldset className="automations-types"><legend>Kinds of file</legend>
-            {types.map(kind => <label key={kind} className="check"><input type="checkbox" checked={form.types.includes(kind)}
-              onChange={() => setForm({ ...form, types: form.types.includes(kind) ? form.types.filter(t => t !== kind) : [...form.types, kind] })} />{kind.toUpperCase()}</label>)}
+            {FILE_GROUPS.filter(group => group.types.some(type => types.includes(type))).map(group => {
+              const own = group.types.filter(type => types.includes(type));
+              return <button type="button" key={group.label} className="automations-type" aria-pressed={own.every(type => form.types.includes(type))}
+                title={own.map(type => `.${type}`).join(" ")} onClick={() => setForm({ ...form, types: toggleGroup(form.types, own) })}>{group.label}</button>;
+            })}
           </fieldset>}
           {form.kind === "odoo" && <label>Which record<select value={form.odoo_record} onChange={event => setForm({ ...form, odoo_record: event.target.value })}>
             {Object.entries(triggers?.odoo_records ?? { bill: "vendor bill" }).map(([key, words]) => <option key={key} value={key}>A new {words}</option>)}</select></label>}
@@ -158,8 +163,10 @@ export default function AutomationsPanel({ roster, workspace, onClose, onDesk }:
             <div className="desk-item-line">
               <span className="automations-icon" aria-hidden="true">{KIND_WORDS[item.kind]?.icon ?? "⚡"}</span>
               <div className="automations-main">
-                <strong>{triggerSentence(item)}</strong>
-                <small className="automations-status" data-tone={status.tone}>{status.text}</small>
+                <strong title={item.source?.folder || undefined}>When {triggerWhen(item)}</strong>
+                <span className="automations-task">{triggerTask(item)}</span>
+                <small className="automations-status" data-tone={status.tone}>{status.text}
+                  {status.tone === "warn" && item.last_job && <> · <button type="button" className="desk-link inline" onClick={() => onOpenAgent(item.employee)}>Open {item.employee_name}'s chat</button></>}</small>
                 {item.skill && <small className="desk-muted">Follows the skill “{item.skill}” · at most {item.per_day} jobs a day</small>}
               </div>
               <Switch on={item.state === "active"} label={`${item.name}: ${item.state === "active" ? "on" : "off"}`} disabled={!!busy}
@@ -170,7 +177,7 @@ export default function AutomationsPanel({ roster, workspace, onClose, onDesk }:
               <button className="desk-link danger" disabled={!!busy} onClick={() => { if (window.confirm(`Stop “${item.name}” for good? Nothing new will start a job. Jobs it already started carry on.`)) void trigger(item, "stop"); }}>Stop for good</button>
             </div>
             {!!item.recent.length && <details className="automations-recent"><summary>What came in ({item.recent.length})</summary>
-              <ul>{item.recent.map(entry => <li key={entry.label + entry.at}><span>{entry.label}</span><small>{ago(entry.at)}</small></li>)}</ul></details>}
+              <ul>{item.recent.map(entry => <li key={entry.label + entry.at}><span title={entry.label}>{arrivalName(entry.label)}</span><small>{ago(entry.at)}</small></li>)}</ul></details>}
           </li>;
         })}</ul>}
       </section>
@@ -211,7 +218,7 @@ export default function AutomationsPanel({ roster, workspace, onClose, onDesk }:
         {!shared.length ? <p className="desk-muted">None yet. Open an employee, pick one of their skills and press “Share with everyone”, or give it to one person.</p>
           : <ul className="desk-list">{shared.map(item => <li key={item.name} className="desk-routine">
             <div className="desk-item-line">
-              <div className="automations-main"><strong>{item.name}</strong><small className="desk-muted">{item.when} · used {item.uses}×</small></div>
+              <div className="automations-main"><strong>{item.name}</strong><small className="desk-muted">{item.when} · {item.uses ? `used ${counted(item.uses, "time", "times")}` : "not used yet"}</small></div>
               <button className="desk-link" disabled={!!busy} onClick={() => { if (window.confirm(`Stop sharing “${item.name}”? No one on the team will have it any more.`)) void run(item.name, { operation: "agents", action: "forget_skill", agent_id: "_shared", name: item.name }, "It could not be removed."); }}>Remove</button>
             </div>
           </li>)}</ul>}

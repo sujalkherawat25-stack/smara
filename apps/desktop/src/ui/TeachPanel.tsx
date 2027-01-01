@@ -40,13 +40,13 @@ export default function TeachPanel({ employees, locked, onTeach, onClose }: { em
   };
 
   return <section className="hosted-panel teach-panel" aria-label="Teach by showing">
-    <header className="task-board-head"><div><h2>Teach by showing</h2><p>Do a job once in Smara's browser. An employee learns it and does it the same way next time.</p></div><button className="text-button" onClick={onClose}>Close</button></header>
+    <header className="task-board-head"><div><h2>Teach by showing</h2><p>Do a job once in Smara's browser. An employee learns the steps, and what each page should show, to follow next time.</p></div><button className="text-button" onClick={onClose}>Close</button></header>
     {error && <p role="alert" className="native-error">{error}</p>}
     {employees.length === 0 ? <p className="inbox-empty">Hire an employee first, then teach them.</p> : <>
       <form className="settings-form" onSubmit={event => { event.preventDefault(); if (!problem && !recording) void act(() => call("start", { url: normalizeUrl(url) })); }}>
         <label>Teach<select value={employee} disabled={recording} onChange={event => setEmployee(event.target.value)}>{employees.map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.role}</option>)}</select></label>
         <label>Where the job starts<input value={url} disabled={recording} autoComplete="off" placeholder="example.com/orders" onChange={event => setUrl(event.target.value)} /></label>
-        <label>Name for the skill <small>(optional)</small><input value={skill} autoComplete="off" placeholder="Monthly GST report" onChange={event => setSkill(event.target.value)} /></label>
+        <label><span>Name for the skill <small>(optional)</small></span><input value={skill} autoComplete="off" placeholder="Monthly GST report" onChange={event => setSkill(event.target.value)} /></label>
         <div className="settings-actions">
           {!recording && <button className="primary" disabled={busy || locked || !!problem}>{state.count ? "Record again" : "Start"}</button>}
           {recording && <button type="button" className="primary" disabled={busy} onClick={() => void act(() => call("stop"))}>Done</button>}

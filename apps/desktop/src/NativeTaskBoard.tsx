@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
 import { liveLine } from "./automations";
+import { plainDetail } from "./taskChatView";
 import "./ui/automations.css";
 import type { AgentRoster } from "./agents";
 import { supportsApproval } from "./nativeView";
@@ -83,7 +84,7 @@ export default function NativeTaskBoard({ projects, workspace, profile, roster, 
     const full = details[goal.id];
     const working = goal.state === "running" || goal.state === "awaiting_approval";
     const live = working ? liveLine(goal, Date.now() / 1000, full?.approvals?.[0] ? (uploadWarning(full.approvals[0]) || commandWarning(full.approvals[0]) || boardAsk(full.approvals[0])) : "") : null;
-    const line = canKeepGoing(goal) ? "Not finished yet. It saved what it found and can carry on." : working ? "" : goal.detail;
+    const line = canKeepGoing(goal) ? "Not finished yet. It saved what it found and can carry on." : working ? "" : plainDetail(goal.detail);
     return <article key={goal.id} className="task-card" data-live={live?.tone}>
       <button type="button" className="task-open" onClick={() => onOpen(goal)} title="Open this task as a chat">
         <strong>{title(goal)}</strong>

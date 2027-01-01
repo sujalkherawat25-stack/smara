@@ -1,3 +1,8 @@
+/** What asks the owner whatever mode they chose, said once so every card and page says the same true thing. It mirrors
+ *  native_full_auto.py: in Full auto, or where the owner said "don't ask", sending and posting go ahead without a card; paying or
+ *  ordering, passwords and codes, and deleting or overwriting their files still ask every time. */
+export const STILL_ASKS = "Paying or ordering, passwords and codes, and deleting your files always ask you. Sending and posting ask too, unless you chose Full auto or told Smara not to ask.";
+
 /** Server name the runtime gives a connector: `conn_<id>`. */
 export const isConnectorServer = (server: string) => /^conn_[a-z0-9_]+$/.test(server);
 
@@ -77,7 +82,7 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
           ? " Gets Smara's business book on this PC: issuing an invoice, confirming an order, recording a payment, changing stock or a GST rate and cancelling wait for your yes. Nothing is sent or filed."
           : "";
     return { kind: "team", title: `Hire ${str(params.name) || ready.name} (${ready.role.toLowerCase()})?`,
-      summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. ${READY_USES[str(params.template).toLowerCase()] ?? "No browser, screen or connected apps."}${desk} Always asks you before anything is sent, paid or deleted.`, detail: "", risky: false };
+      summary: `${ready.does} Works with your files, can search the web and run commands under your project's rules. ${READY_USES[str(params.template).toLowerCase()] ?? "No browser, screen or connected apps."}${desk} ${STILL_ASKS}`, detail: "", risky: false };
   }
   if (tool === "team_hire") return { kind: "team", title: `Hire ${who || "a new employee"}${str(params.role) ? ` as ${str(params.role)}` : ""}?`,
     summary: str(params.job), detail: "", risky: false };
@@ -105,14 +110,14 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
     return { kind: "team", title: `Let ${who || "this employee"} watch for ${str(params.watch_for).slice(0, 80)}?`, summary: `${str(params.task)}
 
 Checks every ${gap}.`,
-      detail: "Stays quiet when nothing new matches; only a real finding reaches you. Read-only: anything that sends, pays or posts still asks you.", risky: false };
+      detail: `Stays quiet when nothing new matches; only a real finding reaches you. Read-only. ${STILL_ASKS}`, risky: false };
   }
   if (tool === "team_routine") {
     // "monday" or "Mon" from the model reads as "Monday"; nothing given keeps "every week".
     const day = WEEKDAYS.find(name => [name.toLowerCase(), name.slice(0, 3).toLowerCase()].includes(str(params.weekday).toLowerCase()));
     const when = { hour: "every hour", day: `every day at ${str(params.at) || "09:00"}`, week: `every ${day ?? "week"} at ${str(params.at) || "09:00"}` }[str(params.every) as "hour"] ?? str(params.every);
     return { kind: "team", title: `Let ${who || "this employee"} do this ${when}?`, summary: str(params.task),
-      detail: "Each run is read-only and reports back. Anything that sends, pays or posts still asks you.", risky: false };
+      detail: `Each run is read-only and reports back. ${STILL_ASKS}`, risky: false };
   }
   if (tool === "team_trigger") {
     const kind = str(params.kind);
@@ -124,7 +129,7 @@ Checks every ${gap}.`,
     const perDay = Number(params.per_day) > 0 ? Number(params.per_day) : 20;
     return { kind: "team", title: `Whenever ${what}, let ${str(params.employee) || "this employee"} start on it?`,
       summary: `${str(params.task)}${str(params.skill) ? `\n\nFollows the skill “${str(params.skill)}”.` : ""}`,
-      detail: `Smara looks ${look} without using AI, and starts a job only when something new comes. What is there already is left alone. At most ${perDay} jobs a day. Anything that sends, pays or deletes still asks you. Pause or stop it any time in Automations.`, risky: false };
+      detail: `Smara looks ${look} without using AI, and starts a job only when something new comes. What is there already is left alone. At most ${perDay} jobs a day. ${STILL_ASKS} Pause or stop it any time in Automations.`, risky: false };
   }
   if (tool === "team_update") {
     const changes = [str(params.name) && `name → ${str(params.name)}`, str(params.role) && `role → ${str(params.role)}`].filter(Boolean).join(", ");
@@ -146,7 +151,7 @@ function planView(params: Record<string, unknown>): AskView {
   return { kind: "team", title: `I'll do “${str(params.title) || "this"}” in ${parts.length} parts${minutes ? `, about ${minutes} minutes` : ""}. Go?`,
     summary: lines.join("\n"),
     detail: `${together > 1 ? `${together} parts start together. ` : ""}Parts that need another part's result wait for it. Smara puts everything into one answer at the end. `
-      + "Anything that sends, pays, posts or deletes still asks you first, and one Stop button ends the whole job.",
+      + `${STILL_ASKS} One Stop button ends the whole job.`,
     risky: false, allow: "Go", deny: "Not now" };
 }
 
@@ -237,7 +242,7 @@ function accessView(params: Record<string, unknown>): AskView {
   return { kind: "computer", title: `Let Smara use ${apps.length ? apps.join(", ") : "your apps"} for ${minutes} minutes?`,
     summary: str(params.reason) || "Smara needs to open and use an app on this PC to do this.",
     detail: "It stops by itself after the time, or when you press Pause or Stop on the bar at the top of the screen (or Ctrl+Alt+Esc). "
-      + "Sending, paying, deleting and signing in still ask you each time. It never types passwords, OTPs or card numbers.", risky: false,
+      + `${STILL_ASKS} It never types passwords, OTPs or card numbers.`, risky: false,
     ...(apps.length ? { pictures: apps } : {}) };
 }
 

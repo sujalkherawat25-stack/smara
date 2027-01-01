@@ -4,7 +4,7 @@ import { connectorProblem, connectorTarget, odooLine, odooProblem, splitArgs, ty
 const BLANK = { label: "", kind: "http" as "http" | "stdio", url: "", command: "", args: "", token: "", envName: "", envValue: "" };
 const ODOO_BLANK = { url: "", database: "", key: "", keyUntil: "" };
 
-/** Services the owner plugs in. Each one is an extra set of tools; every call still asks in the chat. */
+/** Services the owner plugs in. Each one is an extra set of tools; a call asks in the chat unless the owner chose Full auto. */
 export default function Connectors({ locked, send }: { locked: boolean; send: (operation: string, values: Record<string, unknown>) => Promise<unknown> }) {
   // Sent through the settings call, so a change the running engine cannot pick up restarts it first.
   const latest = useRef(send); latest.current = send;
@@ -44,11 +44,11 @@ export default function Connectors({ locked, send }: { locked: boolean; send: (o
     const result = await call("save", { label: form.label, kind: form.kind, url: form.url, command: form.command, args: splitArgs(form.args), env, token: form.token });
     setForm(BLANK); setAdding(false);
     return result;
-  }, "Connected. It takes effect in your next message; every use still asks you first.");
+  }, "Connected. It works from your next message; Smara asks before each use, unless you chose Full auto.");
 
   return <section className="settings-card connectors" aria-label="Connectors">
     <h2>Connectors</h2>
-    <p>Plug in a service that offers an MCP server (Gmail, Google Sheets, Notion, Slack and more) and your agents can use it as a tool. Smara asks you in the chat before every use, and only you can add or remove one here.</p>
+    <p>Plug in a service that offers an MCP server (Gmail, Google Sheets, Notion, Slack and more) and your agents can use it as a tool. Smara asks you in the chat before each use (unless you chose Full auto), and only you can add or remove one here.</p>
     {error && <p role="alert" className="native-error">{error}</p>}
     {notice && <p role="status" className="settings-notice">{notice}</p>}
     {!loaded && <p className="inbox-empty">Loading…</p>}

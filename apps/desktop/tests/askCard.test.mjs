@@ -174,7 +174,7 @@ test("a plan card lists each part with what it waits for, the time, and asks Go 
   assert.equal(view.title, "I'll do “October books” in 3 parts, about 12 minutes. Go?");
   assert.equal(view.summary, "1. Read October sales\n2. Read October purchases\n3. Work out the tax (after Read October sales and Read October purchases)");
   assert.equal(view.allow, "Go"); assert.equal(view.deny, "Not now"); assert.equal(view.risky, false);
-  assert.match(view.detail, /2 parts start together/); assert.match(view.detail, /still asks you first/);
+  assert.match(view.detail, /2 parts start together/); assert.match(view.detail, /always ask you\. Sending and posting ask too, unless you chose Full auto/);
 });
 
 test("saving a skill says Save it, and no engine words reach the owner on the plan card", () => {
@@ -198,7 +198,7 @@ test("hiring a ready-made employee says who they are, their job and what they ca
   const card = (tool_params) => askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "x", _meta: { tool_title: "Hire an employee", tool_params } } });
   const neha = card({ template: "neha", role: "Owner", job: "Pay everyone" });      // the tool ignores a role or job sent with a template
   assert.equal(neha.title, "Hire Neha (attendance and salary)?");
-  assert.match(neha.summary, /salary sheet.*search the web and run commands.*No browser, screen or connected apps.*asks you before/);
+  assert.match(neha.summary, /salary sheet.*search the web and run commands.*No browser, screen or connected apps.*always ask you/);
   assert.doesNotMatch(neha.summary, /Pay everyone/);
   assert.equal(card({ template: "priya", name: "Asha" }).title, "Hire Asha (sales executive)?");
   assert.match(card({ template: "someone" }).summary, /someone/);
@@ -321,7 +321,7 @@ test("an automation card says what starts it, who does it and what still asks", 
       task: "Enter each bill as a draft in Odoo", per_day: 15 } } } });
   assert.match(view.title, /^Whenever a new PDF file lands in D:\\Bills, let Isha start on it\?$/);
   assert.match(view.detail, /At most 15 jobs a day/);
-  assert.match(view.detail, /still asks you/);
+  assert.match(view.detail, /always ask you/);
   const share = askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "Share a skill",
     _meta: { tool_title: "Share a skill", tool_params: { employee: "Kiran", name: "Monthly GST summary", to: "everyone" } } } });
   assert.equal(share.title, "Share “Monthly GST summary” with everyone?");

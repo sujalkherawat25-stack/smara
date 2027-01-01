@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { goalLabel, goalRequest, type Goal } from "./goalApi";
 import { supportsApproval, type NativeTurn, type ViewItem } from "./nativeView";
 import { canKeepGoing, canPause, canResume, canStop, keepGoingText } from "./taskBoardView";
-import { ago, askedWords, taskEnded, taskSteps } from "./taskChatView";
+import { ago, askedWords, plainDetail, plainReport, taskEnded, taskSteps } from "./taskChatView";
+import { isFiller } from "./automations";
 import { groupTranscript } from "./toolCards";
 import { TranscriptItem } from "./TranscriptItem";
 import { ToolGroup } from "./ui/ToolCard";
@@ -94,9 +95,11 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, a
   const events = goal.events ?? [];
   const guidance = events.filter(event => event.kind === "feedback");
   // Before the conversation can be read, the worker's own activity lines say what it is doing.
-  const activity: ViewItem[] = steps.length ? [] : events.filter(event => event.kind === "activity").slice(-6)
-    .map(event => ({ id: `activity-${event.seq}`, kind: "separator", text: event.body.summary || event.kind }));
-  const report = String(goal.checkpoint?.summary || "").trim();
+  // Lines like "Checking the result" only mean something while they are the current step; the bar shows that one.
+  const activity: ViewItem[] = steps.length ? [] : events.filter(event => event.kind === "activity" && event.body.summary && !isFiller(event.body.summary))
+    .filter((event, index, all) => index === 0 || all[index - 1].body.summary !== event.body.summary).slice(-6)
+    .map(event => ({ id: `activity-${event.seq}`, kind: "separator", text: event.body.summary ?? "" }));
+  const report = plainReport(goal.checkpoint?.summary);
   const showReport = !!report && ["ready_for_review", "completed", "blocked"].includes(goal.state);
   const working = goal.state === "running" || goal.state === "queued";
   const row = (item: ViewItem) => <TranscriptItem item={item} busy={working} copied={false} onCopy={copy} onEdit={ignore} onPreviewFile={onPreviewFile} workspace={workspace} agentInitial={agentInitial} agentTone={agentTone} agentVoice={agentVoice} />;
@@ -127,7 +130,7 @@ export default function TaskChat({ goalId, agentName, agentInitial, agentTone, a
     </form>}
     <div className="task-chat-bar" data-state={goal.state}>
       <span className="task-chat-dot" aria-hidden="true" />
-      <span role="status">{goalLabel(goal.state)}{!taskEnded(goal) && goal.detail ? ` · ${goal.detail}` : ""}{goal.updated ? ` · ${ago(now - goal.updated)}` : ""}</span>
+      <span role="status">{goalLabel(goal.state)}{!taskEnded(goal) && goal.detail ? ` · ${plainDetail(goal.detail)}` : ""}{goal.updated ? ` · ${ago(now - goal.updated)}` : ""}</span>
       <span className="task-chat-actions">
         {!taskEnded(goal) && !serviceRunning && <button type="button" className="text-button" disabled={pending} onClick={onStartService}>Start background work</button>}
         {canKeepGoing(goal) && <button type="button" className="primary" disabled={pending} onClick={() => void act("keep_going")}>Keep going</button>}

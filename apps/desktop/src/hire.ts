@@ -57,7 +57,7 @@ export function hireRequest(entry: HireEntry, choice: HireChoice): Record<string
 
 /** One plain line on what the employee can use, for the card and the page. */
 export function canUseLine(canUse: string[] | undefined): string {
-  if (!canUse) return "Can use everything Smara can (asks you first)";
+  if (!canUse) return "Can use everything Smara can";
   const extra = [canUse.includes("browser") && "Smara's browser", canUse.includes("screen") && "your own browser and apps", canUse.includes("video") && "video tools", canUse.includes("accounts") && "your connected apps"].filter(Boolean);
   return extra.length ? `Files and documents, ${extra.join(", ")}` : "Files and documents only";
 }

@@ -124,6 +124,9 @@ const NATIVE_DEVELOPER_INSTRUCTIONS = [
   "Smara's web_search is built in; a separate Tavily MCP server is not required. Never inspect shell variables, credential files, or environment settings to find or reveal API keys, and never claim a key is missing based on shell probes. Never ask the user to paste a key into chat. If web_search is unavailable, direct them to Settings → Search & tools. If the provider rejects the saved key, say so and direct them to replace it there.",
 ].join(" ");
 
+/** The engine's answer for a chat that exists but has nothing saved in it yet. */
+const neverWritten = (reason: unknown) => /no rollout found for thread/i.test(String(reason));
+
 export default function NativeApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"models" | "memory" | "tools" | "browser" | "archived">("models");
@@ -365,7 +368,9 @@ export default function NativeApp() {
     try {
       const history: Item[] = [];
       for (const chat of [...olderChats].reverse()) {
-        const read = await client.request<{ thread: { id: string; turns?: NativeTurn[] } }>("thread/read", { threadId: chat.id, includeTurns: true });
+        const read = await client.request<{ thread: { id: string; turns?: NativeTurn[] } }>("thread/read", { threadId: chat.id, includeTurns: true })
+          .catch(reason => { if (neverWritten(reason)) return null; throw reason; });
+        if (!read) continue;          // nothing was ever written in it
         history.push({ id: `history-${chat.id}`, kind: "separator", text: `${threadLabel(chat)} · ${new Date(threadTime(chat)).toLocaleDateString()}` });
         for (const turn of read.thread.turns ?? []) for (const entry of turn.items) history.push(displayItem(entry));
       }
@@ -1064,6 +1069,7 @@ export default function NativeApp() {
   };
   const loadThread = async (client: NativeRpc, id: string) => {
     const generation = client.generation;
+    let neverStarted = false;
     openingRef.current = id;
     loadingThreadRef.current = true; setLoadingThread(true); setError(""); setStatus("Loading saved conversation…");
     try {
@@ -1090,8 +1096,14 @@ export default function NativeApp() {
       setStatus(resumeStatus(response.thread.turns ?? []));
       if (!active && turnSnapshots.current.has(id)) void sealTurn(id);
       return true;
-    } catch (reason) { if (client === clientRef.current && client.generation === generation) setError(String(reason)); return false; }
-    finally { openingRef.current = ""; loadingThreadRef.current = false; setLoadingThread(false); }
+    } catch (reason) {
+      if (client !== clientRef.current || client.generation !== generation) return false;
+      // A chat the engine made but nothing was ever written in (a job that stopped before its first step) has nothing to
+      // load: open a blank chat for this employee instead of showing the engine's message. The job itself still shows.
+      if (neverWritten(reason)) { neverStarted = true; setStatus("Ready"); return true; }
+      setStatus(""); setError(String(reason)); return false;
+    }
+    finally { openingRef.current = ""; loadingThreadRef.current = false; setLoadingThread(false); if (neverStarted) newConversation(); }
   };
   const selectThread = async (id: string) => {
     if (id === threadRef.current || lifecycleRef.current || loadingThreadRef.current || reviewBusyRef.current || !connected) return;
@@ -1718,8 +1730,8 @@ export default function NativeApp() {
       {draggingFiles && <div className="drop-hint" role="status">Drop pictures to add them to your message</div>}
       {goalInAnotherConversation && <div className="goal-other-chat" role="status"><span><strong>Background goal {goalLabel(currentGoal!.state).toLowerCase()}</strong><small>Chat and project activity are paused while it works.</small></span><button disabled={connecting || loadingThread} onClick={() => void openGoalConversation()}>Open task chat</button></div>}
       {uncertain && <div className="native-warning"><button onClick={() => void checkStatus()}>Check response status</button><button disabled={connecting || loadingThread} onClick={() => void recoverSession()}>Recover chat</button> The request may have been accepted. Your message will not be resent automatically.</div>}
-      {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} team={roster.roster} onRoster={setRoster} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
-      {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit agent" : "New agent"}><AgentForm draft={agentDraft} voices={roster.voices} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
+      {jobOpen && currentAgent && !settingsOpen && <JobPanel agent={currentAgent} team={roster.roster} onRoster={setRoster} onAutomations={() => { setJobOpen(false); setPanel("automations"); }} onEdit={() => { setJobOpen(false); editAgent(currentAgent); }} onClose={() => setJobOpen(false)} />}
+      {agentDraft && <div className="agent-form-panel" role="dialog" aria-modal="true" aria-label={agentDraft.id ? "Edit employee" : "New employee"}><AgentForm draft={agentDraft} voices={roster.voices} problem={agentProblem} disabled={navigationLocked} onChange={patch => setAgentDraft(current => current ? { ...current, ...patch } : current)} onSubmit={() => void submitAgent()} onCancel={() => setAgentDraft(null)} /></div>}
         <div className="native-transcript" aria-live="off" onScroll={event => { const pane = event.currentTarget; followRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80; }}>
         {!!workers.length && <section className="native-workers"><strong>Workers · {workers.filter(worker => worker.status === "completed").length}/{workers.length} complete · changes are not auto-merged</strong>{liveWorkers && <button disabled={connecting || loadingThread} title="Stops this chat's native runtime and all its workers; saved history is kept" onClick={() => void stopWorkers()}>Stop workers</button>}{workers.map(worker => <div key={worker.id}><code>{worker.id}</code> · {worker.status}{worker.activity && <span> · {worker.activity}{worker.lastActivityAt && ` · ${Math.max(0, Math.floor((activityClock - worker.lastActivityAt) / 1000))}s ago`}</span>} <button disabled={!connected || connecting || loadingThread} onClick={() => void inspectWorker(worker.id)}>Check status & checkout</button>{worker.cwd && <pre>{worker.cwd}</pre>}</div>)}</section>}
         {olderChats.length > 0 && earlierState !== "loaded" && <button className="text-button load-earlier" disabled={!connected || earlierState === "loading"} onClick={() => void loadEarlier()}>{earlierState === "loading" ? "Loading earlier conversations…" : `Show earlier conversations (${olderChats.length})`}</button>}
@@ -1796,7 +1808,7 @@ export default function NativeApp() {
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}
       {panel === "learned" && <LearnedPanel onClose={() => setPanel(null)} />}
       {panel === "routines" && <RoutinesPanel onClose={() => setPanel(null)} onHire={() => setPanel("hire")} />}
-      {panel === "automations" && <AutomationsPanel roster={roster} workspace={workspace} onClose={() => setPanel(null)} onDesk={() => setPanel("routines")} />}
+      {panel === "automations" && <AutomationsPanel roster={roster} workspace={workspace} onClose={() => setPanel(null)} onDesk={() => setPanel("routines")} onOpenAgent={openAgent} />}
       {panel === "hire" && <HirePanel roster={roster} locked={workLocked} onRoster={setRoster} onHired={(id, firstJob) => { setPanel(null); teachInChat(id, firstJob); }} onCustom={() => { setPanel(null); hireInChat(); }} onOpen={id => { setPanel(null); openAgent(id); }} onClose={() => setPanel(null)} />}
       {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
       {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={() => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(); }} />}

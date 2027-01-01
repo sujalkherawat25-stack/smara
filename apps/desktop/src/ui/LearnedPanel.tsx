@@ -18,7 +18,7 @@ export default function LearnedPanel({ onClose }: { onClose: () => void }) {
   };
   return <section className="learned-panel" aria-label="What Smara has learned">
     <header className="task-board-head"><div><h2>What Smara has learned</h2></div><button onClick={onClose}>Back to chat</button></header>
-    <p>When you show Smara how you like a job done, it can save the steps so the next time is faster. It always asks you first, and you can make it forget anything here.</p>
+    <p>When you show Smara how you like a job done, it can save the steps so the next time is faster. It asks before saving one, unless you chose Full auto, and you can make it forget anything here.</p>
     {error && <p className="native-error" role="alert">{error}</p>}
     {items && !items.length && <p>Nothing yet. After Smara finishes a job with many steps, tap <b>Save how I did this</b> under its answer, and it will show up here.</p>}
     <ul className="learned-list">{(items ?? []).map(item => <li key={`${item.agent_id}/${item.name}`}>
