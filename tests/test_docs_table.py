@@ -270,8 +270,20 @@ def test_formulas_compare_text_and_broken_lists_say_what_is_wrong(ws):
         {"name": "After", "formula": "IF([Party] == 'shree balaji  stores', [Pending INR] - 45000, IF(\"Narmada Agro\" == [Party], 0, [Pending INR]))"},
         {"name": "Others", "formula": "[Party] != 'Rana Foods'"}], "totals": [{"column": "After", "op": "sum"}, {"column": "Others", "op": "sum"}]}, ws)
     assert out["rows"] == [[25000 + 27300, 2]]
+    excel = nd.call("table_calc", {"path": "dues.csv", "add_columns": [{"name": "Rana", "formula": "IF([Party] = 'Rana Foods', 1, 0)"}],
+                                   "where": [{"column": "Rana", "op": "=", "value": 1}], "totals": [{"column": "Pending INR", "op": "sum"}]}, ws)
+    assert excel["rows"] == [[27300]]                          # a single = compares, as in Excel
     for formula, says in [("[Party] > 'A'", "== or !="), ("'Rana' + 1", "compared with a column")]:
         with pytest.raises(nd.DocsError, match=says):
             nd.call("table_calc", {"path": "dues.csv", "add_columns": [{"name": "X", "formula": formula}], "totals": [{"column": "X", "op": "sum"}]}, ws)
     with pytest.raises(nd.DocsError, match="totals must be a list of objects"):
         nd.call("table_calc", {"path": "dues.csv", "totals": ['[{"column": "Pending INR"', 'op": "sum"}]']}, ws)
+
+
+def test_doc_read_opens_csv_and_text_files(ws):
+    """2 Jan 2027: every bill check began with doc_read refusing the open-orders .csv."""
+    Path(ws, "orders.csv").write_bytes("PO No,Supplier,Rate INR\nPO-26-042,Gujarat Tin Packs,96\n".encode("utf-8-sig"))
+    Path(ws, "notes.txt").write_bytes("Café order – 5 tins".encode("cp1252"))
+    read = nd.call("doc_read", {"path": "orders.csv"}, ws)
+    assert read["text"].splitlines() == ["PO No,Supplier,Rate INR", "PO-26-042,Gujarat Tin Packs,96"] and read["next_offset"] is None
+    assert nd.call("doc_read", {"path": "notes.txt"}, ws)["text"] == "Café order – 5 tins"

@@ -155,9 +155,9 @@ def test_bad_content_is_refused_with_a_plain_reason(ws):
 
 
 def test_reading_refuses_other_kinds_and_pages_long_files(ws):
-    (Path(ws) / "a.txt").write_text("x")
+    (Path(ws) / "a.zip").write_text("x")
     with pytest.raises(nd.DocsError, match="docx, .xlsx"):
-        nd.call("doc_read", {"path": "a.txt"}, ws)
+        nd.call("doc_read", {"path": "a.zip"}, ws)
     rows = [[f"row {i}", i] for i in range(1000)]
     nd.call("doc_make_xlsx", {"path": "big", "sheets": [{"name": "S", "header": ["a", "b"], "rows": rows}]}, ws)
     page = nd.call("doc_read", {"path": "big.xlsx"}, ws)

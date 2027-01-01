@@ -365,6 +365,7 @@ class _Formula:
             return f"_c({len(names) - 1})"
         source = re.sub(r"(['\"])(.*?)\1", word, str(text))
         source = re.sub(r"\[([^\]]+)\]", keep, source)
+        source = re.sub(r"(?<![<>=!])=(?!=)", "==", source)       # [Status] = 'Paid', as Excel writes it
         for column in sorted(columns, key=len, reverse=True):
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_ ]*", column):
                 pattern = r"(?<![\w\"])" + re.escape(column) + r"(?![\w\"])"
