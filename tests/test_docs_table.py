@@ -235,3 +235,13 @@ def test_look_only_works_figures_out_but_saves_no_file(tmp_path, monkeypatch):
     assert step["saved"].startswith(".smara-work/")
     mode[0] = "normal"                                                                 # the owner pressed Switch to Auto
     assert nd.call("table_calc", {"path": "s.csv", "save_as": "top.xlsx"}, tmp_path)["saved"] == "top.xlsx"
+
+
+def test_a_result_made_again_replaces_smaras_own_file_not_the_owners(tmp_path):
+    # 1 Jan 2027: redoing Customer_Outstanding.xlsx left "(2)" and "(3)" copies in the owner's folder.
+    (tmp_path / "s.csv").write_text("Item,Qty\nA,1\nB,2\n", encoding="utf-8")
+    first = nd.call("table_calc", {"path": "s.csv", "save_as": "out.xlsx"}, tmp_path)["saved"]
+    again = nd.call("table_calc", {"path": "s.csv", "save_as": "out.xlsx", "replace": True}, tmp_path)["saved"]
+    assert first == again == "out.xlsx" and not (tmp_path / "out (2).xlsx").exists()
+    (tmp_path / "mine.xlsx").write_bytes((tmp_path / "out.xlsx").read_bytes())      # the owner's own file
+    assert nd.call("table_calc", {"path": "s.csv", "save_as": "mine.xlsx", "replace": True}, tmp_path)["saved"] == "mine (2).xlsx"

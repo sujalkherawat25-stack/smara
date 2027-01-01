@@ -135,7 +135,8 @@ TOOLS = [
                            "them out: only after checking they should not count, and the answer must say so"},
            "save_as": {"type": "string", "description": "Optional new .xlsx or .csv file for the whole result, e.g. crm/leads_clean.xlsx"},
            "in_between": {"type": "boolean", "description": "true when the saved result only feeds another table_calc (a step on the way): it "
-                          "goes in .smara-work/ instead of among the owner's files; use the path it returns in the next call"}},
+                          "goes in .smara-work/ instead of among the owner's files; use the path it returns in the next call"},
+           "replace": _REPLACE},
           ["path"], readonly=True),
     _tool("sheet_edit", "Change cells in an Excel file that is already there and keep everything else in it: look, widths, formulas, charts, other "
           "sheets. No Excel or screen access needed. Use it instead of making the workbook again. For a rule over many rows (10% up on "
@@ -589,7 +590,7 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
     if name == "table_calc":
         from . import docs_table
         spec = _spec(arguments, {"path", "sheet", "combine", "join", "source_column", "add_columns", "where", "dedupe", "group_by", "totals", "sort",
-                                 "limit", "columns", "save_as", "skip_unread", "in_between"})
+                                 "limit", "columns", "save_as", "skip_unread", "in_between", "replace"})
         try:
             answer, header, table = docs_table.calculate(root, spec, lambda value, must: _inside(root, value, must))
         except docs_table.TableError as exc:
@@ -613,7 +614,8 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
             if suffix == ".xlsx" and (len(table) > build.MAX_ROWS or len(header) > build.MAX_COLS):
                 raise DocsError(f"An Excel result holds up to {build.MAX_ROWS:,} rows and {build.MAX_COLS} columns; save it as .csv instead")
             # A step on the way takes the place of Smara's own earlier one of that name, so the next call reads what this one worked out.
-            path = _new_path(root, wanted, suffix, replace=bool(spec.get("in_between")))
+            # 1 Jan 2027: a redo of its own result under the same name left "(2)" and "(3)" copies in the owner's folder.
+            path = _new_path(root, wanted, suffix, replace=bool(spec.get("in_between") or spec.get("replace")))
             if suffix == ".csv":
                 import csv
                 with path.open("w", newline="", encoding="utf-8-sig") as handle:
