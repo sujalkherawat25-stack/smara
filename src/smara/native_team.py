@@ -307,7 +307,24 @@ def _tasks(employee: str = "") -> list[dict]:
         if _caller() and spec.get("parent") == _caller() and goal.get("state") not in FINISHED:
             entry["important"] = DONT_WAIT
         out.append(entry)
-    return out[:40]
+    return out
+
+
+TASKS_SHOWN, TASK_CHARS = 15, 160     # team_tasks must fit in one tool answer, which the engine cuts in the middle when long
+
+
+def _task_list(tasks: list[dict]) -> dict:
+    """team_tasks: open work first, then the newest finished, each in a line. 40 tasks with 600 characters each would run past one
+    tool answer and lose the middle, as team_list did (1 Jan 2027). team_result reads any task's whole report."""
+    def short(text: str) -> str:
+        return text if len(text) <= TASK_CHARS else text[:TASK_CHARS].rstrip() + " …"
+    done = {"completed", "stopped"}
+    ordered = [t for t in tasks if t.get("state") not in done] + [t for t in tasks if t.get("state") in done]
+    shown = [{**t, "task": short(str(t.get("task") or "")), "progress": short(str(t.get("progress") or ""))} for t in ordered[:TASKS_SHOWN]]
+    out: dict = {"tasks": shown}
+    if len(ordered) > TASKS_SHOWN:
+        out["not_shown"] = f"{len(ordered) - TASKS_SHOWN} older tasks. team_result with a task id reads any task's whole report."
+    return out
 
 
 def _result(task: str) -> dict:
@@ -652,7 +669,7 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
         who = ""
         if args.get("employee"):
             who = _find(_settings(), args["employee"])["id"]
-        return {"tasks": _tasks(who)}
+        return _task_list(_tasks(who))
     if name == "team_result":
         return _result(args.get("task"))
     if name == "team_hire" and args.get("template"):

@@ -439,3 +439,15 @@ def test_a_routine_that_names_a_dated_file_is_checked_before_it_is_set_up(ledger
     for name in ("Sales_Register_Dec2026.xlsx", "bank-2026-12-31.csv", "GSTR2B_122026.pdf", "daybook_31-12-2026.csv"):
         assert team.dated_files("read " + name) == [name], name
     assert team.dated_files("read Purchase_Orders_Open.csv and stock.xlsx") == []
+
+
+def test_team_tasks_fits_in_one_answer_with_open_work_first(setup, monkeypatch):
+    many = [{"id": f"g{i}", "employee": "kiran", "state": "completed", "task": "Check the ledger " * 40, "progress": "Done " * 100}
+            for i in range(40)]
+    many.insert(30, {"id": "open1", "employee": "rohan", "state": "running", "task": "Chase dues", "progress": ""})
+    monkeypatch.setattr(team, "_tasks", lambda employee="": many)
+    out = team.call("team_tasks", {})
+    assert out["tasks"][0]["id"] == "open1" and len(out["tasks"]) == team.TASKS_SHOWN
+    assert out["not_shown"].startswith("26 older tasks")
+    assert all(len(t["task"]) <= team.TASK_CHARS + 2 for t in out["tasks"])
+    assert len(json.dumps(out)) < 8000, len(json.dumps(out))

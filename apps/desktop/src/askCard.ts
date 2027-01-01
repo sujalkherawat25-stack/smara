@@ -42,7 +42,7 @@ function parseToolMessage(message: string): { tool: string; target: string } | n
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Start a job when something arrives": "team_trigger", "Share a skill": "skill_share", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget", "Plan a job": "job_plan" };
+const TEAM_TITLES: Record<string, string> = { "Hire an employee": "team_hire", "Change an employee": "team_update", "Remember a rule": "team_remember", "Set up a routine": "team_routine", "Start a job when something arrives": "team_trigger", "Share a skill": "skill_share", "Remove an employee": "team_remove", "Save a skill": "skill_save", "Forget a skill": "skill_forget", "Plan a job": "job_plan", "Approve a skill routine": "skill_routine_approve" };
 function toolFromTitle(title: string): string { return TEAM_TITLES[title] ?? ""; }
 
 /** Ready-made employees Smara can hire by `template` (native_hire.CATALOG; tests/test_native_hire.py keeps the two the same). */
@@ -67,7 +67,7 @@ const CLIENT_DESK = ["crm", "cadesk"];
 const BOOK_KEEPERS = ["isha", "billing"];
 
 /** Team changes (hire, change, remember) in the owner's words: who, what, and the job text to check. */
-function teamView(server: string, tool: string, params: Record<string, unknown>): AskView | null {
+function teamView(server: string, tool: string, params: Record<string, unknown>, plain = ""): AskView | null {
   if (server !== "smara_team" && tool !== "job_plan" && !tool.startsWith("team_") && !tool.startsWith("skill_")) return null;
   const who = str(params.name) || str(params.employee);
   if (tool === "team_hire" && str(params.template)) {
@@ -100,7 +100,7 @@ function teamView(server: string, tool: string, params: Record<string, unknown>)
     // Skill tools name the employee by id ("kiran", "zoya-1a2b3c"); show it as a name.
     const id = str(params.employee).replace(/-[0-9a-f]{6}$/, "");
     const employee = id ? id.charAt(0).toUpperCase() + id.slice(1) : "";
-    return skillView(tool, employee, params);
+    return skillView(tool, employee, params, plain);
   }
   if (tool === "job_plan") return planView(params);
   if (tool === "team_remove") return { kind: "team", title: `Remove ${who || "this employee"} from the team?`,
@@ -156,7 +156,7 @@ function planView(params: Record<string, unknown>): AskView {
 }
 
 /** Teaching or forgetting a workflow: the owner checks the exact steps the employee will follow from now on. */
-function skillView(tool: string, who: string, params: Record<string, unknown>): AskView | null {
+function skillView(tool: string, who: string, params: Record<string, unknown>, plain = ""): AskView | null {
   if (tool === "skill_save") {
     const steps = Array.isArray(params.steps) ? params.steps.map(String) : str(params.steps).split(/\r?\n/).filter(Boolean);
     const extra = [str(params.output) && `Output: ${str(params.output)}`,
@@ -165,6 +165,14 @@ function skillView(tool: string, who: string, params: Record<string, unknown>): 
     return { kind: "team", title: `Teach ${who || "this employee"} “${str(params.name) || "this workflow"}”?`,
       summary: [`Use when: ${str(params.when_to_use)}`, steps.map((step, i) => `${i + 1}. ${step}`).join("\n")].join("\n\n"),
       detail: extra, risky: false, allow: "Save it", deny: "Not now" };
+  }
+  if (tool === "skill_routine_approve") {
+    // The card exactly as the PC made and keeps it (native_mandates), never the model's words. Without it the owner saw the
+    // engine's raw "Allow the smara_team MCP server to run tool" line (1 Jan 2027 audit).
+    const name = /^(.{1,40}?) can run "/.exec(plain)?.[1] || who || "your employee";
+    return { kind: "team", title: `Let ${name} run “${str(params.name) || "this skill"}” by itself from now on?`,
+      summary: plain || "The routine's card could not be read. Say Not now and ask to see the card again.",
+      detail: "", risky: false, allow: plain ? "Yes, every time" : "Allow", deny: "Not now" };
   }
   if (tool === "skill_forget") return { kind: "team", title: `Should ${who || "this employee"} forget “${str(params.name)}”?`,
     summary: "They will stop following this workflow. You can teach it again any time.", detail: "", risky: true };
@@ -186,7 +194,10 @@ export function clientDeskView(tool: string, plain: string, params: Record<strin
   if (tool === "crm_payment") return { kind: "tool", title: "Record a payment?", summary: plain || "A payment against a fee bill. The PC could not show which; if unsure, say Don't record.",
     detail: "", risky: true, allow: "Record it", deny: "Don't record" };
   const titles: Record<string, string> = { crm_import: "Add these to your client book?", crm_contact: "Change a client's address?",
-    crm_due_date: "Change a due date for every client?", crm_settings: "Change the client desk's settings?" };
+    crm_due_date: "Change a due date for every client?", crm_settings: "Change the client desk's settings?",
+    crm_merge: "Merge these two client records?" };
+  if (tool === "crm_settings" && !plain && !changesSomething(params))
+    return { kind: "tool", title: "Read the client desk's settings?", summary: "Nothing changes.", detail: "", risky: false };
   return { kind: "tool", title: titles[tool] ?? "Allow this client desk step?", summary: plain || toolWords(tool), detail: "", risky: tool === "crm_contact" };
 }
 
@@ -210,6 +221,27 @@ export function odooView(tool: string, plain: string): AskView {
     summary: plain || `${toolWords(tool)} in your Odoo. The PC could not show the figures; if unsure, say ${commit[2]}.` };
   return { kind: "tool", title: "Save this draft in your Odoo?", detail: "", risky: false, allow: "Save draft", deny: "Not now",
     summary: plain || `${toolWords(tool)}: a draft in your Odoo. Nothing is sent, confirmed or posted.` };
+}
+
+/** An export desk step (native_export). The words come from the PC (native_views): the details as they will be saved, the payment
+ * and what it settles, or the invoice being cancelled. Without a card of its own the owner saw the engine's raw tool line. */
+export function exportView(tool: string, plain: string, params: Record<string, unknown>): AskView {
+  if (tool === "export_setup" && !plain && !changesSomething(params))
+    return { kind: "tool", title: "Read your export desk's details?", summary: "Nothing changes.", detail: "", risky: false };
+  const asks: Record<string, [string, string, string, boolean]> = {
+    export_setup: ["Save your export details?", "Save", "Not now", false],
+    export_payment_no_document: ["Record a payment no bank document shows?", "Record it", "Don't record", true],
+    export_match: ["Mark these invoices as paid?", "Mark paid", "Not now", true],
+    export_cancel: ["Cancel this export invoice?", "Cancel it", "Keep it", true],
+  };
+  const ask = asks[tool] ?? ["Allow this export desk step?", "Allow", "Not now", false];
+  return { kind: "tool", title: ask[0], detail: "", risky: ask[3], allow: ask[1], deny: ask[2],
+    summary: plain || `${toolWords(tool)} on your export desk. The PC could not show the details; if unsure, say ${ask[2]}.` };
+}
+
+/** A settings tool called with nothing to set only reads what is saved (native_ask_policy.reads_settings_only). */
+function changesSomething(params: Record<string, unknown>): boolean {
+  return Object.values(params).some(value => value !== null && value !== undefined && value !== "");
 }
 
 /** A business book step (native_books). The words come from the PC (native_views): the draft, payment or change as the book holds it,
@@ -348,7 +380,7 @@ export function askView(request: { method: string; params: Record<string, unknow
   const upload = uploadWarning(request);
   if (upload) return { kind: "tool", title: /A PICTURE/.test(upload) ? "Send a picture to be read?" : "Upload a file to Sarvam?",
     summary: upload, detail: str(params.question).slice(0, 2000), risky: true };
-  const team = teamView(server, str(meta.tool_name) || toolFromTitle(str(meta.tool_title)), params);
+  const team = teamView(server, str(meta.tool_name) || toolFromTitle(str(meta.tool_title)), params, str(meta.smara_summary));
   if (team) return team;
   if (server === "smara_docs" && (str(meta.tool_name) || /tool\s+"?([A-Za-z0-9_.-]+)"?/.exec(message)?.[1]) === "file_replace") {
     return { kind: "files", title: `Replace ${str(params.path) || "your file"}?`,
@@ -367,6 +399,7 @@ export function askView(request: { method: string; params: Record<string, unknow
   if (server === "smara_crm") return clientDeskView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain, params);
   if (server === "smara_odoo") return odooView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain);
   if (server === "smara_books") return booksView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain);
+  if (server === "smara_export") return exportView(str(meta.tool_name) || parseToolMessage(message)?.tool || "", plain, params);
   if (plain && server === "smara_readers") {
     return { kind: "browser", title: "Open this web address?", summary: plain.replace(/^Open this web address\? /, ""), detail: message, risky: false };
   }
