@@ -624,3 +624,23 @@ def test_a_chat_with_the_owner_always_has_the_browser_without_any_setting(tmp_pa
         assert "mcp_servers.playwright.enabled=true" not in background             # unattended work does not get one by default
     finally:
         adapter.server.server_close(); adapter.client.close()
+
+
+def test_cached_and_thinking_tokens_reach_the_engine_in_both_provider_shapes():
+    # 1 Jan 2027: they were dropped, so every Desktop run looked 0% cached and its cost could not be worked out.
+    for usage in ({"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "prompt_tokens_details": {"cached_tokens": 60},
+                   "completion_tokens_details": {"reasoning_tokens": 15}},
+                  {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "prompt_cache_hit_tokens": 60,
+                   "completion_tokens_details": {"reasoning_tokens": 15}}):
+        with ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "test", "")) as adapter:
+            events = []
+            adapter._stream(stream_chunks({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}, {"choices": [], "usage": usage}),
+                            SimpleNamespace(_event=events.append), {})
+            got = events[-1]["response"]["usage"]
+            assert got["input_tokens_details"] == {"cached_tokens": 60} and got["output_tokens_details"] == {"reasoning_tokens": 15}
+    with ResponsesAdapter(ChatEndpoint("http://127.0.0.1", "test", "")) as adapter:     # a provider that says nothing: no made-up zeros
+        events = []
+        adapter._stream(stream_chunks({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]},
+                                      {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}}),
+                        SimpleNamespace(_event=events.append), {})
+        assert set(events[-1]["response"]["usage"]) == {"input_tokens", "output_tokens", "total_tokens"}

@@ -784,6 +784,15 @@ class ResponsesAdapter:
         reported_usage = None
         if all(isinstance(usage.get(key), int) and usage[key] >= 0 for key in ("prompt_tokens", "completion_tokens", "total_tokens")):
             reported_usage = {"input_tokens": usage["prompt_tokens"], "output_tokens": usage["completion_tokens"], "total_tokens": usage["total_tokens"]}
+            # 1 Jan 2027: the part served from the provider's cache and the thinking tokens were dropped here, so every Desktop
+            # run looked 0% cached and cost could not be worked out. Both shapes providers use are read, as the server does.
+            prompt_details, completion_details = usage.get("prompt_tokens_details") or {}, usage.get("completion_tokens_details") or {}
+            cached = (prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None) or usage.get("prompt_cache_hit_tokens")
+            thinking = completion_details.get("reasoning_tokens") if isinstance(completion_details, dict) else None
+            if isinstance(cached, int) and 0 < cached <= usage["prompt_tokens"]:
+                reported_usage["input_tokens_details"] = {"cached_tokens": cached}
+            if isinstance(thinking, int) and 0 < thinking <= usage["completion_tokens"]:
+                reported_usage["output_tokens_details"] = {"reasoning_tokens": thinking}
         response.update(status="completed", output=items, usage=reported_usage)
         handler._event({"type": "response.completed", "response": response})
         return response
