@@ -168,6 +168,25 @@ def small_talk(text: str) -> bool:
     return bool(_SMALL_TALK.match((text or "").strip()))
 
 
+SWIGGY_TOOL = re.compile(r"conn_swiggy_(?:food|instamart)")
+
+
+def used_swiggy(request) -> bool:
+    """This turn called Swiggy Food or Instamart. The Swiggy MCP connector's rules: its answers serve the order at hand only, so a turn that used
+    them is never saved to long-term memory (the Hosted connector keeps the same rule)."""
+    inputs = request.get("input", [])
+    if not isinstance(inputs, list):
+        return False
+    for item in reversed(inputs):
+        if not isinstance(item, dict):
+            continue
+        if item.get("role") == "user" and item.get("type", "message") == "message":
+            return False                                        # only this turn's steps, back to the owner's message
+        if item.get("type") in {"function_call", "custom_tool_call", "mcp_call"} and SWIGGY_TOOL.search(" ".join(str(item.get(key) or "") for key in ("namespace", "name", "server_label"))):
+            return True
+    return False
+
+
 def conversation(request, headers=None):
     """Identify a root user turn, excluding compaction, worker and tool history."""
     metadata = request.get("client_metadata") or {}
@@ -233,6 +252,8 @@ class ConversationMemory:
         info = conversation(request, headers)
         if info is None:
             return None
+        if used_swiggy(request):
+            return None      # nothing recalled into, and nothing saved from, a turn that used Swiggy's answers
         if small_talk(info["user"]):
             return None      # "hi", "thanks", "ok": no remote recall round trip before a two-word reply
         with self.lock:

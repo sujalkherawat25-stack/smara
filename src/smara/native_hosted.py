@@ -82,6 +82,23 @@ def missing_details(summary: str, evidence: list) -> str:
     return "\n".join(lines) if pointer or short_note else ""
 
 
+def swiggy_brands(session_id: str) -> list[str]:
+    """'Powered by Swiggy' / 'Powered by Instamart' for each Swiggy service this job's chat used (the Swiggy MCP connector's rules: every place
+    that shows its results says so, a phone message included). Read from the job's own engine record on this PC."""
+    if not session_id or not re.fullmatch(r"[A-Za-z0-9-]{8,80}", session_id):
+        return []
+    from .native_runtime import runtime_home
+    found: set[str] = set()
+    try:
+        for path in (runtime_home() / "sessions").rglob(f"*{session_id}.jsonl"):
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            found |= {"Powered by Swiggy"} if "conn_swiggy_food" in text else set()
+            found |= {"Powered by Instamart"} if "conn_swiggy_instamart" in text else set()
+    except OSError:
+        return []
+    return sorted(found, key=lambda brand: brand != "Powered by Swiggy")
+
+
 def phone_text(summary: str, files: str, workspace: str, goal_id: str) -> str:
     """The reply as it fits in one chat message. A longer one is saved whole on the PC, and the message says where."""
     if len(summary) + len(files) <= PHONE_CHARS:
@@ -594,6 +611,9 @@ class HostedConnector:
             paused = self.pause_unfinished_jobs(goal_id)
             if paused:
                 files += f"\n\nNot finished, now paused on your PC: the job of {', '.join(paused)}."
+        brands = [b for b in swiggy_brands(str(goal.get("session_id") or "")) if b not in summary]
+        if brands:
+            summary += "\n\n" + " · ".join(brands)
         reply = phone_text(summary, files, workspace, goal_id)
         report = {"state": DONE[state], "summary": reply, **({"needs_owner": True} if needs_owner else {})}
         if offers:            # saved before it is sent: the owner's tap must find it even if this PC restarts meanwhile

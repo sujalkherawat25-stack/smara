@@ -48,6 +48,7 @@ import TaskChat from "./TaskChat";
 import { chatTask, takesGuidance } from "./taskChatView";
 import { requestQuestions, waitingReason } from "./chatStatus";
 import NativeAskCard from "./NativeAskCard";
+import { attributed } from "./swiggy";
 import type { ArchivedActions } from "./NativeArchived";
 import { HIRE_STARTER, MANAGER_ID, blocksChat, changesTeam, initials, memberStatus, newMembers, sameRoster, splitRoster } from "./team";
 import JobPanel from "./ui/JobPanel";
@@ -1426,12 +1427,12 @@ export default function NativeApp() {
   const lookNote = lookOnlyHidden ? "" : lookOnlyNote(mode, busy || stoppedHere, teamGoals.map(goal => goal.state));
   const finishedShown = finishedNotes.filter(note => note.tone !== "attention" || !waitingOnYou.some(item => item.goalId === note.goalId));
   const guiding = !!shownTask && !busy && takesGuidance(shownTask);
-  const transcriptItems: Item[] = [...earlier, ...items].filter(item => !shownTask || (item.id !== `goal-user-${shownTask.id}` && item.id !== `goal-start-${shownTask.id}`));
+  const transcriptItems: Item[] = attributed([...earlier, ...items]).filter(item => !shownTask || (item.id !== `goal-user-${shownTask.id}` && item.id !== `goal-start-${shownTask.id}`));
   const windowed = visibleWindow(transcriptItems, visibleLimit);
   const offer = !mineApprovals.length && !goalWorking && !goalPending && !uncertain ? skillOffer(transcriptItems, busy) : null;
   const agentThreads = chatsForAgent(threads, roster, selectedAgent || roster.default);
   const currentAgent = agentById(roster, selectedAgent || roster.default);
-  const askCard = mineApprovals[0] ? <NativeAskCard key={String(mineApprovals[0].id)} request={mineApprovals[0]} waiting={mineApprovals.length} relevant={approvalRelevant(mineApprovals[0])} agentName={currentAgent?.name ?? "Smara"}
+  const askCard = mineApprovals[0] ? <NativeAskCard key={String(mineApprovals[0].id)} request={mineApprovals[0]} waiting={mineApprovals.length} relevant={approvalRelevant(mineApprovals[0])} agentName={currentAgent?.name ?? "Smara"} chat={items}
           onDecide={(allow, extras) => void decide(mineApprovals[0], allow, extras)} onAnswer={given => void answerQuestions(mineApprovals[0], given)}
           onOpenOwner={typeof mineApprovals[0].params.threadId === "string" && threads.some(thread => thread.id === mineApprovals[0].params.threadId) && mineApprovals[0].params.threadId !== threadId ? () => void selectThread(String(mineApprovals[0].params.threadId)) : undefined} /> : null;
   const avatarInitial = currentAgent?.id === MANAGER_ID ? "S" : currentAgent ? initials(currentAgent.name) : "S";

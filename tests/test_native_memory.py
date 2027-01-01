@@ -433,3 +433,27 @@ def test_status_says_memory_comes_from_the_account(isolated, monkeypatch):
     monkeypatch.setattr(hosted_memory, "status", lambda: {"connected": True, "shop": "Synthetic Shop", "enabled": True})
     value = memory.status(isolated)
     assert value["via"] == "smara" and value["account"] == {"signed_in": True, "on": True, "shop": "Synthetic Shop"}
+
+
+@pytest.mark.parametrize("call", [{"type": "function_call", "namespace": "mcp__conn_swiggy_food", "name": "get_food_cart", "arguments": "{}"},
+                                  {"type": "function_call", "name": "mcp__conn_swiggy_instamart__get_cart", "arguments": "{}"}])
+def test_a_turn_that_used_swiggy_is_never_saved_to_memory(isolated, call):
+    # Swiggy's answers serve the order at hand only: nothing from such a turn goes to long-term memory.
+    enable()
+    req = request("order my usual rolls")
+    req["input"].extend([call, {"type": "function_call_output", "output": '{"items": [{"name": "Roll", "price": 119}]}'}])
+    bridge, sdk, _, ticket = prepare(isolated, req=req)
+    assert ticket is None
+    bridge.capture(ticket, response("Your cart: 1 x Roll, Rs 119")); bridge.pump()
+    assert not rows() and not [call for call in sdk.calls if call[0] == "add"]
+
+
+def test_swiggy_in_an_earlier_turn_does_not_stop_todays_memory(isolated):
+    enable()
+    req = request("what is my meeting preference")
+    req["input"][:0] = [{"role": "user", "content": "order rolls"},
+                        {"type": "function_call", "namespace": "mcp__conn_swiggy_food", "name": "get_food_cart", "arguments": "{}"}]
+    bridge, _, _, ticket = prepare(isolated, req=req)
+    assert ticket is not None
+    bridge.capture(ticket, response("Mornings")); bridge.pump()
+    assert rows()

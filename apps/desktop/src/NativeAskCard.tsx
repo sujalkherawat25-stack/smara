@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { askView } from "./askCard";
-import { supportsApproval } from "./nativeView";
+import { askView, type AskView } from "./askCard";
+import { swiggyAsk } from "./swiggy";
+import { supportsApproval, type ViewItem } from "./nativeView";
 import { requestQuestions } from "./chatStatus";
 
 type Request = { id: string | number; method: string; params: Record<string, unknown> };
@@ -12,8 +13,10 @@ type Question = NonNullable<ReturnType<typeof requestQuestions>>[number];
  * Allow: a card can appear under a key the owner pressed for something else (Enter in the message box, Space), and that key must
  * not approve it.
  */
-export default function NativeAskCard({ request, waiting, relevant, agentName, onDecide, onAnswer, onOpenOwner }: {
+export default function NativeAskCard({ request, waiting, relevant, agentName, chat, onDecide, onAnswer, onOpenOwner }: {
   request: Request; waiting: number; relevant: boolean; agentName: string;
+  /** The chat the card belongs to: a Swiggy order card shows Swiggy's own cart from it. */
+  chat?: ViewItem[];
   onDecide: (allow: boolean, extras?: { pictures?: string[] }) => void; onAnswer: (answers: Record<string, string>) => void; onOpenOwner?: () => void;
 }) {
   const [showDetail, setShowDetail] = useState(false);
@@ -45,7 +48,7 @@ export default function NativeAskCard({ request, waiting, relevant, agentName, o
     <div className="ask-actions"><button className="primary" disabled={questions.some(question => !(answers[question.id] ?? "").trim())} onClick={() => onAnswer(answers)}>Continue</button></div>
   </section>;
 
-  const view = askView(request);
+  const view: AskView = swiggyAsk(request, chat) ?? askView(request);
   const canAnswer = supportsApproval(request.method, request.params);
   return <section ref={card} tabIndex={-1} className={`ask-card${view.risky ? " ask-risky" : ""}`} aria-label={view.title} data-kind={view.kind}>
     <header><span className="ask-badge">{view.risky ? "Needs your OK · outward step" : "Needs your OK"}</span>{more}</header>
