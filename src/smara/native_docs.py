@@ -118,7 +118,7 @@ TOOLS = [
            "add_columns": {"type": "array", "items": {"type": "object"}, "description": "[{name, formula: '[Quantity] * [UnitPrice]'} or "
                            "{name, lookup: {column: 'Stage', values: {'New': 0.1, 'Won': 1}, default?}} or {name, phone10: 'Mobile'} or "
                            "{name, count: {value: 'P' or ['P', 'WO']}} (how many cells in the row hold that value, e.g. days present in an "
-                           "attendance row; leave columns out to count the whole row, or list every column to count, with partial: true when some are left out on purpose)]. Put [brackets] around column names in formulas; + - * / < <= > >= == != IF(test, yes, no) ROUND(x, places) "
+                           "attendance row; leave columns out to count the whole row, or list every column to count, with partial: true when some are left out on purpose)]. Put [brackets] around column names in formulas; + - * / < <= > >= == != ([Party] == 'Kaveri Foods' for text) IF(test, yes, no) ROUND(x, places) "
                            "ABS MIN(a, b) MAX(a, b) CEILING(x, multiple), and GSTIN_CHECK([GSTIN column]) (valid, or what is wrong: shape or check character)."},
            "where": {"type": "array", "items": {"type": "object"}, "description": "[{column, op, value}], all must hold. op: = != > >= < <= "
                      "contains, not contains, starts with, not starts with, in, not in (value a list), empty, not empty. "

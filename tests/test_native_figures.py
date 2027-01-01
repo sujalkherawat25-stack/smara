@@ -128,7 +128,7 @@ def test_the_held_draft_stays_in_front_of_the_model_for_the_rest_of_the_turn_and
     from smara.native_provider import translate_request
     kept = native_figures.Kept()
     response = {"output": [{"type": "function_call", "call_id": "call-9", "name": "table_calc", "arguments": "{}"}]}
-    kept.keep("chat-1", "Overdue after the 31 Dec payments: ₹1,94,650", "Before this answer reaches the owner: ...", response)
+    kept.keep("chat-1", "Overdue after the 31 Dec payments: ₹1,94,650", "Automatic check, not from the owner: ...", response)
     follow = request(*read(DAY_BOOK), {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Working them out."}]},
                      *read('{"rows": [[194650]]}', name="table_calc", call="call-9"))
     payload, _ = translate_request(follow, "test")

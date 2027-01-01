@@ -354,12 +354,17 @@ class _Formula:
     """Arithmetic over columns: Quantity * UnitPrice, [Value (Rs)] * 0.4, ROUND([Amount] / 1.18, 2). Decimals throughout."""
 
     def __init__(self, text: str, columns: list[str]):
-        names = []
+        names, self.words = [], []
+
+        def word(match):          # 'Shree Balaji Stores': text to compare a column with, kept apart so no column name inside it is read
+            self.words.append(match.group(2))
+            return f"_s({len(self.words) - 1})"
 
         def keep(match):
             names.append(_column(columns, match.group(1)))
             return f"_c({len(names) - 1})"
-        source = re.sub(r"\[([^\]]+)\]", keep, str(text))
+        source = re.sub(r"(['\"])(.*?)\1", word, str(text))
+        source = re.sub(r"\[([^\]]+)\]", keep, source)
         for column in sorted(columns, key=len, reverse=True):
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_ ]*", column):
                 pattern = r"(?<![\w\"])" + re.escape(column) + r"(?![\w\"])"
@@ -378,7 +383,20 @@ class _Formula:
             return bad if isinstance(bad, Cell) else Cell.of(str(plain(bad)), None)      # carries the cell that stopped it, so a total of this column says so
         return result
 
+    @staticmethod
+    def _is_word(node) -> bool:
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_s"
+
+    def _words_of(self, node, row) -> str:
+        if self._is_word(node):
+            return _text(self.words[node.args[0].value])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_c":
+            return _text(row.get(self.names[node.args[0].value]))
+        raise TableError("Compare text with a column, e.g. [Party] == 'Kaveri Foods'")
+
     def _eval(self, node, row):
+        if self._is_word(node):
+            raise TableError("Text in quotes can only be compared with a column, e.g. IF([Party] == 'Kaveri Foods', [Amount], 0)")
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             return Decimal(str(node.value))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
@@ -395,6 +413,12 @@ class _Formula:
             if isinstance(node.op, ast.Mult):
                 return left * right
             return None if right == 0 else left / right
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and (self._is_word(node.left) or self._is_word(node.comparators[0])):
+            # 2 Jan 2027: IF([Party] == 'Shree Balaji Stores', ...) was refused, so the employee took two more failed steps to get round it.
+            if not isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
+                raise TableError("Text compares with == or != only, e.g. IF([Party] == 'Kaveri Foods', [Amount], 0)")
+            same = self._words_of(node.left, row) == self._words_of(node.comparators[0], row)
+            return Decimal(1 if same == isinstance(node.ops[0], ast.Eq) else 0)
         if isinstance(node, ast.Compare) and len(node.ops) == 1:
             left, right = self._eval(node.left, row), self._eval(node.comparators[0], row)
             if left is None or right is None:
@@ -438,7 +462,7 @@ class _Formula:
                 if args[0] is None or not args[1]:
                     return None
                 return (args[0] / args[1]).to_integral_value(rounding=ROUND_CEILING) * args[1]
-        raise TableError("Formulas may use column names, numbers, + - * /, comparisons (< <= > >= == !=), IF(test, yes, no), "
+        raise TableError("Formulas may use column names, numbers, + - * /, comparisons (< <= > >= == !=; text in quotes with == or !=), IF(test, yes, no), "
                          "ROUND(x, places), ABS(x), MIN(a, b), MAX(a, b), CEILING(x, multiple) and GSTIN_CHECK([column])")
 
 
@@ -559,8 +583,17 @@ def _join(rows: list[dict], columns: list[str], extra, inside, notes: list, unre
     return {other_path.name: misses} if misses else {}
 
 
+_SHAPES = {"totals": "{column, op}", "where": "{column, op, value}", "add_columns": "{name, formula}", "sort": "{column, desc}",
+           "combine": "{path}", "join": "{path, on, take}"}
+
+
 def calculate(root: Path, spec: dict, inside) -> dict:
     """Run one table_calc request. `inside(path, must_exist)` resolves a path inside the project folder (native_docs._inside)."""
+    for key, shape in _SHAPES.items():
+        # 2 Jan 2027: totals came as pieces of broken JSON text and the owner saw "Could not make the file (AttributeError)".
+        items = spec.get(key)
+        if items is not None and not (isinstance(items, list) and all(isinstance(item, dict) for item in items)):
+            raise TableError(f"{key} must be a list of objects like [{shape}], not text; send it again as a list.")
     path = inside(spec.get("path"), True)
     notes, unread = [], _Unread()
     columns, rows = read_rows(path, spec.get("sheet"), notes)

@@ -1,5 +1,6 @@
 """table_calc: exact figures from the project's CSV/Excel files (no Python on a shop PC, no adding up in the model's head)."""
 import csv
+import json
 from pathlib import Path
 
 import pytest
@@ -260,3 +261,17 @@ def test_a_grand_total_names_the_rows_it_counts(ws):
     assert "counted_rows" not in grouped                       # the groups already name themselves
     deals = nd.call("table_calc", {"path": "pipeline.xlsx", "where": [{"column": "Stage", "op": "=", "value": "Proposal sent"}], "totals": [{"column": "Value (Rs)", "op": "sum"}]}, ws)
     assert deals["counted_rows"]["column"] == "Customer"       # a name, not the Deal ID
+
+
+def test_formulas_compare_text_and_broken_lists_say_what_is_wrong(ws):
+    """2 Jan 2027: IF([Party] == 'Shree Balaji Stores', ...) was refused, and totals sent as broken JSON text read as AttributeError."""
+    Path(ws, "dues.csv").write_text("Party,Pending INR\nShree Balaji Stores,70000\nNarmada Agro,60000\nRana Foods,27300\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "dues.csv", "add_columns": [
+        {"name": "After", "formula": "IF([Party] == 'shree balaji  stores', [Pending INR] - 45000, IF(\"Narmada Agro\" == [Party], 0, [Pending INR]))"},
+        {"name": "Others", "formula": "[Party] != 'Rana Foods'"}], "totals": [{"column": "After", "op": "sum"}, {"column": "Others", "op": "sum"}]}, ws)
+    assert out["rows"] == [[25000 + 27300, 2]]
+    for formula, says in [("[Party] > 'A'", "== or !="), ("'Rana' + 1", "compared with a column")]:
+        with pytest.raises(nd.DocsError, match=says):
+            nd.call("table_calc", {"path": "dues.csv", "add_columns": [{"name": "X", "formula": formula}], "totals": [{"column": "X", "op": "sum"}]}, ws)
+    with pytest.raises(nd.DocsError, match="totals must be a list of objects"):
+        nd.call("table_calc", {"path": "dues.csv", "totals": ['[{"column": "Pending INR"', 'op": "sum"}]']}, ws)

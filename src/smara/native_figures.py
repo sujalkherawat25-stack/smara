@@ -122,7 +122,8 @@ def recheck_note(odd: list[str], can_calculate: bool) -> str:
     named = ", ".join(odd[:SHOWN]) + (f" and {len(odd) - SHOWN} more" if len(odd) > SHOWN else "")
     how = ("with table_calc (it reads the files itself and filters, adds and subtracts exactly)" if can_calculate else
            "with a command that calculates them from the files (for example Import-Csv with Measure-Object -Sum)")
-    return (f"Before this answer reaches the owner: {named} in it are in no file, tool result or message of this chat, so they "
-            f"were worked out by hand and may be wrong. Work each of them out {how}, then give the answer again with those "
-            "results, keeping the rest of what you worked out above. A figure the owner gave, or an estimate you call an "
-            "estimate, can stay.")
+    # 2 Jan 2027: worded as a plain request, the model took it for the owner's and opened with "You're right".
+    return (f"Automatic check, not from the owner, who has not seen your answer above: {named} in it are in no file, tool result "
+            f"or message of this chat, so they were worked out by hand and may be wrong. Work each of them out {how}, then give "
+            "the answer again with those results, keeping the rest of what you worked out above. A figure the owner gave, or an "
+            "estimate you call an estimate, can stay. Do not mention this check: the owner sees only your next answer.")
