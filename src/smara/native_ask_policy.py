@@ -522,6 +522,27 @@ def routine_excel_save(params: dict, workspace) -> str:
     return "own_file" if digest and digest == _digest(place) else ""
 
 
+def routine_own_replace(params: dict, workspace) -> str:
+    """Whether a ``file_replace`` needs no card: "own_file" when the file being replaced is one Smara's document tools made in this
+    project and nobody has changed since (their record of what each held still matches). Nothing of the owner's is lost, and the
+    earlier copy is still kept. "" (ask) for anything else: replacing one of the owner's own files always asks.
+
+    1 Jan 2027: an employee asked to replace Reports/Dec_Summary.xlsx, made a minute earlier in the same chat."""
+    args = (params.get("_meta") or {}).get("tool_params") or {}
+    if not isinstance(args, dict) or workspace is None:
+        return ""
+    target, new = args.get("path"), args.get("new_version")
+    if not (isinstance(target, str) and target.strip() and isinstance(new, str) and new.strip()):
+        return ""
+    from . import native_docs
+    try:
+        root = native_docs._root(str(workspace))
+        original, version = native_docs._inside(root, target, True), native_docs._inside(root, new, True)
+    except Exception:  # noqa: BLE001 - a path it cannot place asks
+        return ""
+    return "own_file" if version.is_file() and native_docs._ours_and_untouched(root, original) else ""
+
+
 def _change_kind(change: dict) -> str:
     return str((change.get("kind") or {}).get("type") or "")
 
@@ -710,6 +731,10 @@ def _general_answer(message: dict, mode: str, workspace=None, codes=None, addres
             kind = routine_shop_step(params)
             tool = asked_tool(params)
             return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "swiggy_" + tool) if kind else None
+        if (method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_docs" and _plain_tool_request(params)
+                and asked_tool(params) == "file_replace"):
+            kind = routine_own_replace(params, workspace)
+            return ({"id": message["id"], "result": {"action": "accept", "content": {}, "_meta": None}}, "file_replace_" + kind) if kind else None
         if (method == "mcpServer/elicitation/request" and params.get("serverName") == "smara_crm" and _plain_tool_request(params)
                 and asked_tool(params) in OWN_BOOK_STEPS):
             # Reading the owner's client file into Smara's own book: new clients are added, a detail that differs is kept as a
