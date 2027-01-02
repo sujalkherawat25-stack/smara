@@ -111,8 +111,10 @@ def built_in(agent_id: str) -> list[dict]:
     """Skills that come with a built-in employee. A skill the owner saves with the same name takes its place."""
     if agent_id == "kavya":
         from .video_skills import SKILLS
-        return [{**skill, "version": 1, "built_in": True, "uses": 0} for skill in SKILLS]
-    return []
+    else:
+        from .social_skills import skills
+        SKILLS = skills(agent_id)
+    return [{**skill, "version": 1, "built_in": True, "uses": 0} for skill in SKILLS]
 
 
 def all_for(agent_id: str) -> list[dict]:
@@ -211,8 +213,9 @@ mera meri mere hai hain karo kar kardo ka ki ke ko se ne me mein par aur""".spli
 
 
 def _stems(text: str) -> set[str]:
-    """Meaningful words as 5-letter stems, so "summarise" and "summary" meet."""
-    return {word[:5] for word in re.findall(r"[^\W_]{3,}", str(text or "").lower()) if word not in _FILLER}
+    """Meaningful words as 5-letter stems, so "summarise" and "summary" meet, and "post" and "posts"."""
+    words = (word for word in re.findall(r"[^\W_]{3,}", str(text or "").lower()) if word not in _FILLER)
+    return {(word[:-1] if len(word) in (4, 5) and word.endswith("s") and not word.endswith("ss") else word)[:5] for word in words}
 
 
 def match(agent_id: str, text: str) -> dict | None:

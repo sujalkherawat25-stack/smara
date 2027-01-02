@@ -161,8 +161,24 @@ TOOLS = [
           "values, slide text and notes). Use it to check a file you made, or to see how the owner's last report was laid out before making "
           "this month's. Long files continue at next_offset.",
           {"path": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}}, ["path"], readonly=True),
+    _tool("writing_style", "Measure how someone writes from their own past posts or messages (length, lines, openings, language, emoji, "
+          "hashtags, own phrases, rhythm, what did best), or with drafts: check new texts against it and list figures and names no source has. "
+          "Use before writing in someone's name; never count these yourself.",
+          {"path": {"type": "string", "description": "Their texts: LinkedIn or Instagram data export (.zip as downloaded), .csv, .xlsx, .json, "
+                    "or .txt/.md/.docx with a line of --- between texts"},
+           "text_column": {"type": "string"},
+           "save_as": {"type": "string", "description": "Also save one tidy row per text (.csv or .xlsx) to read, group and check against later"},
+           "replace": _REPLACE,
+           "results_file": {"type": "string", "description": "Their figures (impressions, likes...) when kept in another .csv/.xlsx: matched by "
+                            "link, first line or date"},
+           "topics": {"type": "object", "description": "After reading the saved rows: {'Team stories': [3, 8], ...}, each No under one topic. "
+                      "Gives how often each comes and its median result; save_as keeps it as a Topic column"},
+           "drafts": {"type": "array", "items": {"type": "string"}, "description": "New texts to check, each in full"},
+           "fact_files": {"type": "array", "items": {"type": "string"}, "description": "With drafts: project files their facts come from (not their old posts)"},
+           "owner_said": {"type": "string", "description": "With drafts: what the owner told you for them, copied word for word"}},
+          ["path"], readonly=True),
 ]
-READONLY = {"doc_read", "table_calc"}
+READONLY = {"doc_read", "table_calc", "writing_style"}
 LOOK_ONLY_NOT_SAVED = ("Not saved: the owner has Smara in Look only mode, which lets Smara read and work things out but not save or change "
                        "files. The owner did not refuse: Smara shows them a Switch to Auto button above the message box. Give the figures in "
                        "your reply and say in one line which file you would save; do not try to save it another way.")
@@ -556,6 +572,62 @@ def _sheet_edit(root: Path, spec: dict) -> dict:
                                 f"{was} itself is unchanged. Put this version in its place with file_replace(path={was!r}, new_version={name!r}); the owner is asked."})
 
 
+def _save_table(root: Path, wanted: str, header: list, rows: list, replace: bool) -> str:
+    """A result as a new .csv or .xlsx file in the project; the path it got."""
+    suffix = ".csv" if wanted.lower().endswith(".csv") else ".xlsx"
+    path = _new_path(root, wanted, suffix, replace=replace)
+    if suffix == ".csv":
+        import csv
+        with path.open("w", newline="", encoding="utf-8-sig") as handle:
+            csv.writer(handle).writerows([header] + rows)
+        info = {}
+    else:
+        info = build.build_xlsx(path, {"sheets": [{"name": Path(wanted).stem[:31] or "Result", "header": header, "rows": rows,
+                                                   "freeze_header": True, "filter": True}]})
+    return _finish(root, path, {k: v for k, v in info.items() if k in {"sheets"}})["path"]
+
+
+def _whole_text(path: Path) -> str:
+    """All of a file's text, past doc_read's page limit."""
+    parts, offset = [], 0
+    while offset is not None:
+        page = read_file(path, offset)
+        parts.append(str(page.get("text") or ""))
+        offset = page.get("next_offset")
+    return "\n".join(parts)
+
+
+def _writing_style(root: Path, spec: dict) -> dict:
+    from . import docs_table, docs_writing
+    drafts = spec.get("drafts") or []
+    if not isinstance(drafts, list) or len(drafts) > docs_writing.MAX_DRAFTS or not all(isinstance(d, str) and d.strip() for d in drafts):
+        raise DocsError(f"Give drafts as a list of up to {docs_writing.MAX_DRAFTS} full texts")
+    path = _inside(root, spec["path"], True)
+    if path.stat().st_size > docs_writing.MAX_EXPORT:
+        raise DocsError("That file is too large. Ask the site for the posts only, without photos and videos")
+    try:
+        read = docs_writing.read_posts(path, str(spec.get("text_column") or ""))
+        matched = docs_writing.add_results(read["posts"], *docs_table.read_rows(_inside(root, spec["results_file"], True))) if spec.get("results_file") else ""
+        if topics := spec.get("topics"):
+            if not isinstance(topics, dict):
+                raise DocsError("Give topics as {'Team stories': [3, 8]}")
+            for post in read["posts"]:
+                post["topic"] = ""
+            docs_writing.add_topics(read["posts"], topics)
+        # 2 Jan 2027, real model: it gave the old posts as the fact file too, so a price from months ago passed as a fact the owner gave.
+        facts = [file for name in spec.get("fact_files") or [] if (file := _inside(root, name, True)) != path]
+        known = "\n".join([_whole_text(file) for file in facts] + [str(spec.get("owner_said") or "")])
+        answer = docs_writing.study(read, drafts, known)
+    except (docs_writing.WritingError, docs_table.TableError) as exc:
+        raise DocsError(str(exc)) from None
+    if matched:
+        answer["results_matched"] = matched
+    if spec.get("save_as"):
+        answer["saved"] = (_save_table(root, str(spec["save_as"]), *docs_writing.table(read["posts"]), replace=bool(spec.get("replace")))
+                           if _LOOK_ONLY.allows() else LOOK_ONLY_NOT_SAVED)
+    return answer
+
+
 def call(name: str, arguments: dict, workspace: str) -> dict:
     if not isinstance(arguments, dict):
         raise DocsError("Invalid arguments")
@@ -631,17 +703,10 @@ def call(name: str, arguments: dict, workspace: str) -> dict:
                 raise DocsError(f"An Excel result holds up to {build.MAX_ROWS:,} rows and {build.MAX_COLS} columns; save it as .csv instead")
             # A step on the way takes the place of Smara's own earlier one of that name, so the next call reads what this one worked out.
             # 1 Jan 2027: a redo of its own result under the same name left "(2)" and "(3)" copies in the owner's folder.
-            path = _new_path(root, wanted, suffix, replace=bool(spec.get("in_between") or spec.get("replace")))
-            if suffix == ".csv":
-                import csv
-                with path.open("w", newline="", encoding="utf-8-sig") as handle:
-                    csv.writer(handle).writerows([header] + table)
-                info = {}
-            else:
-                info = build.build_xlsx(path, {"sheets": [{"name": Path(wanted).stem[:31] or "Result", "header": header, "rows": table,
-                                                           "freeze_header": True, "filter": True}]})
-            answer["saved"] = _finish(root, path, {k: v for k, v in info.items() if k in {"sheets"}})["path"]
+            answer["saved"] = _save_table(root, wanted, header, table, replace=bool(spec.get("in_between") or spec.get("replace")))
         return answer
+    if name == "writing_style":
+        return _writing_style(root, _spec(arguments, {"path", "text_column", "save_as", "replace", "results_file", "topics", "drafts", "fact_files", "owner_said"}))
     if name == "file_versions":
         from . import native_backups
         spec = _spec(arguments, {"path", "version"})
@@ -1041,6 +1106,7 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     initialized = False
+    refused: dict[str, int] = {}
     for line in sys.stdin:
         identity = None
         try:
@@ -1071,7 +1137,14 @@ def main(argv=None):
                     message = str(error) if isinstance(error, (ValueError, KeyError)) else "Could not make the file (" + type(error).__name__ + ")"
                     if isinstance(error, KeyError):
                         message = "Missing " + str(error)
-                    result = {"content": [{"type": "text", "text": "Document tool refused: " + re.sub(r"\s+", " ", message)[:400]}], "isError": True}
+                    text = "Document tool refused: " + re.sub(r"\s+", " ", message)[:400]
+                    # 2 Jan 2027, real model: one refused table_calc was sent 83 times in a row, word for word, until the test was stopped.
+                    same = json.dumps(params, sort_keys=True, ensure_ascii=False) + text
+                    refused[same] = refused.get(same, 0) + 1
+                    if refused[same] > 1:
+                        text += (f" This exact call has now been refused {refused[same]} times and will be refused every time. Do not send it again: "
+                                 "change it as said above, use another way, or go on without it and tell the owner what is missing.")
+                    result = {"content": [{"type": "text", "text": text}], "isError": True}
             else:
                 raise ValueError("Unknown method")
             reply = {"jsonrpc": "2.0", "id": identity, "result": result}
