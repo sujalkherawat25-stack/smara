@@ -282,3 +282,42 @@ def test_table_13_splits_a_series_where_a_number_was_never_issued():
     assert [(r["from"], r["to"], r["totnum"], r["cancel"], r["net_issue"]) for r in rows] == [
         ("INV-001", "INV-005", 5, 1, 4), ("INV-007", "INV-008", 2, 0, 2)]
     assert X.series_ranges(["A/1", "A/2", "A/2"], [])[0]["totnum"] == 2          # a number read twice is one document
+
+
+def test_the_3b_working_leaves_out_bills_missing_from_2b_and_takes_them_when_they_come():
+    """2 Jan 2027 mock month: asked for the cash if only bills in GSTR-2B count, the employee redid the set-off by hand and got it wrong."""
+    parties = {"far": {"name": "Far", "gstin": "27"}, "sup": {"name": "Sup", "gstin": "08"}}
+    def doc(i, kind, party, igst, cgst, date="2026-12-10", **more):
+        line = {"gst_rate": 18, "taxable": "1000", "igst": igst, "cgst": cgst, "sgst": cgst}
+        return {"id": i, "number": i, "kind": kind, "party": party, "date": date, "status": "open", "place": B.own_state(ME), "lines": [line],
+                "totals": {"igst": igst, "cgst": cgst, "sgst": cgst}, **more}
+    docs = [doc("s", "invoice", "far", "8392.50", "862.50"), doc("steel", "bill", "far", "3240", "0"), doc("in", "bill", "sup", "0", "900"),
+            doc("out", "bill", "sup", "0", "540"), doc("lunch", "bill", "sup", "0", "200", blocked_itc=True), doc("gta", "bill", "sup", "0", "375", reverse_charge=True)]
+    cash = lambda r: [B.D(r["cash_to_pay"][k].replace(",", "")) for k in ("igst", "cgst", "sgst")]
+    assert cash(B.gstr3b(ME, docs, parties, "2026-12")) == [B.D("3247.50"), B.D(375), B.D(375)]
+    r = B.gstr3b(ME, docs, parties, "2026-12", not_in_2b={"out"})
+    assert cash(r) == [B.D("4327.50"), B.D(375), B.D(375)] and r["left_out_not_in_2b"]["cgst"] == "540.00"
+    assert B.gstr3b(ME, docs, parties, "2027-01")["credit_left"]["cgst"] == "0.00"
+    assert B.gstr3b(ME, docs, parties, "2027-01", late_in_2b={"out"})["credit_left"]["cgst"] == "540.00"
+
+
+def test_tally_gets_the_ledgers_first_no_doubles_and_blocked_tax_as_cost():
+    """2 Jan 2027, a real TallyPrime 7.2: vouchers were refused until their ledgers existed, a second import doubled them, and a ledger
+    file without IMPORTDUPS moved the owner's own ledger to another group."""
+    from xml.etree import ElementTree
+    parties = {"sup": {"name": "Shah & Sons", "gstin": "08AALCS9965S1ZX", "state": "08"}, "cust": {"name": "Ritu", "state": "27"}}
+    line = {"gst_rate": 5, "taxable": "8000", "igst": "0", "cgst": "200", "sgst": "200"}
+    bill = {"id": "D1", "number": "BILL-1", "ref": "SC-204", "kind": "bill", "party": "sup", "date": "2026-12-18", "status": "open", "lines": [line], "blocked_itc": True,
+            "totals": {"taxable": "8000", "igst": "0", "cgst": "200", "sgst": "200", "round_off": "0", "total": "8400"}}
+    sale = {**bill, "id": "D2", "number": "INV-1", "ref": "", "kind": "invoice", "party": "cust", "blocked_itc": False}
+    xml, used = B.tally_vouchers(ME, [bill, sale], [], parties)
+    vouchers = list(ElementTree.fromstring(xml).iter("VOUCHER"))
+    entries = [{e.findtext("LEDGERNAME"): B.D(e.findtext("AMOUNT")) for e in v.iter("ALLLEDGERENTRIES.LIST")} for v in vouchers]
+    assert entries[0] == {"Shah & Sons": B.D(8400), "Purchase @ 5%": B.D(-8400)} and sum(entries[1].values()) == 0
+    ids = [v.get("REMOTEID") for v in vouchers]
+    assert len(set(ids)) == 2 and ids == [v.get("REMOTEID") for v in ElementTree.fromstring(B.tally_vouchers(ME, [bill, sale], [], parties)[0]).iter("VOUCHER")]
+    masters = ElementTree.fromstring(B.tally_ledgers(ME, [bill, sale], [], parties, used))
+    groups = {x.get("NAME"): x.findtext("PARENT") for x in masters.iter("LEDGER")}
+    assert set(groups) == set(used) and groups["Shah & Sons"] == "Sundry Creditors" and groups["Ritu"] == "Sundry Debtors"
+    assert groups["Output CGST"] == "Duties & Taxes" and groups["Sales @ 5%"] == "Sales Accounts" and groups["Purchase @ 5%"] == "Purchase Accounts"
+    assert masters.find(".//IMPORTDUPS").text == "@@DUPIGNORE"

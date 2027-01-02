@@ -179,6 +179,9 @@ def item_record(args: dict, existing: dict | None = None) -> tuple[dict, list[st
         item["zero"] = zero
     if D(item["gst_rate"]) != 0:
         item.pop("zero", None)
+    elif not item.get("zero"):
+        warnings.append(f"{item['name']} ({sku}) is at 0% and counts as nil-rated in the GST return; if it is exempt (fresh milk) or non-GST "
+                        "(petrol, diesel, liquor), say so (zero)")
     if args.get("unit") not in (None, ""):
         item["unit"] = uqc(args["unit"])
     item.setdefault("unit", "NOS")
@@ -801,11 +804,12 @@ def gstr1(profile: dict, docs: list[dict], parties: dict, period: str) -> dict:
     return {"json": out, "summary": summary, "problems": sorted(set(problems))}
 
 
-def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
+def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str, *, not_in_2b=(), late_in_2b=()) -> dict:
     """The month's GSTR-3B working: outward tax (3.1a), nil-rated and exempt (3.1c), tax on purchases under reverse charge (3.1d),
     non-GST supplies (3.1e), inter-state sales to unregistered buyers (3.2), input tax from supplier bills (4A3 reverse charge,
     4A5 the rest), what s.17(5) blocks (4B1), and the set-off in the order of Rule 88A, with the cash to pay. Tax under reverse charge
-    is paid in cash, never from credit. A working for the owner and their CA."""
+    is paid in cash, never from credit. not_in_2b: ids of the month's bills that are missing from its GSTR-2B, whose tax waits;
+    late_in_2b: ids of earlier months' bills that are in this month's GSTR-2B. A working for the owner and their CA."""
     own = own_state(profile)
     taxes = ("igst", "cgst", "sgst")
     zero = lambda: {k: Decimal(0) for k in taxes}
@@ -814,9 +818,11 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
     inter_b2c: dict[str, dict] = {}
     rcm = {"taxable": Decimal(0), **zero()}
     itc, itc_rcm, blocked = zero(), zero(), zero()
+    waits = zero()
     bills = 0
     for d in docs:
-        if str(d["date"])[:7] != month or d["status"] == "cancelled" or not d.get("number"):
+        late = d["kind"] == "bill" and d.get("id") in late_in_2b and str(d["date"])[:7] < month and not d.get("reverse_charge")
+        if (str(d["date"])[:7] != month and not late) or d["status"] == "cancelled" or not d.get("number"):
             continue
         party = parties.get(d.get("party"), {})
         if d["kind"] in ("invoice", "credit_note"):
@@ -844,6 +850,9 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
                 itc_rcm[k] += tax[k]
                 if d.get("blocked_itc"):
                     blocked[k] += tax[k]
+        elif d["kind"] == "bill" and party.get("gstin") and d.get("id") in not_in_2b:
+            for k in taxes:
+                waits[k] += D(d["totals"][k])
         elif d["kind"] == "bill" and party.get("gstin"):
             bills += 1
             for k in taxes:
@@ -872,6 +881,7 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
             "inter_state_unregistered_3_2": [{"state": STATE_NAMES.get(k, k), "taxable": rs(v["taxable"]), "igst": rs(v["igst"])}
                                              for k, v in sorted(inter_b2c.items())],
             "input_tax_4_a_3": money(itc_rcm), "input_tax_4_a_5": money(itc), "blocked_4_b_1": money(blocked),
+            **({"left_out_not_in_2b": money(waits)} if not_in_2b else {}),
             "bills_with_input_tax": bills,
             "cash_to_pay": {k: rs(v + rcm[k]) for k, v in owe.items()}, "reverse_charge_in_cash": money({k: rcm[k] for k in taxes}),
             "credit_left": money(credit),
@@ -894,9 +904,56 @@ def _entry(ledger: str, amount: Decimal, party: bool = False) -> str:
             + ("<ISPARTYLEDGER>Yes</ISPARTYLEDGER>" if party else "") + f"<AMOUNT>{q2(amount):f}</AMOUNT></ALLLEDGERENTRIES.LIST>")
 
 
+# The group each ledger sits under in Tally, and for the tax ledgers which tax it is.
+TALLY_GROUPS = {"sales": "Sales Accounts", "purchase": "Purchase Accounts", "round_off": "Indirect Expenses", "bank": "Bank Accounts", "cash": "Cash-in-Hand"}
+TALLY_TAX_HEADS = {"cgst": "CGST", "sgst": "SGST/UTGST", "igst": "IGST"}
+
+
+def tally_ledgers(profile: dict, docs: list[dict], payments: list[dict], parties: dict, wanted: list[str]) -> str:
+    """Tally import XML (Import > Masters) that creates the ledgers the month's vouchers use: TallyPrime refuses a voucher whose ledger
+    does not exist (tried on TallyPrime 7.2, 2 Jan 2027). Each under its usual group, parties with their state and GSTIN. Cash is left
+    out: every Tally company has it. IMPORTDUPS: a ledger the owner already has stays as it is (without it Tally moved one to our group)."""
+    names = {**TALLY_LEDGERS, **{k: v for k, v in (profile.get("tally_ledgers") or {}).items() if k in TALLY_LEDGERS and v}}
+    sells_to_us = {d["party"] for d in docs if d["kind"] == "bill"} | {p["party"] for p in payments if p.get("direction") != "in"}
+    buys_from_us = {d["party"] for d in docs if d["kind"] in ("invoice", "credit_note")}
+    by_name = {p.get("name"): (key, p) for key, p in parties.items()}
+    out = []
+    for name in wanted:
+        more = ""
+        if name in by_name:
+            key, party = by_name[name]
+            group = "Sundry Creditors" if key in sells_to_us and key not in buys_from_us else "Sundry Debtors"
+            state = STATE_NAMES.get(party.get("state") or "", "")
+            kind = "Regular" if party.get("gstin") else "Unregistered/Consumer"
+            more = (f"<COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE><LEDSTATENAME>{escape(state)}</LEDSTATENAME>"
+                    f"<PRIORSTATENAME>{escape(state)}</PRIORSTATENAME><GSTREGISTRATIONTYPE>{kind}</GSTREGISTRATIONTYPE>"
+                    f"<LEDMAILINGDETAILS.LIST><APPLICABLEFROM>20170701</APPLICABLEFROM><MAILINGNAME>{escape(name)}</MAILINGNAME><STATE>{escape(state)}</STATE>"
+                    "<COUNTRY>India</COUNTRY></LEDMAILINGDETAILS.LIST>"
+                    f"<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20170701</APPLICABLEFROM><GSTREGISTRATIONTYPE>{kind}</GSTREGISTRATIONTYPE>"
+                    f"<PLACEOFSUPPLY>{escape(state)}</PLACEOFSUPPLY><GSTIN>{escape(party.get('gstin') or '')}</GSTIN></LEDGSTREGDETAILS.LIST>")
+        else:
+            key = next((k for k, v in names.items() if re.fullmatch(re.escape(v).replace(re.escape("{rate}"), r"[\d.]+"), name)), "")
+            if key == "cash" and name == TALLY_LEDGERS["cash"]:
+                continue
+            group = TALLY_GROUPS.get(key, "Duties & Taxes")
+            if key.startswith(("input_", "output_")):
+                more = f"<TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>{TALLY_TAX_HEADS[key.split('_')[1]]}</GSTDUTYHEAD>"
+            elif key.startswith("rcm_"):
+                more = "<TAXTYPE>Others</TAXTYPE>"
+        out.append(f'<TALLYMESSAGE xmlns:UDF="TallyUDF"><LEDGER NAME="{escape(name, {chr(34): "&quot;"})}" ACTION="Create"><NAME.LIST><NAME>{escape(name)}</NAME></NAME.LIST>'
+                   f"<PARENT>{escape(group)}</PARENT>{more}</LEDGER></TALLYMESSAGE>")
+    company = f"<SVCURRENTCOMPANY>{escape(profile['tally_company'])}</SVCURRENTCOMPANY>" if profile.get("tally_company") else ""
+    company = f"<STATICVARIABLES>{company}<IMPORTDUPS>@@DUPIGNORE</IMPORTDUPS></STATICVARIABLES>"
+    return ("<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>All Masters</REPORTNAME>"
+            f"{company}</REQUESTDESC><REQUESTDATA>{''.join(out)}</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>")
+
+
 def tally_vouchers(profile: dict, docs: list[dict], payments: list[dict], parties: dict) -> tuple[str, list[str]]:
     """Tally import XML (Gateway of Tally > Import > Vouchers) for issued invoices, credit notes, supplier bills and payments. Each
-    voucher balances to the paisa; the ledger names it uses are listed so the owner can match them to their own in Tally first."""
+    voucher balances to the paisa; the ledger names it uses are listed so the owner can match them to their own in Tally first. Each
+    voucher has its own fixed id (REMOTEID), so importing it again updates it: without one TallyPrime entered every voucher twice."""
+    def remote(ident):
+        return f'REMOTEID="smara-{escape(own_state(profile))}{escape(str(profile.get("gstin") or "")[2:])}-{escape(str(ident))}" '
     names = {**TALLY_LEDGERS, **{k: v for k, v in (profile.get("tally_ledgers") or {}).items() if k in TALLY_LEDGERS and v}}
     used: set[str] = set()
     vouchers = []
@@ -916,10 +973,12 @@ def tally_vouchers(profile: dict, docs: list[dict], payments: list[dict], partie
         s = 1 if d["kind"] == "invoice" else -1     # +1: the party owes us (a debit); credit notes and supplier bills the other way
         lines = [_entry(party.get("name", ""), -s * D(t["total"]), party=True)]
         side = "output" if sale else "input"
+        blocked = d["kind"] == "bill" and bool(d.get("blocked_itc"))       # tax that cannot be claimed (s.17(5)) is part of the cost
         for rate, v in sorted(by_rate(d["lines"]).items()):
-            lines.append(_entry(ledger("sales" if sale else "purchase", rate), s * v["taxable"]))
+            cost = sum((D(line[tax]) for line in d["lines"] if D(line["gst_rate"]) == D(rate) for tax in ("cgst", "sgst", "igst")), Decimal(0)) if blocked else Decimal(0)
+            lines.append(_entry(ledger("sales" if sale else "purchase", rate), s * (v["taxable"] + cost)))
         for tax in ("cgst", "sgst", "igst"):
-            if D(t[tax]):
+            if D(t[tax]) and not blocked:
                 lines.append(_entry(ledger(f"{side}_{tax}"), s * D(t[tax])))
         if D(t["round_off"]):
             lines.append(_entry(ledger("round_off"), s * D(t["round_off"])))
@@ -927,10 +986,10 @@ def tally_vouchers(profile: dict, docs: list[dict], payments: list[dict], partie
             for tax in ("cgst", "sgst", "igst"):
                 due = sum((D(line[tax]) for line in d["lines"]), Decimal(0))
                 if due:
-                    lines += [_entry(ledger(f"input_{tax}"), s * due), _entry(ledger(f"rcm_{tax}"), -s * due)]
+                    lines += ([] if blocked else [_entry(ledger(f"input_{tax}"), s * due)]) + [_entry(ledger(f"rcm_{tax}"), -s * due)]
         vtype = {"invoice": "Sales", "credit_note": "Credit Note", "bill": "Purchase"}[d["kind"]]
         ref = f"<REFERENCE>{escape(d.get('ref') or '')}</REFERENCE>" if d.get("ref") else ""
-        vouchers.append(f'<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="{vtype}" ACTION="Create"><DATE>{X.parse_day(d["date"]):%Y%m%d}</DATE>'
+        vouchers.append(f'<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER {remote(d["id"])}VCHTYPE="{vtype}" ACTION="Create"><DATE>{X.parse_day(d["date"]):%Y%m%d}</DATE>'
                         f"<VOUCHERTYPENAME>{vtype}</VOUCHERTYPENAME><VOUCHERNUMBER>{escape(d['number'])}</VOUCHERNUMBER>{ref}"
                         f"<PARTYLEDGERNAME>{escape(party.get('name', ''))}</PARTYLEDGERNAME><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>"
                         f"<NARRATION>{escape('Smara ' + d['id'])}</NARRATION>{''.join(lines)}</VOUCHER></TALLYMESSAGE>")
@@ -945,7 +1004,7 @@ def tally_vouchers(profile: dict, docs: list[dict], payments: list[dict], partie
             vtype, lines = "Receipt", [_entry(party.get("name", ""), amount, party=True), _entry(bank, -amount)]
         else:
             vtype, lines = "Payment", [_entry(party.get("name", ""), -amount, party=True), _entry(bank, amount)]
-        vouchers.append(f'<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="{vtype}" ACTION="Create"><DATE>{X.parse_day(p["date"]):%Y%m%d}</DATE>'
+        vouchers.append(f'<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER {remote(p["id"])}VCHTYPE="{vtype}" ACTION="Create"><DATE>{X.parse_day(p["date"]):%Y%m%d}</DATE>'
                         f"<VOUCHERTYPENAME>{vtype}</VOUCHERTYPENAME><PARTYLEDGERNAME>{escape(party.get('name', ''))}</PARTYLEDGERNAME>"
                         f"<PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW><NARRATION>{escape('Smara ' + p['id'] + (' ' + p['ref'] if p.get('ref') else ''))}</NARRATION>"
                         f"{''.join(lines)}</VOUCHER></TALLYMESSAGE>")

@@ -242,3 +242,16 @@ def test_the_cards_for_a_payment_no_bank_document_shows_and_for_a_match():
     moved = X.match_card(["EXP-26-27-002"], paid)
     assert "now set against EXP-26-27-001; that changes" in moved and "No bank document is kept" in moved
     assert "that changes" not in X.match_card(["EXP-26-27-001"], {**paid, "file_ref": "x"})
+
+
+def test_hosted_reads_a_register_in_rupees_and_a_note_goes_with_its_own_invoice():
+    """2 Jan 2027: the reader keeps paise and the return took them as rupees, so every amount was 100 times too big."""
+    from src.agent import register_audit as R
+    csv = ("Invoice Date,Invoice No,Customer Name,GSTIN,Place of Supply,HSN,Taxable Value,GST Rate,CGST,SGST,IGST,Invoice Value,Original Invoice No\n"
+           "08-12-2026,S-102,Rohit,,07-Delhi,8205,150000,18,0,0,27000,177000,\n"
+           "19-12-2026,S-105,Neha,,07-Delhi,8205,5000,18,0,0,900,5900,\n"
+           "23-12-2026,CN-11,Rohit,,07-Delhi,8205,-20000,18,0,0,-3600,-23600,S-102\n")
+    rows = R.in_rupees(R.parse_file("register.csv", csv.encode())["rows"])
+    j = X.gstr1("08AANCS2187U1Z6", "122026", [], rows)["json"]
+    assert [(i["inum"], i["val"]) for p in j["b2cl"] for i in p["inv"]] == [("S-102", 177000.0)]
+    assert [(r["pos"], r["txval"]) for r in j["b2cs"]] == [("07", 5000.0)] and j["cdnur"][0]["val"] == 23600.0
