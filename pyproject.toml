@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "smara"
-version = "0.2.93"
+version = "0.2.94"
 description = "Smara independent agent control plane"
 requires-python = ">=3.11"
 dependencies = [
