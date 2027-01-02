@@ -1,6 +1,6 @@
 {
   "name": "@smara/desktop",
-  "version": "0.2.98",
+  "version": "0.2.99",
   "private": true,
   "type": "module",
   "scripts": {
