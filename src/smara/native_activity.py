@@ -23,6 +23,7 @@ TOOLS: dict[str, tuple[str, tuple[str, ...]]] = {
     "computer_look": ("Looking at {}", ("app", "window")), "computer_act": ("Working in {}", ("app", "window")),
     "computer_steps": ("Doing {} steps in your app", ("steps",)), "computer_request_access": ("Asking to use {}", ("app", "apps")),
     "tally_read": ("Reading Tally", ()), "excel_save": ("Saving {}", ("path", "file")), "excel_read": ("Reading {}", ("path", "file")),
+    "writing_style": ("Checking the writing style in {}", ("path",)),
     "table_calc": ("Working out the figures in {}", ("path", "file", "paths")), "read_document": ("Reading {}", ("path", "file")),
     "edit_document": ("Editing {}", ("path", "file")), "make_pdf": ("Making {}", ("path", "output", "file")),
     "crm_send": ("Sending “{}”", ("template", "subject")), "crm_find": ("Looking up clients", ()), "crm_sweep": ("Checking the client book", ()),

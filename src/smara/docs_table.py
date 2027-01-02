@@ -397,7 +397,9 @@ class _Formula:
 
     def _eval(self, node, row):
         if self._is_word(node):
-            raise TableError("Text in quotes can only be compared with a column, e.g. IF([Party] == 'Kaveri Foods', [Amount], 0)")
+            raise TableError("Text in quotes can only be compared with a column, e.g. IF([Party] == 'Kaveri Foods', [Amount], 0). To write a word "
+                             "in each row use a lookup, not a formula: {name: 'Group', lookup: {column: 'Party', values: {'Kaveri Foods': 'Hotels'}, "
+                             "default: 'Other'}}")
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             return Decimal(str(node.value))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):

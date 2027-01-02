@@ -62,8 +62,8 @@ LIMIT_KEYS = ("sends_per_run", "sends_per_day", "files_per_run", "amount_max")
 MAX_LIMIT = 200
 CHECK_KINDS = ("count", "total", "gstin", "nonblank")
 TABLES = (".csv", ".xlsx", ".xlsm")
-READERS = {("smara_docs", "table_calc"), ("smara_docs", "doc_read")}
-MAKERS = {"doc_make_xlsx": "path", "doc_make_docx": "path", "doc_make_pdf": "path", "doc_make_pptx": "path", "table_calc": "save_as"}
+READERS = {("smara_docs", "table_calc"), ("smara_docs", "doc_read"), ("smara_docs", "writing_style")}
+MAKERS = {"doc_make_xlsx": "path", "doc_make_docx": "path", "doc_make_pdf": "path", "doc_make_pptx": "path", "table_calc": "save_as", "writing_style": "save_as"}
 
 
 def now_day_start(clock: float) -> float:
