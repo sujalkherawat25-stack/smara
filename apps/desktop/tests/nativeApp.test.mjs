@@ -194,6 +194,8 @@ function fixture({ olderChats = [], startupFailure = false, unknownTurn = false,
     if (name.endsWith("ui/TeachPanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/HirePanel")) return { default: () => null, __esModule: true };
     if (name.endsWith("ui/UpdateBanner")) return { default: () => null, __esModule: true };
+    if (name.endsWith("ui/BrowserPane")) return { default: () => null, __esModule: true };
+    if (name === "./liveBrowser") return { pagesOpened: () => 0 };
     if (name.endsWith("ui/BrowserHandoff")) return { default: () => null, __esModule: true };
     if (name === "./handoff") return { handoffsAsked: () => 0, waitingBrowsers: () => [] };
     if (name === "./chatRelease") return chatReleaseModule;

@@ -1,0 +1,20 @@
+/* Smara's own browser, live beside the chat. */
+.browser-pane { flex: 1 1 52%; min-width: 0; max-width: 62%; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--smara-space-2); padding: var(--smara-space-3); overflow-y: auto; background: var(--smara-bg); border-left: 1px solid var(--smara-line); color: var(--smara-ink); font: var(--smara-body)/1.5 var(--smara-font); }
+.browser-pane > header { display: flex; align-items: center; gap: var(--smara-space-2); }
+.browser-pane-space { flex: 1; }
+.browser-pane button:not(.primary) { background: var(--smara-surface); color: var(--smara-ink); border: 1px solid var(--smara-line); border-radius: var(--smara-radius); padding: 5px 11px; cursor: pointer; }
+.browser-pane > header > button.primary { padding: 5px 11px; border-radius: var(--smara-radius); }
+.browser-pane .icon-button { padding: 5px 9px; }
+.browser-pane-address { display: flex; align-items: center; gap: var(--smara-space-2); padding: 5px 10px; background: var(--smara-surface); border: 1px solid var(--smara-line); border-radius: var(--smara-radius); font-size: var(--smara-meta); color: var(--smara-muted); }
+.browser-pane-address > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-pane .browser-pane-address > button { padding: 1px 7px; }
+.browser-pane-who { margin: 0; font-size: var(--smara-meta); color: var(--smara-muted); }
+.browser-pane-who[data-mine] { color: var(--smara-accent); font-weight: 600; }
+.browser-pane-picture { flex: none; line-height: 0; border: 2px solid var(--smara-line); border-radius: var(--smara-radius); overflow: hidden; background: var(--smara-surface); }
+.browser-pane-picture[data-mine] { border-color: var(--smara-accent); cursor: default; }
+.browser-pane-picture:focus-visible { outline: 2px solid var(--smara-accent); outline-offset: 2px; }
+.browser-pane-picture img { display: block; width: 100%; height: auto; user-select: none; }
+.browser-pane-picture > p, .browser-pane-empty { margin: 0; padding: var(--smara-space-4); line-height: 1.5; color: var(--smara-muted); }
+.browser-pane-helper { margin-top: auto; }
+.browser-pane-helper > summary { cursor: pointer; color: var(--smara-muted); font-size: var(--smara-meta); }
+@media (max-width: 1150px) { .browser-pane { position: absolute; inset: 0 0 0 auto; width: min(680px, 95%); max-width: none; z-index: 2; box-shadow: var(--smara-shadow); } }
