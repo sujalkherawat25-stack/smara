@@ -459,8 +459,8 @@ class NativeBrowser:
             self.end_live(); self.engine.shutdown(); self.latest = None; self.session = None
             self.control.update(closed=True)
             raise ValueError("Browser stopped by user")
-        if state.get("paused"): raise ValueError("Browser handed off; only the human can resume it, with the Resume button above the message box "
-                                                  "in Smara. Tell them that; do not send them to Settings.")
+        if state.get("paused"): raise ValueError("The owner has control of this browser; only the human can resume it: Give back to Smara, in the Browser "
+                                                  "pane beside the chat, or the Resume button above the message box when one is shown. Tell them that; do not send them to Settings.")
 
     def spent(self):
         return self.actions >= self.options["max_actions"] or (self.deadline is not None and time.monotonic() >= self.deadline)

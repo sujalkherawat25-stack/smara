@@ -54,7 +54,7 @@ def test_the_pane_sees_the_page_and_only_an_owner_in_control_can_touch_it(pane):
     assert "Take control" in ask(do="input", events=[click])["error"]
     browser.latest = {"observation": {}}
     assert ask(do="take") == {"paused": True} and browser.latest is None          # what Smara saw is out of date now
-    with pytest.raises(ValueError, match="only the human can resume"):
+    with pytest.raises(ValueError, match="only the human can resume it: Give back to Smara"):
         browser.owner_allows()
     assert ask(do="input", events=[click, {"kind": "text", "text": "48"}, {"kind": "text", "text": "1516 pasted"}, {"kind": "key", "key": "Backspace"}]) == {"done": True}
     assert value(browser, "document.querySelector('#code').value") == "481516 paste"
