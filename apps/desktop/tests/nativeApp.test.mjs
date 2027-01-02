@@ -737,7 +737,7 @@ test("the calm default view: one top bar with a status dot and More, and the too
   assert.match(dot.props["aria-label"], /^Hosted: /, "the dot keeps its words for hover and screen readers");
   assert.equal(f.text(dot), "", "no connection sentence in the bar itself");
   await f.more();
-  for (const label of ["Approvals", "Task board", "Changes", "Terminal", "Browser", "Files", "Teach an employee"]) assert.ok(f.button(label), `${label} is reachable from More`);
+  for (const label of ["Approvals", "Task board", "Changes", "Terminal", "Browser", "Files", "Teach a task"]) assert.ok(f.button(label), `${label} is reachable from More`);
   assert.ok(buttonsNamed(f, "How Smara works").length + buttonsNamed(f, "Job & rules").length === 1, "the job and rules sheet is reachable");
 });
 

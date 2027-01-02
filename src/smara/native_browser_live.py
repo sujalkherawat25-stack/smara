@@ -128,11 +128,19 @@ class LiveView:
             await self._stop()
             cdp = await page.context.new_cdp_session(page)
 
+            whole, again = page.viewport_size or {}, [2]      # no fixed size in a real window: every picture is the whole page there
+
             def came(event):
                 if self.cdp is cdp:
                     meta = event.get("metadata") or {}
-                    self.frame, self.seq = event["data"], self.seq + 1
-                    self.size = (meta.get("deviceWidth") or 1, meta.get("deviceHeight") or 1)
+                    size = (meta.get("deviceWidth") or 1, meta.get("deviceHeight") or 1)
+                    # A hidden browser's first picture can be cut to its starting window, without the bottom fifth of the page, and a
+                    # page that does not move sends no second one (2 Jan 2027). Put the size right instead of showing it.
+                    if whole and again[0] and (size[0] < whole["width"] - 1 or size[1] < whole["height"] - 1):
+                        again[0] -= 1
+                        asyncio.ensure_future(self._whole(page, whole))
+                        return
+                    self.frame, self.seq, self.size = event["data"], self.seq + 1, size
                     self.fresh.set()
                 asyncio.ensure_future(self._ack(cdp, event["sessionId"]))
             cdp.on("Page.screencastFrame", came)
@@ -146,6 +154,14 @@ class LiveView:
         await asyncio.sleep(PACE_S)            # the next frame comes only after this one is answered
         try:
             await cdp.send("Page.screencastFrameAck", {"sessionId": ident})
+        except Exception:  # noqa: BLE001 - the tab closed
+            pass
+
+    @staticmethod
+    async def _whole(page, size: dict) -> None:
+        try:                                   # only a change of size makes the hidden window grow to the page's own
+            await page.set_viewport_size({**size, "height": size["height"] + 1})
+            await page.set_viewport_size(size)
         except Exception:  # noqa: BLE001 - the tab closed
             pass
 

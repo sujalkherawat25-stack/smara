@@ -714,7 +714,6 @@
 .teach-steps { margin: 12px 0; padding-left: 22px; display: grid; gap: 6px; }
 .teach-steps li { padding-left: 4px; }
 .teach-steps li > span { margin-right: 8px; }
-.teach-panel .settings-form { max-width: 520px; }
 
 /* Update ready: one quiet bar above the chat, never a modal. */
 .update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--smara-space-3); padding: var(--smara-space-2) var(--smara-space-4);
