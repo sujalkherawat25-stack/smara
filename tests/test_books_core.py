@@ -282,3 +282,20 @@ def test_table_13_splits_a_series_where_a_number_was_never_issued():
     assert [(r["from"], r["to"], r["totnum"], r["cancel"], r["net_issue"]) for r in rows] == [
         ("INV-001", "INV-005", 5, 1, 4), ("INV-007", "INV-008", 2, 0, 2)]
     assert X.series_ranges(["A/1", "A/2", "A/2"], [])[0]["totnum"] == 2          # a number read twice is one document
+
+
+def test_the_3b_working_leaves_out_bills_missing_from_2b_and_takes_them_when_they_come():
+    """2 Jan 2027 mock month: asked for the cash if only bills in GSTR-2B count, the employee redid the set-off by hand and got it wrong."""
+    parties = {"far": {"name": "Far", "gstin": "27"}, "sup": {"name": "Sup", "gstin": "08"}}
+    def doc(i, kind, party, igst, cgst, date="2026-12-10", **more):
+        line = {"gst_rate": 18, "taxable": "1000", "igst": igst, "cgst": cgst, "sgst": cgst}
+        return {"id": i, "number": i, "kind": kind, "party": party, "date": date, "status": "open", "place": B.own_state(ME), "lines": [line],
+                "totals": {"igst": igst, "cgst": cgst, "sgst": cgst}, **more}
+    docs = [doc("s", "invoice", "far", "8392.50", "862.50"), doc("steel", "bill", "far", "3240", "0"), doc("in", "bill", "sup", "0", "900"),
+            doc("out", "bill", "sup", "0", "540"), doc("lunch", "bill", "sup", "0", "200", blocked_itc=True), doc("gta", "bill", "sup", "0", "375", reverse_charge=True)]
+    cash = lambda r: [B.D(r["cash_to_pay"][k].replace(",", "")) for k in ("igst", "cgst", "sgst")]
+    assert cash(B.gstr3b(ME, docs, parties, "2026-12")) == [B.D("3247.50"), B.D(375), B.D(375)]
+    r = B.gstr3b(ME, docs, parties, "2026-12", not_in_2b={"out"})
+    assert cash(r) == [B.D("4327.50"), B.D(375), B.D(375)] and r["left_out_not_in_2b"]["cgst"] == "540.00"
+    assert B.gstr3b(ME, docs, parties, "2027-01")["credit_left"]["cgst"] == "0.00"
+    assert B.gstr3b(ME, docs, parties, "2027-01", late_in_2b={"out"})["credit_left"]["cgst"] == "540.00"

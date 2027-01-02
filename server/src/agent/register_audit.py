@@ -11,6 +11,7 @@ reads one sheet; the owner's own state is taken from the rows that carry CGST/SG
 """
 import re
 from collections import Counter
+from decimal import Decimal
 
 from src.agent import ca_reports
 from src.box.gstin import check_gstin_status
@@ -44,6 +45,7 @@ SCHEMA = tables.Schema(what="GST register", key=("invoice",), need_any=(("cgst",
       avoid=NO_RATE + ("tax", "taxable"), label="the invoice value"),
     F("rate", "rate", ("gst rate", "rate", "tax rate", "gst percent", "tax percent", "percent", "rate percent"), label="the GST rate"),
     F("hsn", "id", ("hsn", "hsn code", "hsn sac", "sac", "sac code", "hsn sac code"), label="the HSN/SAC code"),
+    F("against", "id", ("original invoice number", "original invoice", "against invoice", "reference invoice"), label="the invoice a note is against"),
 ))
 
 
@@ -69,8 +71,13 @@ def parse_file(filename: str, data: bytes, columns: dict | None = None) -> dict:
                     "gstin": x["gstin"], "type": x["type"].upper(), "place": _state_code(x["place"]), "place_text": x["place"],
                     "taxable": x["taxable"] or 0, "cgst": x["cgst"] or 0, "sgst": x["sgst"] or 0, "igst": x["igst"] or 0,
                     "total": (x["total"] or 0) if t.has("total") else None, "rate": x["rate"] if t.has("rate") else None,
-                    "hsn": x["hsn"] if t.has("hsn") else ""})
+                    "hsn": x["hsn"] if t.has("hsn") else "", "against": x["against"] if t.has("against") else ""})
     return {"rows": out, "cols": set(t.cols), "sheet": t.sheet, "filename": filename, "read": t.describe(), "brief": t.brief(), "notes": list(t.notes)}
+
+
+def in_rupees(rows: list[dict]) -> list[dict]:
+    """parse_file's rows with their amounts in rupees, as the GST return's rules (exporter.gstr1) take them; parse_file keeps paise."""
+    return [{**r, **{k: None if r[k] is None else Decimal(r[k]) / 100 for k in ("taxable", "cgst", "sgst", "igst", "total")}} for r in rows]
 
 
 def audit(rows: list[dict], cols: set, own_state: str = "") -> dict:

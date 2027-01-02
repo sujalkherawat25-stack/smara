@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from openpyxl import Workbook
 
 from smara import books_core as B
 from smara import export_core as X
@@ -413,3 +414,38 @@ def test_a_reverse_charge_bill_owes_the_supplier_the_value_and_a_blocked_one_cla
         run("books_save", item={"sku": "SALT", "name": "Salt", "zero": "exempt"})       # what a 0% item is changes on the owner's card
     changed = run("books_rate", sku="SALT", zero="exempt", reason="CA says exempt")
     assert changed["now"]["gst_rate"] == "0" and changed["done"]
+
+
+def test_tallys_taxability_column_says_what_a_zero_rated_item_is_and_an_unsaid_one_is_asked_about(book):
+    """2 Jan 2027 mock month: the import read no Taxability, so exempt milk and non-GST diesel went into the return as nil-rated, unsaid."""
+    run, project = book
+    wb = Workbook()
+    for row in (["Item Code", "Item Name", "HSN/SAC", "Taxability", "GST Rate", "Unit", "Sale Rate"], ["TIN", "Oil tin", "15149120", "Taxable", 5, "PCS", 900],
+                ["MILK", "Fresh milk", "04012000", "Exempt", 0, "LTR", 60], ["DIES", "Diesel", "27101944", "Non-GST", 0, "LTR", 90],
+                ["SALT", "Salt", "25010010", "Nil Rated", "", "KGS", 20], ["CURD", "Loose curd", "04039010", "", "Exempt", "KGS", 80],
+                ["EGGS", "Eggs", "04072100", "", 0, "NOS", 7]):
+        wb.active.append(row)
+    wb.save(project / "items.xlsx")
+    made = run("books_import", what="items", file="items.xlsx")
+    kinds = {i["sku"]: i.get("zero") for i in run("books_find", what="items", limit=50)["items"]}
+    assert (kinds["TIN"], kinds["MILK"], kinds["DIES"], kinds["SALT"], kinds["CURD"], kinds["EGGS"]) == (None, "exempt", "non_gst", "nil", "exempt", None)
+    assert [p for p in made["problems"] if "Eggs" in p and "nil-rated" in p] and not [p for p in made["problems"] if "milk" in p.lower() and "MILK" in p]
+    run("books_import", what="stock", file=_stock_file(project, [("EGGS", 500), ("MILK", 100)]))
+    draft = run("books_order", kind="invoice", party="cash", lines=[{"sku": "EGGS", "qty": 100}, {"sku": "MILK", "qty": 10}])["draft"]
+    run("books_confirm", id=draft["id"])
+    first = run("books_report", report="gstr3b", month="2026-12")
+    assert (first["nil_rated_3_1_c"], first["non_gst_3_1_e"]) == ("1,300.00", "0.00") and "Eggs" in first["ask_the_owner"] and "milk" not in first["ask_the_owner"].split("Ask if")[0]
+    run("books_save", item={"sku": "EGGS", "zero": "exempt"})                       # said after the sale: the month's return takes it
+    done = run("books_report", report="gstr1", month="2026-12")
+    assert "ask_the_owner" not in done
+    nil = json.loads((project / done["file"]).read_text(encoding="utf-8"))["nil"]["inv"]
+    assert sum(r["nil_amt"] for r in nil) == 0 and sum(r["expt_amt"] for r in nil) == 1300.0
+
+
+def _stock_file(project, rows):
+    wb = Workbook()
+    wb.active.append(["Item Code", "Item Name", "Closing Qty", "Rate"])
+    for sku, qty in rows:
+        wb.active.append([sku, sku, qty, 5])
+    wb.save(project / "stock.xlsx")
+    return "stock.xlsx"

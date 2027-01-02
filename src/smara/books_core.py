@@ -179,6 +179,9 @@ def item_record(args: dict, existing: dict | None = None) -> tuple[dict, list[st
         item["zero"] = zero
     if D(item["gst_rate"]) != 0:
         item.pop("zero", None)
+    elif not item.get("zero"):
+        warnings.append(f"{item['name']} ({sku}) is at 0% and counts as nil-rated in the GST return; if it is exempt (fresh milk) or non-GST "
+                        "(petrol, diesel, liquor), say so (zero)")
     if args.get("unit") not in (None, ""):
         item["unit"] = uqc(args["unit"])
     item.setdefault("unit", "NOS")
@@ -801,11 +804,12 @@ def gstr1(profile: dict, docs: list[dict], parties: dict, period: str) -> dict:
     return {"json": out, "summary": summary, "problems": sorted(set(problems))}
 
 
-def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
+def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str, *, not_in_2b=(), late_in_2b=()) -> dict:
     """The month's GSTR-3B working: outward tax (3.1a), nil-rated and exempt (3.1c), tax on purchases under reverse charge (3.1d),
     non-GST supplies (3.1e), inter-state sales to unregistered buyers (3.2), input tax from supplier bills (4A3 reverse charge,
     4A5 the rest), what s.17(5) blocks (4B1), and the set-off in the order of Rule 88A, with the cash to pay. Tax under reverse charge
-    is paid in cash, never from credit. A working for the owner and their CA."""
+    is paid in cash, never from credit. not_in_2b: ids of the month's bills that are missing from its GSTR-2B, whose tax waits;
+    late_in_2b: ids of earlier months' bills that are in this month's GSTR-2B. A working for the owner and their CA."""
     own = own_state(profile)
     taxes = ("igst", "cgst", "sgst")
     zero = lambda: {k: Decimal(0) for k in taxes}
@@ -814,9 +818,11 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
     inter_b2c: dict[str, dict] = {}
     rcm = {"taxable": Decimal(0), **zero()}
     itc, itc_rcm, blocked = zero(), zero(), zero()
+    waits = zero()
     bills = 0
     for d in docs:
-        if str(d["date"])[:7] != month or d["status"] == "cancelled" or not d.get("number"):
+        late = d["kind"] == "bill" and d.get("id") in late_in_2b and str(d["date"])[:7] < month and not d.get("reverse_charge")
+        if (str(d["date"])[:7] != month and not late) or d["status"] == "cancelled" or not d.get("number"):
             continue
         party = parties.get(d.get("party"), {})
         if d["kind"] in ("invoice", "credit_note"):
@@ -844,6 +850,9 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
                 itc_rcm[k] += tax[k]
                 if d.get("blocked_itc"):
                     blocked[k] += tax[k]
+        elif d["kind"] == "bill" and party.get("gstin") and d.get("id") in not_in_2b:
+            for k in taxes:
+                waits[k] += D(d["totals"][k])
         elif d["kind"] == "bill" and party.get("gstin"):
             bills += 1
             for k in taxes:
@@ -872,6 +881,7 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
             "inter_state_unregistered_3_2": [{"state": STATE_NAMES.get(k, k), "taxable": rs(v["taxable"]), "igst": rs(v["igst"])}
                                              for k, v in sorted(inter_b2c.items())],
             "input_tax_4_a_3": money(itc_rcm), "input_tax_4_a_5": money(itc), "blocked_4_b_1": money(blocked),
+            **({"left_out_not_in_2b": money(waits)} if not_in_2b else {}),
             "bills_with_input_tax": bills,
             "cash_to_pay": {k: rs(v + rcm[k]) for k, v in owe.items()}, "reverse_charge_in_cash": money({k: rcm[k] for k in taxes}),
             "credit_left": money(credit),

@@ -262,7 +262,7 @@ async def _gstr1(app, ctx, profile: dict, invoices: list[dict], args: dict, toda
         parsed = register_audit.parse_file(name, data, args.get("columns") if isinstance(args.get("columns"), dict) else None)
         if "rows" not in parsed:
             return {**parsed, "next": "Ask the person about the sales register's columns, then call again with columns."}
-        sales = parsed["rows"]
+        sales = register_audit.in_rupees(parsed["rows"])
     gstin = str(args.get("gstin") or profile.get("gstin") or "").upper().replace(" ", "")
     own = gstin == str(profile.get("gstin") or "")       # a CA making a client's file: the desk's own export invoices are not theirs
     r = X.gstr1(gstin, period, invoices if own else [], sales, hsn=str(args.get("hsn") or (profile.get("sac") if own else "") or ""), desc=str(args.get("hsn_description") or ""))

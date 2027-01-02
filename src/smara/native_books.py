@@ -87,7 +87,7 @@ TOOLS = [
           title="Change a GST rate"),
     _tool("books_import", "Read items, parties or opening stock from the owner's file in the project folder (an Excel or CSV export from Tally, "
           "Busy, Vyapar, myBillBook or their own sheet). Columns are found by meaning; columns maps a field to the file's own header when "
-          "asked (items: sku, name, hsn, gst_rate, unit, sale_rate, purchase_rate, mrp, reorder_level, reorder_qty, pack_size, supplier; parties: "
+          "asked (items: sku, name, hsn, gst_rate, zero (Tally's Taxability), unit, sale_rate, purchase_rate, mrp, reorder_level, reorder_qty, pack_size, supplier; parties: "
           "name, gstin, state, address, city, pin, phone, email, credit_days, msme; stock: sku or name, qty, batch, expiry, cost). The same "
           "row read twice is kept once.",
           {"what": {"type": "string", "enum": ["items", "parties", "stock"]}, "file": _S, "sheet": _S, "columns": {"type": "object"},
@@ -155,11 +155,14 @@ TOOLS = [
           "their phone numbers. Nothing is sent: the owner (or Aarav) sends them.", {}, title="Reminder drafts"),
     _tool("books_report", "Make a report file: stock (on hand and value), expiry (batches expiring within days, 60 by default), ageing (who owes "
           "whom, by age), statement (one party's account), sales_register / purchase_register (a month), gstr1 (the portal's 'Prepare offline' "
-          "JSON for a month), gstr3b (the month's working), einvoice (IRP JSON for one invoice by number, or all that need one in the month), "
+          "JSON for a month), gstr3b (the month's working with the set-off and the cash to pay; once checked against GSTR-2B, name the bills missing from it in "
+          "not_in_2b and it works the cash out again), einvoice (IRP JSON for one invoice by number, or all that need one in the month), "
           "tally (Tally import XML of a month's invoices, notes, bills and payments), document (a document's PDF again, by number).",
           {"report": {"type": "string", "enum": ["stock", "expiry", "ageing", "statement", "sales_register", "purchase_register", "gstr1", "gstr3b",
                                                   "einvoice", "tally", "document"]},
-           "month": {"type": "string", "description": "YYYY-MM; the month just ended by default"}, "party": _S, "number": _S, "days": _N},
+           "month": {"type": "string", "description": "YYYY-MM; the month just ended by default"}, "party": _S, "number": _S, "days": _N,
+           "not_in_2b": {"type": "array", "items": _S, "description": "gstr3b: the month's bills that are not in its GSTR-2B (the supplier's bill number)"},
+           "late_in_2b": {"type": "array", "items": _S, "description": "gstr3b: earlier months' bills that are in this month's GSTR-2B, not claimed before"}},
           ["report"], title="Report"),
     _tool("books_routine_learn", "Make what ran today in this chat (books_reorder, books_dues, books_review, books_report gstr1/gstr3b) a routine "
           "that runs by itself: every day, week (weekday) or month (day) at a time, in code, drafts and files only. Returns the card; then "
@@ -610,6 +613,7 @@ IMPORT_COLUMNS = {
     "items": {"sku": ("item code", "sku", "product code", "stock item code", "part no", "part number", "code", "alias"),
               "name": ("item name", "product name", "stock item name", "stock item", "name of item", "item", "product", "name", "particulars", "description"),
               "hsn": ("hsn sac", "hsn code", "hsn", "sac code", "sac"),
+              "zero": ("taxability", "taxability type", "gst taxability", "type of supply", "gst type", "tax type"),
               "gst_rate": ("gst rate", "gst", "tax rate", "rate of tax", "igst rate", "gst percent", "tax"),
               "unit": ("unit", "uom", "units", "base unit", "uqc", "unit of measure"),
               "sale_rate": ("sale rate", "sales rate", "selling price", "sale price", "sales price", "selling rate", "price"),
@@ -664,6 +668,22 @@ def _keep_tax(existing: dict | None, spec: dict) -> None:
         raise BookError(f"{existing['sku']} is {existing['zero']} in the book; it changes only with books_rate, on the owner's card")
 
 
+def _as_said_now(docs: list[dict], items: dict) -> list[dict]:
+    """The documents with each 0% line as its item is kept now (nil-rated, exempt or non-GST): it is often said only after the sale, it is
+    not printed on the invoice, and the return is made later."""
+    return [{**d, "lines": [{**line, "zero": items[line["sku"]]["zero"]} if D(line["gst_rate"]) == 0 and (items.get(line["sku"]) or {}).get("zero") else line
+                            for line in d.get("lines") or []]} if d["kind"] in ("invoice", "credit_note") else d for d in docs]
+
+
+def _zero_unsaid(book: dict, month: str) -> dict:
+    """The 0% items sold in the month that nobody said are nil-rated, exempt or non-GST: the return counts them as nil-rated."""
+    sold = {line["sku"] for d in book["docs"] if d["kind"] in ("invoice", "credit_note") and str(d["date"])[:7] == month and d["status"] != "cancelled"
+            for line in d.get("lines") or [] if D(line["gst_rate"]) == 0}
+    names = sorted(book["items"][sku]["name"] for sku in sold if sku in book["items"] and not book["items"][sku].get("zero"))
+    return {"ask_the_owner": f"Counted as nil-rated because nobody said otherwise: {', '.join(names)}. Ask if any is exempt (fresh milk) or "
+                             "non-GST (petrol, diesel, liquor); books_save item zero sets it."} if names else {}
+
+
 def _rate(args, db, store, book, day):
     item = book["items"].get(str(args.get("sku") or ""))
     if not item:
@@ -710,6 +730,13 @@ def _import(args, db, store, book, day):
                         spec[f] = str(value) if value is not None else None
                         if spec[f] is None:
                             spec.pop(f)
+                # Tally's Taxability column (or a rate written as a word) says what a 0% item is; "Taxable" says nothing more than the rate.
+                words = [B.ZERO_KINDS.get(re.sub(r"[^a-z]", "", str(spec.pop(f, "") if f == "zero" else spec.get(f, "")).lower())) for f in ("zero", "gst_rate")]
+                if words[1]:
+                    spec["gst_rate"] = 0
+                if any(words):
+                    spec["zero"] = words[0] or words[1]
+                    spec.setdefault("gst_rate", 0)
                 if "gst_rate" in spec:
                     value = number(str(spec["gst_rate"]).rstrip("%"))
                     spec["gst_rate"] = str(value * 100 if value is not None and value < 1 and value > 0 else value) if value is not None else ""
@@ -729,7 +756,7 @@ def _import(args, db, store, book, day):
                     _keep_tax(old, spec)
                 except BookError as error:
                     problems.append(f"row {n}: {error}; the rest of the row was read")
-                    spec = {k: v for k, v in spec.items() if k not in ("gst_rate", "hsn")}
+                    spec = {k: v for k, v in spec.items() if k not in ("gst_rate", "hsn", "zero")}
                 item, warnings = B.item_record(spec, old)
                 problems += [f"row {n}: {w}" for w in warnings]
                 if old == item:
@@ -1443,7 +1470,7 @@ def _find(args, workspace, store, book, day):
         return {"business": book["profile"], "missing": [k for k in ("legal_name", "gstin", "address", "city", "pin", "turnover") if not book["profile"].get(k)]}
     if what == "items":
         rows = [i for i in book["items"].values() if not text or text in _key(i["sku"] + " " + i["name"] + " " + i.get("hsn", ""))]
-        return {"items": [{**{k: i.get(k) for k in ("sku", "name", "hsn", "gst_rate", "unit", "kind", "sale_rate", "purchase_rate", "mrp", "reorder_level",
+        return {"items": [{**{k: i.get(k) for k in ("sku", "name", "hsn", "gst_rate", "zero", "unit", "kind", "sale_rate", "purchase_rate", "mrp", "reorder_level",
                                                     "reorder_qty", "pack_size", "batches") if i.get(k) not in (None, "")},
                            "supplier": book["parties"].get(i.get("supplier"), {}).get("name", ""), "in_stock": qty_text(B.qty_of(stock, i["sku"])),
                            "recipe": i["sku"] in book["recipes"]} for i in rows[:limit]], "count": len(rows)}
@@ -1592,31 +1619,42 @@ def _report(args, workspace, store, book, day):
         return {"file": path, "month": month, "rows": len(rows)}
     if kind == "gstr1":
         month = _month(args, day)
-        r = B.gstr1(profile, docs, parties, month[5:7] + month[:4])
+        r = B.gstr1(profile, _as_said_now(docs, book["items"]), parties, month[5:7] + month[:4])
+        unsure = _zero_unsaid(book, month)
         if r["problems"]:
             return {"problems": r["problems"], "summary": r["summary"], "next": "Nothing was made: tell the owner what must be fixed first."}
         if not any(k in r["json"] for k in ("b2b", "b2cl", "b2cs", "cdnr", "cdnur", "nil")):
             return {"summary": r["summary"], "note": f"No sales in {month}: a nil GSTR-1 is filed on the portal itself."}
         path = _write_text(workspace, f"GST/GSTR1_{profile.get('gstin', '')}_{month[5:7]}{month[:4]}", ".json", json.dumps(r["json"], ensure_ascii=False, separators=(",", ":")))
-        return {"month": month, "summary": r["summary"], "file": path,
+        return {"month": month, "summary": r["summary"], "file": path, **unsure,
                 "next": "On the GST portal: GSTR-1 for the month > Prepare offline > upload this file, check the portal's summary against these totals, "
                         "then file with their own login. Smara never files."}
     if kind == "gstr3b":
         month = _month(args, day)
-        r = B.gstr3b(profile, docs, parties, month)
+        missing = [find_doc(book, x, ("bill",)) for x in args.get("not_in_2b") or []]
+        late = [find_doc(book, x, ("bill",)) for x in args.get("late_in_2b") or []]
+        for d in missing:
+            if d["date"][:7] != month or d.get("reverse_charge"):
+                raise BookError(f"{d['ref']} " + ("is under reverse charge: its tax is paid and claimed by you, whatever GSTR-2B shows; leave it out of not_in_2b"
+                                                  if d.get("reverse_charge") else f"is dated {d['date']}, not in {month}"))
+        for d in late:
+            if d["date"][:7] >= month or d.get("reverse_charge"):
+                raise BookError(f"{d['ref']} is not an earlier month's ordinary bill: late_in_2b is only for those")
+        r = B.gstr3b(profile, _as_said_now(docs, book["items"]), parties, month, not_in_2b={d["id"] for d in missing}, late_in_2b={d["id"] for d in late})
         rows = [["3.1(a) Outward taxable supplies", r["outward_3_1_a"]["taxable"], r["outward_3_1_a"]["igst"], r["outward_3_1_a"]["cgst"], r["outward_3_1_a"]["sgst"]],
                 ["3.1(c) Nil rated and exempt", r["nil_rated_3_1_c"], "", "", ""],
                 ["3.1(d) Purchases under reverse charge", r["reverse_charge_3_1_d"]["taxable"], r["reverse_charge_3_1_d"]["igst"], r["reverse_charge_3_1_d"]["cgst"], r["reverse_charge_3_1_d"]["sgst"]],
                 ["3.1(e) Non-GST supplies", r["non_gst_3_1_e"], "", "", ""],
                 ["4(A)(3) Input tax on reverse charge", "", r["input_tax_4_a_3"]["igst"], r["input_tax_4_a_3"]["cgst"], r["input_tax_4_a_3"]["sgst"]],
-                ["4(A)(5) Input tax from bills (check GSTR-2B)", "", r["input_tax_4_a_5"]["igst"], r["input_tax_4_a_5"]["cgst"], r["input_tax_4_a_5"]["sgst"]],
+                *([["Left out: not in GSTR-2B (" + ", ".join(d["ref"] for d in missing)[:200] + ")", "", *(r["left_out_not_in_2b"][k] for k in ("igst", "cgst", "sgst"))]] if missing else []),
+                ["4(A)(5) Input tax from bills" + ("" if missing or late else " (check GSTR-2B)"), "", r["input_tax_4_a_5"]["igst"], r["input_tax_4_a_5"]["cgst"], r["input_tax_4_a_5"]["sgst"]],
                 ["4(B)(1) Blocked, s.17(5)", "", r["blocked_4_b_1"]["igst"], r["blocked_4_b_1"]["cgst"], r["blocked_4_b_1"]["sgst"]],
                 ["Cash to pay after set-off", "", r["cash_to_pay"]["igst"], r["cash_to_pay"]["cgst"], r["cash_to_pay"]["sgst"]],
                 ["Credit carried forward", "", r["credit_left"]["igst"], r["credit_left"]["cgst"], r["credit_left"]["sgst"]]]
         inter = [[x["state"], x["taxable"], x["igst"]] for x in r["inter_state_unregistered_3_2"]]
         path = _xlsx(workspace, f"GST/GSTR-3B working {month}", [("GSTR-3B", ["Table", "Taxable", "IGST", "CGST", "SGST"], rows),
                                                                   ("3.2 Inter-state B2C", ["State", "Taxable", "IGST"], inter)])
-        return {**r, "file": path}
+        return {**r, "file": path, **_zero_unsaid(book, month)}
     if kind == "einvoice":
         if args.get("number"):
             targets = [find_doc(book, args["number"], ("invoice", "credit_note"))]
