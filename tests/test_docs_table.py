@@ -1,5 +1,7 @@
 """table_calc: exact figures from the project's CSV/Excel files (no Python on a shop PC, no adding up in the model's head)."""
 import csv
+import json
+from pathlib import Path
 
 import pytest
 
@@ -245,3 +247,43 @@ def test_a_result_made_again_replaces_smaras_own_file_not_the_owners(tmp_path):
     assert first == again == "out.xlsx" and not (tmp_path / "out (2).xlsx").exists()
     (tmp_path / "mine.xlsx").write_bytes((tmp_path / "out.xlsx").read_bytes())      # the owner's own file
     assert nd.call("table_calc", {"path": "s.csv", "save_as": "mine.xlsx", "replace": True}, tmp_path)["saved"] == "mine (2).xlsx"
+
+
+def test_a_grand_total_names_the_rows_it_counts(ws):
+    """2 Jan 2027: the total came from the tool, the names beside it from the model's own reading, one of them wrong."""
+    Path(ws, "dues.csv").write_text("Party,Bill No,Due Date,Pending INR\nNarmada Agro,MA/140,2026-11-04,60000\nAravali Traders,MA/160,2026-11-25,44100\n"
+                                 "Haldighati Mart,MA/149,2026-11-11,19950\nKaveri Foods,MA/170,2026-12-30,147000\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "dues.csv", "where": [{"column": "Due Date", "op": "<", "value": "2026-11-16"}],
+                    "totals": [{"column": "Pending INR", "op": "sum"}]}, ws)
+    assert out["rows"] == [[79950]]
+    assert out["counted_rows"] == {"column": "Party", "rows": ["Narmada Agro", "Haldighati Mart"]}
+    grouped = nd.call("table_calc", {"path": "dues.csv", "group_by": ["Party"], "totals": [{"column": "Pending INR", "op": "sum"}]}, ws)
+    assert "counted_rows" not in grouped                       # the groups already name themselves
+    deals = nd.call("table_calc", {"path": "pipeline.xlsx", "where": [{"column": "Stage", "op": "=", "value": "Proposal sent"}], "totals": [{"column": "Value (Rs)", "op": "sum"}]}, ws)
+    assert deals["counted_rows"]["column"] == "Customer"       # a name, not the Deal ID
+
+
+def test_formulas_compare_text_and_broken_lists_say_what_is_wrong(ws):
+    """2 Jan 2027: IF([Party] == 'Shree Balaji Stores', ...) was refused, and totals sent as broken JSON text read as AttributeError."""
+    Path(ws, "dues.csv").write_text("Party,Pending INR\nShree Balaji Stores,70000\nNarmada Agro,60000\nRana Foods,27300\n", encoding="utf-8")
+    out = nd.call("table_calc", {"path": "dues.csv", "add_columns": [
+        {"name": "After", "formula": "IF([Party] == 'shree balaji  stores', [Pending INR] - 45000, IF(\"Narmada Agro\" == [Party], 0, [Pending INR]))"},
+        {"name": "Others", "formula": "[Party] != 'Rana Foods'"}], "totals": [{"column": "After", "op": "sum"}, {"column": "Others", "op": "sum"}]}, ws)
+    assert out["rows"] == [[25000 + 27300, 2]]
+    excel = nd.call("table_calc", {"path": "dues.csv", "add_columns": [{"name": "Rana", "formula": "IF([Party] = 'Rana Foods', 1, 0)"}],
+                                   "where": [{"column": "Rana", "op": "=", "value": 1}], "totals": [{"column": "Pending INR", "op": "sum"}]}, ws)
+    assert excel["rows"] == [[27300]]                          # a single = compares, as in Excel
+    for formula, says in [("[Party] > 'A'", "== or !="), ("'Rana' + 1", "compared with a column")]:
+        with pytest.raises(nd.DocsError, match=says):
+            nd.call("table_calc", {"path": "dues.csv", "add_columns": [{"name": "X", "formula": formula}], "totals": [{"column": "X", "op": "sum"}]}, ws)
+    with pytest.raises(nd.DocsError, match="totals must be a list of objects"):
+        nd.call("table_calc", {"path": "dues.csv", "totals": ['[{"column": "Pending INR"', 'op": "sum"}]']}, ws)
+
+
+def test_doc_read_opens_csv_and_text_files(ws):
+    """2 Jan 2027: every bill check began with doc_read refusing the open-orders .csv."""
+    Path(ws, "orders.csv").write_bytes("PO No,Supplier,Rate INR\nPO-26-042,Gujarat Tin Packs,96\n".encode("utf-8-sig"))
+    Path(ws, "notes.txt").write_bytes("Café order – 5 tins".encode("cp1252"))
+    read = nd.call("doc_read", {"path": "orders.csv"}, ws)
+    assert read["text"].splitlines() == ["PO No,Supplier,Rate INR", "PO-26-042,Gujarat Tin Packs,96"] and read["next_offset"] is None
+    assert nd.call("doc_read", {"path": "notes.txt"}, ws)["text"] == "Café order – 5 tins"

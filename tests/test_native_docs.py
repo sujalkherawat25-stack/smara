@@ -155,9 +155,9 @@ def test_bad_content_is_refused_with_a_plain_reason(ws):
 
 
 def test_reading_refuses_other_kinds_and_pages_long_files(ws):
-    (Path(ws) / "a.txt").write_text("x")
+    (Path(ws) / "a.zip").write_text("x")
     with pytest.raises(nd.DocsError, match="docx, .xlsx"):
-        nd.call("doc_read", {"path": "a.txt"}, ws)
+        nd.call("doc_read", {"path": "a.zip"}, ws)
     rows = [[f"row {i}", i] for i in range(1000)]
     nd.call("doc_make_xlsx", {"path": "big", "sheets": [{"name": "S", "header": ["a", "b"], "rows": rows}]}, ws)
     page = nd.call("doc_read", {"path": "big.xlsx"}, ws)
@@ -247,3 +247,37 @@ def test_a_total_row_that_was_not_given_is_reported_to_the_model(ws):
     assert "total_row was not applied" in out["table_note"]
     table["rows"].append(["Total", 3])
     assert "table_note" not in nd.call("doc_make_docx", {"path": "b", "blocks": [table]}, ws)
+
+
+RECO = [["Duplicate receipt", "UTR1", 86100], ["Partial receipt", "INV103", 51250], ["Format difference", "INV101", 0],
+        ["Missing receipt", "INV102", 71820], ["Missing receipt", "INV108", 15750], ["Missing receipt", "INV110", 23940],
+        ["Not a sales receipt", "UTR8", 289800], ["Not a sales receipt", "CHG", 118]]
+
+
+def test_a_total_over_rows_of_several_kinds_says_what_it_adds_before_it_is_quoted(ws):
+    # 2 Jan 2027: "Unreconciled receipts" was =SUM over every row, supplier payment and bank charges included.
+    rows = [*RECO, ["Unreconciled receipts (missing, incl. partial shortfall)", None, "=SUM(C2:C9)"]]
+    out = nd.call("doc_make_xlsx", {"path": "reco", "sheets": [{"name": "Bank", "header": ["Type", "Ref", "Amount"], "rows": rows}]}, ws)
+    assert out["sheets"][0]["computed"]["C10"] == 538778
+    note = out["check_totals"]
+    assert "Bank!C10 ('Unreconciled receipts (missing, incl. partial shortfall)') = 538,778 adds 4 kinds of row" in note
+    assert "Missing receipt x3 = 111,510" in note and "Not a sales receipt x2 = 289,918" in note
+    assert '=SUMIF(A2:A9,"Duplicate receipt",C2:C9)' in note
+
+
+def test_sumif_and_countif_are_worked_out_and_a_total_of_one_kind_passes_quietly(ws):
+    rows = [*RECO, ["Missing receipts", None, '=SUMIF(A2:A9,"Missing receipt",C2:C9)'], ["How many missing", None, '=COUNTIF(A2:A9,"missing receipt")'],
+            ["Receipts over 50,000", None, '=SUMIF(C2:C9,">50000")'], ["Starting with Not", None, '=SUMIF(A2:A9,"Not*",C2:C9)']]
+    out = nd.call("doc_make_xlsx", {"path": "reco2", "sheets": [{"name": "Bank", "header": ["Type", "Ref", "Amount"], "rows": rows}]}, ws)
+    computed = out["sheets"][0]["computed"]
+    assert computed["C10"] == 111510 and computed["C11"] == 3 and computed["C12"] == 86100 + 51250 + 71820 + 289800 and computed["C13"] == 289918
+    assert "check_totals" not in out and out["sheets"][0]["unverified"] == []
+    odd = nd.call("doc_make_xlsx", {"path": "reco3", "sheets": [{"name": "S", "header": ["Type", "Amount"],
+                                                                 "rows": [["a", 1], ["b", 2], ["x", '=SUMIF(A2:A3,"a",B2:B4)']]}]}, ws)
+    assert odd["sheets"][0]["unverified"] == ["B4: the two ranges of SUMIF differ in size"]
+
+
+def test_a_plain_list_with_its_total_is_not_called_mixed(ws):
+    expenses = [["Rent", 45000], ["Salary", 180000], ["Electricity", 9200], ["Total", "=SUM(B2:B4)"]]
+    out = nd.call("doc_make_xlsx", {"path": "exp", "sheets": [{"name": "S", "header": ["Head", "Amount"], "rows": expenses}]}, ws)
+    assert out["sheets"][0]["computed"]["B5"] == 234200 and "check_totals" not in out and "mixed_totals" not in out["sheets"][0]

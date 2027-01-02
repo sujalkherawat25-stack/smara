@@ -612,3 +612,43 @@ def test_a_routine_is_learned_from_todays_sends_in_another_job_without_sending_a
     assert learned["learned_from"].startswith("the messages sent earlier today") and routine["learned_from"] == "chat:job-send"
     assert routine["scope"]["limits"]["per_run"] == 18                   # a run never allows more than the day does
     assert len(sent(tmp_path)) == 2                                       # one yesterday, one today: learning sent nothing
+
+
+def test_the_year_ahead_shows_itr_and_form_26_dates_without_storing_them_and_fits_the_models_view(tmp_path):
+    import sqlite3
+    from smara import native_crm
+    store = CrmStore(tmp_path / "crm.sqlite", clock=lambda: dt.datetime(2027, 1, 2, 0, 30).timestamp())
+    names = [f"Made-up Client {n:02d}" for n in range(16)]
+    for n, name in enumerate(names):
+        store.upsert_client({"name": name, "gst": "monthly" if n % 3 else "qrmp", "state": "08", "tds": "yes" if n < 10 else "",
+                             "itr": "audit" if n < 4 else "individual", "advance_tax": "yes"}, source="test", verified=True)
+    routines = RoutineStore(tmp_path / "routines.sqlite", clock=lambda: dt.datetime(2027, 1, 2, 0, 30).timestamp())
+    year = native_crm.call("crm_filings", {"days": 365}, store=store, routines=routines)
+    assert len(json.dumps(year, ensure_ascii=False)) < 9000                       # whole, not cut in the middle by the engine
+    assert year["count"] > 200 and year["not_shown"]["to_see_them"]
+    left = {entry["form"] for entry in year["not_shown"]["by_form"]}
+    assert {"Tax audit report (Form 26)", "ITR"} <= left                          # the model is told they exist, and how to see them
+    audit = native_crm.call("crm_filings", {"days": 365, "form": "Form 26"}, store=store, routines=routines)
+    assert [(f["form"], f["period"], f["due"], f["name"]) for f in audit["filings"]] == [
+        ("Tax audit report (Form 26)", "FY 2026-27", "2027-09-30", name) for name in names[:4]]
+    assert all("filing" not in f for f in audit["filings"]) and "asked for nearer the date" in audit["note"]
+    itr = native_crm.call("crm_filings", {"days": 365, "form": "ITR"}, store=store, routines=routines)
+    assert {(f["due"], f["name"]) for f in itr["filings"]} == {("2027-10-31", n) for n in names[:4]} | {("2027-07-31", n) for n in names[4:]}
+    tds = native_crm.call("crm_filings", {"days": 365, "form": "TDS return"}, store=store, routines=routines)
+    assert [(g["period"], g["due"], len(g["clients"])) for g in tds["groups"]] == [
+        ("Q3 FY 2026-27", "2027-01-31", 10), ("Q4 FY 2026-27", "2027-05-31", 10), ("Q1 FY 2027-28", "2027-07-31", 10),
+        ("Q2 FY 2027-28", "2027-10-31", 10)]
+    assert tds["groups"][0]["missing_documents"] == 10                             # the stored one still asks for its papers
+    with sqlite3.connect(tmp_path / "crm.sqlite") as db:                           # only the 45-day plan is stored
+        assert db.execute("SELECT MAX(due) FROM filings").fetchone()[0] <= "2027-02-16"
+    one = native_crm.call("crm_filings", {"days": 365, "client": year_client(store, names[1])}, store=store, routines=routines)
+    assert len(json.dumps(one, ensure_ascii=False)) < 9000 and one["filings"][0]["missing"]
+    seen = {f["form"] for f in one["filings"]} | {e["form"] for e in one.get("not_shown", {}).get("by_form", [])}
+    assert {"Tax audit report (Form 26)", "ITR", "TDS return (Form 138/140)", "GSTR-3B"} <= seen
+    store.set_due_override("Tax audit report (Form 26)", "FY 2026-27", "2027-10-31", "extended by CBDT")
+    moved = native_crm.call("crm_filings", {"days": 365, "form": "Form 26"}, store=store, routines=routines)
+    assert {f["due"] for f in moved["filings"]} == {"2027-10-31"} and moved["filings"][0]["basis"].startswith("changed by the owner")
+
+
+def year_client(store, name):
+    return store.find(name, "client", "", "", "", 1)[0]["id"]

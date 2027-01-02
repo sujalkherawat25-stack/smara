@@ -468,6 +468,11 @@ class Unverifiable(Exception):
     pass
 
 
+_REF = r"\$?[A-Za-z]{1,3}\$?\d{1,7}"
+_IF = re.compile(rf'\b(SUMIF|COUNTIF)\(\s*({_REF}):({_REF})\s*,\s*"([^"]*)"\s*(?:,\s*({_REF}):({_REF})\s*)?\)', re.IGNORECASE)
+_PLAIN_SUM = re.compile(rf"^=\s*SUM\(\s*\$?([A-Za-z]{{1,3}})\$?(\d{{1,7}})\s*:\s*\$?([A-Za-z]{{1,3}})\$?(\d{{1,7}})\s*\)\s*$", re.IGNORECASE)
+
+
 class Grid:
     """Values and formulas of one sheet, with a small safe evaluator for the formulas people write by hand."""
     FUNCTIONS = {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "ROUND", "ABS"}
@@ -511,8 +516,53 @@ class Grid:
                     out.append(value)
         return out
 
+    def refs(self, start: str, end: str) -> tuple[tuple[int, int], list[str]]:
+        a, b = _CELL.match(start), _CELL.match(end)
+        if not a or not b:
+            raise Unverifiable("bad range")
+        columns = range(min(column_number(a[1]), column_number(b[1])), max(column_number(a[1]), column_number(b[1])) + 1)
+        rows = range(min(int(a[2]), int(b[2])), max(int(a[2]), int(b[2])) + 1)
+        self.left -= len(columns) * len(rows)
+        if self.left < 0:
+            raise Unverifiable("too many cells to add up here")
+        return (len(rows), len(columns)), [f"{column_letter(c)}{r}" for r in rows for c in columns]
+
+    def conditional(self, match) -> str:
+        """SUMIF / COUNTIF with one condition, worked out here so a total of one kind of row is checked like any other: 2 Jan 2027,
+        a reconciliation's 'unreconciled receipts' was =SUM over rows that also held a supplier payment and bank charges."""
+        shape, tested = self.refs(match[2], match[3])
+        summed = tested
+        if match[5]:
+            other, summed = self.refs(match[5], match[6])
+            if other != shape:
+                raise Unverifiable("the two ranges of SUMIF differ in size")
+        condition = match[4].strip()
+        compare = re.fullmatch(r"(>=|<=|<>|>|<|=)\s*(-?\d+(?:\.\d+)?)", condition)
+
+        def hit(value) -> bool:
+            if compare:
+                if not is_number(value):
+                    return False
+                limit = float(compare[2])
+                return {">=": value >= limit, "<=": value <= limit, "<>": value != limit, ">": value > limit,
+                        "<": value < limit, "=": value == limit}[compare[1]]
+            wanted = condition[1:] if condition.startswith("=") else condition
+            if is_number(value) and re.fullmatch(r"-?\d+(?:\.\d+)?", wanted):
+                return float(value) == float(wanted)
+            shown = "" if value is None else str(value).strip().lower()
+            if "*" in wanted or "?" in wanted:
+                pattern = "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in wanted.lower())
+                return re.fullmatch(pattern, shown) is not None
+            return shown == wanted.lower()
+
+        matched = [ref for ref, test in zip(summed, tested) if hit(self.value(test))]
+        if match[1].upper() == "COUNTIF":
+            return f"({len(matched)})"
+        values = [self.value(ref) for ref in matched]
+        return f"({sum(v for v in values if is_number(v))!r})"
+
     def evaluate(self, formula: str):
-        text = formula.strip()
+        text = _IF.sub(self.conditional, formula.strip())
         if "!" in text or "'" in text or '"' in text:
             raise Unverifiable("other sheets or text are not checked")
         text = re.sub(r"(?<![A-Za-z0-9_])(\$?[A-Za-z]{1,3}\$?\d{1,7}):(\$?[A-Za-z]{1,3}\$?\d{1,7})(?![A-Za-z0-9_(])",
@@ -576,6 +626,49 @@ class Grid:
                 if upper in {"AVERAGE", "MIN", "MAX"} and flat:
                     return {"AVERAGE": lambda v: sum(v) / len(v), "MIN": min, "MAX": max}[upper](flat)
         raise Unverifiable("formula not understood")
+
+
+def _row_label(cells: dict, row: int, before: int) -> tuple[str, str]:
+    """The first words in a row, left of the column added up, and their column: its kind (Missing receipt) or, on a total row,
+    its label."""
+    for column in range(1, before):
+        value = cells.get(f"{column_letter(column)}{row}")
+        if isinstance(value, str) and not value.startswith("=") and re.search(r"[A-Za-z]", value):
+            return value.strip(), column_letter(column)
+    return "", ""
+
+
+def _mixed_total(grid: Grid, cells: dict, ref: str, raw, computed: dict) -> dict | None:
+    """A =SUM down one column over rows of several kinds, some kind on more than one row. What it adds, kind by kind, goes back
+    with the computed value: 2 Jan 2027, 'Unreconciled receipts' was =SUM(D2:D18) over rows that also held a duplicate credit,
+    a supplier payment and bank charges, and the computed 7,65,473 was quoted as if checked. A list where every row is its own
+    item (an expense per line, an invoice per line) is not mixed and is left alone."""
+    found = _PLAIN_SUM.match(raw) if isinstance(raw, str) else None
+    if not found or found[1].upper() != found[3].upper():
+        return None
+    column, first, last = column_number(found[1]), min(int(found[2]), int(found[4])), max(int(found[2]), int(found[4]))
+    kinds: dict[str, list] = {}
+    where = set()
+    for row in range(first, last + 1):
+        value = grid.value(f"{column_letter(column)}{row}")
+        if not is_number(value) or value == 0:
+            continue
+        kind, at = _row_label(cells, row, column)
+        if not kind:
+            return None
+        where.add(at)
+        entry = kinds.setdefault(kind, [0, 0])
+        entry[0] += 1
+        entry[1] += value
+    if len(kinds) < 2 or max(n for n, _ in kinds.values()) < 2:
+        return None
+    if len(where) != 1:
+        return None
+    letter, row = _CELL.match(ref)[1], int(_CELL.match(ref)[2])
+    at = where.pop()
+    return {"cell": ref, "label": _row_label(cells, row, column_number(letter))[0] or ref, "value": computed[ref],
+            "range": f"{found[1].upper()}{first}:{found[1].upper()}{last}", "kinds_in": f"{at}{first}:{at}{last}",
+            "adds": [{"kind": kind, "rows": n, "sum": round(total, 2)} for kind, (n, total) in kinds.items()]}
 
 
 def _sheet_title(name: str, used: set[str]) -> str:
@@ -670,7 +763,9 @@ def build_xlsx(path: Path, spec: dict) -> dict:
                     unverified.append(f"{ref}: {exc}")
                 except (OverflowError, ValueError, ZeroDivisionError):
                     unverified.append(f"{ref}: could not be calculated")
-        report.append({"sheet": sheet.title, "rows": len(rows), "computed": dict(list(computed.items())[:30]), "unverified": unverified[:10]})
+        mixed = [m for m in (_mixed_total(grid, cells, ref, raw, computed) for ref, raw in cells.items() if ref in computed) if m]
+        report.append({"sheet": sheet.title, "rows": len(rows), "computed": dict(list(computed.items())[:30]), "unverified": unverified[:10],
+                       **({"mixed_totals": mixed[:5]} if mixed else {})})
     book.save(str(path))
     return {"sheets": report}
 
