@@ -354,3 +354,18 @@ test("export desk, skill routine and merge cards show the PC's own words; a sett
   assert.equal(ask("smara_crm", "crm_settings", "Change the client desk's settings:\nBusiness name: Test Traders", { firm_name: "Test Traders" }).title,
     "Change the client desk's settings?");
 });
+
+test("team cards name the employee as the team shows them, whatever the model wrote", () => {
+  const { setTeamNames, employeeName } = module.exports;
+  setTeamNames([{ id: "isha-518c82", name: "Isha" }, { id: "rohan", name: "Rohan" }, { id: "linkedin-0a1b2c", name: "LinkedIn" }]);
+  const ask = (tool, params) => askView({ method: "mcpServer/elicitation/request", params: { serverName: "smara_team", message: "Set up",
+    _meta: { tool_name: tool, tool_params: params } } });
+  assert.equal(ask("team_trigger", { employee: "isha", kind: "folder", folder: "D:\\Bills", task: "Check it" }).title,
+    "Whenever a new file lands in D:\\Bills, let Isha start on it?");
+  assert.equal(ask("team_routine", { employee: "rohan", task: "Chase list", every: "day", at: "09:30" }).title, "Let Rohan do this every day at 09:30?");
+  assert.match(ask("team_remember", { employee: "isha-518c82", rule: "Check totals" }).title, /^Should Isha remember/);
+  assert.equal(employeeName("LINKEDIN"), "LinkedIn");
+  assert.equal(employeeName("zoya-1a2b3c"), "Zoya");              // not on the team: shown with a capital letter
+  assert.equal(employeeName(""), "");
+  setTeamNames([]);
+});

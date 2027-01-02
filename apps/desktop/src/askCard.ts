@@ -3,6 +3,28 @@
  *  ordering, passwords and codes, and deleting or overwriting their files still ask every time. */
 export const STILL_ASKS = "Paying or ordering, passwords and codes, and deleting your files always ask you. Sending and posting ask too, unless you chose Full auto or told Smara not to ask.";
 
+/** The team as the app last loaded it, so a card names an employee the way the owner knows them. The model passes an id or
+ *  a lowercase name: on 2 Jan 2027 a trigger card read "let isha start on it?" and a routine card "Let rohan do this". */
+let teamNames: { id: string; name: string }[] = [];
+
+export function setTeamNames(list: { id?: string; name?: string }[]): void {
+  teamNames = list.filter(item => item && typeof item.id === "string" && typeof item.name === "string" && item.name.trim())
+    .map(item => ({ id: item.id as string, name: (item.name as string).trim() }));
+}
+
+/** "isha", "isha-518c82" or "ISHA" -> "Isha" from the team; a name not on the team is shown with a capital letter. */
+export function employeeName(value: string): string {
+  const raw = value.trim();
+  if (!raw) return "";
+  const bare = (text: string) => text.toLowerCase().replace(/-[0-9a-f]{6}$/, "");
+  const found = teamNames.find(item => item.id.toLowerCase() === raw.toLowerCase())
+    ?? teamNames.find(item => item.name.toLowerCase() === raw.toLowerCase())
+    ?? teamNames.find(item => bare(item.id) === bare(raw));
+  if (found) return found.name;
+  const id = raw.replace(/-[0-9a-f]{6}$/, "");
+  return id === id.toLowerCase() ? id.charAt(0).toUpperCase() + id.slice(1) : id;
+}
+
 /** Server name the runtime gives a connector: `conn_<id>`. */
 export const isConnectorServer = (server: string) => /^conn_[a-z0-9_]+$/.test(server);
 
@@ -69,7 +91,7 @@ const BOOK_KEEPERS = ["isha", "billing"];
 /** Team changes (hire, change, remember) in the owner's words: who, what, and the job text to check. */
 function teamView(server: string, tool: string, params: Record<string, unknown>, plain = ""): AskView | null {
   if (server !== "smara_team" && tool !== "job_plan" && !tool.startsWith("team_") && !tool.startsWith("skill_")) return null;
-  const who = str(params.name) || str(params.employee);
+  const who = str(params.name) || employeeName(str(params.employee));
   if (tool === "team_hire" && str(params.template)) {
     // The tool uses the ready-made job, whatever role or job the call also carries, so the card shows that one.
     const ready = READY_MADE[str(params.template).toLowerCase()];
@@ -88,9 +110,8 @@ function teamView(server: string, tool: string, params: Record<string, unknown>,
     summary: str(params.job), detail: "", risky: false };
   if (tool === "team_remember") return { kind: "team", title: `Should ${who || "this employee"} remember this from now on?`, summary: str(params.rule), detail: "", risky: false };
   if (tool === "skill_share") {
-    const named = (value: string) => { const id = value.replace(/-[0-9a-f]{6}$/, ""); return id ? id.charAt(0).toUpperCase() + id.slice(1) : ""; };
-    const to = named(str(params.to));
-    const owner = named(str(params.employee));
+    const to = employeeName(str(params.to));
+    const owner = employeeName(str(params.employee));
     const everyone = /^(everyone|all|team|the team)$/i.test(to);
     return { kind: "team", title: everyone ? `Share “${str(params.name)}” with everyone?` : `Give “${str(params.name)}” to ${to || "them"}?`,
       summary: everyone ? `Every employee can use ${owner ? `${owner}'s` : "this"} skill, and a change to it reaches all of them.` : `${to || "They"} get their own copy of ${owner ? `${owner}'s` : "the"} skill and can change it without changing ${owner ? `${owner}'s` : "the original"}.`,
@@ -98,8 +119,7 @@ function teamView(server: string, tool: string, params: Record<string, unknown>,
   }
   if (tool.startsWith("skill_")) {
     // Skill tools name the employee by id ("kiran", "zoya-1a2b3c"); show it as a name.
-    const id = str(params.employee).replace(/-[0-9a-f]{6}$/, "");
-    const employee = id ? id.charAt(0).toUpperCase() + id.slice(1) : "";
+    const employee = employeeName(str(params.employee));
     return skillView(tool, employee, params, plain);
   }
   if (tool === "job_plan") return planView(params);
@@ -127,7 +147,7 @@ Checks every ${gap}.`,
       : kind === "odoo" ? `a new ${str(params.odoo_record) || "record"} appears in your Odoo` : "something new arrives";
     const look = { folder: "every few seconds", email: "every 2 minutes", odoo: "every 5 minutes" }[kind] ?? "regularly";
     const perDay = Number(params.per_day) > 0 ? Number(params.per_day) : 20;
-    return { kind: "team", title: `Whenever ${what}, let ${str(params.employee) || "this employee"} start on it?`,
+    return { kind: "team", title: `Whenever ${what}, let ${employeeName(str(params.employee)) || "this employee"} start on it?`,
       summary: `${str(params.task)}${str(params.skill) ? `\n\nFollows the skill “${str(params.skill)}”.` : ""}`,
       detail: `Smara looks ${look} without using AI, and starts a job only when something new comes. What is there already is left alone. At most ${perDay} jobs a day. ${STILL_ASKS} Pause or stop it any time in Automations.`, risky: false };
   }

@@ -24,14 +24,17 @@ def read(output, name="exec_command", call="c1"):
             {"type": "function_call_output", "call_id": call, "output": output}]
 
 
-def test_an_answer_is_held_only_in_a_turn_that_read_amounts_and_worked_nothing_out():
+def test_an_answer_is_held_in_a_turn_that_read_amounts_whatever_tools_it_used():
     known = native_figures.hold(request(*read(DAY_BOOK)))
     assert known is not None
     # The day book's own figures are fine; the sums typed in the brief are not (3,64,350 is right, 3,63,350 was written).
     answer = "Sales: ₹3,47,000 without GST, ₹3,63,350 with GST. Biggest bill Made-up Foods ₹1,47,000 (MA/2026/234), 31 Dec 2026."
     assert native_figures.unsupported(answer, known) == ["3,47,000", "3,63,350"]
-    calculated = request(*read(DAY_BOOK), *read('{"rows": [[347000, 364350]]}', name="table_calc", call="c2"))
-    assert native_figures.hold(calculated) is None                                       # a turn that calculated streams as before
+    # 2 Jan 2027: the brief took its sums from table_calc and then worked one more out by hand, wrongly; that one is checked too.
+    calculated = native_figures.hold(request(*read(DAY_BOOK), *read('{"rows": [[347000, 364350]]}', name="table_calc", call="c2")))
+    assert calculated is not None
+    answer = "With GST ₹3,64,350 (₹3,47,000 before GST); less the ₹10,500 credit note that is ₹3,53,850."
+    assert native_figures.unsupported(answer, calculated) == ["3,53,850"]           # quoted results pass, the hand sum does not
     assert native_figures.hold(request(*read("Narmada Agro paid 60,000 on 31 Dec"))) is None   # too few amounts read to check
     earlier = read(DAY_BOOK, call="old")                                                # an earlier turn's reads do not make this one held
     assert native_figures.hold(request(before=earlier)) is None

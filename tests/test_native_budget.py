@@ -246,3 +246,43 @@ def test_a_request_that_may_have_been_received_is_never_sent_again(tmp_path, mon
     with pytest.raises(httpx.ConnectError):                # raised by whoever reads the answer, after it began
         with client.stream(json={}): raise httpx.ConnectError("later")
     assert len(calls) == 1
+
+
+def test_calls_wait_their_turn_in_the_order_they_came(tmp_path):
+    # 2 Jan 2027: seven employees at once; five calls waited 30 s for a turn, were refused, and three jobs failed.
+    from smara.native_admission import ADMISSION_WAIT_S
+    import threading, time as clock_time
+    assert ProviderAdmission(tmp_path / "d.sqlite", "synthetic").wait_seconds == ADMISSION_WAIT_S >= 600
+    admission = ProviderAdmission(tmp_path / "a.sqlite", "synthetic", concurrent=1, wait_seconds=20)
+    first = admission.acquire()
+    order, leases = [], {}
+    def wait(name):
+        leases[name] = admission.acquire()
+        order.append(name)
+    threads = []
+    for name in ("second", "third", "fourth"):
+        thread = threading.Thread(target=wait, args=(name,))
+        thread.start(); threads.append(thread)
+        clock_time.sleep(.5)                      # each one joins the queue after the one before
+    admission.release(first)
+    for name in ("second", "third", "fourth"):
+        deadline = clock_time.monotonic() + 10
+        while name not in leases and clock_time.monotonic() < deadline:
+            clock_time.sleep(.05)
+        admission.release(leases[name])
+    for thread in threads: thread.join(timeout=10)
+    assert order == ["second", "third", "fourth"]
+
+
+def test_a_call_that_gave_up_or_whose_process_ended_does_not_hold_up_the_queue(tmp_path):
+    from smara.native_admission import WAITER_GONE_S
+    clock = [5000.]
+    admission = ProviderAdmission(tmp_path / "a.sqlite", "synthetic", concurrent=1, wait_seconds=0, clock=lambda: clock[0])
+    held = admission.acquire()
+    with pytest.raises(AdmissionError): admission.acquire()          # gave up: leaves the queue at once
+    with admission.connect() as db:                                    # a waiter from a process that ended
+        db.execute("INSERT INTO provider_waiting VALUES('gone','synthetic',?,?)", (clock[0] - 100, clock[0] - WAITER_GONE_S - 1))
+    admission.release(held)
+    admission.release(admission.acquire())
+    with admission.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM provider_waiting").fetchone()[0] == 0
