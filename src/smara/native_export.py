@@ -224,6 +224,7 @@ REGISTER = {
     "total": ("invoice value", "invoice amount", "total amount", "bill amount", "total"),
     "rate": ("gst rate", "tax rate", "rate"),
     "hsn": ("hsn sac", "hsn code", "sac code", "hsn", "sac"),
+    "against": ("original invoice number", "original invoice no", "original invoice", "against invoice", "reference invoice", "ref invoice", "against"),
 }
 MONEY_FIELDS = ("taxable", "cgst", "sgst", "igst", "total")
 
@@ -232,7 +233,7 @@ def _norm(text) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
 
 
-AVOID = {"invoice": r"date|value|amount|type|total", "date": r"due", "party": r"gst|state|code|product|item", "place": r"tax",
+AVOID = {"invoice": r"date|value|amount|type|total|original|against", "against": r"date|value|amount", "date": r"due", "party": r"gst|state|code|product|item", "place": r"tax",
          "taxable": r"rate|%|percent", "cgst": r"rate|%|percent", "sgst": r"rate|%|percent", "igst": r"rate|%|percent",
          "total": r"tax|rate|%|percent"}
 
@@ -275,7 +276,7 @@ def read_register(path: Path, given: dict | None = None) -> list[dict]:
             continue
         when = _date(r.get(cols["date"]))
         item = {"invoice": inv, "date": when.date().isoformat() if when else ""}
-        for f in ("party", "gstin", "type", "place", "hsn"):
+        for f in ("party", "gstin", "type", "place", "hsn", "against"):
             item[f] = str(r.get(cols[f]) or "").strip() if f in cols else ""
         item["place"] = _state(item["place"])
         for f in MONEY_FIELDS + ("rate",):
@@ -465,7 +466,7 @@ def _gstr1(workspace: str, profile: dict, invoices: list[dict], args: dict, day:
                 desc=str(args.get("hsn_description") or ""))
     if r["problems"]:
         return {"problems": r["problems"], "summary": r.get("summary"), "next": "Nothing was made: tell the owner what must be fixed first."}
-    if not any(k in r["json"] for k in ("exp", "b2b", "b2cl", "b2cs", "cdnr")):
+    if not any(k in r["json"] for k in ("exp", "b2b", "b2cl", "b2cs", "cdnr", "cdnur")):
         return {"summary": r["summary"], "note": f"No sales or exports in {r['summary']['period']}: a nil GSTR-1 is filed on the portal itself."}
     path = _write_json(workspace, f"GST/GSTR1_{r['json']['gstin']}_{period}", r["json"])
     return {"summary": r["summary"], "path": path,

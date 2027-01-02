@@ -393,3 +393,23 @@ def test_the_server_speaks_mcp_and_keeps_rupees_and_hindi(book, tmp_path):
     assert len(replies[1]["result"]["tools"]) == len(native_books.TOOLS)
     assert "Patel Distributors" in replies[2]["result"]["content"][0]["text"] and replies[2]["result"]["isError"] is False
     assert replies[3]["result"]["isError"] and replies[3]["result"]["content"][0]["text"].startswith("Business book refused:")
+
+
+def test_a_reverse_charge_bill_owes_the_supplier_the_value_and_a_blocked_one_claims_nothing(book):
+    """A GTA freight bill (reverse charge) and a staff-lunch bill (s.17(5)), as the owner records them; 2 Jan 2027 stress test."""
+    run, project = book
+    run("books_save", party={"name": "Marwar Roadlines", "kind": "supplier", "gstin": gstin("08AAACM6666F1Z")})
+    run("books_save", item={"sku": "FREIGHT", "name": "Freight", "hsn": "996511", "gst_rate": 5, "kind": "service", "purchase_rate": 15000})
+    run("books_save", item={"sku": "SALT", "name": "Salt", "hsn": "25010010", "gst_rate": 0, "zero": "nil", "sale_rate": 20})
+    freight = run("books_bill", party="Marwar", bill_no="LR/445", lines=[{"sku": "FREIGHT", "qty": 1}], their_total=15000, reverse_charge=True)
+    assert freight["bill"]["totals"]["total"] == "15,000.00" and "reverse charge" in freight["tell_the_owner"]
+    assert "does NOT match" not in freight["tell_the_owner"]                          # their 15,000 is right: they charged no GST
+    lunch = run("books_bill", party="Rajdhani", bill_no="RO/77", lines=[{"sku": "SOAP", "qty": 10, "rate": 100}], blocked_itc=True)
+    assert "blocked" in lunch["tell_the_owner"]
+    working = run("books_report", report="gstr3b", month="2026-12")
+    assert working["reverse_charge_3_1_d"]["cgst"] == "375.00" and working["input_tax_4_a_3"]["cgst"] == "375.00"
+    assert working["blocked_4_b_1"]["cgst"] == "90.00"
+    with pytest.raises(Exception, match="books_rate"):
+        run("books_save", item={"sku": "SALT", "name": "Salt", "zero": "exempt"})       # what a 0% item is changes on the owner's card
+    changed = run("books_rate", sku="SALT", zero="exempt", reason="CA says exempt")
+    assert changed["now"]["gst_rate"] == "0" and changed["done"]

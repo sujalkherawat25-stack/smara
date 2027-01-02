@@ -268,7 +268,7 @@ async def _gstr1(app, ctx, profile: dict, invoices: list[dict], args: dict, toda
     r = X.gstr1(gstin, period, invoices if own else [], sales, hsn=str(args.get("hsn") or (profile.get("sac") if own else "") or ""), desc=str(args.get("hsn_description") or ""))
     if r["problems"]:
         return {"problems": r["problems"], "summary": r.get("summary"), "next": "Nothing was made: tell the person what must be fixed first."}
-    if not any(k in r["json"] for k in ("exp", "b2b", "b2cl", "b2cs", "cdnr")):
+    if not any(k in r["json"] for k in ("exp", "b2b", "b2cl", "b2cs", "cdnr", "cdnur")):
         return {"summary": r["summary"], "note": f"No sales or exports in {r['summary']['period']}: a nil GSTR-1 is filed on the portal itself."}
     name = f"GSTR1_{r['json']['gstin']}_{period}.json"
     s = r["summary"]

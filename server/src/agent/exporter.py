@@ -391,26 +391,35 @@ def _n(x) -> float:
 
 
 def series_ranges(issued: list[str], cancelled: list[str]) -> list[dict]:
-    """Table 13: one row per numbering series (the number without its last digits), first to last, with the cancelled ones."""
+    """Table 13: one row per unbroken run of a numbering series (the number without its last digits), with the cancelled ones. A
+    number never issued splits the run, so the count is always the numbers from first to last."""
     def split(n: str):
         m = re.match(r"^(.*?)(\d+)$", n)
         return (m.group(1), int(m.group(2))) if m else (n, 0)
-    groups: dict[str, list] = {}
-    for n in issued:
-        groups.setdefault(split(n)[0], []).append((split(n)[1], n, False))
+    groups: dict[str, dict] = {}
     for n in cancelled:
-        groups.setdefault(split(n)[0], []).append((split(n)[1], n, True))
+        groups.setdefault(split(n)[0], {})[split(n)[1]] = (n, True)
+    for n in issued:
+        groups.setdefault(split(n)[0], {}).setdefault(split(n)[1], (n, False))
+    runs = []
+    for found in groups.values():
+        run: list = []
+        for at in sorted(found):
+            if run and at != run[-1][0] + 1:
+                runs.append(run)
+                run = []
+            run.append((at, *found[at]))
+        runs.append(run)
     out = []
-    for k, (stem, items) in enumerate(groups.items(), 1):
-        items.sort()
-        gone = sum(1 for _, _, c in items if c)
-        out.append({"num": k, "from": items[0][1], "to": items[-1][1], "totnum": len(items), "cancel": gone, "net_issue": len(items) - gone})
+    for k, run in enumerate(runs, 1):
+        gone = sum(1 for *_, c in run if c)
+        out.append({"num": k, "from": run[0][1], "to": run[-1][1], "totnum": len(run), "cancel": gone, "net_issue": len(run) - gone})
     return out
 
 
 def gstr1(gstin: str, period: str, exports: list[dict], sales: list[dict] | None = None, hsn: str = "", desc: str = "") -> dict:
     """The GSTR-1 upload file for one month ('MMYYYY'): exports under LUT (table 6A, exp WOPAY) from the desk, and the month's
-    domestic sales from a sales register (b2b, b2cl, b2cs, cdnr), the HSN summary split into B2B and B2C (from May 2025), and
+    domestic sales from a sales register (b2b, b2cl, b2cs, cdnr, cdnur), the HSN summary split into B2B and B2C (from May 2025), and
     the documents issued (table 13). Returns {json, summary, problems}; a problem means the file must not be uploaded yet."""
     problems: list[str] = []
     gstin = str(gstin or "").upper()
@@ -454,50 +463,80 @@ def gstr1(gstin: str, period: str, exports: list[dict], sales: list[dict] | None
     b2cl: dict[str, list] = {}
     b2cs: dict[tuple, dict] = {}
     cdnr: dict[str, list] = {}
+    cdnur: list = []
     docs: list[str] = [e["number"] for e in exp]
     notes: list[str] = []
+    # A register has one row per line or per rate, so an invoice with 5% and 18% goods is two rows with one number. The return has
+    # each invoice (and note) once, with an item per rate, and its large or small B2C test is on the whole invoice's value.
+    invoices: dict[tuple, dict] = {}
+    value_of: dict[str, Decimal] = {}
     for r in sales or []:
-        if not in_month(r.get("date")):
-            continue
         txval, i, c, s = (money(r.get(k)) for k in ("taxable", "igst", "cgst", "sgst"))
-        rate = money(r.get("rate")) if r.get("rate") not in (None, "") else (((i + c + s) / txval * 100).quantize(Decimal("1")) if txval else Decimal(0))
-        pos = (str(r.get("place") or "")[:2] or (str(r.get("gstin") or "")[:2]) or own_state)
-        val = money(r.get("total")) if r.get("total") not in (None, "") else txval + i + c + s
         is_note = txval < 0 or bool(re.search(r"credit|\bcn\b|c/n", str(r.get("type") or "") + " " + str(r.get("invoice") or ""), re.I))
-        ctin = re.sub(r"[^0-9A-Z]", "", str(r.get("gstin") or "").upper())
+        inv = invoices.setdefault((is_note, r["invoice"]), {"rows": [], "number": r["invoice"], "note": is_note})
+        inv["rows"].append(r)
+    for inv in invoices.values():
+        rows = inv["rows"]
+        computed = sum((abs(money(r.get(k))) for r in rows for k in ("taxable", "igst", "cgst", "sgst")), Decimal(0))
+        given = [abs(money(r["total"])) for r in rows if r.get("total") not in (None, "")]
+        if len(rows) > 1 and len(given) == len(rows) and len(set(given)) == 1 and abs(given[0] - computed) < abs(sum(given) - computed):
+            inv["val"] = given[0]                    # the invoice's total repeated on each of its lines (closer than their sum)
+        elif given and len(given) == len(rows):
+            inv["val"] = sum(given, Decimal(0))
+        else:
+            inv["val"] = computed
+        if not inv["note"]:
+            value_of[inv["number"]] = inv["val"]
+    for inv in invoices.values():
+        first = inv["rows"][0]
+        if not in_month(first.get("date")):
+            continue
+        ctin = re.sub(r"[^0-9A-Z]", "", str(first.get("gstin") or "").upper())
         if len(ctin) >= 10 and not gstin_ok(ctin):    # 'URP', 'NA', '-' mean unregistered; a GSTIN with a typo is not one of them
-            problems.append(f"{r['invoice']}: the buyer's GSTIN {ctin} fails the GSTIN check (likely a typo): fix it in the register")
+            problems.append(f"{inv['number']}: the buyer's GSTIN {ctin} fails the GSTIN check (likely a typo): fix it in the register")
             continue
         ctin = ctin if len(ctin) >= 10 else ""
-        item = {"txval": _n(abs(txval)), "rt": float(rate), "iamt": _n(abs(i)), "camt": _n(abs(c)), "samt": _n(abs(s)), "csamt": 0}
-        if is_note:
-            notes.append(r["invoice"])
+        pos = (str(first.get("place") or "")[:2] or (str(first.get("gstin") or "")[:2]) or own_state)
+        by_rate: dict[float, dict] = {}
+        for r in inv["rows"]:
+            txval, i, c, s = (abs(money(r.get(k))) for k in ("taxable", "igst", "cgst", "sgst"))
+            rate = money(r.get("rate")) if r.get("rate") not in (None, "") else (((i + c + s) / txval * 100).quantize(Decimal("1")) if txval else Decimal(0))
+            row = by_rate.setdefault(float(rate), {"txval": Decimal(0), "iamt": Decimal(0), "camt": Decimal(0), "samt": Decimal(0)})
+            for k, v in (("txval", txval), ("iamt", i), ("camt", c), ("samt", s)):
+                row[k] += v
+            sign = -1 if inv["note"] else 1
+            add_hsn("hsn_b2b" if ctin else "hsn_b2c", r.get("hsn"), rate, sign * txval, sign * i, sign * c, sign * s)
+        items = [{"num": n, "itm_det": {"txval": _n(v["txval"]), "rt": rt, "iamt": _n(v["iamt"]), "camt": _n(v["camt"]), "samt": _n(v["samt"]), "csamt": 0}}
+                 for n, (rt, v) in enumerate(sorted(by_rate.items()), 1)]
+        igst_only = [{"num": x["num"], "itm_det": {k: x["itm_det"][k] for k in ("txval", "rt", "iamt", "csamt")}} for x in items]
+        val, day = inv["val"], _gstr_date(first["date"])
+        inter = pos != own_state
+        if inv["note"]:
+            notes.append(inv["number"])
+            original = value_of.get(str(first.get("against") or "").strip())
             if ctin:
-                cdnr.setdefault(ctin, []).append({"ntty": "C", "nt_num": r["invoice"], "nt_dt": _gstr_date(r["date"]), "val": _n(abs(val)),
-                                                  "pos": pos, "rchrg": "N", "inv_typ": "R", "itms": [{"num": 1, "itm_det": item}]})
-                add_hsn("hsn_b2b", r.get("hsn"), rate, -abs(txval), -abs(i), -abs(c), -abs(s))
+                cdnr.setdefault(ctin, []).append({"ntty": "C", "nt_num": inv["number"], "nt_dt": day, "val": _n(val), "pos": pos, "rchrg": "N",
+                                                  "inv_typ": "R", "itms": items})
+            elif inter and ((original or val) > B2CL_ABOVE):      # against a large inter-state B2C invoice (no note exceeds its invoice)
+                cdnur.append({"ntty": "C", "nt_num": inv["number"], "nt_dt": day, "val": _n(val), "typ": "B2CL", "pos": pos, "itms": igst_only})
             else:
-                k = ("INTER" if pos != own_state else "INTRA", pos, float(rate))
-                row = b2cs.setdefault(k, {"sply_ty": k[0], "pos": pos, "typ": "OE", "rt": float(rate), "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0, "csamt": 0})
-                for kk, v in (("txval", txval), ("iamt", i), ("camt", c), ("samt", s)):
-                    row[kk] = _n(money(row[kk]) - abs(v))
-                add_hsn("hsn_b2c", r.get("hsn"), rate, -abs(txval), -abs(i), -abs(c), -abs(s))
+                for rt, v in by_rate.items():
+                    k = ("INTER" if inter else "INTRA", pos, rt)
+                    row = b2cs.setdefault(k, {"sply_ty": k[0], "pos": pos, "typ": "OE", "rt": rt, "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0, "csamt": 0})
+                    for kk in ("txval", "iamt", "camt", "samt"):
+                        row[kk] = _n(money(row[kk]) - v[kk])
             continue
-        docs.append(r["invoice"])
+        docs.append(inv["number"])
         if ctin:
-            b2b.setdefault(ctin, []).append({"inum": r["invoice"], "idt": _gstr_date(r["date"]), "val": _n(val), "pos": pos, "rchrg": "N",
-                                             "inv_typ": "R", "itms": [{"num": 1, "itm_det": item}]})
-            add_hsn("hsn_b2b", r.get("hsn"), rate, txval, i, c, s)
-        elif pos != own_state and val > B2CL_ABOVE:
-            b2cl.setdefault(pos, []).append({"inum": r["invoice"], "idt": _gstr_date(r["date"]), "val": _n(val),
-                                             "itms": [{"num": 1, "itm_det": {"txval": item["txval"], "rt": item["rt"], "iamt": item["iamt"], "csamt": 0}}]})
-            add_hsn("hsn_b2c", r.get("hsn"), rate, txval, i, c, s)
+            b2b.setdefault(ctin, []).append({"inum": inv["number"], "idt": day, "val": _n(val), "pos": pos, "rchrg": "N", "inv_typ": "R", "itms": items})
+        elif inter and val > B2CL_ABOVE:
+            b2cl.setdefault(pos, []).append({"inum": inv["number"], "idt": day, "val": _n(val), "itms": igst_only})
         else:
-            k = ("INTER" if pos != own_state else "INTRA", pos, float(rate))
-            row = b2cs.setdefault(k, {"sply_ty": k[0], "pos": pos, "typ": "OE", "rt": float(rate), "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0, "csamt": 0})
-            for kk, v in (("txval", txval), ("iamt", i), ("camt", c), ("samt", s)):
-                row[kk] = _n(money(row[kk]) + v)
-            add_hsn("hsn_b2c", r.get("hsn"), rate, txval, i, c, s)
+            for rt, v in by_rate.items():
+                k = ("INTER" if inter else "INTRA", pos, rt)
+                row = b2cs.setdefault(k, {"sply_ty": k[0], "pos": pos, "typ": "OE", "rt": rt, "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0, "csamt": 0})
+                for kk in ("txval", "iamt", "camt", "samt"):
+                    row[kk] = _n(money(row[kk]) + v[kk])
     if b2b:
         out["b2b"] = [{"ctin": k, "inv": v} for k, v in b2b.items()]
     if b2cl:
@@ -506,6 +545,8 @@ def gstr1(gstin: str, period: str, exports: list[dict], sales: list[dict] | None
         out["b2cs"] = list(b2cs.values())
     if cdnr:
         out["cdnr"] = [{"ctin": k, "nt": v} for k, v in cdnr.items()]
+    if cdnur:
+        out["cdnur"] = cdnur
     if hsn_rows:
         out["hsn"] = {}
         for (tab, *_), row in hsn_rows.items():
@@ -523,7 +564,8 @@ def gstr1(gstin: str, period: str, exports: list[dict], sales: list[dict] | None
     totals = {"exports_under_lut": _n(sum((money(e["inr_value"]) for e in exp), Decimal(0))),
               "b2b_taxable": _n(sum((it["itm_det"]["txval"] for v in b2b.values() for x in v for it in x["itms"]), 0)),
               "b2c_taxable": _n(sum((r["txval"] for r in b2cs.values()), 0) + sum((it["itm_det"]["txval"] for v in b2cl.values() for x in v for it in x["itms"]), 0)),
-              "credit_notes_taxable": _n(sum((it["itm_det"]["txval"] for v in cdnr.values() for x in v for it in x["itms"]), 0)),
+              "credit_notes_taxable": _n(sum((it["itm_det"]["txval"] for v in cdnr.values() for x in v for it in x["itms"]), 0)
+                                         + sum((it["itm_det"]["txval"] for x in cdnur for it in x["itms"]), 0)),
               "igst": _n(sum((row["iamt"] for row in hsn_rows.values()), 0)), "cgst": _n(sum((row["camt"] for row in hsn_rows.values()), 0)),
               "sgst": _n(sum((row["samt"] for row in hsn_rows.values()), 0))}
     counts = {"exports": len(exp), "b2b": sum(len(v) for v in b2b.values()), "b2cl": sum(len(v) for v in b2cl.values()),

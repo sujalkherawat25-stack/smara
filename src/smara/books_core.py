@@ -133,6 +133,9 @@ def state_code(value) -> str:
     return STATES.get(name, "")
 
 
+ZERO_KINDS = {"nil": "nil", "nilrated": "nil", "exempt": "exempt", "exempted": "exempt", "nongst": "non_gst", "nongstsupply": "non_gst"}
+
+
 def uqc(value) -> str:
     text = re.sub(r"[^a-z ]", "", str(value or "").lower()).strip()
     if str(value or "").upper() in UQC_CODES:
@@ -169,6 +172,13 @@ def item_record(args: dict, existing: dict | None = None) -> tuple[dict, list[st
         item["gst_rate"] = str(rate)
     if "gst_rate" not in item:
         raise BookError(f"gst_rate is needed for {sku} (the item's GST rate in %, like 5 or 18)")
+    if args.get("zero") not in (None, ""):
+        zero = ZERO_KINDS.get(re.sub(r"[^a-z]", "", str(args["zero"]).lower()))
+        if not zero:
+            raise BookError("zero is nil, exempt or non_gst: what a 0% item is (salt is nil-rated, fresh milk exempt, petrol non-GST)")
+        item["zero"] = zero
+    if D(item["gst_rate"]) != 0:
+        item.pop("zero", None)
     if args.get("unit") not in (None, ""):
         item["unit"] = uqc(args["unit"])
     item.setdefault("unit", "NOS")
@@ -358,6 +368,8 @@ def price(profile: dict, party: dict, items: dict, lines: list, kind: str, day: 
         row = {"sku": sku, "name": item["name"], "hsn": hsn, "unit": item.get("unit", "NOS"), "kind": item.get("kind", "goods"),
                "qty": str(q3(qty)), "rate": str(q2(rate)), "discount_pct": str(q2(disc)), "gross": str(gross), "taxable": str(taxable),
                "gst_rate": str(gst), "cgst": str(cgst), "sgst": str(sgst), "igst": str(igst), "total": str(taxable + cgst + sgst + igst)}
+        if gst == 0:
+            row["zero"] = item.get("zero", "nil")
         for key in ("batch", "expiry"):
             if line.get(key) not in (None, ""):
                 row[key] = str(line[key])[:30]
@@ -372,6 +384,12 @@ def totals(lines: list, rounded: bool = True) -> dict:
     grand = exact.quantize(Decimal(1), ROUND_HALF_UP) if rounded else exact
     return {**{k: str(q2(v)) for k, v in t.items()}, "tax": str(q2(t["cgst"] + t["sgst"] + t["igst"])),
             "round_off": str(q2(grand - exact)), "total": str(q2(grand))}
+
+
+def owed_under_reverse_charge(lines: list) -> dict:
+    """A reverse-charge bill's totals: the supplier charged no GST, so the bill is its value (the tax stays on the lines, the
+    business's own to pay)."""
+    return totals([{**line, "cgst": "0", "sgst": "0", "igst": "0"} for line in lines])
 
 
 def by_rate(lines: list) -> dict:
@@ -673,7 +691,7 @@ def gstr1(profile: dict, docs: list[dict], parties: dict, period: str) -> dict:
     b2cs: dict[tuple, dict] = {}
     cdnr: dict[str, list] = {}
     cdnur: list = []
-    nil: dict[str, Decimal] = {}
+    nil: dict[str, dict] = {}
     hsn: dict[tuple, dict] = {}
     by_id = {d["id"]: d for d in docs}
 
@@ -681,8 +699,9 @@ def gstr1(profile: dict, docs: list[dict], parties: dict, period: str) -> dict:
         code = line.get("hsn") or ""
         if not code:
             problems.append(f"{line['sku']}: HSN is missing (table 12)")
-        key = (tab, code, D(line["gst_rate"]), line.get("unit") or "NOS")
-        row = hsn.setdefault(key, {"hsn_sc": code or "0", "desc": line["name"][:30], "uqc": "NA" if line.get("kind") == "service" else (line.get("unit") or "NOS"),
+        unit = "NA" if line.get("kind") == "service" else (line.get("unit") or "NOS")      # a service has no quantity: one row per SAC and rate
+        key = (tab, code, D(line["gst_rate"]), unit)
+        row = hsn.setdefault(key, {"hsn_sc": code or "0", "desc": line["name"][:30], "uqc": unit,
                                    "qty": Decimal(0), "rt": float(D(line["gst_rate"])), "txval": Decimal(0), "iamt": Decimal(0),
                                    "camt": Decimal(0), "samt": Decimal(0), "csamt": 0})
         if line.get("kind") != "service":
@@ -703,13 +722,15 @@ def gstr1(profile: dict, docs: list[dict], parties: dict, period: str) -> dict:
     for d in issued:
         party = parties.get(d["party"], {})
         ctin = party.get("gstin") or ""
+        if ctin and not X.gstin_ok(ctin):
+            problems.append(f"{d['number']}: {party.get('name', 'the buyer')}'s GSTIN {ctin} fails the GSTIN check; correct the party first")
         inter = d.get("place") != own
         val = float(q2(d["totals"]["total"]))
         taxed = [line for line in d["lines"] if D(line["gst_rate"]) > 0]
         for line in d["lines"]:
             if D(line["gst_rate"]) == 0:
-                k = nil_key(party, inter)
-                nil[k] = nil.get(k, Decimal(0)) + (D(line["taxable"]) if d["kind"] == "invoice" else -D(line["taxable"]))
+                row = nil.setdefault(nil_key(party, inter), {"nil": Decimal(0), "exempt": Decimal(0), "non_gst": Decimal(0)})
+                row[line.get("zero", "nil")] += D(line["taxable"]) if d["kind"] == "invoice" else -D(line["taxable"])
             add_hsn("hsn_b2b" if ctin else "hsn_b2c", line, 1 if d["kind"] == "invoice" else -1)
         if not taxed:
             continue
@@ -753,7 +774,8 @@ def gstr1(profile: dict, docs: list[dict], parties: dict, period: str) -> dict:
     if cdnur:
         out["cdnur"] = cdnur
     if nil:
-        out["nil"] = {"inv": [{"sply_ty": k, "nil_amt": float(q2(v)), "expt_amt": 0, "ngsup_amt": 0} for k, v in sorted(nil.items())]}
+        out["nil"] = {"inv": [{"sply_ty": k, "nil_amt": float(q2(v["nil"])), "expt_amt": float(q2(v["exempt"])), "ngsup_amt": float(q2(v["non_gst"]))}
+                              for k, v in sorted(nil.items())]}
     if hsn:
         out["hsn"] = {}
         for (tab, *_), row in hsn.items():
@@ -780,13 +802,18 @@ def gstr1(profile: dict, docs: list[dict], parties: dict, period: str) -> dict:
 
 
 def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
-    """The month's GSTR-3B working: outward tax (3.1a), nil-rated (3.1c), inter-state sales to unregistered buyers (3.2), input tax
-    from supplier bills (4A5) and the set-off in the order of Rule 88A, with the cash to pay. A working for the owner and their CA."""
+    """The month's GSTR-3B working: outward tax (3.1a), nil-rated and exempt (3.1c), tax on purchases under reverse charge (3.1d),
+    non-GST supplies (3.1e), inter-state sales to unregistered buyers (3.2), input tax from supplier bills (4A3 reverse charge,
+    4A5 the rest), what s.17(5) blocks (4B1), and the set-off in the order of Rule 88A, with the cash to pay. Tax under reverse charge
+    is paid in cash, never from credit. A working for the owner and their CA."""
     own = own_state(profile)
-    out = {k: Decimal(0) for k in ("taxable", "igst", "cgst", "sgst")}
-    nil = Decimal(0)
+    taxes = ("igst", "cgst", "sgst")
+    zero = lambda: {k: Decimal(0) for k in taxes}
+    out = {"taxable": Decimal(0), **zero()}
+    nil_exempt = non_gst = Decimal(0)
     inter_b2c: dict[str, dict] = {}
-    itc = {k: Decimal(0) for k in ("igst", "cgst", "sgst")}
+    rcm = {"taxable": Decimal(0), **zero()}
+    itc, itc_rcm, blocked = zero(), zero(), zero()
     bills = 0
     for d in docs:
         if str(d["date"])[:7] != month or d["status"] == "cancelled" or not d.get("number"):
@@ -796,7 +823,10 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
             s = 1 if d["kind"] == "invoice" else -1
             for line in d["lines"]:
                 if D(line["gst_rate"]) == 0:
-                    nil += s * D(line["taxable"])
+                    if line.get("zero") == "non_gst":
+                        non_gst += s * D(line["taxable"])
+                    else:
+                        nil_exempt += s * D(line["taxable"])
                     continue
                 for k in out:
                     out[k] += s * D(line["taxable" if k == "taxable" else k])
@@ -804,12 +834,24 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
                     row = inter_b2c.setdefault(d["place"], {"taxable": Decimal(0), "igst": Decimal(0)})
                     row["taxable"] += s * D(line["taxable"])
                     row["igst"] += s * D(line["igst"])
+        elif d["kind"] == "bill" and d.get("reverse_charge"):
+            # The business pays this tax itself (the supplier charged none); once paid, it is input tax like any other.
+            bills += 1
+            tax = {k: sum((D(line[k]) for line in d["lines"]), Decimal(0)) for k in taxes}
+            rcm["taxable"] += sum((D(line["taxable"]) for line in d["lines"]), Decimal(0))
+            for k in taxes:
+                rcm[k] += tax[k]
+                itc_rcm[k] += tax[k]
+                if d.get("blocked_itc"):
+                    blocked[k] += tax[k]
         elif d["kind"] == "bill" and party.get("gstin"):
             bills += 1
-            for k in itc:
+            for k in taxes:
                 itc[k] += D(d["totals"][k])
-    owe = {k: out[k] for k in ("igst", "cgst", "sgst")}
-    credit = dict(itc)
+                if d.get("blocked_itc"):
+                    blocked[k] += D(d["totals"][k])
+    owe = {k: out[k] for k in taxes}
+    credit = {k: itc[k] + itc_rcm[k] - blocked[k] for k in taxes}
 
     def use(src, dst, most=None):
         take = min(credit[src], owe[dst], credit[src] if most is None else max(Decimal(0), most))
@@ -824,19 +866,25 @@ def gstr3b(profile: dict, docs: list[dict], parties: dict, month: str) -> dict:
         use("igst", k)
     for src, dst in (("cgst", "cgst"), ("cgst", "igst"), ("sgst", "sgst"), ("sgst", "igst")):
         use(src, dst)
-    return {"month": month, "outward_3_1_a": {k: rs(v) for k, v in out.items()}, "nil_rated_3_1_c": rs(nil),
+    money = lambda row: {k: rs(v) for k, v in row.items()}
+    return {"month": month, "outward_3_1_a": money(out), "nil_rated_3_1_c": rs(nil_exempt), "reverse_charge_3_1_d": money(rcm),
+            "non_gst_3_1_e": rs(non_gst),
             "inter_state_unregistered_3_2": [{"state": STATE_NAMES.get(k, k), "taxable": rs(v["taxable"]), "igst": rs(v["igst"])}
                                              for k, v in sorted(inter_b2c.items())],
-            "input_tax_4_a_5": {k: rs(v) for k, v in itc.items()}, "bills_with_input_tax": bills,
-            "cash_to_pay": {k: rs(v) for k, v in owe.items()}, "credit_left": {k: rs(v) for k, v in credit.items()},
-            "note": "Input tax counts only what shows in your GSTR-2B: check the bills against it before filing. Your CA files the return."}
+            "input_tax_4_a_3": money(itc_rcm), "input_tax_4_a_5": money(itc), "blocked_4_b_1": money(blocked),
+            "bills_with_input_tax": bills,
+            "cash_to_pay": {k: rs(v + rcm[k]) for k, v in owe.items()}, "reverse_charge_in_cash": money({k: rcm[k] for k in taxes}),
+            "credit_left": money(credit),
+            "note": "Input tax counts only what shows in your GSTR-2B: check the bills against it before filing. Tax on bills marked "
+                    "blocked (s.17(5)) is shown in 4(A) and taken back in 4(B)(1). Reverse-charge tax is paid in cash. Your CA files the return."}
 
 
 # ---------------------------------------------------------------------------------------------------------------- Tally
 
 TALLY_LEDGERS = {"sales": "Sales @ {rate}%", "purchase": "Purchase @ {rate}%", "output_cgst": "Output CGST", "output_sgst": "Output SGST",
                  "output_igst": "Output IGST", "input_cgst": "Input CGST", "input_sgst": "Input SGST", "input_igst": "Input IGST",
-                 "round_off": "Round Off", "bank": "Bank", "cash": "Cash"}
+                 "round_off": "Round Off", "bank": "Bank", "cash": "Cash", "rcm_cgst": "CGST Payable (Reverse Charge)",
+                 "rcm_sgst": "SGST Payable (Reverse Charge)", "rcm_igst": "IGST Payable (Reverse Charge)"}
 
 
 def _entry(ledger: str, amount: Decimal, party: bool = False) -> str:
@@ -875,6 +923,11 @@ def tally_vouchers(profile: dict, docs: list[dict], payments: list[dict], partie
                 lines.append(_entry(ledger(f"{side}_{tax}"), s * D(t[tax])))
         if D(t["round_off"]):
             lines.append(_entry(ledger("round_off"), s * D(t["round_off"])))
+        if d.get("reverse_charge"):
+            for tax in ("cgst", "sgst", "igst"):
+                due = sum((D(line[tax]) for line in d["lines"]), Decimal(0))
+                if due:
+                    lines += [_entry(ledger(f"input_{tax}"), s * due), _entry(ledger(f"rcm_{tax}"), -s * due)]
         vtype = {"invoice": "Sales", "credit_note": "Credit Note", "bill": "Purchase"}[d["kind"]]
         ref = f"<REFERENCE>{escape(d.get('ref') or '')}</REFERENCE>" if d.get("ref") else ""
         vouchers.append(f'<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="{vtype}" ACTION="Create"><DATE>{X.parse_day(d["date"]):%Y%m%d}</DATE>'

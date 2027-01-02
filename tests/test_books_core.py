@@ -214,3 +214,71 @@ def test_the_daily_review_puts_the_owners_money_and_deadlines_first():
     assert kinds[0] == "bill_due" and "MSMED" in r["needs_owner"][0]["text"]
     assert {"reorder", "expiring", "overdue"} <= set(kinds)
     assert r["money"]["customers_owe"] == "347.00" and r["money"]["you_owe_suppliers"] == "1,470.00"
+
+
+# 2 Jan 2027: a messy-month stress test found these; each test is one of its cases, on made-up data.
+
+ZERO_ITEMS = {"SALT": {"sku": "SALT", "name": "Salt", "hsn": "25010010", "gst_rate": "0", "unit": "KGS", "kind": "goods", "zero": "nil"},
+              "MILK": {"sku": "MILK", "name": "Fresh milk", "hsn": "04011000", "gst_rate": "0", "unit": "LTR", "kind": "goods", "zero": "exempt"},
+              "FUEL": {"sku": "FUEL", "name": "Petrol", "hsn": "27101241", "gst_rate": "0", "unit": "LTR", "kind": "goods", "zero": "non_gst"},
+              "HOURS": {"sku": "HOURS", "name": "Consulting (hours)", "hsn": "998314", "gst_rate": "18", "unit": "HRS", "kind": "service"},
+              "JOB": {"sku": "JOB", "name": "Consulting (job)", "hsn": "998314", "gst_rate": "18", "unit": "NOS", "kind": "service"}}
+
+
+def test_a_zero_rated_item_says_whether_it_is_nil_rated_exempt_or_non_gst():
+    item, _ = B.item_record({"sku": "MILK", "name": "Milk", "gst_rate": 0, "zero": "Exempt"})
+    assert item["zero"] == "exempt"
+    assert B.item_record({"sku": "FUEL", "name": "Petrol", "gst_rate": 0, "zero": "non-GST"})[0]["zero"] == "non_gst"
+    assert "zero" not in B.item_record({"sku": "OIL", "name": "Oil", "gst_rate": 5, "zero": "nil"})[0]      # only a 0% item has one
+    with pytest.raises(B.BookError, match="nil, exempt or non_gst"):
+        B.item_record({"sku": "X", "name": "X", "gst_rate": 0, "zero": "free"})
+
+
+def test_gstr1_table_8_keeps_nil_exempt_and_non_gst_apart_and_table_12_has_one_row_per_service_code():
+    items = {**ITEMS, **ZERO_ITEMS}
+    doc = lambda number, party, lines: {"id": number, "kind": "invoice", "number": number, "status": "issued", "party": party["id"],  # noqa: E731
+                                        "date": "2026-12-14", **B.price(ME, party, items, lines, "invoice", DAY)}
+    docs = [doc("INV-26-27-001", WALKIN, [{"sku": "SALT", "qty": 100, "rate": 20}, {"sku": "MILK", "qty": 50, "rate": 60},
+                                          {"sku": "FUEL", "qty": 20, "rate": 105}]),
+            doc("INV-26-27-002", LOCAL, [{"sku": "HOURS", "qty": 10, "rate": 1000}, {"sku": "JOB", "qty": 1, "rate": 5000}])]
+    r = B.gstr1(ME, docs, {"cash": WALKIN, "local": LOCAL}, "122026")
+    assert r["json"]["nil"]["inv"] == [{"sply_ty": "INTRAB2C", "nil_amt": 2000.0, "expt_amt": 3000.0, "ngsup_amt": 2100.0}]
+    services = [row for row in r["json"]["hsn"]["hsn_b2b"] if row["hsn_sc"] == "998314"]
+    assert len(services) == 1 and services[0]["uqc"] == "NA" and services[0]["txval"] == 15000.0
+    working = B.gstr3b(ME, docs, {"cash": WALKIN, "local": LOCAL}, "2026-12")
+    assert (working["nil_rated_3_1_c"], working["non_gst_3_1_e"]) == ("5,000.00", "2,100.00")
+
+
+def test_gstr1_is_not_made_while_a_buyers_gstin_fails_its_check():
+    typo = {**LOCAL, "id": "typo", "gstin": LOCAL["gstin"][:-1] + ("0" if LOCAL["gstin"][-1] != "0" else "1")}
+    r = B.gstr1(ME, [_issued("INV-26-27-001", typo, [{"sku": "OIL", "qty": 1}])], {"typo": typo}, "122026")
+    assert any("INV-26-27-001" in p and "fails the GSTIN check" in p for p in r["problems"])
+
+
+def test_gstr3b_takes_back_blocked_credit_and_puts_reverse_charge_tax_in_cash():
+    parties = {p["id"]: p for p in (LOCAL, OUTSIDE)}
+    fix = lambda number, **extra: _issued(number, LOCAL, [{"sku": "FIX", "qty": 10, "rate": 1000}], kind="bill", status="open", **extra)  # noqa: E731
+    freight = fix("BILL-3", reverse_charge=True)                               # 10,000 at 18%: the business owes 900 + 900 itself
+    freight["totals"] = B.owed_under_reverse_charge(freight["lines"])
+    assert freight["totals"]["total"] == "10000.00"                           # the supplier is owed the value alone
+    docs = [_issued("INV-1", LOCAL, [{"sku": "OIL", "qty": 1000}]),           # CGST + SGST 4,125 each
+            fix("BILL-1"),                                                    # 900 + 900 credit
+            fix("BILL-2", blocked_itc=True),                                  # 900 + 900 shown, then taken back (s.17(5))
+            freight]
+    r = B.gstr3b(ME, docs, parties, "2026-12")
+    assert r["input_tax_4_a_5"] == {"igst": "0.00", "cgst": "1,800.00", "sgst": "1,800.00"}
+    assert r["blocked_4_b_1"] == {"igst": "0.00", "cgst": "900.00", "sgst": "900.00"}
+    assert r["reverse_charge_3_1_d"] == {"taxable": "10,000.00", "igst": "0.00", "cgst": "900.00", "sgst": "900.00"}
+    assert r["input_tax_4_a_3"] == {"igst": "0.00", "cgst": "900.00", "sgst": "900.00"}
+    # Tax on sales 4,125 less usable credit 1,800 (900 normal + 900 reverse charge), plus the 900 reverse charge paid in cash.
+    assert r["cash_to_pay"] == {"igst": "0.00", "cgst": "3,225.00", "sgst": "3,225.00"}
+    xml, ledgers = B.tally_vouchers(ME, [freight], [], parties)
+    assert sum(Decimal(a) for a in re.findall(r"<AMOUNT>(-?[\d.]+)</AMOUNT>", xml)) == 0
+    assert "CGST Payable (Reverse Charge)" in ledgers and "Input CGST" in ledgers
+
+
+def test_table_13_splits_a_series_where_a_number_was_never_issued():
+    rows = X.series_ranges(["INV-005", "INV-001", "INV-002", "INV-003", "INV-004", "INV-007", "INV-008"], ["INV-003"])
+    assert [(r["from"], r["to"], r["totnum"], r["cancel"], r["net_issue"]) for r in rows] == [
+        ("INV-001", "INV-005", 5, 1, 4), ("INV-007", "INV-008", 2, 0, 2)]
+    assert X.series_ranges(["A/1", "A/2", "A/2"], [])[0]["totnum"] == 2          # a number read twice is one document
