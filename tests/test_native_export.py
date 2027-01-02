@@ -229,3 +229,25 @@ def test_a_match_card_says_what_the_payment_is_and_what_it_settles_now(desk):
     assert card.startswith("Mark EXP-26-27-001 as paid from the USD 1,200.00 from NORTHWIND LABS of 15 Dec 2026?")
     assert "now set against EXP-26-27-002; that changes" in card and "No bank document" not in card
     assert "payment zz" in native_views.describe("smara_export", "export_match", {"payment_id": "zz", "invoices": ["EXP-26-27-001"]})
+
+
+def test_an_invoice_with_two_rates_is_one_invoice_and_a_large_b2c_note_goes_to_cdnur():
+    """2 Jan 2027 stress test: a register row per rate gave the same invoice number twice, which the portal refuses; and a credit
+    note against a large inter-state sale to an unregistered buyer went into B2C small as a minus. Made-up GSTINs."""
+    from smara.export_core import gstin_ok
+    me = next("08AABCJ1234A1Z" + c for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" if gstin_ok("08AABCJ1234A1Z" + c))
+    buyer = next("08AAACR1111A1Z" + c for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" if gstin_ok("08AAACR1111A1Z" + c))
+    rows = [{"invoice": "DOM-03", "date": "2026-12-10", "gstin": buyer, "place": "08", "taxable": "10000", "cgst": "250", "sgst": "250", "igst": "0", "rate": "5", "hsn": "1514", "total": "34100"},
+            {"invoice": "DOM-03", "date": "2026-12-10", "gstin": buyer, "place": "08", "taxable": "20000", "cgst": "1800", "sgst": "1800", "igst": "0", "rate": "18", "hsn": "8421", "total": "34100"},
+            {"invoice": "DOM-02", "date": "2026-12-09", "gstin": "", "place": "27", "taxable": "85000", "igst": "15300", "cgst": "0", "sgst": "0", "rate": "18", "hsn": "998314"},
+            {"invoice": "CN-02", "date": "2026-12-11", "type": "Credit Note", "gstin": "", "place": "27", "taxable": "-10000", "igst": "-1800",
+             "cgst": "0", "sgst": "0", "rate": "18", "hsn": "998314", "against": "DOM-02"},
+            {"invoice": "CN-03", "date": "2026-12-12", "type": "Credit Note", "gstin": "", "place": "27", "taxable": "-1000", "igst": "-180",
+             "cgst": "0", "sgst": "0", "rate": "18", "hsn": "998314"}]
+    j = export_core.gstr1(me, "122026", [], rows)["json"]
+    dom03 = [inv for group in j["b2b"] for inv in group["inv"] if inv["inum"] == "DOM-03"]
+    assert len(dom03) == 1 and dom03[0]["val"] == 34100.0 and [i["itm_det"]["rt"] for i in dom03[0]["itms"]] == [5.0, 18.0]
+    assert [n["nt_num"] for n in j["cdnur"]] == ["CN-02"] and j["cdnur"][0]["typ"] == "B2CL" and j["cdnur"][0]["val"] == 11800.0
+    assert [(r["pos"], r["txval"]) for r in j["b2cs"]] == [("27", -1000.0)]           # a small note with no large invoice behind it
+    assert sum(d["totnum"] for d in j["doc_issue"]["doc_det"][0]["docs"]) == 2        # DOM-02 and DOM-03, each once
+    assert native_export._find_columns(["Invoice No", "Date", "Taxable", "IGST", "Original Invoice No"], None)["against"] == "Original Invoice No"
