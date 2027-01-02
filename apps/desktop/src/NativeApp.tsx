@@ -36,7 +36,7 @@ import NativeSettings from "./NativeSettings";
 import { memoryShouldBeOn } from "./NativeMemorySettings";
 import NativeVoice from "./NativeVoice";
 import NativeTalk from "./NativeTalk";
-import { askView } from "./askCard";
+import { askView, setTeamNames } from "./askCard";
 import { loadVoiceAuto, saveVoiceAuto } from "./voiceFlow";
 import { goalLabel, goalRequest, type Goal, type GoalList } from "./goalApi";
 import NativeFilePreview from "./NativeFilePreview";
@@ -271,6 +271,7 @@ export default function NativeApp() {
   const [freshIds, setFreshIds] = useState<string[]>([]);
   const rosterIdsRef = useRef<string[]>([]);
   useEffect(() => {
+    setTeamNames(roster.roster);                 // approval cards name employees as the team shows them
     const ids = roster.roster.map(agent => agent.id);
     const before = rosterIdsRef.current;
     if (before.length) {

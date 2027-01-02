@@ -4,10 +4,14 @@
 and added them up in its head. Sales with GST came out as 3,63,350 where the day book adds to 3,64,350, and a bill paid the day
 before was counted as due. Nothing in the turn had calculated anything, so nothing could have caught it.
 
-The relay (native_provider) asks `hold` before a request. In a turn that read amounts from files or tools and worked nothing
-out, it keeps the answer back instead of streaming it, asks `unsupported` which amounts in it came from nowhere, and if any did,
-sends the model back once with `recheck_note` naming them, so it works them out with a tool before the owner sees them. An answer
-whose every amount is in what was read goes out as it is. A turn that calculated (table_calc) streams as before.
+The relay (native_provider) asks `hold` before a request. In a turn that read amounts from files or tools, it keeps the answer
+back instead of streaming it, asks `unsupported` which amounts in it came from nowhere, and if any did, sends the model back
+once with `recheck_note` naming them, so it works them out with a tool before the owner sees them. An answer whose every amount
+is in what was read or calculated goes out as it is.
+
+At first a turn that used table_calc was let through unchecked. Rehearsing the demo the same morning, the brief took its sums
+from table_calc, then took the day's payments off in its head and wrote 1,73,700 where the parties it listed add to 1,74,700.
+Using the calculator for some figures says nothing about the others, so every amount is checked, whatever tools the turn used.
 
 The engine never sees the held draft, so the relay puts the draft and the note back in front of the model (`Kept.put_back`) for
 the rest of that turn: in the first live try the model ran the calculations, then wrote the brief again from nothing and lost what
@@ -20,7 +24,7 @@ from decimal import Decimal, InvalidOperation
 
 FLOOR = Decimal(1000)          # smaller figures (days, counts, rates, quantities) are left alone
 HOLD_AFTER = 5                 # amounts from 1,000 up read in this turn before its answer is checked
-CALC_TOOLS = frozenset({"table_calc"})
+CALC_TOOLS = frozenset({"table_calc"})      # named in the recheck note when the chat has it
 OUTPUTS = frozenset({"function_call_output", "custom_tool_call_output"})
 SHOWN = 8
 
@@ -64,11 +68,10 @@ def _stated(answer: str) -> list[tuple[str, Decimal]]:
 
 def hold(request: dict) -> set[Decimal] | None:
     """Every figure the owner's messages and the tool results of this chat gave, when this turn's answer is to be checked first;
-    None when it is not: the turn read few amounts, or worked them out with a calculating tool."""
+    None when it is not, because the turn read few amounts. A calculation's results are among the figures given, so an answer
+    that quotes them goes out as it is; one that also works something out by hand is checked."""
     items = [item for item in request.get("input") or [] if isinstance(item, dict)]
     turn = _turn(request)
-    if any(item.get("type") == "function_call" and str(item.get("name") or "").split("__")[-1] in CALC_TOOLS for item in turn):
-        return None
     read = sum(1 for item in turn if item.get("type") in OUTPUTS for value in _all(_text(item.get("output"))) if value >= FLOOR)
     if read < HOLD_AFTER:
         return None

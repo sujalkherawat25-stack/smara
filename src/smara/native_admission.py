@@ -50,8 +50,17 @@ class AdmissionError(RuntimeError):
     pass
 
 
+# 2 Jan 2027, rehearsing a demo: seven employees started at once on one PC. Two calls went out; the other five waited 30 s
+# for a turn, were refused, the engine's quick retries met the same answer, and three whole jobs ended as "failed". One model
+# call takes 30-90 s, so a wait of 30 s could only ever fit a short queue. The engine waits for this relay's answer without a
+# time limit, and a job that is stopped while it waits drops its call (Cancellation), so a call now waits its turn, in the
+# order calls arrived, for as long as a real queue takes.
+ADMISSION_WAIT_S = 900
+WAITER_GONE_S = 10        # a waiting call that stopped checking in this long ago is from a process that ended
+
+
 class ProviderAdmission:
-    def __init__(self, path, identity, *, concurrent=2, per_minute=60, wait_seconds=30,
+    def __init__(self, path, identity, *, concurrent=2, per_minute=60, wait_seconds=ADMISSION_WAIT_S,
                  lease_seconds=600, clock=time.time):
         if concurrent < 1 or per_minute < 1 or wait_seconds < 0 or lease_seconds < 1:
             raise ValueError("Invalid provider admission limits")
@@ -69,6 +78,8 @@ class ProviderAdmission:
             CREATE TABLE IF NOT EXISTS provider_requests
                 (provider TEXT NOT NULL, created REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS provider_requests_idx ON provider_requests(provider,created);
+            CREATE TABLE IF NOT EXISTS provider_waiting
+                (id TEXT PRIMARY KEY, provider TEXT NOT NULL, since REAL NOT NULL, seen REAL NOT NULL);
         """)
         try:
             with db:
@@ -77,28 +88,47 @@ class ProviderAdmission:
             db.close()
 
     def acquire(self, cancelled=None):
+        """A lease, once a slot is free and every call that came earlier has had its turn (first come, first served, across
+        processes). Waits up to wait_seconds; a call that gives up or is cancelled leaves the queue at once."""
         deadline = time.monotonic() + self.wait_seconds
         identity = uuid.uuid4().hex
+        since = self.clock()
         while True:
             if cancelled is not None and cancelled.is_set():
+                self._leave(identity)
                 raise AdmissionError("Provider request cancelled before admission")
             now = self.clock()
+            give_up = time.monotonic() >= deadline
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("DELETE FROM provider_leases WHERE expires<=?", (now,))
                 db.execute("DELETE FROM provider_requests WHERE created<=?", (now - 60,))
+                db.execute("DELETE FROM provider_waiting WHERE seen<=?", (now - WAITER_GONE_S,))
+                db.execute("INSERT OR REPLACE INTO provider_waiting VALUES(?,?,?,?)", (identity, self.identity, since, now))
                 active = db.execute("SELECT COUNT(*) FROM provider_leases WHERE provider=?", (self.identity,)).fetchone()[0]
                 recent = db.execute("SELECT COUNT(*) FROM provider_requests WHERE provider=?", (self.identity,)).fetchone()[0]
-                if active < self.concurrent and recent < self.per_minute:
+                ahead = db.execute("SELECT COUNT(*) FROM provider_waiting WHERE provider=? AND (since<? OR (since=? AND id<?))",
+                                   (self.identity, since, since, identity)).fetchone()[0]
+                if active + ahead < self.concurrent and recent < self.per_minute:
+                    db.execute("DELETE FROM provider_waiting WHERE id=?", (identity,))
                     db.execute("INSERT INTO provider_leases VALUES(?,?,?)", (identity, self.identity, now + self.lease_seconds))
                     db.execute("INSERT INTO provider_requests VALUES(?,?)", (self.identity, now))
                     return identity
-            if time.monotonic() >= deadline:
+                if give_up:
+                    db.execute("DELETE FROM provider_waiting WHERE id=?", (identity,))
+            if give_up:
                 raise AdmissionError("Shared provider capacity reached; request was not sent. Retry later, without replaying completed actions.")
             if cancelled is not None:
-                cancelled.wait(.1)
+                cancelled.wait(.2)
             else:
-                time.sleep(.1)
+                time.sleep(.2)
+
+    def _leave(self, identity):
+        try:
+            with self.connect() as db:
+                db.execute("DELETE FROM provider_waiting WHERE id=?", (identity,))
+        except (OSError, sqlite3.Error):
+            pass                  # its row stops checking in and is cleared after WAITER_GONE_S
 
     def release(self, identity):
         with self.connect() as db:
