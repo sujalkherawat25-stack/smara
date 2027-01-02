@@ -25,7 +25,8 @@ import TeachPanel from "./ui/TeachPanel";
 import HirePanel from "./ui/HirePanel";
 import { EmptyChat } from "./ui/EmptyChat";
 import { handedIn, jobNotices, needsYou, reportBackText, reportsDue, type Handed, type JobNotice } from "./jobNotices";
-import NativeBrowser from "./NativeBrowser";
+import BrowserPane from "./ui/BrowserPane";
+import { pagesOpened } from "./liveBrowser";
 import NativeTaskBoard from "./NativeTaskBoard";
 import NativeApprovals from "./NativeApprovals";
 import { EMPTY_ROSTER, agentById, agentNameProblem, chatConfigFor, chatsForAgent, chatsNewestFirst, developerInstructionsFor, threadTime, agentTone, type AgentRecord, type AgentRoster as RosterData } from "./agents";
@@ -1055,6 +1056,14 @@ export default function NativeApp() {
     if (!client || !processId || terminalSession?.status !== "running") return;
     void client.request("command/exec/resize", { processId, size: { cols, rows } }).catch(() => {});
   };
+  // The first page Smara opens in a chat brings up the Browser pane, if nothing else is open there. Closed by the owner, it stays closed.
+  const pagesHere = pagesOpened(items);
+  const paneShownFor = useRef("");
+  useEffect(() => {
+    if (!pagesHere || !busy || !threadId || paneShownFor.current === threadId) return;
+    paneShownFor.current = threadId;
+    setPanel(current => current ?? "browser");
+  }, [pagesHere, busy, threadId]);
   const terminalActive = !!terminalSession && ["starting", "running", "stopping"].includes(terminalSession.status);
   // The engine runs five helper programs for every chat it has loaded. Letting go of the chat the owner leaves lets it
   // close them once that chat has been idle for a while; opening the chat again starts them again.
@@ -1773,7 +1782,7 @@ export default function NativeApp() {
         <div ref={bottom} />
       </div>
       <footer>{foreignApprovals[0] && typeof foreignApprovals[0].params.threadId === "string" && <button type="button" className="elsewhere-ask" onClick={() => void selectThread(String(foreignApprovals[0].params.threadId))}>
-          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} />{mineApprovals[0] ? askCard : talkOpen ? null
+          {(() => { const chat = threads.find(thread => thread.id === foreignApprovals[0].params.threadId); const who = chat ? agentById(roster, roster.assignments[chat.id] ?? roster.default)?.name ?? "Another chat" : "Another chat"; return `${who} needs your OK in another chat`; })()}<span>Open it</span></button>}<BrowserHandoff workspace={workspace} asked={handoffsAsked(items)} busy={busy} onShow={panel === "browser" ? undefined : () => setPanel("browser")} />{mineApprovals[0] ? askCard : talkOpen ? null
       : <form className="native-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         {!!contextFiles.length && <div className="composer-files">{contextFiles.map(file => <span key={file.path}><button type="button" title={file.path} onClick={() => setPreviewPath(file.path)}>{file.name}</button><button type="button" aria-label={`Remove ${file.name}`} disabled={workLocked} onClick={() => setContextFiles(current => current.filter(item => item.path !== file.path))}>Remove</button></span>)}</div>}
         {!!pictures.length && <div className="composer-pictures">{pictures.map(picture => <span key={picture.id}><img src={picture.dataUrl} alt={picture.name} title={picture.name} /><button type="button" aria-label={`Remove ${picture.name}`} title="Remove" onClick={() => dropPictures([picture])}>×</button></span>)}{!modelReadsPictures(activeProfile) && <small>This model reads text only. It may ask to send a picture elsewhere to read it.</small>}</div>}
@@ -1820,7 +1829,7 @@ export default function NativeApp() {
         onSend={text => void send(text, true)} onStop={() => void stopTurn()} onClose={() => setTalkOpen(false)} />}<div className="composer-status">{mineApprovals[0] && busy && <button type="button" className="text-button ask-stop" aria-label="Stop response" title="Stop this response without answering" disabled={!turnId} onClick={() => void stopTurn()}>Stop response</button>}<small role="status">{reviewBusy ? "Saving local review…" : waitingToSend ? "Sending as soon as Smara is ready…" : busy || uncertain || loadingThread || (status !== "Ready" && status !== "completed") ? status : ""}</small></div></footer>
       </div>
       {panel === "changes" && <NativeChanges key={workspace + threadId} workspace={workspace} threadId={threadId} locked={workLocked || terminalActive || goalWorking} revision={reviewRevision} notice={reviewNotice} onBusyChange={reviewPending} onPreviewFile={setPreviewPath} onClose={() => setPanel(null)} />}
-      {panel === "browser" && <NativeBrowser locked={workLocked} />}
+      {panel === "browser" && <BrowserPane key={workspace} workspace={workspace} locked={workLocked} onClose={() => setPanel(null)} />}
       {panel === "inbox" && <NativeApprovals chatWaiting={approvals.length} onShowChat={() => setPanel(null)} onCount={setInboxCount} />}
       {panel === "board" && <NativeTaskBoard projects={setup?.preferences.projects ?? []} workspace={workspace} profile={profile} roster={roster} locked={workLocked} onOpen={openTask} onClose={() => setPanel(null)} />}
       {panel === "files" && <NativeFiles workspace={workspace} onPreview={setPreviewPath} />}

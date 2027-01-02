@@ -1,5 +1,5 @@
 /** The pause Smara puts on its own browser so the owner can sign in. Only the owner lifts it, from the chat. */
-export type BrowserSessions = { sessions?: { id: string; paused?: boolean; stopped?: boolean; alive?: boolean }[] };
+export type BrowserSessions = { sessions?: { id: string; paused?: boolean; stopped?: boolean; alive?: boolean; live?: boolean }[] };
 
 /** How often this chat handed the browser to the owner (a changed number means: look again). */
 export function handoffsAsked(items: { kind: string; text: string; status?: string }[]): number {

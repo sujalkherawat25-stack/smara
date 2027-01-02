@@ -190,6 +190,7 @@ class NativeBrowser:
         profile = os.getenv("SMARA_BROWSER_PROFILE") or None
         self.engine = ManagedBrowser(directory / uuid.uuid4().hex, headless=not self.options["visible"], profile_dir=profile)
         self.session = None
+        self.live = None           # the app's Browser pane looks through this (native_browser_live)
         self.latest = None
         self.looks = {}            # observation id -> {"url", "elements"} of the last looks: what an older ref was
         self.ran = []              # (observation id, ref, action) of steps already done: the same call again must not do them twice
@@ -213,7 +214,7 @@ class NativeBrowser:
 
     async def route(self, route):
         request = route.request
-        human = bool(self.control and self.options["visible"] and self.control.state().get("paused"))
+        human = bool(self.control and self.control.state().get("paused"))      # in its window or in the app's Browser pane
         if self.allowed(request.url):
             if request.method in {"GET", "HEAD"} or self.allow_writes is True or human:
                 await route.continue_()
@@ -334,7 +335,7 @@ class NativeBrowser:
             if schema["properties"][key]["type"] == "integer" and (type(value) is not int or not schema["properties"][key].get("minimum", 0) <= value <= schema["properties"][key].get("maximum", MAX_BYTES)):
                 raise ValueError("Invalid bounded integer")
         if name == "browser_close":
-            self.engine.shutdown(); self.session = None; self.latest = None; self.closed_by_agent = True
+            self.end_live(); self.engine.shutdown(); self.session = None; self.latest = None; self.closed_by_agent = True
             if self.control: self.control.update(closed=True)
             return {"closed": True, "can_reopen": True, "note": "Open a page again with browser_open if you need to; the original time and action limits still apply."}
         self.owner_allows()
@@ -364,6 +365,7 @@ class NativeBrowser:
                     self.deadline = time.monotonic() + self.options["seconds"]
                 self.closed_by_agent = False
                 self.session = self.engine.create(context, self.configure)
+                self.show_live()
                 if self.control: self.control.update(closed=False)
             self.latest = None; self.actions += 1
             page_now = self.present(self.engine.navigate(self.session, arguments["url"]))
@@ -378,10 +380,10 @@ class NativeBrowser:
         if name == "browser_observe":
             return self.observe()
         if name == "browser_handoff":
-            if not self.options["visible"] or not self.control: raise ValueError("Human handoff requires a visible user-controlled session")
+            if not self.control or not (self.options["visible"] or self.live): raise ValueError("Human handoff requires a visible user-controlled session")
             self.latest = None; self.allow_writes = False
             self.control.update(paused=True)
-            return {"paused": True, "session_id": self.control.id, "instruction": "Ask the owner to sign in in that browser window and then press the Resume button above the message box in Smara. Do not poll or bypass this handoff."}
+            return {"paused": True, "session_id": self.control.id, "instruction": "Ask the owner to sign in in that browser window, or in the Browser pane in Smara, and then press the Resume button above the message box in Smara. Do not poll or bypass this handoff."}
         if name == "browser_tabs":
             return {"tabs": [item for item in self.engine.tabs(self.session) if self.allowed(item["url"])]}
         if name == "browser_switch":
@@ -432,17 +434,33 @@ class NativeBrowser:
             finally: self.download_allowed = False; self.allow_writes = False
         raise ValueError("Unknown browser tool")
 
+    def show_live(self):
+        """Let the app's Browser pane show this browser. A PC where that cannot start still has the browser's own window."""
+        if self.control and self.live is None:
+            from .native_browser_live import LiveView
+            try:
+                live = LiveView(self)
+                live.start()
+                self.live = live
+            except Exception:  # noqa: BLE001
+                pass
+
+    def end_live(self):
+        live, self.live = self.live, None
+        if live is not None:
+            live.close()
+
     def owner_allows(self):
         """Raise when the owner stopped or paused this browser."""
         if not self.control:
             return
         state = self.control.state()
         if state.get("stopped"):
-            self.engine.shutdown(); self.latest = None; self.session = None
+            self.end_live(); self.engine.shutdown(); self.latest = None; self.session = None
             self.control.update(closed=True)
             raise ValueError("Browser stopped by user")
-        if state.get("paused"): raise ValueError("Browser handed off; only the human can resume it, with the Resume button above the message box "
-                                                  "in Smara. Tell them that; do not send them to Settings.")
+        if state.get("paused"): raise ValueError("The owner has control of this browser; only the human can resume it: Give back to Smara, in the Browser "
+                                                  "pane beside the chat, or the Resume button above the message box when one is shown. Tell them that; do not send them to Settings.")
 
     def spent(self):
         return self.actions >= self.options["max_actions"] or (self.deadline is not None and time.monotonic() >= self.deadline)

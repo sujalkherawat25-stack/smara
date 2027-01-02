@@ -188,5 +188,6 @@ def manage(request):
             value = read_object(path)
             if value.get("workspace") == workspace_key(workspace) and not value.get("closed"):
                 value["alive"] = alive(value)
+                value["live"] = bool(value.get("live"))      # that it can be shown; the port and its token stay in the file
                 sessions.append(value)
     return {"options": options(workspace), "sessions": sessions[-20:]}
