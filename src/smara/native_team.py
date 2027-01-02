@@ -288,6 +288,21 @@ def _caller() -> str:
     return os.environ.get("SMARA_TASK_ID", "")
 
 
+def _sites(caller: str, agent: dict | None = None) -> dict:
+    """Job options: Smara's own browser, as in a chat, when the owner is there to answer its cards. A job handed over by another job
+    has it only if that one does, so a routine or a trigger (native_background keeps browsers out of those) cannot pass on what it was
+    never given. 2 Jan 2027: no handed-over job had it, so a skill shown in the browser was done with the page reader and guessed
+    addresses."""
+    if agent and isinstance(agent.get("can_use"), list) and "browser" not in agent["can_use"]:
+        return {}
+    from .native_browser import ANY_PUBLIC_SITE
+    if caller:
+        from .native_goals import GoalStore
+        given = ((GoalStore().get(caller) or {}).get("spec") or {}).get("browser_origins") or []
+        return {"browser_origins": given} if given else {}
+    return {"browser_origins": [ANY_PUBLIC_SITE]}
+
+
 def _tasks(employee: str = "") -> list[dict]:
     from .native_goals import GoalStore
     try:
@@ -591,6 +606,7 @@ def _plan(args: dict, workspace: str) -> dict:
     plan = uuid.uuid4().hex[:12]
     common = {**({"parent": caller} if caller else {}), "action": "create", "workspace": target, "profile_id": prefs.get("active_model") or "",
               "use_apps": True,    # as in team_delegate: every use of the screen still needs the owner's own OK
+              "options": _sites(caller),
               "sandbox": "read-only", "max_cycles": 6, "max_requests": 24, "max_token_estimate": JOB_TOKEN_ESTIMATE, "plan": plan, "plan_title": title}
     made, leaves = {}, {part["id"] for part in parts}
     for part in parts:
@@ -783,6 +799,7 @@ def call(name: str, args: dict, workspace: str = "") -> dict:
                         # have those tools, unless the owner left the screen out of what this employee may use (Hire page).
                         # Nothing opens without the owner's Allow card, and each outward step still asks.
                         "use_apps": not isinstance(agent.get("can_use"), list) or "screen" in agent["can_use"],
+                        "options": _sites(caller, agent),
                         "max_cycles": HANDED_CYCLES, "max_requests": HANDED_STEPS,
                         "max_token_estimate": HANDED_STEPS * STEP_ESTIMATE, "after": list(after)})
         try:

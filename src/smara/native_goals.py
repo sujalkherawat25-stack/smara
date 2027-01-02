@@ -940,7 +940,11 @@ def operate(request, *, store=None):
         profiles, _, _ = load_profiles()
         if not any(p["id"] == spec["profile_id"] for p in profiles):
             raise ValueError("Choose a configured model")
-        request = {**spec, "action": "create", "options": project.get("options") or {}, **({"identity": request["identity"]} if request.get("identity") else {})}
+        # The project's own choices hold, its list of sites too. Only where it names no site may a job bring Smara's browser
+        # (native_team._sites: the owner handed it over from a chat).
+        options = dict(project.get("options") or {})
+        options["browser_origins"] = options.get("browser_origins") or spec["browser_origins"]
+        request = {**spec, "action": "create", "options": options, **({"identity": request["identity"]} if request.get("identity") else {})}
     identity = store.action(request)
     return store.get(identity)
 

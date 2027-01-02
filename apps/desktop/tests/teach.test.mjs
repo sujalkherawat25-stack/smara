@@ -21,12 +21,31 @@ test("addresses get https and bad ones are caught", () => {
   assert.equal(t.startProblem("example.com", "kiran"), "");
 });
 
-test("the status line says what to do next", () => {
-  const base = { detail: "", start_url: "", steps: [], count: 0 };
-  assert.match(t.teachLine({ ...base, state: "idle" }), /press Start/);
-  assert.match(t.teachLine({ ...base, state: "recording" }), /press Done/);
-  assert.match(t.teachLine({ ...base, state: "stopped" }), /Nothing was recorded/);
-  assert.match(t.teachLine({ ...base, state: "stopped", count: 1 }), /1 step recorded/);
-  assert.match(t.teachLine({ ...base, state: "stopped", count: 3 }), /3 steps recorded/);
-  assert.equal(t.teachLine({ ...base, state: "failed", detail: "Browser busy" }), "Browser busy");
+const plain = value => JSON.parse(JSON.stringify(value));
+const base = { state: "idle", detail: "", start_url: "", steps: [], count: 0 };
+const draft = { name: " Export orders ", when_to_use: "When asked", inputs: [{ name: "Month", example: "December" }, { name: " ", example: "x" }], steps: ["Open the page", " "], checks: [], output: "", never: [], by: "ai" };
+
+test("the screen follows the work: say it, show it, check it, try it", () => {
+  const click = { n: 0, text: "Click", kind: "click" }, note = { n: 0, text: "Note", kind: "note" };
+  assert.equal(t.stageOf(base, false), "say");
+  assert.equal(t.stageOf({ ...base, state: "recording" }, false), "show");
+  assert.equal(t.stageOf({ ...base, state: "stopped", steps: [click] }, false), "check");
+  assert.equal(t.stageOf({ ...base, state: "stopped", steps: [note] }, false), "say", "a note alone shows no job");
+  assert.equal(t.stageOf({ ...base, state: "stopped", steps: [click] }, true), "try");
+  assert.equal(t.stageOf({ ...base, state: "recording" }, true), "show", "teaching another starts afresh");
+  assert.equal(t.clock(65), "1:05"); assert.equal(t.clock(600), "10:00"); assert.equal(t.clock(-1), "0:00");
+});
+
+test("a draft is saved without its empty rows, and not without a name or steps", () => {
+  assert.deepEqual(plain(t.skillOf(draft)), { name: "Export orders", when_to_use: "When asked", inputs: [{ name: "Month", example: "December" }], steps: ["Open the page"], checks: [], output: "", never: [] });
+  assert.equal(t.saveProblem(draft), "");
+  assert.match(t.saveProblem({ ...draft, name: " " }), /name/);
+  assert.match(t.saveProblem({ ...draft, steps: [" "] }), /one step/);
+  assert.deepEqual(plain(t.linesOf("a\r\n\n b ")), ["a", "b"]);
+});
+
+test("a try-out carries this time's values and always stops before anything that goes out", () => {
+  const text = t.tryDetails([{ name: "Month", example: "December" }, { name: "City", example: "" }], { Month: "January" });
+  assert.match(text, /^Month: January\nCity: not given, ask me\n/);
+  assert.match(text, /stop and ask before anything that sends, pays, deletes or submits/);
 });

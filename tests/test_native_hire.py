@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from smara import native_goal_runtime, native_goals, native_hire, native_team
+from smara import native_goal_runtime, native_goals, native_hire, native_skills, native_team
 from smara import native_management as management
 from smara import native_profiles
 from smara.native_goals import GoalStore
@@ -89,6 +89,41 @@ def test_a_job_handed_to_a_files_only_employee_gets_no_screen(setup, monkeypatch
     kiran = native_team.call("team_delegate", {"employee": "Kiran", "task": "GST summary"}, str(setup))
     assert store.get(isha["task_id"])["spec"]["use_apps"] is False
     assert store.get(kiran["task_id"])["spec"]["use_apps"] is True
+
+
+def test_a_job_from_a_chat_has_smaras_own_browser_and_a_recurring_one_does_not(setup, monkeypatch):
+    """Through the same create step the app uses: it once replaced the job's choices with the project's (2 Jan 2027)."""
+    store, folder = GoalStore(), setup / "project"
+    folder.mkdir()
+    management.manage({"operation": "hire", "action": "hire", "template": "isha"})
+    management.manage({"operation": "add_project", "workspace": str(folder), "label": "Shop"})
+    real = native_goals.operate
+    monkeypatch.setattr(native_goals, "operate", lambda req: {} if req["action"] == "start_service" else real(req))
+    monkeypatch.setattr(native_profiles, "load_profiles", lambda *a, **k: ([{"id": "synthetic"}], None, None))
+    prefs = management.preferences
+    monkeypatch.setattr("smara.native_management.preferences", lambda: {**prefs(), "workspace": str(folder), "active_model": "synthetic"})
+    monkeypatch.setenv("SMARA_AGENT_SKILLS_DIR", str(setup / "skills"))
+    monkeypatch.delenv("SMARA_TASK_ID", raising=False)
+
+    def sites(employee="Kiran"):
+        made = native_team.call("team_delegate", {"employee": employee, "task": "Look it up"}, str(folder))
+        return store.get(made["task_id"])["spec"]["browser_origins"], made["task_id"]
+    assert sites("Isha")[0] == []                       # files only on the Hire page
+    found, mine = sites()
+    assert found == ["*"]
+    native_skills.save("kiran", {"name": "Look up prices", "when_to_use": "Prices are asked for", "steps": ["Open the site"]})
+    run = native_skills.manage({"action": "run_skill", "agent_id": "kiran", "name": "Look up prices"})
+    assert store.get(run["task_id"])["spec"]["browser_origins"] == ["*"]
+    # Handed over by another job: only what that job has. A recurring one never has it (native_background).
+    alone = store.action({"action": "create", "workspace": str(folder), "objective": "Every morning", "success_criteria": "Done",
+                          "agent_id": "kiran", "profile_id": "synthetic", "sandbox": "read-only"})
+    for caller, expected in ((mine, ["*"]), (alone, [])):
+        monkeypatch.setenv("SMARA_TASK_ID", caller)
+        assert sites()[0] == expected
+    # The sites the owner listed for the project stay the limit.
+    monkeypatch.delenv("SMARA_TASK_ID")
+    management.manage({"operation": "save_project_options", "workspace": str(folder), "options": {"browser_origins": ["https://example.com"]}})
+    assert sites()[0] == ["https://example.com"]
 
 
 def test_rules_and_tools_can_be_changed_later_and_the_locked_rules_stay(setup):
