@@ -1686,11 +1686,14 @@ def _report(args, workspace, store, book, day):
         count = xml.count("<VOUCHER ")
         if not count:
             return {"count": 0, "note": f"Nothing issued, billed or paid in {month}."}
+        first = _write_text(workspace, f"Tally/Smara ledgers {month}", ".xml", B.tally_ledgers(profile, picked, pays, parties, ledgers))
         path = _write_text(workspace, f"Tally/Smara vouchers {month}", ".xml", xml)
-        return {"file": path, "vouchers": count, "ledgers_used": ledgers,
-                "next": "Before importing: the ledgers listed must exist in Tally with these exact names (or save their own names with books_setup "
-                        "tally_ledgers). Then in TallyPrime: Import > Transactions, this file. Try it on a copy of the company first: it has not been "
-                        "tried on a real Tally yet."}
+        return {"ledgers_file": first, "file": path, "vouchers": count, "ledgers_used": ledgers,
+                "next": "In TallyPrime, in this order: 1. Import > Masters, the ledgers file, with 'Ignore Duplicates' for ledgers that already exist: it "
+                        "creates the missing ones (if they keep other names in Tally for sales, tax or bank, save those with books_setup tally_ledgers and "
+                        "make the files again). 2. Import > Transactions, the vouchers file. Importing it again updates the same vouchers, it does not "
+                        "double them. Take a backup or try a copy of the company the first time. The vouchers carry amounts and ledgers, not item "
+                        "quantities or GST details, so the GST returns come from the GSTR files here, not from Tally."}
     if kind == "document":
         doc = find_doc(book, args.get("number"))
         if doc["kind"] in ("bill", "production") or not doc.get("number"):

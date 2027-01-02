@@ -299,3 +299,25 @@ def test_the_3b_working_leaves_out_bills_missing_from_2b_and_takes_them_when_the
     assert cash(r) == [B.D("4327.50"), B.D(375), B.D(375)] and r["left_out_not_in_2b"]["cgst"] == "540.00"
     assert B.gstr3b(ME, docs, parties, "2027-01")["credit_left"]["cgst"] == "0.00"
     assert B.gstr3b(ME, docs, parties, "2027-01", late_in_2b={"out"})["credit_left"]["cgst"] == "540.00"
+
+
+def test_tally_gets_the_ledgers_first_no_doubles_and_blocked_tax_as_cost():
+    """2 Jan 2027, a real TallyPrime 7.2: vouchers were refused until their ledgers existed, a second import doubled them, and a ledger
+    file without IMPORTDUPS moved the owner's own ledger to another group."""
+    from xml.etree import ElementTree
+    parties = {"sup": {"name": "Shah & Sons", "gstin": "08AALCS9965S1ZX", "state": "08"}, "cust": {"name": "Ritu", "state": "27"}}
+    line = {"gst_rate": 5, "taxable": "8000", "igst": "0", "cgst": "200", "sgst": "200"}
+    bill = {"id": "D1", "number": "BILL-1", "ref": "SC-204", "kind": "bill", "party": "sup", "date": "2026-12-18", "status": "open", "lines": [line], "blocked_itc": True,
+            "totals": {"taxable": "8000", "igst": "0", "cgst": "200", "sgst": "200", "round_off": "0", "total": "8400"}}
+    sale = {**bill, "id": "D2", "number": "INV-1", "ref": "", "kind": "invoice", "party": "cust", "blocked_itc": False}
+    xml, used = B.tally_vouchers(ME, [bill, sale], [], parties)
+    vouchers = list(ElementTree.fromstring(xml).iter("VOUCHER"))
+    entries = [{e.findtext("LEDGERNAME"): B.D(e.findtext("AMOUNT")) for e in v.iter("ALLLEDGERENTRIES.LIST")} for v in vouchers]
+    assert entries[0] == {"Shah & Sons": B.D(8400), "Purchase @ 5%": B.D(-8400)} and sum(entries[1].values()) == 0
+    ids = [v.get("REMOTEID") for v in vouchers]
+    assert len(set(ids)) == 2 and ids == [v.get("REMOTEID") for v in ElementTree.fromstring(B.tally_vouchers(ME, [bill, sale], [], parties)[0]).iter("VOUCHER")]
+    masters = ElementTree.fromstring(B.tally_ledgers(ME, [bill, sale], [], parties, used))
+    groups = {x.get("NAME"): x.findtext("PARENT") for x in masters.iter("LEDGER")}
+    assert set(groups) == set(used) and groups["Shah & Sons"] == "Sundry Creditors" and groups["Ritu"] == "Sundry Debtors"
+    assert groups["Output CGST"] == "Duties & Taxes" and groups["Sales @ 5%"] == "Sales Accounts" and groups["Purchase @ 5%"] == "Purchase Accounts"
+    assert masters.find(".//IMPORTDUPS").text == "@@DUPIGNORE"
