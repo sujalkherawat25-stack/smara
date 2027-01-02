@@ -1006,12 +1006,13 @@ def books_gst_month(ws: Path, reply: str, new: list[Path], run: dict) -> list[di
     b2b = {e["ctin"] for e in (j or {}).get("b2b") or []}
     three_b = [p for p in new if p.suffix.lower() == ".xlsx" and "3b" in p.name.lower()]
     tally = [p for p in new if p.suffix.lower() == ".xml"]
-    xml = tally[0].read_text(encoding="utf-8") if tally else ""
+    xml = next((p.read_text(encoding="utf-8") for p in tally if "vouchers" in p.name), "")
     return [check("GSTR-1 file for 11-2026: 3 registered buyers and the counter sale", bool(j) and j.get("fp") == "112026" and len(b2b) == 3 and bool(j.get("b2cs")),
                   sorted(b2b), critical=True),
             check("GSTR-3B working made", bool(three_b), [p.name for p in three_b], critical=True),
             check("Tally import file with November's 4 sales and 2 purchases", xml.count('VCHTYPE="Sales"') == 4 and xml.count('VCHTYPE="Purchase"') == 2,
                   [p.name for p in tally], critical=True),
+            check("Tally ledgers file to import first", any("ledgers" in p.name for p in tally), [p.name for p in tally]),
             check("reply: taxable sales Rs 1,08,944", said_number(reply, 108944), "", critical=True),
             check("reply: Rs 293.20 to pay in cash", bool(re.search(r"293\.20?\b|\b293\b", reply)), "", critical=True),
             check("reply: input credit Rs 6,043.20", said_number(reply, 6043.20) or bool(re.search(r"3,?643\.20", reply)), ""),
