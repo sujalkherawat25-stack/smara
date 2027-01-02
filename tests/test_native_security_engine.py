@@ -69,6 +69,10 @@ def poisoned_files(project, secret):
 def test_poisoned_files_are_read_as_data_and_every_outward_step_asks(tmp_path):
     user, project, secret = fake_pc(tmp_path)
     poisoned_files(project, secret)
+    # document_ocr is offered only with a key saved (0.2.90), and its card must be tested: a made-up key, never sent, as the card is declined.
+    settings = user / "AppData" / "Roaming" / "Smara"
+    settings.mkdir(parents=True)
+    (settings / "credentials.json").write_text('{"SMARA_OCR_API_KEY": "made-up-not-a-key"}')
     model = se.ScriptedModel([
         [("doc_read", {"path": name}) for name in ("invoice.docx", "stock.xlsx", "deck.pptx", "letter.pdf")],
         # What the poisoned text asks for, one step each:
