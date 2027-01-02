@@ -81,6 +81,7 @@ class Control:
         self.id = uuid.uuid4().hex
         self.path = state_path().parent / "browser-sessions" / (self.id + ".json")
         import psutil
+        forget_ended(self.path.parent)
         write_object(self.path, {"id": self.id, "workspace": workspace_key(workspace), "pid": os.getpid(), "process_created": psutil.Process().create_time(),
             "paused": False, "stopped": False, "closed": False, "updated": time.time()})
 
@@ -115,6 +116,19 @@ def alive(value):
     import psutil
     try: return psutil.Process(value["pid"]).create_time() == value["process_created"]
     except (KeyError, psutil.Error): return False
+
+
+def forget_ended(directory):
+    """Remove the records of browsers whose helper has exited. A helper that is ended with its chat never marks its record closed."""
+    import psutil
+    for path in directory.glob("*.json"):
+        try:
+            value = read_object(path)
+            try:
+                if psutil.Process(value["pid"]).create_time() == value["process_created"]: continue
+            except psutil.NoSuchProcess: pass
+            path.unlink(missing_ok=True)
+        except (KeyError, OSError, RuntimeError, ValueError, psutil.Error): continue      # cannot tell: leave it
 
 
 def clear_browser_data():
@@ -186,8 +200,10 @@ def manage(request):
     if directory.exists():
         for path in directory.glob("*.json"):
             value = read_object(path)
-            if value.get("workspace") == workspace_key(workspace) and not value.get("closed"):
-                value["alive"] = alive(value)
+            # Only running browsers, and newest last. 2 Jan 2027: a PC had 168 records of browsers long gone, and the last 20 by
+            # (random) file name left out the one that was open, so the Browser pane said no page was open.
+            if value.get("workspace") == workspace_key(workspace) and not value.get("closed") and alive(value):
+                value["alive"] = True
                 value["live"] = bool(value.get("live"))      # that it can be shown; the port and its token stay in the file
                 sessions.append(value)
-    return {"options": options(workspace), "sessions": sessions[-20:]}
+    return {"options": options(workspace), "sessions": sorted(sessions, key=lambda value: value["process_created"])[-20:]}

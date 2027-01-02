@@ -95,3 +95,22 @@ def test_the_picture_stops_when_nobody_looks_and_the_port_closes_with_the_browse
     assert not control.state()["live"]
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", port), 1).close()
+
+
+def test_the_open_browser_is_found_among_many_left_over_records(pane, monkeypatch):
+    # 2 Jan 2027: 168 records of browsers long gone hid the one that was open, and the pane said no page was open.
+    browser, control, ask, project = pane
+    monkeypatch.setattr("smara.native_management.preferences", lambda: {"projects": [{"workspace": str(project)}]})
+    mine = control.state()
+    folder = control.path.parent
+    for number in range(170):                                       # names before and after the real one, whatever it is
+        name = f"{number * 3 // 2:02x}" + "0" * 30
+        gone = {**mine, "id": name, "process_created": mine["process_created"] - 1000 - number}
+        if number % 2:
+            gone["pid"] = 2 ** 31 - 8                                # no such process; the others have a pid Windows gave to a newer one
+        (folder / (name + ".json")).write_text(json.dumps(gone), encoding="utf-8")
+    shown = manage({"operation": "browser_control", "action": "status", "workspace": str(project)})["sessions"]
+    assert [(item["id"], item["live"], item["alive"]) for item in shown] == [(control.id, True, True)]
+    (folder / "unreadable.json").write_text("{", encoding="utf-8")
+    newer = Control(project)                                         # the next browser clears them away, and only them
+    assert {path.stem for path in folder.glob("*.json")} == {control.id, newer.id, "unreadable"}
