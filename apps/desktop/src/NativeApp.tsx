@@ -388,7 +388,7 @@ export default function NativeApp() {
     setDraft(HIRE_STARTER);
     requestAnimationFrame(() => { const input = composerRef.current; if (input) { input.focus(); input.setSelectionRange(HIRE_STARTER.length, HIRE_STARTER.length); } });
   };
-  /** Teach panel: open a chat with the employee and put the recorded steps in the box; the owner reads them and presses Send. */
+  /** Open a chat with the employee with words already in the box; the owner reads, finishes and sends them. */
   const teachInChat = (agentId: string, lesson: string) => {
     setSelectedAgent(agentId); setAgentDraft(null); setSettingsOpen(false); setPanel(null); setJobOpen(false);
     if (!threadRef.current || agentOfChatId(threadRef.current) !== agentId) newConversation();
@@ -1721,7 +1721,7 @@ export default function NativeApp() {
               <hr />
               {currentAgent && <button role="menuitem" aria-expanded={jobOpen} onClick={() => { setMorePanesOpen(false); setJobOpen(value => !value); }}>{currentAgent.id === MANAGER_ID ? "How Smara works" : "Job & rules"}</button>}
               <button role="menuitem" disabled={navigationLocked} onClick={() => { setMorePanesOpen(false); openPane("hire"); }}>Hire an employee</button>
-              <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach an employee</button>
+              <button role="menuitem" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setMorePanesOpen(false); openPane("teach"); }}>Teach a task</button>
               <button role="menuitem" aria-pressed={panel === "learned"} onClick={() => { setMorePanesOpen(false); openPane("learned"); }}>What Smara has learned</button>
               <button role="menuitem" aria-pressed={panel === "automations"} onClick={() => { setMorePanesOpen(false); openPane("automations"); }}>Automations</button>
               <button role="menuitem" aria-pressed={panel === "routines"} onClick={() => { setMorePanesOpen(false); openPane("routines"); }}>Client desk &amp; routines</button>
@@ -1810,7 +1810,7 @@ export default function NativeApp() {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
         }} />
         <div className="composer-toolbar"><div className="composer-context"><div className="plus-menu"><button type="button" className="plus-button" aria-haspopup="menu" aria-expanded={plusOpen} aria-label="Add to message" title="Add files or pictures" disabled={navigationLocked || !workspace} onClick={() => setPlusOpen(value => !value)}>+</button>
-          {plusOpen && <div className="plus-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setPlusOpen(false); }}><button type="button" role="menuitem" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => { setPlusOpen(false); setContextOpen(true); }}>Attach files</button><button type="button" role="menuitem" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => { setPlusOpen(false); pictureInputRef.current?.click(); }}>Add a picture</button></div>}
+          {plusOpen && <div className="plus-menu-list" role="menu" onKeyDown={event => { if (event.key === "Escape") setPlusOpen(false); }}><button type="button" role="menuitem" aria-label="Add project files" title="Add project files" disabled={navigationLocked || !workspace} onClick={() => { setPlusOpen(false); setContextOpen(true); }}>Attach files</button><button type="button" role="menuitem" aria-label="Add pictures" title="Add pictures from this PC. You can also paste with Ctrl+V or drop them here." disabled={!workspace || pictures.length >= MAX_PICTURES} onClick={() => { setPlusOpen(false); pictureInputRef.current?.click(); }}>Add a picture</button><button type="button" role="menuitem" title="Show a browser job once, and an employee learns it" disabled={navigationLocked || teamSplit.employees.length === 0} onClick={() => { setPlusOpen(false); openPane("teach"); }}>Teach a task</button></div>}
           <input ref={pictureInputRef} type="file" accept={PICTURE_ACCEPT} multiple hidden onChange={event => { void addPictures(Array.from(event.target.files ?? [])); event.target.value = ""; }} /></div>
           <select className="mode-picker chip" aria-label="Mode" title={MODES.find(item => item.id === mode)?.note} value={mode} disabled={modePending} onChange={event => void changeMode(event.target.value as PermissionMode)}>{MODES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           {showModelPicker(advanced, profile, profiles) && <select className="chip" aria-label="Model" title="Choose a model" value={profile} disabled={workLocked} onChange={event => void selectModel(event.target.value)}><option value="" disabled>Choose model</option>{profiles.map(model => <option value={model.id} key={model.id}>{model.label}</option>)}</select>}
@@ -1837,7 +1837,7 @@ export default function NativeApp() {
       {panel === "routines" && <RoutinesPanel onClose={() => setPanel(null)} onHire={() => setPanel("hire")} />}
       {panel === "automations" && <AutomationsPanel roster={roster} workspace={workspace} onClose={() => setPanel(null)} onDesk={() => setPanel("routines")} onOpenAgent={openAgent} />}
       {panel === "hire" && <HirePanel roster={roster} locked={workLocked} onRoster={setRoster} onHired={(id, firstJob) => { setPanel(null); teachInChat(id, firstJob); }} onCustom={() => { setPanel(null); hireInChat(); }} onOpen={id => { setPanel(null); openAgent(id); }} onClose={() => setPanel(null)} />}
-      {panel === "teach" && <TeachPanel employees={teamSplit.employees} locked={workLocked} onTeach={teachInChat} onClose={() => setPanel(null)} />}
+      {panel === "teach" && <TeachPanel employees={teamSplit.employees} current={currentAgent?.id} profile={profile} locked={workLocked} onChat={teachInChat} onBoard={() => openPane("board")} onClose={() => setPanel(null)} />}
       {panel === "hosted" && <HostedPanel snapshot={helper} locked={workLocked} onChange={event => { reloadHelper.current(); setTimeout(() => reloadHelper.current(), 2500); void afterSignIn(event); }} />}
       {panel === "terminal" && <NativeTerminal workspace={workspace} connected={connected} session={terminalSession} interactiveSupported={terminalPlatformSupported} onConnect={() => { void connect(); }} onStart={() => startTerminal()} onInput={value => { void writeTerminal(value); }} onInterrupt={interruptTerminal} onStop={() => { void stopTerminal(); }} onResize={resizeTerminal} onClear={() => setTerminalSession(current => current ? { ...current, output: "", truncated: false } : current)} onClose={() => setPanel(null)} />}
       </div>
